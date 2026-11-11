@@ -98,6 +98,10 @@ Il 2026-11-11 la cartella è stata convertita in un clone vero:
 - clone `--single-branch --branch 24_3`, HEAD `d804c19` (*version 24.3.63.0*)
 - `core.autocrlf` impostato a `false` a livello di repo: il clone iniziale aveva
   convertito 789 file in CRLF, sporcando `git status`
+- remote: `origin` = `danielegobbo/opendental` (fork, privato),
+  `upstream` = `OpenDental/opendental`
+- credential helper: Git Credential Manager incluso nel PortableGit
+  (`ucrt64\bin\git-credential-manager.exe`), credenziali nel Windows Credential Manager
 
 Le sole modifiche non committate sono i 6 `.csproj` descritti sopra, più
 `.gitignore` e questo file (untracked). `git diff` mostra esattamente l'adattamento.
