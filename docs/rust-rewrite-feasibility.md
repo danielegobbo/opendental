@@ -286,6 +286,83 @@ di errore del 100%.
 
 ---
 
+## 9. Valutazione tecnica: dove Rust ha senso
+
+Senza un driver operativo la domanda giusta non è "si può fare?" (sì, a 96–149 anni-persona)
+ma **"cosa comprerei con Rust che oggi non ho?"**. Ecco la risposta onesta, misurata sul
+codice.
+
+### 9.1 Cosa compreresti davvero
+
+| Beneficio | Vale qui? | Perché |
+|---|---|---|
+| **Query verificate a compile time** (`sqlx`) | **Sì, forte** | 17.388 statement SQL in stringhe C#. `sqlx` li valida contro lo schema reale: elimina un'intera classe di difetti (colonne rinominate, tipi sbagliati, refusi) |
+| **FFI con librerie native** | **Sì, forte** | TWAIN, DICOM, OpenGL, dispositivi: Rust è il miglior linguaggio per consumare C ABI in sicurezza |
+| **Deployment** | Sì, medio | Da 147 file + .NET Framework 4.8 a un singolo binario statico |
+| **Parsing** | Sì | `RdlEngine` (54.020 righe) è un parser/renderer RDL: terreno ideale |
+| **Prestazioni CPU** | Parziale | Solo sugli hotspot: grafica 3D, DICOM, report batch |
+| **Concorrenza senza data race** | Sì, ma… | Il codice è quasi tutto sincrono (71 usi di `async`/`Task`): il guadagno richiede di riprogettare, non tradurre |
+| **Niente null / niente UB** | Medio | C# non ha undefined behavior: il guadagno è più stretto di quanto sia partendo da C++ |
+
+### 9.2 Cosa non compreresti
+
+- **La UI.** 1.032 form. Nessun equivalente produttivo in Rust: qualunque piano Rust *esclude* l'interfaccia.
+- **I 13 moduli closed source.** Restano .NET per definizione.
+- **La complessità del dominio.** 650k righe di regole cliniche, fiscali e assicurative non diventano semplici cambiando linguaggio.
+- **Velocità di sviluppo.** Per logica gestionale intrisa di stato globale, Rust è più lento da scrivere del C#. Il borrow checker qui lavora *contro* il modello esistente.
+
+### 9.3 La direzione dell'interop decide l'architettura
+
+| Direzione | Costo |
+|---|---|
+| C# → Rust (`DllImport`) | Banale: una firma `extern "C"` e via |
+| Rust → C# (hosting del CLR) | Doloroso: runtime, GC, marshalling |
+
+Conseguenza: **Rust può stare sotto l'applicazione, non sopra.** Libreria nativa o servizio
+di supporto, mai sostituto del processo principale.
+
+### 9.4 PoC proposto — 6 settimane, due tracce
+
+**Traccia A — headless, 2 settimane.** Riscrivere `DatabaseIntegrityCheck` (725 righe C#)
+in Rust con `sqlx`, contro lo schema reale (408 tabelle). Misura la produttività reale e
+l'ergonomia di `sqlx` su un dominio vero.
+
+**Traccia B — hotspot nativo, 4 settimane.** Portare una parte di `SparksToothChart`
+(8.213 righe, oggi SharpDX/Tao) su `wgpu`, esposta con ABI C e chiamata da WinForms.
+Misura il costo dell'FFI *stateful*, che è la parte che tutti sottovalutano.
+
+Candidati alternativi più piccoli: `QueryExecutor` (289 righe), `UpdateFileCopier` (699),
+`xCrudGenerator` (4.656).
+
+### 9.5 Criteri di decisione
+
+| Metrica | Soglia per dire "sì" |
+|---|---|
+| Produttività con test inclusi | ≥ 60% di quella C# |
+| Costo di integrazione FFI | < 15% del tempo del modulo |
+| Difetti nelle 2 settimane di uso reale | 0 bloccanti |
+| Autonomia del team | operativa in 4 settimane |
+| Prestazioni sullo hotspot | ≥ 2× rispetto a C# |
+
+**4 soglie su 5** → Rust è adatto come strato di servizio/libreria.
+**3 o meno** → il valore è altrove (Avalonia, fork mirato).
+
+> Nota: la produttività storica del team Open Dental non è ricavabile da questo repository —
+> il mirror contiene 51 commit che scaricano intere versioni, non la storia reale dello
+> sviluppo. Il confronto va fatto con la vostra baseline, non con la loro.
+
+### 9.6 Verdetto tecnico
+
+Rust è **tecnicamente adatto a tre ruoli**, in ordine di rapporto valore/rischio:
+
+1. **Librerie native per hotspot** (`extern "C"` + `DllImport`) — settimane, rischio minimo.
+2. **Servizi di dominio dietro API** (strangler fig) — mesi, rischio basso.
+3. **Tooling interno** (integrità DB, ETL, report batch) — giorni, rischio nullo.
+
+**Non è adatto a:** UI, sostituzione del dominio, riscrittura totale.
+
+---
+
 ## Appendice — metodo
 
 Misure su `C:\Users\a068515\Projects\opendental` (branch `24_3`), escluse `bin/`, `obj/`,
