@@ -1,0 +1,17 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+packages/
+.vs/
+*.suo
+*.user.partial
+
+# Local tooling / agent harness
+.opencode/
+
+# Logs
+*.log
+
+# Runtime artefacts
+tempCompNames.txt
+Direct2dWrapper/xDirect2dWrapper/
