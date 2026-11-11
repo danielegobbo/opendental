@@ -1,0 +1,59 @@
+name: opendental
+
+services:
+  db:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: opendental-db:24.1
+    container_name: opendental-db
+    restart: unless-stopped
+
+    # OpenDental esegue `SET GLOBAL sql_mode=''` all'avvio e si aspetta sql_mode vuoto.
+    # lower-case-table-names=1 imita Windows (lookup dei nomi tabella case-insensitive).
+    # Il database di prova Open Dental e' interamente MyISAM: se il default storage
+    # engine fosse InnoDB l'app si ferma con exit 103 all'avvio.
+    # Questi parametri valgono solo alla prima inizializzazione del volume.
+    command:
+      - --sql-mode=
+      - --lower-case-table-names=1
+      - --default-storage-engine=MyISAM
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+      - --max-allowed-packet=64M
+
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:-opendental}
+      MARIADB_DATABASE: ${OD_DB_NAME:-opendental}
+      OD_DB_NAME: ${OD_DB_NAME:-opendental}
+      # blank = database vuoto (max 30 pazienti) | demo = pazienti fittizi
+      OD_DATASET: ${OD_DATASET:-blank}
+
+    ports:
+      - "${OD_DB_PORT:-3306}:3306"
+
+    volumes:
+      - od-data:/var/lib/mysql
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # UI web opzionale: docker compose --profile tools up -d
+  adminer:
+    image: adminer:latest
+    container_name: opendental-adminer
+    profiles: ["tools"]
+    restart: unless-stopped
+    ports:
+      - "${OD_ADMINER_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  od-data:
