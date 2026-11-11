@@ -743,7 +743,6 @@ namespace OpenDental {
 				throw new Exception("SetNone may not be called when multiple usergroups are selected.");
 			}
 			long userGroupNum=_listUserGroupNums.First();
-			GroupPermission perm;
 			for(int i = 0;i<Enum.GetNames(typeof(EnumPermType)).Length;i++) {
 				EnumPermType permType=(EnumPermType)i;
 				if(permType==EnumPermType.SecurityAdmin

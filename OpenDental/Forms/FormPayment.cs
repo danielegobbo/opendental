@@ -1015,7 +1015,6 @@ namespace OpenDental {
 		///<summary>Returns the selected provider or first provider. Otherwise returns -1.</summary>
 		private long GetProvNum() {
 			List<long> listProvNums=_listPaySplits.Where(x => x.ProvNum!=0).Select(x => x.ProvNum).Distinct().ToList();
-			long provNum;
 			if(listProvNums.IsNullOrEmpty()) {
 				if(_rigorousAccounting==RigorousAccounting.DontEnforce) {
 					listProvNums.Add(Patients.GetProvNum(_patient));

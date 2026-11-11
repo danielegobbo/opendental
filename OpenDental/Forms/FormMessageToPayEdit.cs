@@ -145,7 +145,7 @@ namespace OpenDental {
 			try {
 				Statements.DeleteStatements(ListTools.FromSingle(statement),true);
 			}
-			catch(Exception ex) {
+			catch(Exception) {
 				//This shouldn't happen
 			}
 		}
