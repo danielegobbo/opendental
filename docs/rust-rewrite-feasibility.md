@@ -177,29 +177,73 @@ e ad aggiornarsi** (normative, codici CDT, nuove release). Si mantengono due pro
 
 ## 7. Alternative
 
-### A. Strangler fig (raccomandato)
+### Il vincolo che decide tutto
 
-Si mantiene il client attuale e si sostituiscono pezzi **dietro** un confine stabile:
+I 13 moduli assenti dal repo pubblico sono **DLL .NET**: `ODApi` (eServices), `xEHR`,
+`Bridges`, `OpenDentalHelp`, `CDT.dll` (codici ADA), `VirtualWeb`, `ImagingDeviceManager`,
+`xODCrypt`, `OpenDentalSocket`, `OpenDentalWebCore`, `xBridges`, `OpenDentBusiness.ODXam`,
+`OpenDentBusiness.WebApis`.
 
-1. **Schema MySQL invariato** — è l'asset più prezioso: nessuna migrazione dati.
-2. Nuovo **servizio di dominio in Rust** (HTTP/gRPC) che espone operazioni, non tabelle.
-3. Il client C# chiama il servizio per i moduli migrati, il resto continua come oggi.
-4. Si migra un dominio alla volta (es. richiami, pagamenti, reportistica).
+Uscire da .NET quindi **non è una scelta di linguaggio: è una scelta di funzionalità.**
+Qualunque percorso non-.NET deve reimplementare o abbandonare quei moduli. Questo
+ridimensiona drasticamente le alternative sensate.
 
-Rust qui è nel suo terreno ideale: servizi, concorrenza, parsing, throughput.
-Rischio basso, valore misurabile a ogni modulo, nessun big bang.
+### Matrice
 
-### B. Rust come libreria nativa (FFI)
+| # | Alternativa | Risolve | Costo | Rischio | Primo valore |
+|---|---|---|---|---|---|
+| 1 | **Fork mirato** — restare su C#, correggere i dolori reali | UX, bug, prestazioni puntuali | 0,1–0,5 aa/uomo | Molto basso | giorni |
+| 2 | **.NET moderno + Avalonia** — port della UI su framework cross-platform, dominio invariato | Windows-only, UI datata | 8–15 aa/uomo | Medio | 3–6 mesi |
+| 3 | **UI web sopra il dominio esistente** — si espone il dominio via API, client web per modulo | accesso browser/tablet, estetica | 10–18 aa/uomo | Medio | 4–8 mesi |
+| 4 | **Strangler fig** — servizi di dominio (Rust o altro) dietro API, client attuale invariato | scalabilità, manutenzione graduale | 6–10 aa/uomo per modulo critico | Basso | 2–3 mesi |
+| 5 | **Rust come libreria nativa** — ABI C per hotspot (3D, DICOM, report) | prestazioni | 0,5–2 aa/uomo | Molto basso | settimane |
+| 6 | **Remote app / virtualizzazione** — RDP, AVD, Wine, container Windows | accesso da qualsiasi dispositivo | 0,2–1 aa/uomo | Basso | giorni |
+| 7 | **Cambiare prodotto** — migrare a un gestionale diverso | tutto il resto | 1–3 aa/uomo (dati + formazione) | Alto (dati clinici) | 6–12 mesi |
+| 8 | **Riscrittura totale** | — | 96–149 aa/uomo | Critico | 4–15 anni |
 
-Per i colli di bottiglia reali — rendering della tooth chart 3D, elaborazione immagini
-DICOM, generazione report, query pesanti — si scrive una libreria Rust con ABI C e la si
-chiama da C# con `DllImport`. Costo contenuto, guadagno misurabile, zero impatto sul resto.
+### Dettaglio delle opzioni realistiche
 
-### C. Sostituzione della sola UI
+**1. Fork mirato.** Il 90% del valore percepito sta in poche cose: tempi di avvio, alcune
+schermate scomode, un paio di flussi lenti. Si interviene su quelle. È l'unica opzione che
+produce risultati entro il mese, e non esclude le altre.
 
-Le schermate sono il costo maggiore. Si può esporre il dominio tramite API e costruire una
-UI web moderna, mantenendo C#/WinForms come fallback. Non è "Rust", ma è il 60% del valore
-con il 30% del rischio.
+**2. .NET 8 + Avalonia.** Se il problema è "deve girare su Linux/macOS o avere una UI
+moderna", questa è la risposta tecnicamente solida: stesso linguaggio, stesso dominio,
+stessi `DllImport`, ecosistema maturo. La UI va comunque riscritta (1.032 form), ma con un
+framework che ha designer, data grid, binding e temi — cosa che Rust non offre.
+Costo dominante: le schermate. Con 4 sviluppatori: 2–4 anni.
+
+**3. UI web.** Si espone il dominio via HTTP/gRPC e si costruiscono client web modulo per
+modulo, lasciando WinForms come fallback. Ottimo per multiclinica e accesso remoto.
+Non richiede di toccare `OpenDentBusiness`.
+
+**4. Strangler fig.** Il dominio resta in C#; i servizi nuovi (richiami, report, integrazioni,
+job notturni) si scrivono in Rust e si affiancano. È il modo corretto di introdurre Rust:
+nessun big bang, ogni modulo è reversibile.
+
+**5. Rust come libreria nativa.** Il caso d'uso più solido: la tooth chart 3D (SharpDX/Tao),
+l'elaborazione DICOM, la generazione di report pesanti. `extern "C"` + `DllImport`, nessun
+impatto sul resto. Misurabile in settimane.
+
+**6. Remote app.** Se l'obiettivo è "usarlo da Mac, tablet o da casa", pubblicare l'app
+esistente via RDP/AVD o container Windows costa giorni, non anni. Non modernizza nulla, ma
+risolve il problema contingente senza toccare il codice.
+
+**7. Cambiare prodotto.** Ha senso solo se il dolore è il prodotto, non il codice. In quel
+caso il costo vero è la **migrazione dei dati clinici** (20 anni di storia, immagini,
+fatturazione) e la riqualificazione del personale — non lo sviluppo.
+
+### Quale scegliere in base all'obiettivo
+
+| Obiettivo dichiarato | Alternativa | Perché non la 8 |
+|---|---|---|
+| "Deve girare su Linux/Mac" | **2** (Avalonia) o **6** (remote) | La 8 costa 10× e perde i moduli .NET |
+| "Deve essere più veloce" | **5** (libreria Rust) | Il collo di bottiglia è locale, non globale |
+| "Voglio una UI moderna" | **3** (web per modulo) o **2** | 1.000 schermate si rifanno una volta, non due |
+| "Devo accedere da tablet/browser" | **3** o **6** | La 8 non è necessaria per questo |
+| "Costi di manutenzione troppo alti" | **1** + **4** | Ridurre il codice morto costa meno che riscriverlo |
+| "Voglio introdurre Rust" | **4** e **5** | Rust nel suo terreno, senza rischio sistemico |
+| "Voglio liberarmi di OpenDental" | **7** | La 8 ricrea lo stesso problema da zero |
 
 ### D. Riscrittura totale
 
@@ -219,6 +263,15 @@ soddisfare (non "Rust è più bello").
    (es. richiami o reportistica), per misurare produttività reale e costo di integrazione.
    Se il PoC non produce un numero di righe/giorno credibile, la stima del punto 5 va
    rivista verso l'alto, non verso il basso.
+
+### Se il driver è il sistema operativo
+
+L'unica strada cross-platform che **non** abbandona i moduli .NET è il port della UI su
+Avalonia (.NET 8), per moduli o in blocco. Rust non regala il cross-platform: lo fa pagare
+100 anni-persona e la rinuncia a `ODApi`, `xEHR`, `Bridges`, `CDT`.
+
+Se invece serve solo *accedere* da altri dispositivi, la pubblicazione remota (RDP/AVD/
+container Windows) costa giorni e non tocca il codice.
 
 ### Cosa serve per decidere davvero
 
