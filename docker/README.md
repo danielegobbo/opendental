@@ -41,7 +41,17 @@ Si sceglie **alla prima inizializzazione**: cambiarlo richiede `docker compose d
 
 ## Collegare OpenDental
 
-`OpenDental\bin\Release\FreeDentalConfig.xml`:
+Il modo più semplice è lo script alla radice del repo:
+
+```powershell
+.\install-local.ps1 -Target C:\OpenDental -Launch
+```
+
+Copia il build, fa il backup della versione precedente e scrive `FreeDentalConfig.xml`
+con i parametri del container (`-DbHost`, `-DbPort`, `-DbName`, `-DbUser`, `-DbPassword`).
+Se il database non risponde, `-StartDb` avvia il container da solo.
+
+In alternativa, `OpenDental\bin\Release\FreeDentalConfig.xml` a mano:
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>

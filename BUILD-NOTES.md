@@ -82,6 +82,19 @@ File aggiunti a mano nell'output (non copiati automaticamente):
 L'installazione **non** è automatizzabile. Per documentazione OpenDental l'unico modo per
 creare le tabelle del database è il programma di setup della Trial Version:
 
+Con il database in Docker (vedi `docker/README.md`) il setup della Trial non serve più:
+lo schema arriva dal container e viene aggiornato dal programma stesso.
+
+```powershell
+.\install-local.ps1 -Target C:\OpenDental -Launch
+```
+
+Lo script copia `OpenDental\bin\Release`, salva la versione precedente in
+`<Target>.backup-<data>`, scrive `FreeDentalConfig.xml` puntando al container e,
+se richiesto, avvia il programma (primo avvio = upgrade schema 24.1 -> 24.3).
+
+Senza Docker servirebbe invece il programma di setup della Trial:
+
 1. Scaricare e installare la Trial da <https://www.opendental.com/trial.html>
    (installa MySQL e crea lo schema).
 2. Chiudere Open Dental.
