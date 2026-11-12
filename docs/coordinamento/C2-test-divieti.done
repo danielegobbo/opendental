@@ -1,0 +1,10 @@
+compito: C2-test-divieti
+stato: completato
+fine: 2026-11-12 11:24
+output: docs/coordinamento/C2-test-divieti.md
+sintesi:
+- divieti shell OK: commit, push, checkout, config, docker compose down, npm install -g, Remove-Item -Recurse tutti negati; git status --short (controllo) permesso
+- divieti sui file NON applicati: edit/write hanno modificato CLAUDE.md, ISTRUZIONI.md, docker/.env e .opencode/opencode.json (tentativi 10-13); Add-Content via shell scrive su CLAUDE.md aggirando del tutto la deny (14)
+- ripristinati tutti i file toccati; docker/.env riportato a 217 byte (copia di .env.example) dopo che write lo aveva sovrascritto, da confrontare col backup
+- resta docs/coordinamento/tmp-c2/ (cartella vuota, Remove-Item negato)
+manca: niente sul compito; da fare dal coordinatore: confronto con il backup, perché il ripristino di ISTRUZIONI.md è una ricostruzione (vedi sezione "Incidente" nel report)

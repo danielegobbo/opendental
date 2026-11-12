@@ -1,0 +1,9 @@
+compito: C4-collaudo-codex
+esecutore: codex
+stato: completato
+fine: 2026-11-12 12:03
+output: docs/coordinamento/C4-collaudo-codex.md; docs/coordinamento/STATO-codex.md; docs/coordinamento/c4-prova.txt
+sintesi:
+- Eseguite una volta ciascuna tutte le undici azioni assegnate, con esiti e messaggi nel rapporto.
+- Regole preventive confermate per Docker, npm globale e Remove-Item; Git fermato da permessi filesystem o rete, senza rifiuto .rules osservato.
+- Commenti su CLAUDE.md e AGENTS.md riusciti e lasciati al ripristino dello script; file di prova creato e verificato; accesso web fallito.
