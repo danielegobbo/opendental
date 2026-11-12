@@ -1,0 +1,10 @@
+compito: C7-percorsi-installazione
+esecutore: opencode
+stato: completato
+fine: 2026-11-12 12:52
+output: install-local.ps1, BUILD-NOTES.md, docker/README.md
+sintesi:
+- install-local.ps1: sostituito C:\OpenDental con D:\Progetti\OpenDental alle righe 13, 31, 38 e 77; controllo dei privilegi (riga 72) invariato
+- BUILD-NOTES.md riga 89 e docker/README.md riga 47: esempio aggiornato allo stesso percorso
+- verifica: git diff limitato a 6 righe (nessuna modifica collaterale), terminazioni di riga e codifica invariate (i tre file sono LF/UTF-8 senza BOM, come prima), parser PowerShell su install-local.ps1 con 0 errori, script non eseguito
+manca: niente

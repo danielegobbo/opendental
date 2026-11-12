@@ -53,7 +53,7 @@ Platform is always **x86** (Win32 for the C++ project). Output: `OpenDental\bin\
 
 ```powershell
 cd docker; copy .env.example .env; docker compose up -d; cd ..   # MariaDB 10.5 on :3306
-.\install-local.ps1 -Target C:\OpenDental -Launch                  # copy build, write FreeDentalConfig.xml, start
+.\install-local.ps1 -Target D:\Progetti\OpenDental -Launch         # copy build, write FreeDentalConfig.xml, start
 ```
 
 The container ships the official Trial datadir at schema **24.1.60**; on first connect the app

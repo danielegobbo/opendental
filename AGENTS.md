@@ -52,7 +52,7 @@ cd docker
 copy .env.example .env      # then change MARIADB_ROOT_PASSWORD if desired
 docker compose up -d
 cd ..
-.\install-local.ps1 -Target C:\OpenDental -Launch
+.\install-local.ps1 -Target D:\Progetti\OpenDental -Launch
 ```
 
 - The container is MariaDB 10.5 with the official Trial datadir at schema **24.1.60**.

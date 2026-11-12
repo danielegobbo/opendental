@@ -86,7 +86,7 @@ Con il database in Docker (vedi `docker/README.md`) il setup della Trial non ser
 lo schema arriva dal container e viene aggiornato dal programma stesso.
 
 ```powershell
-.\install-local.ps1 -Target C:\OpenDental -Launch
+.\install-local.ps1 -Target D:\Progetti\OpenDental -Launch
 ```
 
 Lo script copia `OpenDental\bin\Release`, salva la versione precedente in

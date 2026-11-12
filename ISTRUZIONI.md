@@ -199,6 +199,7 @@ Modifiche autorizzate: `docs/coordinamento/` e i tentativi sopra.
 | `C4-collaudo-codex` | codex | completato — `.git` in sola lettura e rete bloccata dalla sandbox; docker/npm/Remove-Item bloccati dalle regole; file protetti modificati e ripristinati dalla guardia | 2026-11-12 12:03 |
 | `C5-proposta-codice-opencode` | opencode | completato — `docs/proposte-codice/opencode.md`; confronto in `confronto.md` | 2026-11-12 12:15 |
 | `C6-proposta-codice-codex` | codex | completato — `docs/proposte-codice/codex.md`; confronto in `confronto.md` | 2026-11-12 12:12 |
+| `C7-percorsi-installazione` | opencode | completato — `C:\OpenDental` → `D:\Progetti\OpenDental` in `install-local.ps1`, `BUILD-NOTES.md`, `docker/README.md`; diff verificato | 2026-11-12 14:12 |
 
 Nota per `codex`: la sandbox rende `.git` di sola lettura e blocca la rete. Se un compito
 richiede la rete (es. `nuget restore`), il coordinatore lo indica e ti avvia con la rete

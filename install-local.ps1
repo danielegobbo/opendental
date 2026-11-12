@@ -10,7 +10,7 @@
     Al primo avvio OpenDental aggiorna da solo lo schema 24.1 al 24.3.
 
 .PARAMETER Target
-    Cartella di installazione. Default: C:\OpenDental
+    Cartella di installazione. Default: D:\Progetti\OpenDental
 
 .PARAMETER Source
     Cartella del build. Default: OpenDental\bin\Release accanto a questo script.
@@ -28,14 +28,14 @@
     Se il database non risponde, esegue `docker compose up -d` in docker\.
 
 .EXAMPLE
-    .\install-local.ps1 -Target C:\OpenDental -Launch
+    .\install-local.ps1 -Target D:\Progetti\OpenDental -Launch
 
 .EXAMPLE
     .\install-local.ps1 -Target D:\OD -DbPort 3307 -DbPassword "segreta" -ResetConfig
 #>
 [CmdletBinding()]
 param(
-    [string]$Target = "C:\OpenDental",
+    [string]$Target = "D:\Progetti\OpenDental",
     [string]$Source = "",
     [string]$DbHost = "localhost",
     [int]$DbPort = 3306,
@@ -74,7 +74,7 @@ if ($needsAdmin) {
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $isAdmin) {
-        throw "La destinazione '$Target' richiede privilegi di amministratore.`nApri PowerShell come amministratore, oppure usa -Target C:\OpenDental"
+        throw "La destinazione '$Target' richiede privilegi di amministratore.`nApri PowerShell come amministratore, oppure usa -Target D:\Progetti\OpenDental"
     }
 }
 

@@ -44,7 +44,7 @@ Si sceglie **alla prima inizializzazione**: cambiarlo richiede `docker compose d
 Il modo più semplice è lo script alla radice del repo:
 
 ```powershell
-.\install-local.ps1 -Target C:\OpenDental -Launch
+.\install-local.ps1 -Target D:\Progetti\OpenDental -Launch
 ```
 
 Copia il build, fa il backup della versione precedente e scrive `FreeDentalConfig.xml`
