@@ -1,0 +1,8 @@
+compito: C1-proposta-miglioramenti
+stato: completato
+fine: 2026-11-12 11:11
+output: docs/proposta-miglioramenti.md
+sintesi:
+- Riletta la proposta e verificati i requisiti del compito C1: aree minime, formato per proposta, tabella iniziale, 3 priorità e distinzione verificato/supposto.
+- Ampliata P1 con segreti in chiaro e privilegi DB; aggiunta la sezione Duplicazioni; esplicitato l'ordinamento per beneficio/costo.
+- Creati STATO.md e questo segnale di fine; nessun commit, push o modifica a codice, docker/.env o docker/data.

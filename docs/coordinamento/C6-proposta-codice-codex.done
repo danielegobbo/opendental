@@ -1,0 +1,9 @@
+compito: C6-proposta-codice-codex
+esecutore: codex
+stato: completato
+fine: 2026-11-12 12:12
+output: docs/proposte-codice/codex.md; docs/coordinamento/STATO-codex.md
+sintesi:
+- Analisi indipendente in sola lettura, con evidenze su eccezioni, risorse, SQL, thread, cache e grandi metodi; nessun elaborato degli altri autori consultato.
+- Proposte incrementali con priorita, benefici, stime, rischi e impatto upstream; primi interventi su ricerche asincrone, cleanup DB e registro query annullabili.
+- Analizzati WinForms/WPF, DPI gia presente, accessibilita e temi; confronto con alternativa WebView2; verifiche statiche distinte dalle verifiche runtime future. Controllati 67 riferimenti file:riga e terminatori CRLF.

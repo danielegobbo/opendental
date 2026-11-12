@@ -1,0 +1,11 @@
+compito: C5-proposta-codice-opencode
+esecutore: opencode
+stato: completato
+fine: 2026-11-12 12:34
+output: docs/proposte-codice/opencode.md
+sintesi:
+- robustezza: buchi concreti in DataConnectionBase\DataConnection.cs (throw ex a 717/747/788, _dr null nel catch di GetList, retry ricorsivo illimitato, adapter mai disposto), parsing date dipendente dalla cultura con fallback silenzioso (SIn.cs:80/97), eccezione non gestita che chiude l'app (ProgramEntry.cs:129), SQL concatenato con POut (37.237 usi) contro 2.619 parametri
+- qualita: duplicazione reale di GridOD (4.628 vs 3.859 righe), 2.164 catch(Exception) + 316 catch vuoti, 20.028 metodi statici e 0 injection (testabilita), 92 MessageBox vivi in OpenDentBusiness (Patients.cs:3858)
+- interfaccia: 18.402 Location + 18.709 Size assoluti, 368 form con AutoScaleMode.None, 1 solo AccessibleName in tutto il client, nessuna infrastruttura di tema; indicati i percorsi WPF (67 ElementHost), WebView2 (gia referenziato) e la raccomandazione di non migrare in blocco
+- ogni proposta ha problema/proposta/beneficio/costo/impatto upstream, con marcatori [V] verificato e [S] supposto; in apertura tabella ordinata per priorita e le 3 cose da fare per prime
+manca: niente

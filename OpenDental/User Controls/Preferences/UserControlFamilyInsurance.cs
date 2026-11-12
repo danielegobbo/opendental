@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using OpenDentBusiness;
 using CodeBase;
-using OpenDentBusiness;
 using System.Diagnostics;
 
 namespace OpenDental {

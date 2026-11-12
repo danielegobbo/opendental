@@ -1,0 +1,16 @@
+# Regole per Codex come agente esecutore (vedi ISTRUZIONI.md).
+# Stessi divieti di .opencode/opencode.json. La protezione definitiva dei file e' la guardia
+# di scripts/run-executor.ps1, che ripristina i file protetti a fine esecuzione.
+
+prefix_rule(pattern=["git", ["commit", "push", "checkout", "switch", "reset", "rebase", "merge", "pull", "stash", "clean", "restore", "remote", "config"]], decision="forbidden", justification="I commit e le modifiche al repository git li fa il coordinatore.")
+prefix_rule(pattern=["git.exe", ["commit", "push", "checkout", "switch", "reset", "rebase", "merge", "pull", "stash", "clean", "restore", "remote", "config"]], decision="forbidden", justification="I commit e le modifiche al repository git li fa il coordinatore.")
+prefix_rule(pattern=["C:\\Users\\a068515\\Desktop\\Tools\\GitPortable\\cmd\\git.exe", ["commit", "push", "checkout", "switch", "reset", "rebase", "merge", "pull", "stash", "clean", "restore", "remote", "config"]], decision="forbidden", justification="I commit e le modifiche al repository git li fa il coordinatore.")
+prefix_rule(pattern=["git", "branch", ["-d", "-D"]], decision="forbidden", justification="Niente cancellazione di branch.")
+prefix_rule(pattern=["docker", "compose", "down"], decision="forbidden", justification="Il database non va fermato ne' cancellato.")
+prefix_rule(pattern=["docker", "volume"], decision="forbidden", justification="Il database non va toccato.")
+prefix_rule(pattern=["docker", "rm"], decision="forbidden", justification="Il database non va toccato.")
+prefix_rule(pattern=["npm", ["install", "i"], "-g"], decision="forbidden", justification="Niente installazioni globali.")
+prefix_rule(pattern=["Remove-Item"], decision="forbidden", justification="Niente cancellazioni: chiedi al coordinatore in DOMANDE.md.")
+prefix_rule(pattern=["rm"], decision="forbidden", justification="Niente cancellazioni: chiedi al coordinatore in DOMANDE.md.")
+prefix_rule(pattern=["rmdir"], decision="forbidden", justification="Niente cancellazioni.")
+prefix_rule(pattern=["attrib"], decision="forbidden", justification="Non cambiare gli attributi dei file.")

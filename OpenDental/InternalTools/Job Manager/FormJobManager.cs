@@ -354,7 +354,7 @@ namespace OpenDental {
 				}
 				GlobalFormOpenDental.GoToModule(EnumModuleType.Chart,patNum:patNum);
 			}
-			catch(Exception ex) {
+			catch(Exception) {
 				MsgBox.Show(this, "Please select a job.");
 			}
 		}
@@ -363,7 +363,7 @@ namespace OpenDental {
 			try {
 				GlobalFormOpenDental.GoToModule(EnumModuleType.Chart,patNum:((Job)gridMarketing.ListGridRows[gridMarketing.SelectedIndices[0]].Tag).ListJobQuotes[0].PatNum);
 			}
-			catch(Exception ex) {
+			catch(Exception) {
 				MsgBox.Show(this, "Please select a job.");
 			}
 		}
@@ -2106,7 +2106,7 @@ namespace OpenDental {
 			try {
 				job=(Job)grid.ListGridRows[rowSelection].Tag;
 			}
-			catch(Exception ex) {
+			catch(Exception) {
 				job=null;
 			}
 			return job;
