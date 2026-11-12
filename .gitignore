@@ -18,3 +18,6 @@ Direct2dWrapper/xDirect2dWrapper/
 
 # Local docker secrets
 docker/.env
+
+# Log dei lanci degli agenti esecutori (scripts/run-executor.ps1)
+docs/coordinamento/log/
