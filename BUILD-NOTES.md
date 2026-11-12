@@ -107,13 +107,13 @@ Senza Docker servirebbe invece il programma di setup della Trial:
 
 Il 2026-11-11 la cartella è stata convertita in un clone vero:
 
-- git portable: `C:\Users\a068515\Desktop\Tools\PortableGit\cmd\git.exe` (2.56.1)
+- git portable: `C:\Users\a068515\Desktop\Tools\GitPortable\cmd\git.exe` (2.56.1)
 - clone `--single-branch --branch 24_3`, HEAD `d804c19` (*version 24.3.63.0*)
 - `core.autocrlf` impostato a `false` a livello di repo: il clone iniziale aveva
   convertito 789 file in CRLF, sporcando `git status`
 - remote: `origin` = `danielegobbo/opendental` (fork, privato),
   `upstream` = `OpenDental/opendental`
-- credential helper: Git Credential Manager incluso nel PortableGit
+- credential helper: Git Credential Manager incluso nel GitPortable
   (`ucrt64\bin\git-credential-manager.exe`), credenziali nel Windows Credential Manager
 
 Le sole modifiche non committate sono i 6 `.csproj` descritti sopra, più
@@ -123,4 +123,4 @@ Le sole modifiche non committate sono i 6 `.csproj` descritti sopra, più
 
 - Spazio libero su `C:` dopo toolchain, build e clone: ~2,9 GB.
 - `git` non è nel `PATH`: usare il percorso completo oppure aggiungere
-  `C:\Users\a068515\Desktop\Tools\PortableGit\cmd` alle variabili d'ambiente.
+  `C:\Users\a068515\Desktop\Tools\GitPortable\cmd` alle variabili d'ambiente.
