@@ -1,0 +1,9 @@
+compito: C18-culture-scrittura
+esecutore: codex
+stato: completato
+fine: 2026-11-13 14:08
+output: CentralManager/Db/CentralSyncHelper.cs; OpenDental/User Controls/Preferences/UserControlAccountAdjustments.cs; OpenDentBusiness/Cache/PrefC.cs; OpenDentBusiness/Data Interface/FeeScheds.cs; OpenDental/Logic/FeeL.cs; UnitTests/UnitTests/CultureWriteTests.cs; UnitTests/UnitTests.csproj; docs/coordinamento/STATO-codex.md
+sintesi:
+- Data blocco ISO e percentuale invariante senza arrotondamento, con lettura compatibile dei valori locali preesistenti.
+- Listino esportato F2 invariante e import tramite unico parser tollerante condiviso, con controllo dei gruppi e spazi pt-AO.
+- Aggiunti 7 metodi MSTest multicultura (15 casi attesi); verifiche statiche superate. Build e test non eseguiti come richiesto: al coordinatore.

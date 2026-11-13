@@ -128,14 +128,23 @@ Aggiornata a ogni compito chiuso.
 | C15-dataconnection | codex | ✅ verificato 13/11 — diff letto, 17/17 test mirati; suite completa: 187 falliti con C15 contro 198 senza; i 3 che fallivano solo con C15 passano rieseguiti da soli (instabilità); limite di **3 tentativi deciso dall'utente** | da committare |
 | C16-sin-cultura | opencode | ✅ chiuso 13/11 — 14 test, 5 `_BugAttuale` falliscono come previsto | da committare |
 | C17-bugreport-privacy | codex | — | |
-| C18-sin-invariante | codex | — | |
+| C18-culture-scrittura | codex | ✅ chiuso 13/11 — diff letto, build ok, 74/79 test (falliscono solo i 5 `_BugAttuale` di C16, per scelta) | da committare |
+| C22-catalogo-stringhe | opencode | ✅ chiuso 13/11 — L3: 20.683 chiavi; manca l'estrazione XAML (1.610 attributi); CSV rigenerabili in `.build-tmp\` (non versionati) | da committare |
 | C19-analizzatori | codex | — | |
 | C20-setuptest-pubblici | codex | ✅ chiuso 13/11 — 3 classi recuperate; 1 test upstream fallisce (preesistente) | `aa4b0fa` |
 | C21-culture-percorsi | opencode | ✅ chiuso 13/11 — giro DB sicuro; C18 = 4 scritture invarianti (classe A) + lettura esplicita ai confini (classe B: listino, X835) | da committare |
 
 ### Ripresa del lavoro (stato al 13/11, pomeriggio)
 
-Da fare, in ordine:
+**Aggiornamento 13/11 ore 15:00** — i passi 0–3 sotto sono **fatti** (C15, C21 committati; C18 e
+C22 chiusi, commit da approvare). Prossimi passi proposti all'utente:
+- convertire i 5 test `_BugAttuale` di `SInCultureTests.cs` in test del comportamento accettato
+  (dopo C21 non sono difetti da correggere: `SIn` resta com'è), così la suite non ha rossi fissi;
+- C17 (bug report: invio disattivato di default, senza `PatNum`), Codex;
+- estrattore XAML per il catalogo (seguito di C22), opencode;
+- C19 (analizzatori sul codice nuovo).
+
+Storico:
 0. **Esito (fatto)**: confronto completato. Con C15 187 falliti, senza 198; 7 dei 14 "solo senza"
    sono i test nuovi di C15; i 3 "solo con" (Recalls_MultipleInsSubsAndRecallTypes,
    PaymentEdit_..._InsPayPlanTest3_Open/Closed) passano rieseguiti da soli due volte: suite con

@@ -1,0 +1,14 @@
+compito: C22-catalogo-stringhe
+esecutore: opencode
+stato: completato
+fine: 2026-11-13 14:21
+output: tools\estrai-stringhe.ps1 (nuovo, 537 righe) + .build-tmp\catalogo-stringhe.csv, .build-tmp\catalogo-non-estraibili.csv, .build-tmp\messagebox-non-tradotti.csv
+sintesi:
+- Strumento PowerShell 7 in stile build.ps1 (commenti in italiano), parametri -Root (default radice del repo) e -Output (default .build-tmp\catalogo-stringhe.csv); gli altri due CSV vanno nella stessa cartella. Eseguito con successo: 88 s su 5.958 file .cs.
+- Numeri: 20.683 chiavi distinte, 24.779 occorrenze; non estraibili 2.066 chiamate in 607 file; MessageBox/MsgBox con testo fisso 700; 21 stringhe vuote saltate; 848 form WinForms con Lan.F(this) (designer processati).
+- CSV UTF-8 con BOM e separatore ';': ClassType;English;Origine;File;Riga;Occorrenze (la sesta colonna aggiunta per il conteggio richiesto), cataloghi separati per non estraibili (Origine;File;Riga;Motivo;Espressione) e per i MessageBox non tradotti (Tipo;File;Riga;Testo).
+- Regole della chiave verificate nel codice e applicate: chiave = ClassType+English (Lans.cs:36,126); this -> nome della classe (Lan.cs:23-30, Lang.cs:27-37, MsgBox.cs:14-15, Lans.cs:97-101), null -> All; letterale per Lan.g("Classe",...) (Lans.cs:90-94); Frm->Form (Lans.cs:111-113); Lan.F(this) con titolo/controlli sul nome del form e testi comuni in All (Lan.cs:209,279-300), griglie su grid.TranslationName (Lan.cs:149-153); GridOD.TranslationName default "" (GridOD.cs:600); vuoti non salvati (Lans.cs:117-119).
+- Scoperta da segnalare: MsgBox.Show("letterale",MsgBoxButtons,...) finisce nella categoria "String" a runtime, perche' il primo parametro e' object sender e il ClassType e' sender.GetType().Name (MsgBox.cs:15,19; Lans.cs:99): 555 chiamate, 125 chiavi con ClassType "String". Dedotto dal codice, non eseguito; se il coordinatore preferisce attribuirle al letterale e' una riga da cambiare.
+- Limiti dichiarati in STATO: 2.066 chiamate con testo non letterale; WPF/XAML non coperto (195 file, 1.610 attributi Text/Title/Header); 240 designer di form senza Lan.F; intestazioni di griglia impostate nel codice; esclusioni di Lan.F(this,new Control[]{...}); testi runtime; 1 chiamata in una classe base (FormODBase); chiavi sensibili a maiuscole/accenti (35 coppie che un confronto non ordinale fonderebbe); 130 chiavi con CRLF (attenzione a Excel).
+- Denominatori: nessuna compilazione, database non avviato, nessun comando git di scrittura; un comando shell negato da una regola di protezione (falso positivo docker/data) e non ritentato, annotato in STATO. Modificati solo i file autorizzati.
+manca: nulla

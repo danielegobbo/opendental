@@ -1,70 +1,45 @@
 esecutore: codex
-compito: C15-dataconnection
+compito: C18-culture-scrittura
 stato: completato
-aggiornato: 2026-11-13 13:31
-fatto: Applicati i cinque interventi richiesti in DataConnection; aggiunti nove test e una sola riga Compile; riletti codice, diff e ISTRUZIONI.md; controlli statici superati, nessuna build o esecuzione.
+aggiornato: 2026-11-13 14:08
+fatto: Implementati i tre interventi e test multicultura; completata la revisione statica. ISTRUZIONI.md riletto integralmente prima della chiusura.
 in corso: nessuno
-prossimo: Build Debug ed esecuzione DataConnectionRobustnessTests del coordinatore sul container di test porta 3308; prova manuale di retry e monitor descritta sotto.
+prossimo: Il coordinatore compila ed esegue CultureWriteTests contro il container dei test; nessuna build o esecuzione effettuata dall'esecutore.
 
-## Diff riassunto per intervento
+Diff per intervento:
+- CentralManager/Db/CentralSyncHelper.cs:54: ToShortDateString sostituito con POut.Date(PrefC.GetDate(SecurityLockDate),false), stesso contratto ISO del client FormSecurityLock. Nessuna modifica alla sincronizzazione restante.
+- OpenDental/User Controls/Preferences/UserControlAccountAdjustments.cs:105: UpdateDouble usa doRounding:false e doUseEnUSFormat:true. Mantiene tutte le cifre richieste per Hawaii e scrive il punto nel database.
+- OpenDentBusiness/Cache/PrefC.cs:210 e overload successivo: lettura speciale SOLO per SalesTaxPercentage tramite FeeScheds.ParseAmount(...,hasGroupSeparators:false); l'overload con bool delega alla stessa lettura. Necessario per i valori storici con virgola, per il nuovo punto e per il confronto interno a Prefs.UpdateDouble. Tutte le altre preferenze conservano il lettore precedente.
+- OpenDentBusiness/Data Interface/FeeScheds.cs:232: unico metodo pubblico statico ParseAmount; export a fine metodo ExportFeeSchedule cambia da ToString("n") a ToString("F2",InvariantCulture), senza migliaia, con due decimali come richiesto.
+- OpenDental/Logic/FeeL.cs:68,77: sia inserimento sia aggiornamento leggono fields[1] con FeeScheds.ParseAmount.
+- UnitTests/UnitTests/CultureWriteTests.cs: nuovo file; UnitTests/UnitTests.csproj:440 aggiunge esattamente una voce Compile.
 
-1. Stack: i cinque catch MySqlException di GetTable/GetList/NonQ/GetCount/GetScalar rilanciano con throw; invece di throw ex;. Conservata la gestione speciale preesistente dell'errore 1153 in NonQ e gli altri percorsi speciali di RunDbAction/RetryQuery.
-2. Reader: in GetList il finally usa _dr?.Close(); e chiude la connessione. Eliminata la chiusura duplicata dal ramo retry: continue esegue sempre il finally prima del tentativo seguente. Non esiste piu un finally di una chiamata ricorsiva che chiuda il reader di una chiamata interna.
-3. Retry: aggiunta la costante privata _maxQueryAttempts=3 (DataConnectionBase/DataConnection.cs:17) e cinque cicli locali while(true). Il contatore viene incrementato prima dell'esecuzione; IsErrorHandled e chiamato soltanto se il retry e abilitato e attempt<3. Il terzo fallimento esce direttamente con throw; e lo stack del relativo errore originale, senza attesa aggiuntiva o wrapping. Ogni tentativo ricrea tabella/lista/valore e reimposta i parametri come faceva la vecchia invocazione ricorsiva, evitando di accumulare risultati parziali fra tentativi. Firme e overload pubblici invariati.
-4. Flag: _isConnectionRestored=false all'ingresso di StartConnectionErrorRetry (:1116); _isCrashedTableOK=false all'ingresso di StartCrashedTableMonitor (:1175), prima di sottoscrizioni ed eventi di inizio attesa. Un evento di ripristino precedente non sblocca automaticamente la successiva attesa della stessa istanza.
-5. CHECK TABLE: firma pubblica bool IsTableCrashed(string,bool) conservata (:687). Nuovo helper privato bool? IsTableCrashedHelper (:692): false soltanto per il risultato finale di tipo status con testo OK; true per status Corrupt; null per risultato vuoto, stato non riconosciuto, diagnostica senza status conclusivo o eccezione. Usa l'ultima riga del CHECK, cosi le eventuali diagnostiche precedenti non sostituiscono lo stato conclusivo. Il monitor (:1200) chiude l'attesa soltanto se helper==false. Il wrapper restituisce helper!=false: quindi anche null restituisce true, per non presentare un controllo fallito come tabella sana ai chiamanti booleani.
+Scelta e comportamento del parser:
+- Collocato in FeeScheds (OpenDentBusiness): disponibile a FeeL, PrefC e test senza dipendenza inversa verso OpenDental. E' una funzione senza DB; Meth.NoCheckMiddleTierRole segnala il calcolo locale.
+- Priorita: numero semplice con punto -> invariant; poi cultura corrente, en-US, it-IT, pt-AO. Gli ultimi due tentativi servono a leggere TUTTI i vecchi formati nelle tre culture, requisito non soddisfatto dai soli tentativi corrente/en-US.
+- Verifica i raggruppamenti a tre cifre prima di TryParse: TryParse da solo accetta gruppi malformati (8,5 diventerebbe 85 in en-US). Normalizza spazio U+0020, NBSP U+00A0 e narrow NBSP U+202F. Nella shell PowerShell 7.6.9 locale, pt-AO usa U+00A0; i test ricavano anche il carattere effettivo del runtime .NET Framework che li eseguira, senza presumere che coincida.
+- Accetta esponenti per le vecchie percentuali non arrotondate (es. 1E-07). Per SalesTaxPercentage disabilita i gruppi: la vecchia scrittura usava ToString senza raggruppamento; pertanto 4,712 significa 4.712 anche letto in en-US, non 4712.
+- Input nullo/non valido restituisce 0, mantenendo il precedente comportamento di fallback; non introduce eccezioni nell'import.
 
-Nessun refactoring o nuova dipendenza, nessun punto di iniezione per test. Il diff DataConnection.cs e 157 aggiunte/115 rimozioni, in gran parte l'indentazione dei cinque corpi all'interno del ciclo; i cambiamenti funzionali sono limitati ai punti sopra. Nuovo file UnitTests/UnitTests/DataConnectionRobustnessTests.cs; nel csproj una sola riga Compile accanto a DataConnectionTests.cs. Nessun test esistente modificato.
+Compatibilita all'indietro e limiti:
+- Vecchi file listino en-US, it-IT e pt-AO sono letti dai fallback; nuovi file hanno sempre punto e nessun raggruppamento. Stringhe ambigue seguono la priorita richiesta: 1.234 e' sempre 1.234; 1,234 e' 1234 in en-US e 1.234 in it-IT/pt-AO. Non si puo inferire una cultura assente dal file; nessuna migrazione automatica.
+- Vecchie SalesTaxPercentage con virgola o punto sono leggibili anche cambiando cultura, senza arrotondamento. Prefs.UpdateDouble:313 confronta il valore prima di scrivere: se uguale puo lasciare il testo locale nel DB; il lettore lo accetta e non forza migrazioni.
+- Prefs.UpdateDouble:320 serializza SQL con i flag, ma :331 mantiene newValue.ToString() nella cache locale. Prefs.cs e' fuori perimetro e resta intatto: il lettore tollerante copre anche questa cache finche viene ricaricata. I test controllano separatamente stringa DB, cache immediata e cache dopo RefreshCache.
+- Per SecurityLockDate la correzione rende portabili le nuove sincronizzazioni. Non riscrive vecchie date locali e non tenta di risolvere retroattivamente date ambigue; la lettura preesistente nella cultura originaria resta invariata.
+- L'export F2 mantiene due decimali; non esporta precisione aggiuntiva oltre quella prevista dal formato richiesto.
 
-## Limite scelto e significato
+Test aggiunti (non eseguiti):
+- 7 metodi MSTest, 4 parametrizzati con 12 DataRow complessive piu 3 test semplici: 15 casi attesi. La classe eredita TestBase e richiede il DB dei test.
+- Import reale FeeL.ImportFees nelle tre culture: punto, en-US, it-IT, spazio normale, NBSP, narrow NBSP e separatore pt-AO del runtime; copre inserimento e aggiornamento oltre al parse diretto.
+- Export reale FeeScheds.ExportFeeSchedule con verifica letterale 1234.50 e successivo import reale in ciascuna delle tre culture (9 coppie scrittore/lettore).
+- Data ISO: scrittura con il contratto di CentralSyncHelper, lettura con PrefC.GetDate e PIn.Date per 9 coppie di culture. Non invoca Central Manager o la sua UI: per verificare l'intero flusso, sincronizzare le impostazioni di sicurezza con data 5 aprile 2026 da Central Manager pt-AO verso client en-US, verificando 2026-04-05 e il 5 aprile sul client.
+- Percentuale nuova 4.7125: UpdateDouble con flag reali, stringa DB invariante e letture multicultura prima/dopo RefreshCache. Percentuali storiche 8.5, 4.712 e 1E-07: testo locale scritto nelle tre culture e letto con entrambi gli overload; confronto UpdateDouble senza falsa modifica.
+- Casi ambigui, negativo, nullo e formato malformato; tutti i cambi di cultura sono in try/finally. Preferenze originali e file temporanei ripristinati/eliminati nei finally dei test. I dati di listino rimangono solo nel DB di test, secondo gli helper della suite.
 
-Tre tentativi complessivi della query (iniziale + due retry) offrono un secondo recupero in caso di rete instabile senza ricominciare indefinitamente la stessa operazione. Due opportunita di attesa permettono anche di esercitare il reset dei flag nella stessa chiamata. Non e una nuova politica temporale: intervalli da 500 ms, ConnectionRetryTimeoutSeconds, CrashedTableTimeoutSeconds e DoThrowOnAutoRetryTimeout restano invariati. Gli errori non gestiti o il retry disabilitato escono al primo fallimento.
-
-Il limite riguarda i cinque percorsi prima ricorsivi, non le query di verifica del monitor ne l'eventuale singolo retry interno gia presente in RunDbAction/RetryQuery. Con DoThrowOnAutoRetryTimeout=false una singola attesa puo ancora durare fino al recupero/riprova manuale; il contatore limita quante volte la query viene ripetuta dopo le attese, non la durata di ciascuna attesa. Non ho modificato il comportamento delle scritture ritentabili gia esistente, ne introdotto nuove categorie di errori da ritentare.
-
-## Chiamanti IsTableCrashed
-
-Ricerca completa dei .cs con percorso esplicito, inclusi file ignorati ma esclusi bin/obj/pacchetti/temporanei:
-
-```powershell
-rg -n --no-ignore 'IsTableCrashed\(' . -g '*.cs' -g '!**/obj/**' -g '!**/bin/**' -g '!packages/**' -g '!.build-tmp/**' -g '!.git/**'
-```
-
-- Unico chiamante applicativo esterno: OpenDental/Main Modules/FormOpenDentalThreads.cs:296, nel callback funcShouldWindowClose, righe 295-304. Se il wrapper restituisce true lascia aperta la finestra; se false emette CrashedTableEvent(false,...) e la chiude. Dopo la modifica, un CHECK fallito lascia la finestra aperta, mentre OK continua a chiuderla; una corruzione confermata continua a lasciarla aperta. Nessuna modifica al chiamante.
-- Il precedente chiamante interno nel monitor ora usa direttamente IsTableCrashedHelper a DataConnectionBase/DataConnection.cs:1200. Null e true continuano ad attendere, false comunica il recupero e termina il worker. Il polling non aggiunge retry di connessione annidati (parametro helper doRetryConn=false).
-- Tre chiamate nuove nei test: tabella mancante, controllo fallito e tabella sana. Nessun altro chiamante trovato.
-
-Nota sulla documentazione letta: il punto 4 di verifica-aperte.md descrive in modo invertito il callback esterno per il valore false; la lettura del codice attuale conferma che false fa chiudere la finestra. La modifica e basata sul codice, non su quell'inversione testuale.
-
-## Test nuovi ed esito atteso
-
-Tutti ereditano da TestBase tramite DataConnectionRobustnessTests. Esito atteso: passano con questa correzione e database di test disponibile; nessuno e stato eseguito qui.
-
-| Metodo (prefisso comune DataConnectionRobustnessTests_) | Atteso e motivo |
-|---|---|
-| IsTableCrashed_MissingTableIsNotHealthy | Passa: nome univoco inesistente, il wrapper non deve mai restituire false/sana. CHECK puo riportare righe diagnostiche invece di lanciare: il risultato finale non OK resta non verificato o corrotto, sempre true nel wrapper. |
-| IsTableCrashed_FailedCheckIsNotHealthy | Passa: un backtick interno rende CHECK TABLE sintatticamente errato; l'eccezione diventa null nell'helper e true nel wrapper. Prima il catch restituiva false. Non contiene altre istruzioni SQL. |
-| IsTableCrashed_HealthyTable | Passa: preference esiste nel DB preparato da TestBase e CHECK deve produrre status OK, quindi wrapper false. |
-| GetTable_PreservesSqlExceptionStack | Passa: SELECT FROM genera MySqlException 1064; nello stack resta il frame interno DataConnectionBase.DataConnection.RunDbAction, perso dal precedente throw ex nel metodo pubblico. |
-| NonQ_PreservesSqlExceptionStack | Passa: INSERT INTO incompleto genera MySqlException 1064 con lo stesso frame interno, senza scrivere dati. |
-| GetList_NullReaderPreservesSqlException | Passa: query errata fallisce prima di assegnare il reader; esce MySqlException 1064 con stack originale anziche NullReferenceException. Una successiva SELECT 7 sulla stessa istanza restituisce la lista con 7, verificando anche il riuso dopo cleanup. |
-| GetCount_PreservesSqlExceptionStack | Passa: query errata, MySqlException 1064 e frame interno conservato. |
-| GetScalar_PreservesSqlExceptionStack | Passa: query errata, MySqlException 1064 e frame interno conservato. |
-| Queries_SuccessfulResults | Passa: GetTable, GetCount e GetScalar restituiscono 7; NonQ(DO 1) restituisce 0 righe modificate. Controlla anche il percorso ordinario dei metodi modificati. |
-
-Il caso tabella inesistente da solo potrebbe gia restituire true nella versione vecchia se il driver consegna righe di errore di CHECK invece di sollevare: non lo dichiaro un test sicuramente rosso prima della patch. Il test con errore SQL del CHECK copre esplicitamente il vecchio catch=false. La distinzione privata null/true e la gestione del risultato vuoto non hanno una simulazione automatica: nessun punto di iniezione aggiunto.
-
-## Prova manuale proposta per retry e flag (non eseguita)
-
-Sul solo ambiente di test, senza dati reali:
-
-1. Usare debugger e una query innocua (SELECT 1, o DO 1 per NonQ), con retry abilitato, timeout di attesa breve e DoThrowOnAutoRetryTimeout=true; salvare e ripristinare le impostazioni alla fine della prova. Applicare il guasto alla connessione del container/proxy dedicato, mai al DB di sviluppo.
-2. Rendere il server temporaneamente irraggiungibile, poi ripristinarlo durante la prima attesa. Al punto precedente l'apertura del secondo tentativo provocare un secondo guasto tramite l'ambiente e ripristinarlo durante la seconda attesa. Verificare con i breakpoint che il flag torni false prima di ogni evento/worker e che il secondo guasto attenda davvero. Il numero di frame del metodo query non deve aumentare.
-3. Far fallire anche il terzo tentativo: contatore 3, nessuna nuova chiamata IsErrorHandled, MySqlException dell'ultimo tentativo con stack originario e ritorno al chiamante. Ripetere sui cinque metodi, controllando i risultati parziali di GetTable/GetList e il riuso dei parametri in NonQ. Con retry disabilitato controllare che non si entri mai nell'attesa.
-4. Per il monitor tabelle, in una sessione diagnostica dedicata che raggiunga StartCrashedTableMonitor, rendere il CHECK temporaneamente non eseguibile (connessione o permesso di controllo): nessun CrashedTableEvent(false) e nessuna chiusura della finestra durante null. Dopo un CHECK con OK deve arrivare l'evento di recupero. Ripetere un secondo ciclo nella stessa istanza per verificare il reset del flag. Se non e disponibile un caso reale di tabella crashata, questo scenario resta da validare manualmente, senza corrompere apposta file di dati o introdurre hook nel codice.
-
-## Verifiche statiche svolte e limiti
-
-Letti CLAUDE.md, BUILD-NOTES.md prima della singola riga csproj, confronto.md e verifica-aperte.md. Riletti metodi, percorsi eccezione RunDbAction, chiamante WinForms e tutti i test nuovi. Controllate cinque guardie attempt<_maxQueryAttempts, assenza dei cinque retry ricorsivi e dei throw ex, Compile unico, parsing XML del csproj e CRLF/BOM preservati. git -c core.whitespace=cr-at-eol diff --check superato. ISTRUZIONI.md riletto integralmente prima della chiusura, compito invariato.
-
-Non eseguiti compilazione, restore, test, avvio dell'app o accessi al database. Build, nove test, formato effettivo CHECK TABLE MariaDB e recuperi concorrenti restano da verificare al coordinatore sul container porta 3308. Nessuna attestazione di test passati in questa esecuzione.
+Verifiche effettuate:
+- Riletti diff dei sei file tracciati e nuovo test; controllate firme degli helper e percorsi reali di import/export/Prefs.
+- git diff --check con core.whitespace=cr-at-eol: superato sui file tracciati autorizzati, anche dopo l'ultimo ritocco di stile.
+- XML csproj valido e voce Compile unica; verificati i due callsite dell'import; conteggi statici 7 metodi e 12 DataRow.
+- Terminatori CRLF conservati nei sorgenti che li usavano e nel nuovo test; UserControlAccountAdjustments conserva i propri LF preesistenti.
+- Nessuna compilazione, restore, esecuzione dei test, connessione DB o avvio applicazione. Esiti dei test da confermare dal coordinatore, non dichiarati superati.
+- SIn/PIn, AvaTax, ERA/X835, Prefs.cs, file protetti e lavoro dell'altro esecutore non modificati. Nessun commit, push o cambio branch.
