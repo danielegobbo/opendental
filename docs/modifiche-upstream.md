@@ -23,13 +23,14 @@ cd D:\Progetti\opendental-src
 & $git diff --name-status --diff-filter=A d804c19 local/24_3               # file nuovi
 ```
 
-Risultato: **22 file** modificati (7 `.csproj`, 14 `.cs`, 1 `packages.config`), **119 righe
-aggiunte / 77 rimosse** (14 file al 12/11; il 13/11 `FormRpLaserLabels.cs` di C10 e i file dei
-test di C11, C12, C16, C20; `UnitTests.csproj` compare tre volte in tabella, una per commit).
+Risultato: **23 file** modificati (7 `.csproj`, 15 `.cs`, 1 `packages.config`), **277 righe
+aggiunte / 192 rimosse** (14 file al 12/11; il 13/11 `FormRpLaserLabels.cs` di C10,
+`DataConnection.cs` di C15 e i file dei test di C11, C12, C15, C16, C20; `UnitTests.csproj`
+compare quattro volte in tabella, una per commit).
 Nessun file upstream cancellato o rinominato (`--diff-filter=DRT`: vuoto). Nessun altro file
 modificato (`.gitignore`, `README.md`, ecc.).
 
-## I 22 file
+## I 23 file
 
 | File | Commit | +/- | Motivo | Rischio di conflitto |
 |---|---|---|---|---|
@@ -56,9 +57,11 @@ modificato (`.gitignore`, `README.md`, ecc.).
 | `UnitTests/UnitTests/LimitedBetaFeatureTests.cs` | da committare<br>test [upstream]: SetupTest/TearDownTest pubblici (C20) | +2/-2 | Come sopra. | **basso** |
 | `UnitTests/UnitTests/ChartModulesTests.cs` | da committare<br>test [upstream]: SetupTest/TearDownTest pubblici (C20) | +1/-1 | `private` → `public` su `SetupTest`. | **basso** |
 | `UnitTests/UnitTests.csproj` (terza modifica) | da committare<br>test: SInCultureTests (C16) | +1/-0 | `Compile` del file nuovo `UnitTests\SInCultureTests.cs`. | **basso** — riga nell'elenco dei `Compile` |
+| `DataConnectionBase/DataConnection.cs` | da committare<br>fix [upstream]: DataConnection, stack conservato, retry a ciclo, controllo tabelle a tre esiti (C15) | +157/-115 | `throw ex;` → `throw;` (5); `_dr?.Close()` in `GetList`; retry ricorsivo → ciclo con `_maxQueryAttempts=3` (scelta dell'utente: dopo 3 perdite di fila l'errore esce); `_isConnectionRestored`/`_isCrashedTableOK` azzerati a ogni attesa; `IsTableCrashed` restituisce `true` anche per "non verificata" (helper privato `bool?`). | **alto** — file centrale, i cinque metodi sono reindentati dentro `while(true)`: un cambiamento upstream in questi metodi va riapplicato a mano |
+| `UnitTests/UnitTests.csproj` (quarta modifica) | da committare<br>test: DataConnectionRobustnessTests (C15) | +1/-0 | `Compile` del file nuovo `UnitTests\DataConnectionRobustnessTests.cs`. | **basso** |
 | `OpenDental/Forms Reports/FormRpLaserLabels.cs` | `4a6797b`<br>fix [upstream]: escape SQL e `.Text` mancante nel report etichette (C10) | +2/-2 | Righe 147 e 161: testo dell'utente passato per `POut.String` (un apostrofo rompeva la query); `labInsCoEndAddr` → `labInsCoEndAddr.Text` (in query finiva il nome del controllo). | **basso** — due righe in un report stabile; se upstream corregge per conto suo, tenere la sua versione |
 
-Riepilogo: **1 file ad alto rischio** (`OpenDental.csproj`), **3 a medio**, **18 a basso** (più la seconda modifica di `UnitTests.csproj`, medio).
+Riepilogo: **2 file ad alto rischio** (`OpenDental.csproj`, `DataConnection.cs`), **3 a medio**, **18 a basso** (più la seconda modifica di `UnitTests.csproj`, medio).
 In tutti i casi una modifica persa si nota subito: i `.csproj` fanno fallire la build (progetti
 proprietari assenti), le pulizie `.cs` fanno solo ricomparire i warning CS0105/CS0168.
 

@@ -13,6 +13,8 @@ using System.Text.RegularExpressions;
 namespace DataConnectionBase {
 	///<summary></summary>
 	public class DataConnection:IDisposable {
+		///<summary>Maximum query attempts, including the initial attempt. Existing retry waits still apply.</summary>
+		private const int _maxQueryAttempts=3;
 		///<summary>This data adapter is used for all queries to the database.</summary>
 		private MySqlDataAdapter _da;
 		///<summary>This is the connection that is used by the data adapter for all queries.  8/30/2010 js Changed this to be not static so that we can use it with multiple threads.  Has potential to cause bugs.</summary>
@@ -681,76 +683,102 @@ namespace DataConnectionBase {
 			return programVersion;
 		}
 
+		///<summary>Returns false only when CHECK TABLE reports OK. A crashed table or an unverified check returns true.</summary>
 		public static bool IsTableCrashed(string tableName,bool doRetryConn=false) {
+			return IsTableCrashedHelper(tableName,doRetryConn)!=false;
+		}
+
+		///<summary>Returns null if the table could not be checked, false if OK, or true if corrupt.</summary>
+		private static bool? IsTableCrashedHelper(string tableName,bool doRetryConn=false) {
 			try {
 				using(DataConnection dconn=new DataConnection()) {
 					DataTable table=dconn.GetTable($"CHECK TABLE `{tableName}`",doRetryConn);//No need to POut.String when tableName surrounded by back quotes.
-					return (table.Rows[0]["Msg_text"].ToString().Trim().ToUpper()!="OK");//Any Msg_text other than 'OK' means the table is crashed.
+					if(table.Rows.Count==0) {
+						return null;
+					}
+					DataRow row=table.Rows[table.Rows.Count-1];
+					if(!row["Msg_type"].ToString().Equals("status",StringComparison.OrdinalIgnoreCase)) {
+						return null;
+					}
+					string status=row["Msg_text"].ToString().Trim();
+					if(status.Equals("OK",StringComparison.OrdinalIgnoreCase)) {
+						return false;
+					}
+					if(status.Equals("Corrupt",StringComparison.OrdinalIgnoreCase)) {
+						return true;
+					}
+					return null;
 				}
 			}
 			catch(Exception ex) {
 				ex.DoNothing();
-				return false;
+				return null;
 			}
 		}
 
 		///<summary>Fills table with data from the database.</summary>
 		public DataTable GetTable(string command,bool doAutoRetry=true) {
-			if(ODBuild.IsDebug()) {
-				if(_logDebugQueries) {
-					Debug.WriteLine(command);
+			int attempt=0;
+			while(true) {
+				attempt++;
+				if(ODBuild.IsDebug()) {
+					if(_logDebugQueries) {
+						Debug.WriteLine(command);
+					}
+					Thread.Sleep(_delayForTesting);
 				}
-				Thread.Sleep(_delayForTesting);
-			}
-			DataTable table=new DataTable();
-			_cmd.CommandText=command;
-			try {
-				_con.Open();
-				_da=new MySqlDataAdapter(_cmd);
-				RunMySqlAction(new Action(() => _da.Fill(table)));
-			}
-			catch(MySqlException ex) {//MySqlExceptions are the only ones we want to catch.
-				if(doAutoRetry && IsErrorHandled(ex)) {
-					_con.Close();
-					return GetTable(command,doAutoRetry);
+				DataTable table=new DataTable();
+				_cmd.CommandText=command;
+				try {
+					_con.Open();
+					_da=new MySqlDataAdapter(_cmd);
+					RunMySqlAction(new Action(() => _da.Fill(table)));
 				}
-				throw ex;//Throw the exception for any child threads to preserve functionality.
+				catch(MySqlException ex) {//MySqlExceptions are the only ones we want to catch.
+					if(doAutoRetry && attempt<_maxQueryAttempts && IsErrorHandled(ex)) {
+						_con.Close();
+						continue;
+					}
+					throw;//Preserve the original exception and stack trace.
+				}
+				_con.Close();
+				return table;
 			}
-			_con.Close();
-			return table;
 		}
 
 		public List<T> GetList<T>(string command,Func<IDataRecord,T> rowToObj,bool doAutoRetry=true) {
-			if(ODBuild.IsDebug()) {
-				if(_logDebugQueries) {
-					Debug.WriteLine(command);
-				}
-				Thread.Sleep(_delayForTesting);
-			}
-			List<T> retval=new List<T>();
-			_cmd.CommandText=command;
-			try {
-				_con.Open();
-				RunMySqlAction(new Action(() => {
-					_dr=_cmd.ExecuteReader();
-					while(_dr.Read()) {
-						retval.Add(rowToObj(_dr));
+			int attempt=0;
+			while(true) {
+				attempt++;
+				if(ODBuild.IsDebug()) {
+					if(_logDebugQueries) {
+						Debug.WriteLine(command);
 					}
-				}));
-			}
-			catch(MySqlException ex) {//MySqlExceptions are the only ones we want to catch.
-				if(doAutoRetry && IsErrorHandled(ex)) {
-					_con.Close();
-					_dr.Close();
-					return GetList(command,rowToObj,doAutoRetry);
+					Thread.Sleep(_delayForTesting);
 				}
-				throw ex;//Throw the exception for any child threads to preserve functionality.
+				List<T> retval=new List<T>();
+				_cmd.CommandText=command;
+				try {
+					_con.Open();
+					RunMySqlAction(new Action(() => {
+						_dr=_cmd.ExecuteReader();
+						while(_dr.Read()) {
+							retval.Add(rowToObj(_dr));
+						}
+					}));
+				}
+				catch(MySqlException ex) {//MySqlExceptions are the only ones we want to catch.
+					if(doAutoRetry && attempt<_maxQueryAttempts && IsErrorHandled(ex)) {
+						continue;
+					}
+					throw;//Preserve the original exception and stack trace.
+				}
+				finally {
+					_dr?.Close();
+					_con.Close();
+				}
+				return retval;
 			}
-			finally {
-				_dr.Close();
-				_con.Close();
-			}
-			return retval;
 		}
 
 		///<summary>Sends a non query command to the database and returns the number of rows affected. 
@@ -758,37 +786,41 @@ namespace DataConnectionBase {
 		///WILL NOT RETURN CORRECT PRIMARY KEY for MySQL if the query specifies the primary key.
 		///Pass in the PK column and table names so that Oracle can correctly lock the table and know which column to return for the Insert ID.</summary>
 		public long NonQ(string commands,bool getInsertID,string columnNamePK,string tableName,bool doRetryConn,params MySqlParameter[] parameters) {
-			if(ODBuild.IsDebug()) {
-				if(_logDebugQueries) {
-					Debug.WriteLine(commands);
+			int attempt=0;
+			while(true) {
+				attempt++;
+				if(ODBuild.IsDebug()) {
+					if(_logDebugQueries) {
+						Debug.WriteLine(commands);
+					}
+					Thread.Sleep(_delayForTesting);
 				}
-				Thread.Sleep(_delayForTesting);
-			}
-			long rowsChanged=0;
-			_cmd.CommandText=commands;
-			if(parameters.Length > 0) {
-				_cmd.Parameters.Clear();//This collection can contain old items when retrying a command after connection loss.
-			}
-			for(int p=0;p<parameters.Length;p++) {
-				_cmd.Parameters.Add(parameters[p]).Value=parameters[p].Value;
-			}
-			try {
-				_con.Open();
-				RunMySqlAction(new Action(() => rowsChanged=_cmd.ExecuteNonQuery()));
-				InsertID=_cmd.LastInsertedId;//This field was not reliable prior to using version 6.9.9 of the MySQL connector
-			}
-			catch(MySqlException ex) {//MySqlExceptions are the only ones we want to catch.
-				if(ex.Number==1153) {
-					throw new ApplicationException("Please add the following to your my.ini file: max_allowed_packet=40000000");
+				long rowsChanged=0;
+				_cmd.CommandText=commands;
+				if(parameters.Length > 0) {
+					_cmd.Parameters.Clear();//This collection can contain old items when retrying a command after connection loss.
 				}
-				if(doRetryConn && IsErrorHandled(ex)) {
-					_con.Close();
-					return NonQ(commands,getInsertID,"","",doRetryConn,parameters);//All other threads need to handle their own exceptions, if no connection.
+				for(int p=0;p<parameters.Length;p++) {
+					_cmd.Parameters.Add(parameters[p]).Value=parameters[p].Value;
 				}
-				throw ex;//Throw the exception for any child threads to preserve functionality.
+				try {
+					_con.Open();
+					RunMySqlAction(new Action(() => rowsChanged=_cmd.ExecuteNonQuery()));
+					InsertID=_cmd.LastInsertedId;//This field was not reliable prior to using version 6.9.9 of the MySQL connector
+				}
+				catch(MySqlException ex) {//MySqlExceptions are the only ones we want to catch.
+					if(ex.Number==1153) {
+						throw new ApplicationException("Please add the following to your my.ini file: max_allowed_packet=40000000");
+					}
+					if(doRetryConn && attempt<_maxQueryAttempts && IsErrorHandled(ex)) {
+						_con.Close();
+						continue;
+					}
+					throw;//Preserve the original exception and stack trace.
+				}
+				_con.Close();
+				return rowsChanged;
 			}
-			_con.Close();
-			return rowsChanged;
 		}
 
 		///<summary>Sends a non query command to the database and returns the number of rows affected. If true, then InsertID will be set to the value of the primary key of the newly inserted row.   WILL NOT RETURN CORRECT PRIMARY KEY if the query specifies the primary key.</summary>
@@ -803,55 +835,63 @@ namespace DataConnectionBase {
 
 		///<summary>Use this for count(*) queries.  They are always guaranteed to return one and only one value.  Uses datareader instead of datatable, so faster.  Can also be used when retrieving prefs manually, since they will also return exactly one value</summary>
 		public string GetCount(string command,bool doRetryConn=true) {
-			if(ODBuild.IsDebug()) {
-				if(_logDebugQueries) {
-					Debug.WriteLine(command);
+			int attempt=0;
+			while(true) {
+				attempt++;
+				if(ODBuild.IsDebug()) {
+					if(_logDebugQueries) {
+						Debug.WriteLine(command);
+					}
+					Thread.Sleep(_delayForTesting);
 				}
-				Thread.Sleep(_delayForTesting);
-			}
-			string retVal="";
-			_cmd.CommandText=command;
-			try {
-				_con.Open();
-				RunMySqlAction(new Action(() => _dr=(MySqlDataReader)_cmd.ExecuteReader()));
-				_dr.Read();
-				retVal=_dr[0].ToString();
-			}
-			catch(MySqlException ex) {//MySqlExceptions are the only ones we want to catch.
-				if(doRetryConn && IsErrorHandled(ex)) {
-					_con.Close();
-					return GetCount(command,doRetryConn);//All other threads need to handle their own exceptions, if no connection.
+				string retVal="";
+				_cmd.CommandText=command;
+				try {
+					_con.Open();
+					RunMySqlAction(new Action(() => _dr=(MySqlDataReader)_cmd.ExecuteReader()));
+					_dr.Read();
+					retVal=_dr[0].ToString();
 				}
-				throw ex;//Throw the exception for any child threads to preserve functionality.
+				catch(MySqlException ex) {//MySqlExceptions are the only ones we want to catch.
+					if(doRetryConn && attempt<_maxQueryAttempts && IsErrorHandled(ex)) {
+						_con.Close();
+						continue;
+					}
+					throw;//Preserve the original exception and stack trace.
+				}
+				_con.Close();
+				return retVal;
 			}
-			_con.Close();
-			return retVal;
 		}
 
 		///<summary>Get one value.</summary>
 		public string GetScalar(string command,bool doRetryConn=true) {
-			if(ODBuild.IsDebug()) {
-				if(_logDebugQueries) {
-					Debug.WriteLine(command);
+			int attempt=0;
+			while(true) {
+				attempt++;
+				if(ODBuild.IsDebug()) {
+					if(_logDebugQueries) {
+						Debug.WriteLine(command);
+					}
+					Thread.Sleep(_delayForTesting);
 				}
-				Thread.Sleep(_delayForTesting);
-			}
-			object scalar=null;
-			_cmd.CommandText=command;
-			try {
-				_con.Open();
-				RunMySqlAction(new Action(() => scalar=_cmd.ExecuteScalar()));
-			}
-			catch(MySqlException ex) {
-				//MySqlExceptions are the only ones we want to catch.
-				if(doRetryConn && IsErrorHandled(ex)) {
-					_con.Close();
-					return GetScalar(command,doRetryConn);//All other threads need to handle their own exceptions, if no connection.
+				object scalar=null;
+				_cmd.CommandText=command;
+				try {
+					_con.Open();
+					RunMySqlAction(new Action(() => scalar=_cmd.ExecuteScalar()));
 				}
-				throw ex;//Throw the exception for any child threads to preserve functionality.
+				catch(MySqlException ex) {
+					//MySqlExceptions are the only ones we want to catch.
+					if(doRetryConn && attempt<_maxQueryAttempts && IsErrorHandled(ex)) {
+						_con.Close();
+						continue;
+					}
+					throw;//Preserve the original exception and stack trace.
+				}
+				_con.Close();
+				return (scalar==null ? "" : scalar.ToString());
 			}
-			_con.Close();
-			return (scalar==null ? "" : scalar.ToString());
 		}
 
 		///<summary>A method of bulk copying the data from the passed in datatable into the database table of the given tableName. This is primarily
@@ -1048,7 +1088,7 @@ namespace DataConnectionBase {
 		}
 
 		///<summary>Handles certain types of MySQL errors. The application may pause here to wait for the error to be resolved.
-		///Returns true if the calling method should retry the db action that just failed.  E.g. recursively invoke GetTable()
+		///Returns true if the calling method should retry the db action that just failed.  E.g. retry GetTable() within its attempt limit
 		///Returns false if the exception passed in is not specifically handled and the program should crash.</summary>
 		private bool IsErrorHandled(MySqlException ex) {
 			//Don't catch error 1153 (max_allowed_packet error), it will change program behavior if we do.
@@ -1070,9 +1110,10 @@ namespace DataConnectionBase {
 		///<summary>Fires an event to launch the LostConnection window and freezes the calling thread until connection has been restored or the timeout
 		///has been reached. This is only a blocking call when ConnectionRetrySeconds is greater than 0 or not the Middle Tier.
 		///Immediately returns if ConnectionRetrySeconds is 0 or this is the Middle Tier that has lost connection to the database.
-		///Returns true if the calling method should retry the db action that just failed.  E.g. recursively invoke GetTable()
+		///Returns true if the calling method should retry the db action that just failed.  E.g. retry GetTable() within its attempt limit
 		///Returns false if the calling method should instead bubble up the original exception.</summary>
 		private bool StartConnectionErrorRetry(DataConnectionEventType errorType) {
+			_isConnectionRestored=false;
 			if(ConnectionRetryTimeoutSeconds==0 || !GetCanReconnect()) {
 				return false;
 			}
@@ -1131,6 +1172,7 @@ namespace DataConnectionBase {
 
 		///<summary></summary>
 		private bool StartCrashedTableMonitor() {
+			_isCrashedTableOK=false;
 			if(string.IsNullOrEmpty(_crashedTableName) || CrashedTableTimeoutSeconds==0) {
 				return false;
 			}
@@ -1155,7 +1197,7 @@ namespace DataConnectionBase {
 					}
 					return;
 				}
-				if(!IsTableCrashed(_crashedTableName)) {
+				if(IsTableCrashedHelper(_crashedTableName)==false) {
 					_isCrashedTableOK=true;
 					CrashedTableEvent.Fire(new CrashedTableEventArgs(false,_crashedTableName));
 					o.QuitAsync();
