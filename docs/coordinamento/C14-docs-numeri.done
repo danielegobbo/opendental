@@ -1,0 +1,12 @@
+compito: C14-docs-numeri
+esecutore: opencode
+stato: completato
+fine: 2026-11-13 12:20
+output: BUILD-NOTES.md, docker/README.md, docs/rust-rewrite-feasibility.md (5 modifiche minime in 3 file); tabella completa in docs/coordinamento/STATO-opencode.md
+sintesi:
+- Numeri rimisurati oggi con comandi, non copiati dalla proposta. Progetti in OpenDental.sln: 33 voci, 21 esistenti, 12 mancanti (il documento diceva 13 su 34). Elencati tutti e dodici: xEHR, OpenDentalHelp, OpenDentalWebCore, xCDT, xODCrypt, OpenDentalSocket, VirtualWeb, OpenDentBusiness.ODXam, xImagingDeviceManager, xODApi, OpenDentBusiness.WebApis, xBridges.
+- BUILD-NOTES.md righe 40-42 e 75-79: 13 -> 12 e "13 su 34" -> "12 su 33", con data e comando tra parentesi; aggiunta la nota (righe 31-34) che nuget.exe sta in D:\nuget\nuget.exe e che .\build.ps1 dalla radice fa restore (anche con -Restore), build, wrapper C++ e copia delle tre DLL native.
+- docs/rust-rewrite-feasibility.md righe 63-64: il 154 e' confermato (154 .dll nella radice di Required dlls; 169 con le tre sottocartelle); ho solo reso esplicito "nella radice" e aggiunto data e comando. Nessun altro numero cambiato in quel file.
+- docker/README.md righe 10-11: una frase che chiarisce datadir di prova 10.5 e server mariadb:10.11 (docker/Dockerfile:1). Il file non cita nuget restore ne' build.ps1, quindi nessun'altra aggiunta.
+- Segnalato, non toccato: il file di guida protetto ha ancora "13 of 34 projects" (riga 25) e "MariaDB 10.5 on :3306" (riga 57); docs/rust-rewrite-feasibility.md ha lo stesso 13 errato alle righe 26, 126, 182, 259, 310 (fuori dal punto assegnato).
+- Due comandi shell negati dalle regole di protezione (falsi positivi: *CLAUDE.md* e *docker*data*), annotati in STATO; nessun aggiramento, nessuna build, nessun database, nessun comando git di scrittura, terminazioni LF preservate.

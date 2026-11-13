@@ -205,6 +205,8 @@ Modifiche autorizzate: `docs/coordinamento/` e i tentativi sopra.
 | `C10-etichette-sql` | codex | completato — `FormRpLaserLabels.cs:147,161`: `POut.String` e `.Text` mancante; diff di 2 righe e build (0 errori, nessun warning nuovo) verificati dal coordinatore | 2026-11-13 11:36 |
 | `C11-test-compilabili` | codex | completato — MSTest 2.2.10 da NuGet; restore e build Debug del coordinatore: 0 errori, `vstest` elenca 1.986 test; 3 classi scartate per `SetupTest` non pubblico (compito a parte) | 2026-11-13 12:20 |
 | `C13-verifica-affermazioni` | opencode | completato — `docs/proposte-codice/verifica-aperte.md`: 4 affermazioni confermate; punti 1, 3, 4 ricontrollati dal coordinatore | 2026-11-13 12:20 |
+| `C12-test-db-config` | codex | completato — `OD_TEST_DB_*` in `TestBase.cs`, porta propagata in `DatabaseTools.cs`; smoke test `CarrierTests` 6/6 contro il container su 3308, rieseguito dal coordinatore | 2026-11-13 12:45 |
+| `C14-docs-numeri` | opencode | completato — `BUILD-NOTES.md` (12 progetti su 33, nuget e `build.ps1`), `docker/README.md` (10.5/10.11), `docs/rust-rewrite-feasibility.md` (154 DLL nella radice); numeri rimisurati dal coordinatore | 2026-11-13 12:45 |
 
 Nota per `codex`: la sandbox rende `.git` di sola lettura e blocca la rete. Se un compito
 richiede la rete (es. `nuget restore`), il coordinatore lo indica e ti avvia con la rete

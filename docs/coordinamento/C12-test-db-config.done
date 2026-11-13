@@ -1,0 +1,9 @@
+compito: C12-test-db-config
+esecutore: codex
+stato: completato
+fine: 2026-11-13 12:19
+output: UnitTests/Misc/TestBase.cs; UnitTestsCore/Misc/DatabaseTools.cs; docs/coordinamento/STATO-codex.md
+sintesi:
+- Centralizzate le quattro variabili OD_TEST_DB_* in TestBase, con default identici e riuso nelle tre chiamate di inizializzazione.
+- SetDbConnection MySQL ora usa host:porta quando port non e vuota; overload breve e Oracle invariati. FreshFromDump inoltra gia la porta e usa il contesto configurato.
+- Inventario connessioni, limiti fuori perimetro e verifiche runtime documentati nello stato; diff e CRLF verificati. Nessuna build, avvio container o operazione DB eseguita.

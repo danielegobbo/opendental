@@ -7,6 +7,9 @@ Il database non è generato a mano: è il **datadir MariaDB 10.5 ufficiale** est
 programma di installazione della Trial `TrialDownload-24-1-66.exe`
 (`Release\Databases\blank` e `...\demo`, 402 tabelle MyISAM ciascuno).
 
+Il server che lo apre è però `mariadb:10.11` (`docker/Dockerfile:1`): il datadir di prova è
+10.5, il server 10.11.
+
 ## Requisiti
 
 - Docker Desktop con Compose v2+

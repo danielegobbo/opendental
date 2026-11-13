@@ -28,11 +28,18 @@ nuget restore SlowQueryLogTool\packages.config -PackagesDirectory packages
 nuget restore UnitTests\packages.config        -PackagesDirectory packages
 ```
 
+`nuget.exe` non è nel `PATH`: su questa macchina è in `D:\nuget\nuget.exe`. Il restore lo fa anche
+`.\build.ps1 -Restore` dalla radice, che compila `OpenDental` e il wrapper C++
+(`Direct2dWrapper`, Win32), copia le tre DLL native (`Hunspellx86.dll`, `Hunspellx64.dll`,
+`Direct2dWrapper.dll`) nell'output e, senza `-Restore`, esegue il restore solo se `packages\` manca.
+
 16 pacchetti (MySql.Data 6.9.9, LightGBM 2.3.1, Microsoft.ML 1.7.1, Newtonsoft.Json 10.0.3, Mono.Cecil 0.10.3, System.* 8).
 
 ## Modifiche applicate ai sorgenti
 
-Il repo pubblico non include 13 progetti proprietari. Le loro DLL sono in `Required dlls\`.
+Il repo pubblico non include 12 progetti proprietari (2026-11-13: `Select-String` su
+`OpenDental.sln` + `Test-Path` sulle 33 voci -> 12 mancanti, 21 presenti). Le loro DLL sono in
+`Required dlls\`.
 
 1. **`ProjectReference` → `Reference` + `HintPath`** verso `Required dlls\`
    - `OpenDental\OpenDental.csproj`: xCDT, xBridges, xImagingDeviceManager→ImagingDeviceManager,
@@ -65,9 +72,11 @@ $msb = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\C
 & $msb Direct2dWrapper\Direct2dWrapper.vcxproj /p:Configuration=Release /p:Platform=Win32
 ```
 
-Build della solution intera **non** possibile: 13 progetti su 34 non esistono nel repo
-(`xEHR`, `xODCrypt`, `OpenDentalSocket`, `OpenDentalWebCore`, `OpenDentBusiness.ODXam`,
-`OpenDentBusiness.WebApis`, …). Vanno scaricati dalla solution, come farebbe Visual Studio.
+Build della solution intera **non** possibile: 12 progetti su 33 non esistono nel repo —
+`xEHR`, `xCDT`, `xODCrypt`, `xBridges`, `xODApi`, `xImagingDeviceManager`, `OpenDentalHelp`,
+`VirtualWeb`, `OpenDentalSocket`, `OpenDentalWebCore`, `OpenDentBusiness.ODXam`,
+`OpenDentBusiness.WebApis` (2026-11-13: `Select-String OpenDental.sln -Pattern '^Project\('` +
+`Test-Path`). Vanno scaricati dalla solution, come farebbe Visual Studio.
 
 ## Output
 

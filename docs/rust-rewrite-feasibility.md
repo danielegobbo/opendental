@@ -60,7 +60,8 @@ Misure reali, non stime.
 
 ### Dipendenze native e proprietarie
 
-154 DLL in `Required dlls`:
+154 DLL nella radice di `Required dlls` (2026-11-13: `Get-ChildItem 'Required dlls' -File`
+filtrato `.dll`):
 
 | Categoria | Esempi | Portabilità Rust |
 |---|---|---|

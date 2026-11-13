@@ -38,7 +38,7 @@ NuGet rischia di fallire a metà. Va risolto prima della fase 1.
 |---|---|---|---|
 | U1 | Liberare spazio su `C:` (obiettivo ≥ 5 GB) **oppure** autorizzare lo spostamento di `TEMP`/`TMP` e della cache NuGet (`NUGET_PACKAGES`) su `D:` per le sessioni di build | **subito** | prerequisito di C9 e C10 |
 | U2 | Approvare il push di `local/24_3` e `vendor/24_3` su `origin` | subito | chiude 0.3; senza push il lavoro esiste solo su questa macchina |
-| U3 | Approvare un secondo container MariaDB solo per i test (porta `3307`, root senza password, volume separato) | prima di C11 | i test usano root con password vuota; il container di sviluppo no |
+| U3 | Approvare un secondo container MariaDB solo per i test (porta `3308`, root senza password, volume separato) | prima di C11 | i test usano root con password vuota; il container di sviluppo no |
 | U4 | ~~Parere fiscale/legale angolano (L1)~~ | **saltato** (decisione del 12/11) | il binario Angola resta senza L1: L6 (fatturazione) non si pianifica finché non c'è |
 | U5 | Approvare ogni commit proposto | a ogni compito chiuso | regola del protocollo |
 
@@ -121,10 +121,10 @@ Aggiornata a ogni compito chiuso.
 | C8-modifiche-upstream | opencode | ✅ chiuso 12/11 — verificato | `12c2eee` |
 | C9-build-script | codex | ✅ chiuso 12/11 — build eseguita dal coordinatore: exit 0, 89 s | `f91d47b` |
 | C10-etichette-sql | codex | ✅ chiuso 13/11 — diff e build verificati; prova manuale del report da fare | `4a6797b` |
-| C11-test-compilabili | codex | ✅ chiuso 13/11 — 0 errori, 1.986 test elencati; 3 classi con `SetupTest` non pubblico | da committare |
-| C12-test-db-config | codex | — | |
-| C13-verifica-affermazioni | opencode | ✅ chiuso 13/11 — 4 su 4 confermate; C15 si allarga a retry a ciclo + `IsTableCrashed` a tre stati | da committare |
-| C14-docs-numeri | opencode | — | |
+| C11-test-compilabili | codex | ✅ chiuso 13/11 — 0 errori, 1.986 test elencati; 3 classi con `SetupTest` non pubblico | `b433eb3` |
+| C12-test-db-config | codex | ✅ chiuso 13/11 — **cancello fase 1 superato**: `CarrierTests` 6/6 in 33 s sul container 3308 | da committare |
+| C13-verifica-affermazioni | opencode | ✅ chiuso 13/11 — 4 su 4 confermate; C15 si allarga a retry a ciclo + `IsTableCrashed` a tre stati | `c7ffca4` |
+| C14-docs-numeri | opencode | ✅ chiuso 13/11 — numeri rimisurati e verificati | da committare |
 | C15-dataconnection | codex | — | |
 | C16-sin-cultura | opencode | — | |
 | C17-bugreport-privacy | codex | — | |
