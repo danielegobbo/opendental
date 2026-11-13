@@ -1,0 +1,9 @@
+compito: C23-sincultura-comportamento
+esecutore: codex
+stato: completato
+fine: 2026-11-13 14:30
+output: UnitTests/UnitTests/SInCultureTests.cs; docs/coordinamento/STATO-codex.md
+sintesi:
+- Rinominati i cinque test _BugAttuale e asseriti MinValue, 15/150050 in it-IT e zero in pt-AO secondo il comportamento accettato.
+- Aggiornati intestazione e summary con motivazione dei separatori, decisione C21 e scritture corrette da C18.
+- Verifiche statiche e diff --check superati; 16 metodi conservati. Compilazione ed esecuzione al coordinatore.

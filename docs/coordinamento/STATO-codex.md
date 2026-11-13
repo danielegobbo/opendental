@@ -1,45 +1,67 @@
 esecutore: codex
-compito: C18-culture-scrittura
+compito: C17-bugreport-locale
 stato: completato
-aggiornato: 2026-11-13 14:08
-fatto: Implementati i tre interventi e test multicultura; completata la revisione statica. ISTRUZIONI.md riletto integralmente prima della chiusura.
+aggiornato: 2026-11-13 15:07
+fatto: Eliminato l'invio HQ dal punto comune SubmitException; implementati log locale depurato, avvisi Generic e recupero dei segnali persistenti dopo autenticazione. Nascosta la casella legacy. Aggiunti sei test e verifiche statiche completate. ISTRUZIONI.md riletto integralmente prima della chiusura.
 in corso: nessuno
-prossimo: Il coordinatore compila ed esegue CultureWriteTests contro il container dei test; nessuna build o esecuzione effettuata dall'esecutore.
+prossimo: Il coordinatore compila ed esegue CrashReportLocalTests contro il container; configura la categoria/iscrizione del direttore e verifica il flusso UI su PC. Nessuna compilazione o esecuzione effettuata da codex.
 
-Diff per intervento:
-- CentralManager/Db/CentralSyncHelper.cs:54: ToShortDateString sostituito con POut.Date(PrefC.GetDate(SecurityLockDate),false), stesso contratto ISO del client FormSecurityLock. Nessuna modifica alla sincronizzazione restante.
-- OpenDental/User Controls/Preferences/UserControlAccountAdjustments.cs:105: UpdateDouble usa doRounding:false e doUseEnUSFormat:true. Mantiene tutte le cifre richieste per Hawaii e scrive il punto nel database.
-- OpenDentBusiness/Cache/PrefC.cs:210 e overload successivo: lettura speciale SOLO per SalesTaxPercentage tramite FeeScheds.ParseAmount(...,hasGroupSeparators:false); l'overload con bool delega alla stessa lettura. Necessario per i valori storici con virgola, per il nuovo punto e per il confronto interno a Prefs.UpdateDouble. Tutte le altre preferenze conservano il lettore precedente.
-- OpenDentBusiness/Data Interface/FeeScheds.cs:232: unico metodo pubblico statico ParseAmount; export a fine metodo ExportFeeSchedule cambia da ToString("n") a ToString("F2",InvariantCulture), senza migliaia, con due decimali come richiesto.
-- OpenDental/Logic/FeeL.cs:68,77: sia inserimento sia aggiornamento leggono fields[1] con FeeScheds.ParseAmount.
-- UnitTests/UnitTests/CultureWriteTests.cs: nuovo file; UnitTests/UnitTests.csproj:440 aggiunge esattamente una voce Compile.
+Percorsi di invio trovati e trattamento:
+- OpenDentBusiness/Data Interface/BugSubmissions.cs:398,404: entrambi gli overload conservano la firma pubblica; il secondo delega esclusivamente a CrashReportLocal.Report. Rimossi creazione BugSubmission, raccolta PatNum/dati studio, preferenza di consenso, URL speciale patientviewer, payload e chiamata SubmitUnhandledException. Il vecchio argomento patNumCur e' ignorato anche dal primo overload e non entra nel nuovo report. Nessun inoltro al mock legacy. Il risultato e' None: non esiste piu un esito di matching HQ; displayMsg descrive il salvataggio locale o il suo fallimento.
+- OpenDental/Main Modules/ProgramEntry.cs: gestore WinForms/ODThread modificato per chiamare il punto comune senza paziente e mostrare solo l'esito locale. Rimossa la limitazione a una sola eccezione per processo, cosi ogni evento raggiunto viene registrato. Aggiunti logging nel catch di inizializzazione e handler AppDomain per errori anteriori alla connessione/background; il gestore AppDomain scrive senza aprire UI. ProcessKillCommand resta nel gestore esistente.
+- OpenDental/Main Modules/FormOpenDental.cs:3928: prima eccezione SignalsTick; :8231: errore alla chiusura. Rimosso il passaggio di PatNum e aggiornati commenti. :7982 (chiusura forzata di un form) e :8131 (utente nullo al logoff): chiamate conservate, gia intercettate dal nuovo punto comune. Nessuna modifica a blocchi IsODHQ o a InternalTools.
+- OpenDentBusiness/Eclaims/Canadian.cs:1137: errore SetCanadianEtransFields; OpenDentBusiness/Misc/ItransNCpl.cs:258: rete iTrans sconosciuta; OpenDental/Forms/FormPerio.cs:1410: errore apertura browser BolaAI. File non modificati: chiamano tutti SubmitException e ora producono soltanto log/avviso locali. I commenti HQ in questi file sono storici, non chiamate residue.
+- WpfControlsOD/Frms/FrmFriendlyException.xaml.cs: letta la classe corrente (il vecchio FormFriendlyException non esiste nel checkout). Nessun invio manuale, pulsante di invio o client HQ: mostra dettagli, copia e stampa. Nessuna modifica necessaria; il testo principale passato da ProgramEntry non dice piu che il report e' stato inviato. I dettagli UI esistenti restano visibili su richiesta; non vengono copiati nel nuovo log.
+- Ricerca globale anche sui file ignorati: rg -uuu -l 'SubmitUnhandledException|ODXamSubmitUnhandledException|BugSubmissions.SubmitException|eServiceCode.BugSubmission' . --glob '*.cs' --glob '!Reference.cs' --glob '!**/bin/**' --glob '!**/obj/**' --glob '!packages/**' --glob '!**/.git/**'. Unico punto effettivo di trasmissione trovato era in SubmitException; nessun secondo invio manuale nel sorgente disponibile. Dopo il cambio, restano il commento del parser legacy e dichiarazioni/metadata SOAP generati, non invocazioni da questi percorsi.
 
-Scelta e comportamento del parser:
-- Collocato in FeeScheds (OpenDentBusiness): disponibile a FeeL, PrefC e test senza dipendenza inversa verso OpenDental. E' una funzione senza DB; Meth.NoCheckMiddleTierRole segnala il calcolo locale.
-- Priorita: numero semplice con punto -> invariant; poi cultura corrente, en-US, it-IT, pt-AO. Gli ultimi due tentativi servono a leggere TUTTI i vecchi formati nelle tre culture, requisito non soddisfatto dai soli tentativi corrente/en-US.
-- Verifica i raggruppamenti a tre cifre prima di TryParse: TryParse da solo accetta gruppi malformati (8,5 diventerebbe 85 in en-US). Normalizza spazio U+0020, NBSP U+00A0 e narrow NBSP U+202F. Nella shell PowerShell 7.6.9 locale, pt-AO usa U+00A0; i test ricavano anche il carattere effettivo del runtime .NET Framework che li eseguira, senza presumere che coincida.
-- Accetta esponenti per le vecchie percentuali non arrotondate (es. 1E-07). Per SalesTaxPercentage disabilita i gruppi: la vecchia scrittura usava ToString senza raggruppamento; pertanto 4,712 significa 4.712 anche letto in en-US, non 4712.
-- Input nullo/non valido restituisce 0, mantenendo il precedente comportamento di fallback; non introduce eccezioni nell'import.
+Codice HQ e diagnostica che restano:
+- In BugSubmissions restano Get*, Insert/TryInsertBugSubmission, Update*, Delete, elaborazione hash/matching, GetSubmissionDescription, filtri, parser XML dei risultati, enum, proprieta MockBugSubmissions e interfaccia. Servono ai contratti e agli strumenti HQ gia presenti, che il compito vieta di modificare; il nuovo flusso di errore non li usa.
+- Non modificati: OpenDental/InternalTools/Job Manager/FormBugEdit.cs e UserControlJobEdit.cs, OpenDental/Logic/BugSubmissionL.cs, OpenDental/User Controls/BugSubmissionControl.cs, OpenDental/UI/ODInternalCustomerGrids.cs, OpenDental/Forms/FormBugSubmissions.cs e FormBugSubmissionHashVitals.cs; modelli e CRUD di BugSubmission, inclusi quelli in InternalTools. Sono visualizzazione/gestione dei report HQ, non il percorso di invio degli errori dello studio.
+- FormAbout.cs -> GetDiagnostics conserva la diagnostica esplicita mostrata localmente dall'app; non e' un invio di crash e non e' usata dal nuovo logger. CodeBase/Utilities/ODException.cs cita BugSubmissions soltanto per l'enum BugSubmissionMessage. Il nuovo logger non interpreta quel messaggio libero.
+- WebServices/IWebServiceMainHQ.cs e Web References/WebServiceMainHQ/Reference.cs conservano il contratto SOAP generato; WebServiceMainHQMockDemo.cs ha un riferimento commentato. Nessuna modifica ai servizi estranei ai bug report o alle DLL proprietarie; nessuna decompilazione.
 
-Compatibilita all'indietro e limiti:
-- Vecchi file listino en-US, it-IT e pt-AO sono letti dai fallback; nuovi file hanno sempre punto e nessun raggruppamento. Stringhe ambigue seguono la priorita richiesta: 1.234 e' sempre 1.234; 1,234 e' 1234 in en-US e 1.234 in it-IT/pt-AO. Non si puo inferire una cultura assente dal file; nessuna migrazione automatica.
-- Vecchie SalesTaxPercentage con virgola o punto sono leggibili anche cambiando cultura, senza arrotondamento. Prefs.UpdateDouble:313 confronta il valore prima di scrivere: se uguale puo lasciare il testo locale nel DB; il lettore lo accetta e non forza migrazioni.
-- Prefs.UpdateDouble:320 serializza SQL con i flag, ma :331 mantiene newValue.ToString() nella cache locale. Prefs.cs e' fuori perimetro e resta intatto: il lettore tollerante copre anche questa cache finche viene ricaricata. I test controllano separatamente stringa DB, cache immediata e cache dopo RefreshCache.
-- Per SecurityLockDate la correzione rende portabili le nuove sincronizzazioni. Non riscrive vecchie date locali e non tenta di risolvere retroattivamente date ambigue; la lettura preesistente nella cultura originaria resta invariata.
-- L'export F2 mantiene due decimali; non esporta precisione aggiuntiva oltre quella prevista dal formato richiesto.
+Diff per file:
+- Nuovo OpenDentBusiness/Misc/CrashReportLocal.cs: tutto il flusso del fork, DTO esplicito senza pazienti, costruzione testo/avviso, scrittura e coda persistente, retry e deduplica. Usa le API AlertItems esistenti, quindi conserva le guardie Middle Tier per le operazioni DB; niente schema o SQL nuovi.
+- OpenDentBusiness/Data Interface/BugSubmissions.cs: soli due overload SubmitException, sostituzione del flusso HQ con delega locale.
+- OpenDental/Main Modules/ProgramEntry.cs: registrazione AppDomain, catch inizializzazione, handler principale e messaggio locale, nessuna raccolta paziente.
+- OpenDental/Main Modules/FormOpenDental.cs: una chiamata FlushPending a riga 660 dopo LogOnOpenDentalUser e Userods.SetIsCacheAllowed(true); piccoli cambi nei due percorsi descritti sopra. FlushPending verifica IsUserLoggedIn e assorbe errori di disco/DB senza impedire l'avvio.
+- OpenDental/User Controls/Preferences/UserControlMainWindowMisc.cs: casella checkSubmitExceptions nascosta nel caricamento e rimossa la sua scrittura al salvataggio. Preferenza e schema conservati, valore ignorato: non puo riattivare HQ ne disattivare il log/avviso locale. Nessuna modifica al Designer.
+- OpenDentBusiness/OpenDentBusiness.csproj e UnitTests/UnitTests.csproj: una riga Compile ciascuno per i due file nuovi.
+- Nuovo UnitTests/UnitTests/CrashReportLocalTests.cs: sei test descritti sotto.
 
-Test aggiunti (non eseguiti):
-- 7 metodi MSTest, 4 parametrizzati con 12 DataRow complessive piu 3 test semplici: 15 casi attesi. La classe eredita TestBase e richiede il DB dei test.
-- Import reale FeeL.ImportFees nelle tre culture: punto, en-US, it-IT, spazio normale, NBSP, narrow NBSP e separatore pt-AO del runtime; copre inserimento e aggiornamento oltre al parse diretto.
-- Export reale FeeScheds.ExportFeeSchedule con verifica letterale 1234.50 e successivo import reale in ciascuna delle tre culture (9 coppie scrittore/lettore).
-- Data ISO: scrittura con il contratto di CentralSyncHelper, lettura con PrefC.GetDate e PIn.Date per 9 coppie di culture. Non invoca Central Manager o la sua UI: per verificare l'intero flusso, sincronizzare le impostazioni di sicurezza con data 5 aprile 2026 da Central Manager pt-AO verso client en-US, verificando 2026-04-05 e il 5 aprile sul client.
-- Percentuale nuova 4.7125: UpdateDouble con flag reali, stringa DB invariante e letture multicultura prima/dopo RefreshCache. Percentuali storiche 8.5, 4.712 e 1E-07: testo locale scritto nelle tre culture e letto con entrambi gli overload; confronto UpdateDouble senza falsa modifica.
-- Casi ambigui, negativo, nullo e formato malformato; tutti i cambi di cultura sono in try/finally. Preferenze originali e file temporanei ripristinati/eliminati nei finally dei test. I dati di listino rimangono solo nel DB di test, secondo gli helper della suite.
+Cartella e formato del log:
+- Primaria: %LOCALAPPDATA%\OpenDental\CrashReports\<GUID>.log; normalmente C:\Users\<utente-Windows>\AppData\Local\OpenDental\CrashReports\<GUID>.log.
+- Ripiego se non scrivibile: %TEMP%\OpenDental\CrashReports\<GUID>.log. Il messaggio e l'AlertItem contengono sempre il percorso effettivamente usato, non un percorso presunto. Percorso locale sul PC indicato nell'avviso: non viene creata una condivisione di rete.
+- Contenuto UTF-8: PC, dominio/utente Windows, utente OD o indicazione non autenticato, ora ISO con offset, versione assembly OpenDentBusiness, modulo (o tipo del metodo che ha sollevato l'errore), thread, tipo/HResult dell'eccezione, stack dei nomi dei metodi, cause interne/aggregate fino a profondita 10.
+- Scelta di depurazione necessaria al requisito niente dati paziente: Exception.Message, ToString(), Data, Query, percorsi sorgente e valori dei parametri non sono copiati. Il testo libero puo contenere nomi, PatNum o SQL e non e' possibile identificarli tutti con una regex affidabile. Al suo posto il testo diagnostico indica esplicitamente l'omissione; rimangono tipo, HResult e stack. Questo riduce il dettaglio del messaggio originale ma impedisce di salvarne dati clinici arbitrari. Non vengono raccolti oggetti paziente o informazioni dello studio.
 
-Verifiche effettuate:
-- Riletti diff dei sei file tracciati e nuovo test; controllate firme degli helper e percorsi reali di import/export/Prefs.
-- git diff --check con core.whitespace=cr-at-eol: superato sui file tracciati autorizzati, anche dopo l'ultimo ritocco di stile.
-- XML csproj valido e voce Compile unica; verificati i due callsite dell'import; conteggi statici 7 metodi e 12 DataRow.
-- Terminatori CRLF conservati nei sorgenti che li usavano e nel nuovo test; UserControlAccountAdjustments conserva i propri LF preesistenti.
-- Nessuna compilazione, restore, esecuzione dei test, connessione DB o avvio applicazione. Esiti dei test da confermare dal coordinatore, non dichiarati superati.
-- SIn/PIn, AvaTax, ERA/X835, Prefs.cs, file protetti e lavoro dell'altro esecutore non modificati. Nessun commit, push o cambio branch.
+Segnali in sospeso e robustezza:
+- Prima del log e di qualsiasi chiamata DB viene salvato <GUID>.pending (JSON del DTO depurato), tramite file temporaneo e rename; se manca il .log al retry viene ricostruito dal segnale.
+- Avviso Generic, severita High, ClinicNum=-1, UserNum=0: descrizione PC/ora/tipo errore, ItemValue percorso del log; azioni mostra dettagli, letto, elimina. Inserimento immediato se autenticati; altrimenti resta in sospeso.
+- Se il DB fallisce, il .pending resta. Al prossimo avvio riuscito, sullo stesso PC e account Windows, FlushPending riprova entrambe le cartelle. Dopo pubblicazione diventa .reported; nessun invio esterno. File corrotti restano sul disco e non bloccano gli altri.
+- Hash SHA-256 di server/database o URI Middle Tier in memoria delimita il DB; non salva credenziali. Errori prima della scelta DB vengono assegnati al primo login riuscito e il binding viene sostituito atomicamente prima di tentare l'inserimento. Un segnale gia associato non viene pubblicato su un DB differente. Con URI differenti che puntano allo stesso DB, il recupero richiede lo stesso URI usato al momento del crash.
+- Mutex locale serializza il replay tra processi; controllo di ID del report tramite nome del file nell'ItemValue evita duplicati anche dopo risposta DB persa o copia nel ripiego. Non e' una transazione distribuita: una cancellazione manuale dell'avviso prima dell'ack potrebbe permetterne la ricreazione al retry.
+- Guardie di rientranza e catch impediscono che un errore del logger sostituisca il crash. Se entrambe le cartelle sono inaccessibili il messaggio dichiara il fallimento; nessun software puo garantire persistenza senza disco scrivibile. Terminazioni forzate/StackOverflow e processi uccisi prima dell'handler non sono recuperabili da questo meccanismo.
+- Log e archivio .reported sono conservati senza scadenza automatica. La coda e' per account Windows; avviare l'app con un altro account non recupera i segnali dell'account precedente.
+
+Configurazione del direttore (non applicata dall'esecutore):
+1. Con SecurityAdmin, Setup/Sicurezza -> categorie avvisi: creare una categoria personalizzata, ad esempio Errori applicazione, includendo AlertType.Generic (mostrato come Generic). FormOpenDental.cs:5107 verifica SecurityAdmin; FrmAlertCategoryEdit.xaml.cs carica i tipi e salva AlertCategoryLinks.
+2. In modifica utente del direttore -> iscrizioni avvisi, selezionare la categoria. Iscrizione per tutte le cliniche consigliata; gli alert hanno ClinicNum=-1 e il lettore li include tramite le iscrizioni a qualsiasi categoria collegata. Riferimenti: FormUserEdit.cs:104-120,526-566; AlertSubs.GetAllForUser/GetAllAlertTypesForUser; AlertItems.GetAlertsItemsForUser:162 e seguenti.
+3. Il direttore deve autenticarsi normalmente; per leggere Generic non e' richiesto uno specifico permesso aggiuntivo in FormAlerts. SecurityAdmin serve a chi configura categorie/utenti. Gli altri utenti gia iscritti a categorie con Generic vedranno anch'essi questi avvisi: non e' stato inventato un account direttore o cambiata la gestione delle iscrizioni.
+4. Mantenere AlertCheckFrequencySeconds maggiore di zero per la comparsa periodica (FormOpenDentalThreads.cs:180-237); l'inattivita puo sospendere il polling tramite AlertInactiveMinutes. ShowItemValue apre MsgBoxCopyPaste con descrizione e percorso (FormOpenDental.cs:7285). Il direttore individua il PC indicato e accede al file con le autorizzazioni Windows locali; il path non e' un collegamento remoto.
+
+Test aggiunti, NON eseguiti:
+- BuildReport_ExcludesPatientData: metadati e stack, assenza di PatNum/numero, nome fittizio e SQL sia nel testo sia nel DTO.
+- BuildAlert_AllClinicsGeneric: tipo, cliniche, destinatario per sottoscrizioni, severita, azioni e percorso.
+- Pending_FailureThenRecovery: DB simulato indisponibile, segnale conservato, ack dopo recupero, nessun replay successivo.
+- Pending_DatabaseIsolationAndFirstLoginBinding: primo binding anche se fallisce DB, nessuna pubblicazione nel DB diverso, recupero nell'originale.
+- Pending_RebuildsMissingLogAndSkipsCorruptSignal: recupero log assente e indipendenza da un segnale corrotto.
+- Pending_CreatesDatabaseAlertAndDeduplicatesRetry: API AlertItems reali, controllo riga DB, retry dopo perdita ack e copia nella cartella di ripiego; cancella solo il proprio alert e i file temporanei nei finally quando sara eseguito dal coordinatore.
+- Il nuovo writer usa File.WriteAllText, non Logger.WriteLine/WriteException: ODBuild.IsUnitTest non sopprime la scrittura. I test usano directory temporanee isolate; l'esecutore non li ha lanciati.
+
+Verifiche effettuate e limiti di validazione:
+- Letti CLAUDE.md e BUILD-NOTES.md prima dei csproj, API di Logger/AlertItems/AlertSubs, categorie e UI, avvio/autenticazione e tutti i chiamanti trovati.
+- Riletti diff dei sei file tracciati e i due file nuovi. git diff --check con core.whitespace=cr-at-eol superato. XML dei due csproj valido e Compile unica ciascuno. CRLF conservati; il controllo preferenze mantiene LF preesistenti. Contati sei TestMethod.
+- Controllo statico dei corpi SubmitException: nessun payload, nuovo BugSubmission o chiamata SubmitUnhandledException. Il commento del parser legacy e le dichiarazioni SOAP non sono chiamate effettive.
+- Nessuna build, restore, esecuzione dei test, connessione DB, rete o avvio applicazione. Verifica del comportamento runtime, DB, GUI e permessi da effettuare dal coordinatore; non dichiaro test superati.
+- Modificati soltanto i file autorizzati C17. Nessuna modifica a IsODHQ/InternalTools, schema, file protetti, lavoro dell'altro esecutore, commit, push o branch.

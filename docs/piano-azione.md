@@ -127,9 +127,12 @@ Aggiornata a ogni compito chiuso.
 | C14-docs-numeri | opencode | ✅ chiuso 13/11 — numeri rimisurati e verificati | `b83a15e` |
 | C15-dataconnection | codex | ✅ verificato 13/11 — diff letto, 17/17 test mirati; suite completa: 187 falliti con C15 contro 198 senza; i 3 che fallivano solo con C15 passano rieseguiti da soli (instabilità); limite di **3 tentativi deciso dall'utente** | da committare |
 | C16-sin-cultura | opencode | ✅ chiuso 13/11 — 14 test, 5 `_BugAttuale` falliscono come previsto | da committare |
-| C17-bugreport-privacy | codex | — | |
-| C18-culture-scrittura | codex | ✅ chiuso 13/11 — diff letto, build ok, 74/79 test (falliscono solo i 5 `_BugAttuale` di C16, per scelta) | da committare |
-| C22-catalogo-stringhe | opencode | ✅ chiuso 13/11 — L3: 20.683 chiavi; manca l'estrazione XAML (1.610 attributi); CSV rigenerabili in `.build-tmp\` (non versionati) | da committare |
+| C17-bugreport-locale | codex | ✅ chiuso 13/11 — invio a HQ rimosso, `CrashReportLocal` (log in `%LOCALAPPDATA%\OpenDental\CrashReports`, avviso `Generic` al direttore); il coordinatore ha corretto 7 `StringAssert.DoesNotContain` (non esiste in MSTest 2.2.10); 30/30 test | da committare |
+| C25-mappa-connessioni-hq | opencode | ✅ chiuso 13/11 — mappa in `docs/proposte-codice/connessioni-hq.md`; **decisione dell'utente in sospeso** su come bloccare le connessioni a Open Dental USA | da committare |
+| C18-culture-scrittura | codex | ✅ chiuso 13/11 — diff letto, build ok, 74/79 test (falliscono solo i 5 `_BugAttuale` di C16, per scelta) | `0135c66` |
+| C22-catalogo-stringhe | opencode | ✅ chiuso 13/11 — L3: 20.683 chiavi; CSV rigenerabili in `.build-tmp\` (non versionati) | `1466e1a` |
+| C23-sincultura-comportamento | codex | ✅ chiuso 13/11 — `SInCultureTests` 16/16 | da committare |
+| C24-catalogo-xaml | opencode | ✅ chiuso 13/11 — +1.025 chiavi XAML, totale 21.708 | da committare |
 | C19-analizzatori | codex | — | |
 | C20-setuptest-pubblici | codex | ✅ chiuso 13/11 — 3 classi recuperate; 1 test upstream fallisce (preesistente) | `aa4b0fa` |
 | C21-culture-percorsi | opencode | ✅ chiuso 13/11 — giro DB sicuro; C18 = 4 scritture invarianti (classe A) + lettura esplicita ai confini (classe B: listino, X835) | da committare |

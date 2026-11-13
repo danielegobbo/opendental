@@ -1,0 +1,14 @@
+compito: C24-catalogo-xaml
+esecutore: opencode
+stato: completato
+fine: 2026-11-13 14:36
+output: tools\estrai-stringhe.ps1 (aggiornato) + .build-tmp\catalogo-stringhe.csv, .build-tmp\catalogo-non-estraibili.csv, .build-tmp\messagebox-non-tradotti.csv
+sintesi:
+- Lo script ora legge anche i .xaml: per ogni form il cui .xaml.cs chiama Lang.F(this) estrae il titolo (Text dell'elemento radice FrmODBase), i testi di Button/CheckBox/GroupBox/Label/LinkLabel/RadioButton (attributo Text), TabPage (Header) e Grid (Title con TranslationName), con la nuova origine "Lang.F(this) xaml" e le stesse colonne del catalogo.
+- Numeri (esecuzione reale, 104 s): 204 file .xaml visti, 122 form con Lang.F(this), 1.264 attributi tradotti letti, 1.025 chiavi XAML nuove, 239 attributi uniti a chiavi gia' esistenti; chiavi non-XAML invariate a 20.683; totale 21.708 chiavi e 26.043 occorrenze; non estraibili 2.093 (27 righe nuove XAML); MessageBox non tradotti 700.
+- Fedelta': entita' XML decodificate (14 valori, es. &quot; e <a href="">), fine riga letterali normalizzati a spazio come il parser XML (9 casi) mentre i riferimenti &#10; restano a capo (8 chiavi XAML), attributi vuoti o di soli spazi non estratti. Nessun attributo tradotto conteneva {Binding}/{StaticResource} (0 misurati), ma il controllo e' implementato e finirebbe in catalogo-non-estraibili con motivo "binding o risorsa".
+- Regole di Lang.F citate in STATO con percorso:riga: mappatura Frm->Form e senderTypeName (Lang.cs:46-49), titolo (52), Button/CheckBox/GroupBox/Label/LinkLabel/RadioButton/TabPage/Grid (55-102), testi comuni in All con Save/_Save (106-127), non tradotti (69-101), default TranslationName "" (Grid.xaml.cs:438).
+- Limiti riportati: 82 .xaml non analizzati perche' il code-behind non chiama Lang.F (testi non tradotti dall'app); TextBox (17 attributi, 7 con testo) non tradotto da Lang.F; controlli standard WPF con Content non tradotti; intestazioni di colonna nel codice; esclusioni Lang.F(this,new FrameworkElement[]{...}); proprieta' come elemento (0 casi); testi impostati a runtime; 147 chiavi con a capo nel CSV (attenzione a Excel).
+- Perimetro reale vs stima del compito: 195 file/1.610 attributi comprendevano tutto il XAML (anche TextBox, Content e i file senza Lang.F); il perimetro tradotto e' 122 file e 1.264 attributi.
+- Nessuna compilazione, database non avviato, nessun comando git di scrittura, nessun comando negato. Modificati solo i file autorizzati.
+manca: nulla

@@ -1,0 +1,9 @@
+compito: C17-bugreport-locale
+esecutore: codex
+stato: completato
+fine: 2026-11-13 15:07
+output: OpenDentBusiness/Misc/CrashReportLocal.cs; OpenDentBusiness/Data Interface/BugSubmissions.cs; OpenDental/Main Modules/ProgramEntry.cs; OpenDental/Main Modules/FormOpenDental.cs; OpenDental/User Controls/Preferences/UserControlMainWindowMisc.cs; OpenDentBusiness/OpenDentBusiness.csproj; UnitTests/UnitTests/CrashReportLocalTests.cs; UnitTests/UnitTests.csproj; docs/coordinamento/STATO-codex.md
+sintesi:
+- Sostituito l'invio HQ con log locale depurato e avviso Generic; firme legacy conservate, parametro paziente ignorato e casella invio nascosta.
+- Segnali persistenti recuperati dopo autenticazione, separazione per DB e deduplica; log in LOCALAPPDATA/OpenDental/CrashReports con ripiego TEMP.
+- Sei test aggiunti, controlli statici superati; build e test al coordinatore. Configurazione direttore e limiti del testo depurato descritti nello stato.
