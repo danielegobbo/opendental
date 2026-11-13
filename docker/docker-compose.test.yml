@@ -6,9 +6,9 @@
 # I test (UnitTests\Misc\TestBase.cs) si collegano come root con password VUOTA e creano da soli
 # il database unittest<Major><Minor> (es. unittest243). Per questo:
 #   - root senza password, ma porta pubblicata SOLO su 127.0.0.1 (non raggiungibile dalla rete);
-#   - porta 3307, per non scontrarsi con il container di sviluppo su 3306;
+#   - porta 3308, per non scontrarsi con il container di sviluppo (3306) e con opendental-db-demo (3307);
 #   - nessun dato precaricato: immagine mariadb ufficiale, volume proprio.
-# I test si puntano qui con le variabili OD_TEST_DB_HOST=localhost e OD_TEST_DB_PORT=3307
+# I test si puntano qui con le variabili OD_TEST_DB_HOST=localhost e OD_TEST_DB_PORT=3308
 # (compito C12 di docs/piano-azione.md).
 # I parametri del server sono gli stessi del container di sviluppo (vedi docker/README.md) e
 # valgono solo alla creazione del volume.
@@ -30,7 +30,7 @@ services:
     environment:
       MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
     ports:
-      - "127.0.0.1:3307:3306"
+      - "127.0.0.1:3308:3306"
     volumes:
       - od-test-data:/var/lib/mysql
     healthcheck:

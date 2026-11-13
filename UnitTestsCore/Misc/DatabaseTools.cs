@@ -23,7 +23,11 @@ namespace UnitTestsCore {
 				if(!isOracle) {
 					DataConnection.DBtype=DatabaseType.MySql;
 					//Create a database connection and make sure to set the MySQL UserLow and PassLow for Middle Tier unit tests.
-					new DataConnection().SetDb(serverAddr,dbName,userName,password,userName,password,DataConnection.DBtype,true);
+					string serverAddrWithPort=serverAddr;
+					if(!string.IsNullOrEmpty(port)) {
+						serverAddrWithPort+=":"+port;
+					}
+					new DataConnection().SetDb(serverAddrWithPort,dbName,userName,password,userName,password,DataConnection.DBtype,true);
 					RemotingClient.MiddleTierRole=MiddleTierRole.ClientDirect;
 					return true;
 				}

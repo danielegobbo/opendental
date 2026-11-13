@@ -24,6 +24,14 @@ namespace UnitTests {
 		protected string _logStr="";
 		///<summary>Indicates whether the user wanted to run all tests against Middle Tier.</summary>
 		private static bool _runAllAgainstMiddleTier=false;
+		///<summary>Database host for the test run. Defaults to the existing local connection.</summary>
+		private static readonly string _testDbHost=Environment.GetEnvironmentVariable("OD_TEST_DB_HOST")??"localhost";
+		///<summary>Database port for the test run.</summary>
+		private static readonly string _testDbPort=Environment.GetEnvironmentVariable("OD_TEST_DB_PORT")??"3306";
+		///<summary>Database user for the test run.</summary>
+		private static readonly string _testDbUser=Environment.GetEnvironmentVariable("OD_TEST_DB_USER")??"root";
+		///<summary>Database password for the test run. An empty password is allowed.</summary>
+		private static readonly string _testDbPassword=Environment.GetEnvironmentVariable("OD_TEST_DB_PASSWORD")??"";
 
 		public static string UnitTestDbName {
 			get {
@@ -51,9 +59,9 @@ namespace UnitTests {
 		public static void Initialize(TestContext context) {
 			ODBuild.IsUnitTest=true;//Causes FormFriendlyException to throw rather than displaying a MessageBox.
 			ODInitialize.Initialize();
-			if(!UnitTestsCore.DatabaseTools.SetDbConnection(UnitTestDbName,"localhost","3306","root","",false)) {//Put this in a config file in the future.
-				UnitTestsCore.DatabaseTools.SetDbConnection("","localhost","3306","root","",false);
-				DatabaseTools.FreshFromDump("localhost","3306","root","",false);//this also sets database to be unittest.
+			if(!UnitTestsCore.DatabaseTools.SetDbConnection(UnitTestDbName,_testDbHost,_testDbPort,_testDbUser,_testDbPassword,false)) {
+				UnitTestsCore.DatabaseTools.SetDbConnection("",_testDbHost,_testDbPort,_testDbUser,_testDbPassword,false);
+				DatabaseTools.FreshFromDump(_testDbHost,_testDbPort,_testDbUser,_testDbPassword,false);//this also sets database to be unittest.
 			}
 			else {
 				//Clear the database before running the unittests (instead of after) for two reasons

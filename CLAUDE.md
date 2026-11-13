@@ -22,7 +22,7 @@ before touching any `.csproj`. `docker/README.md` covers the database. Project d
 
 ## Build
 
-The full solution (`OpenDental.sln`) **does not build**: 13 of 34 projects are proprietary and
+The full solution (`OpenDental.sln`) **does not build**: 12 of 33 projects are proprietary and
 absent from the public repo (`xEHR`, `xODCrypt`, `OpenDentalSocket`, `OpenDentalWebCore`, …).
 Their compiled DLLs live in `Required dlls\`, and the affected `ProjectReference`s were converted
 to `Reference` + `HintPath` in six `.csproj` files (listed in `BUILD-NOTES.md`). Build individual
@@ -67,27 +67,29 @@ to reset).
 
 ## Tests
 
-`UnitTests\UnitTests.csproj` uses **MSTest** (`Microsoft.VisualStudio.QualityTools.UnitTestFramework`);
-`OpenDentBusiness.Tests` uses NUnit 2.4. `UnitTestsCore` is a helper library (DB setup, `*T`
-factory classes), not tests.
+`UnitTests\UnitTests.csproj` uses **MSTest 2.2.10** from NuGet (`packages.config`);
+`OpenDentBusiness.Tests` uses NUnit 2.4 and does not build (out of the solution, .NET 4.0).
+`UnitTestsCore` is a helper library (DB setup, `*T` factory classes), not tests.
 
 The MSTest tests are integration tests against a real MySQL database
 (`UnitTests\Misc\TestBase.cs`):
-- connect to `localhost:3306` as `root` with an **empty password** (hardcoded), database
-  `unittest<Major><Minor>` (e.g. `unittest243`), created/cleared automatically;
+- connection from env vars `OD_TEST_DB_HOST/PORT/USER/PASSWORD`, defaults
+  `localhost`/`3306`/`root`/empty; database `unittest<Major><Minor>` (e.g. `unittest243`),
+  created/cleared automatically;
 - must run in a **Debug** build (`AssemblyInitialize` throws otherwise);
 - can run through the Middle Tier via `RunTestsAgainstMiddleTier()` (mock server).
 
-The Docker DB uses a non-empty root password, so running tests against it needs either a
-container with an empty root password or an edit to `TestBase.Initialize`. `UnitTests` references
-`OpenDental.csproj` and `CentralManager`; whether it compiles with the missing proprietary
-projects is not yet verified.
+Run them against the dedicated test container, never the dev DB:
+`docker compose -f docker/docker-compose.test.yml up -d` (MariaDB on `127.0.0.1:3308`, root
+without password; 3307 is taken by another local container, `opendental-db-demo`). The output is
+an **exe**, `UnitTests\bin\Debug\Unit Tests.exe`. 3 classes are skipped by MSTest 2 discovery
+(`SetupTest` not public: Adjustments, LimitedBetaFeature, ChartModules).
 
 ```powershell
 & $msb UnitTests\UnitTests.csproj /p:Configuration=Debug /p:Platform=x86
+$env:OD_TEST_DB_PORT = "3308"
 $vstest = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\Extensions\TestPlatform\vstest.console.exe"
-& $vstest UnitTests\bin\Debug\UnitTests.dll /Tests:CarriersTests            # by name substring
-& $vstest UnitTests\bin\Debug\UnitTests.dll /TestCaseFilter:"FullyQualifiedName~UnitTests.Carriers"
+& $vstest "UnitTests\bin\Debug\Unit Tests.exe" /Platform:x86 /TestCaseFilter:"FullyQualifiedName~CarrierTests"
 ```
 
 ## Architecture
