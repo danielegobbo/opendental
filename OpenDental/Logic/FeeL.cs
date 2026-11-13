@@ -65,7 +65,7 @@ namespace OpenDental {
 				else {//value found
 					if(fee==null){//no current fee
 						fee=new Fee();
-						fee.Amount=PIn.Double(fields[1]);
+						fee.Amount=FeeScheds.ParseAmount(fields[1]);
 						fee.FeeSched=feeSchedNum;
 						fee.CodeNum=codeNum;
 						fee.ClinicNum=clinicNum;//Either 0 because you're importing on an HQ schedule or local clinic because the feesched is localizable.
@@ -74,7 +74,7 @@ namespace OpenDental {
 						Fees.Insert(fee);
 					}
 					else{
-						fee.Amount=PIn.Double(fields[1]);
+						fee.Amount=FeeScheds.ParseAmount(fields[1]);
 						Fees.Update(fee);
 					}
 					SecurityLogs.MakeLogEntry(EnumPermType.ProcFeeEdit,0,"Procedure: "+fields[0]+", "

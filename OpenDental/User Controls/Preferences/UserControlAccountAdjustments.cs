@@ -102,7 +102,7 @@ namespace OpenDental {
 				return false;
 			}
 			string strListBadDebtAdjTypes=string.Join(",",listboxBadDebtAdjs.Items.GetAll<Def>().Select(x => x.DefNum));
-			Changed|=Prefs.UpdateDouble(PrefName.SalesTaxPercentage,taxPercent,false);//Do not round this double for Hawaii
+			Changed|=Prefs.UpdateDouble(PrefName.SalesTaxPercentage,taxPercent,doRounding:false,doUseEnUSFormat:true);//Do not round this double for Hawaii
 			Changed|=Prefs.UpdateString(PrefName.BadDebtAdjustmentTypes,strListBadDebtAdjTypes);
 			Changed|=Prefs.UpdateLong(PrefName.SalesTaxDefaultProvider,comboSalesTaxDefaultProvider.GetSelectedProvNum());
 			Changed|=Prefs.UpdateBool(PrefName.SalesTaxDoAutomate,checkAutomateSalesTax.Checked);

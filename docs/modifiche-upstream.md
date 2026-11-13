@@ -23,14 +23,14 @@ cd D:\Progetti\opendental-src
 & $git diff --name-status --diff-filter=A d804c19 local/24_3               # file nuovi
 ```
 
-Risultato: **23 file** modificati (7 `.csproj`, 15 `.cs`, 1 `packages.config`), **277 righe
-aggiunte / 192 rimosse** (14 file al 12/11; il 13/11 `FormRpLaserLabels.cs` di C10,
-`DataConnection.cs` di C15 e i file dei test di C11, C12, C15, C16, C20; `UnitTests.csproj`
-compare quattro volte in tabella, una per commit).
+Risultato: **28 file** modificati (7 `.csproj`, 20 `.cs`, 1 `packages.config`), **325 righe
+aggiunte / 197 rimosse** (14 file al 12/11; il 13/11 `FormRpLaserLabels.cs` di C10,
+`DataConnection.cs` di C15, i 5 file di C18 e i file dei test di C11, C12, C15, C16, C18, C20;
+`UnitTests.csproj` compare cinque volte in tabella, una per commit).
 Nessun file upstream cancellato o rinominato (`--diff-filter=DRT`: vuoto). Nessun altro file
 modificato (`.gitignore`, `README.md`, ecc.).
 
-## I 23 file
+## I 28 file
 
 | File | Commit | +/- | Motivo | Rischio di conflitto |
 |---|---|---|---|---|
@@ -59,6 +59,12 @@ modificato (`.gitignore`, `README.md`, ecc.).
 | `UnitTests/UnitTests.csproj` (terza modifica) | da committare<br>test: SInCultureTests (C16) | +1/-0 | `Compile` del file nuovo `UnitTests\SInCultureTests.cs`. | **basso** — riga nell'elenco dei `Compile` |
 | `DataConnectionBase/DataConnection.cs` | da committare<br>fix [upstream]: DataConnection, stack conservato, retry a ciclo, controllo tabelle a tre esiti (C15) | +157/-115 | `throw ex;` → `throw;` (5); `_dr?.Close()` in `GetList`; retry ricorsivo → ciclo con `_maxQueryAttempts=3` (scelta dell'utente: dopo 3 perdite di fila l'errore esce); `_isConnectionRestored`/`_isCrashedTableOK` azzerati a ogni attesa; `IsTableCrashed` restituisce `true` anche per "non verificata" (helper privato `bool?`). | **alto** — file centrale, i cinque metodi sono reindentati dentro `while(true)`: un cambiamento upstream in questi metodi va riapplicato a mano |
 | `UnitTests/UnitTests.csproj` (quarta modifica) | da committare<br>test: DataConnectionRobustnessTests (C15) | +1/-0 | `Compile` del file nuovo `UnitTests\DataConnectionRobustnessTests.cs`. | **basso** |
+| `CentralManager/Db/CentralSyncHelper.cs` | da committare<br>fix [upstream]: date e importi scritti in formato invariante (C18) | +1/-1 | Riga 54: `SecurityLockDate` sincronizzata con `POut.Date(...,false)` (ISO) invece di `ToShortDateString()` (locale), come fa già il client. | **basso** |
+| `OpenDentBusiness/Cache/PrefC.cs` | da committare<br>fix [upstream]: (C18) | +6/-0 | `GetDouble`: caso speciale per `SalesTaxPercentage`, letta con `FeeScheds.ParseAmount` (accetta il punto e i valori già salvati in formato locale). | **medio** — file centrale della cache; caso speciale per una sola preferenza |
+| `OpenDentBusiness/Data Interface/FeeScheds.cs` | da committare<br>fix [upstream]: (C18) | +37/-1 | Export del listino con `"F2"` invariante (prima `"n"` locale); nuovo `public static double ParseAmount(string,bool)`: invariante, poi cultura corrente, poi en-US/it-IT/pt-AO, con regex che rifiutano gruppi malformati. | **basso** — metodo nuovo in coda, una riga cambiata |
+| `OpenDental/Logic/FeeL.cs` | da committare<br>fix [upstream]: (C18) | +2/-2 | Import del listino (righe 68, 77) con `FeeScheds.ParseAmount` invece di `PIn.Double`. | **basso** |
+| `OpenDental/User Controls/Preferences/UserControlAccountAdjustments.cs` | da committare<br>fix [upstream]: (C18) | +1/-1 | `SalesTaxPercentage` scritta con `doUseEnUSFormat:true` (punto decimale). | **basso** |
+| `UnitTests/UnitTests.csproj` (quinta modifica) | da committare<br>test: CultureWriteTests (C18) | +1/-0 | `Compile` del file nuovo `UnitTests\CultureWriteTests.cs`. | **basso** |
 | `OpenDental/Forms Reports/FormRpLaserLabels.cs` | `4a6797b`<br>fix [upstream]: escape SQL e `.Text` mancante nel report etichette (C10) | +2/-2 | Righe 147 e 161: testo dell'utente passato per `POut.String` (un apostrofo rompeva la query); `labInsCoEndAddr` → `labInsCoEndAddr.Text` (in query finiva il nome del controllo). | **basso** — due righe in un report stabile; se upstream corregge per conto suo, tenere la sua versione |
 
 Riepilogo: **2 file ad alto rischio** (`OpenDental.csproj`, `DataConnection.cs`), **3 a medio**, **18 a basso** (più la seconda modifica di `UnitTests.csproj`, medio).

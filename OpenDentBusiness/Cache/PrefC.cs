@@ -208,11 +208,17 @@ namespace OpenDentBusiness {
 
 		///<summary>Gets a pref of type double.</summary>
 		public static double GetDouble(PrefName prefName) {
+			if(prefName==PrefName.SalesTaxPercentage) {
+				return FeeScheds.ParseAmount(Prefs.GetOne(prefName).ValueString,hasGroupSeparators:false);
+			}
 			return PIn.Double(Prefs.GetOne(prefName).ValueString);
 		}
 		
 		///<summary>Gets a pref of type double.</summary>
 		public static double GetDouble(PrefName prefName,bool doUseEnUSFormat) {
+			if(prefName==PrefName.SalesTaxPercentage) {
+				return GetDouble(prefName);
+			}
 			return PIn.Double(Prefs.GetOne(prefName).ValueString,doUseEnUSFormat);
 		}
 

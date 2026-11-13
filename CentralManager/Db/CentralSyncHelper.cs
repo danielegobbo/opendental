@@ -51,7 +51,7 @@ namespace CentralManager {
 			//Get CEMT users, groups, and associated permissions
 			List<string> listSyncErrors=new List<string>();
 			_listCEMTUsers=Userods.GetUsersForCEMT();
-			_securityLockDate=PrefC.GetDate(PrefName.SecurityLockDate).ToShortDateString();
+			_securityLockDate=POut.Date(PrefC.GetDate(PrefName.SecurityLockDate),false);
 			_securityLockDays=PrefC.GetInt(PrefName.SecurityLockDays);
 			_securityLockAdmin=PrefC.GetBool(PrefName.SecurityLockIncludesAdmin);
 			_securityCentralLock=PrefC.GetBool(PrefName.CentralManagerSecurityLock);

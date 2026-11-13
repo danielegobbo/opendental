@@ -226,6 +226,42 @@ namespace OpenDentBusiness{
 			return listFeesImported;
 		}
 
+		///<summary>Parses portable fee amounts and legacy localized text. Returns 0 if invalid. Plain dot-decimal values are invariant.
+		///Current culture takes precedence for grouped legacy text, followed by en-US, it-IT and pt-AO.
+		///Disable group separators for unrounded preferences, which were never written with grouping.</summary>
+		public static double ParseAmount(string amountText,bool hasGroupSeparators=true) {
+			Meth.NoCheckMiddleTierRole();
+			string text=(amountText??"").Trim();
+			double amount;
+			if(System.Text.RegularExpressions.Regex.IsMatch(text,@"^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$")
+				&& double.TryParse(text,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out amount)) {
+				return amount;
+			}
+			//Windows and ICU may use a normal space, a non-breaking space or a narrow non-breaking space for grouping.
+			text=text.Replace('\u00a0',' ').Replace('\u202f',' ');
+			System.Globalization.CultureInfo[] arrayCultures={
+				System.Globalization.CultureInfo.CurrentCulture,
+				System.Globalization.CultureInfo.GetCultureInfo("en-US"),
+				System.Globalization.CultureInfo.GetCultureInfo("it-IT"),
+				System.Globalization.CultureInfo.GetCultureInfo("pt-AO")
+			};
+			for(int i=0;i<arrayCultures.Length;i++) {
+				System.Globalization.NumberFormatInfo numberFormat=(System.Globalization.NumberFormatInfo)arrayCultures[i].NumberFormat.Clone();
+				numberFormat.NumberGroupSeparator=numberFormat.NumberGroupSeparator.Replace('\u00a0',' ').Replace('\u202f',' ');
+				string numberPattern=@"[0-9]+";
+				if(hasGroupSeparators && numberFormat.NumberGroupSeparator!="") {
+					numberPattern=@"(?:[0-9]+|[0-9]{1,3}(?:"+System.Text.RegularExpressions.Regex.Escape(numberFormat.NumberGroupSeparator)+@"[0-9]{3})+)";
+				}
+				string pattern=@"^-?"+numberPattern+@"(?:"+System.Text.RegularExpressions.Regex.Escape(numberFormat.NumberDecimalSeparator)+@"[0-9]+)?(?:[eE][+-]?[0-9]+)?$";
+				//TryParse alone accepts malformed groups: en-US would read a legacy decimal such as 8,5 as 85.
+				if(System.Text.RegularExpressions.Regex.IsMatch(text,pattern)
+					&& double.TryParse(text,System.Globalization.NumberStyles.Float | System.Globalization.NumberStyles.AllowThousands,numberFormat,out amount)) {
+					return amount;
+				}
+			}
+			return 0;
+		}
+
 		///<summary>Exports a fee schedule.  Called only in FormFeeSchedTools. Fires FeeSchedEvents for a progress bar.</summary>
 		public static void ExportFeeSchedule(long feeSchedNum,long clinicNum,long provNum,string fileName) {
 			Meth.NoCheckMiddleTierRole();
@@ -241,7 +277,7 @@ namespace OpenDentBusiness{
 				Fee fee=Fees.GetFee(listProcedureCodes[i].CodeNum,feeSchedNum,clinicNum,provNum,listFees);
 				streamWriter.Write(listProcedureCodes[i].ProcCode+"\t");
 				if(fee!=null && fee.Amount!=-1) {
-					streamWriter.Write(fee.Amount.ToString("n"));
+					streamWriter.Write(fee.Amount.ToString("F2",System.Globalization.CultureInfo.InvariantCulture));
 				}
 				streamWriter.Write("\t");
 				streamWriter.Write(listProcedureCodes[i].AbbrDesc+"\t");
