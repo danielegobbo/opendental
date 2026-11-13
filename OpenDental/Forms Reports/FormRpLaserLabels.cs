@@ -144,7 +144,7 @@ namespace OpenDental {
 							MsgBox.Show(this,"Please use the selection button first.");
 							return;
 						}
-						command += " WHERE " + DbHelper.Concat("carrier.CarrierName","carrier.Address") + " = '" + textInsCoStart.Text + labInsCoStartAddr.Text + "'";
+						command += " WHERE " + DbHelper.Concat("carrier.CarrierName","carrier.Address") + " = '" + POut.String(textInsCoStart.Text + labInsCoStartAddr.Text) + "'";
 						RptAddrTable = Reports.GetTable(command);
 						if(RptAddrTable.Rows.Count==0) {
 							MsgBox.Show(this,"No matching carriers found.");
@@ -158,7 +158,7 @@ namespace OpenDental {
 						buildLabels();
 					}
 					else {
-						command += " WHERE CONCAT(CONCAT(carrier.CarrierName,carrier.Address),carrier.City) >= '" + textInsCoStart.Text + labInsCoStartAddr.Text + "' AND CONCAT(CONCAT(carrier.CarrierName,carrier.Address),carrier.City) <= '" + textInsCoEnd.Text + labInsCoEndAddr + "'";
+						command += " WHERE CONCAT(CONCAT(carrier.CarrierName,carrier.Address),carrier.City) >= '" + POut.String(textInsCoStart.Text + labInsCoStartAddr.Text) + "' AND CONCAT(CONCAT(carrier.CarrierName,carrier.Address),carrier.City) <= '" + POut.String(textInsCoEnd.Text + labInsCoEndAddr.Text) + "'";
 						command += " ORDER BY CONCAT(CONCAT(carrier.CarrierName,carrier.Address),carrier.City)";
 						buildLabelTable(command);
 					}

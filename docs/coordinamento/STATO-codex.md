@@ -1,27 +1,42 @@
 esecutore: codex
-compito: C9-build-script
-stato: parziale
-aggiornato: 2026-11-12 14:40
-fatto: Creato e riletto build.ps1; sintassi PowerShell verificata; effettuata una sola prova Release senza Install, Launch, Rebuild o Restore; ISTRUZIONI.md riletto prima della chiusura.
+compito: C10-etichette-sql
+stato: completato
+aggiornato: 2026-11-13 11:33
+fatto: Corrette soltanto le righe 147 e 161 del case 1 in FormRpLaserLabels.cs; escape dell'intero valore concatenato e .Text sul limite superiore; verificati diff minimo e CRLF; ISTRUZIONI.md riletto integralmente prima della chiusura.
 in corso: nessuno
-prossimo: Verifica del coordinatore sul fallimento MSBuild e sui processi residui; dettagli in DOMANDE.md. Nessun rilancio automatico.
+prossimo: Revisione e build del coordinatore; nessuna build eseguita nella sandbox.
 
-## Prova eseguita
+## Diff esatto
 
-- Comando: .\build.ps1, il 2026-11-12 alle 14:38.
-- Exit code: 1; durata interna: 8,62 secondi (8,94 secondi osservati dal tool).
-- MSBuild trovato con vswhere: C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe.
-- Restore saltato per packages presente; temporanei e log impostati sotto D:\Progetti\opendental-src\.build-tmp.
-- Arresto al primo progetto, OpenDental.csproj Release x86. Messaggio: Comando fallito (codice 1). Nessuna diagnostica MSBuild utile: log completo di 116 byte, log warning/errori di 3 byte ciascuno (solo BOM).
-- Warning raccolti: 0. Errori MSBuild raccolti: 0. Questo NON significa build riuscita o assenza di errori: il processo ha restituito 1 prima di produrre diagnostiche.
-- Log: .build-tmp/logs/20261112-143817-008-22596/.
-- Output gia presente: OpenDental.exe; Hunspellx86.dll (537600 byte); Hunspellx64.dll (592384 byte); Direct2dWrapper.dll (28672 byte). La prova non ha raggiunto la compilazione nativa o la copia, quindi questi file non sono attestati come prodotti/aggiornati dalla prova.
-- Osservati successivamente 130 processi MSBuild attivi (~2548 MB complessivi). La lettura della parentela via Get-CimInstance e stata negata con Accesso negato: nessun aggiramento, nessuna terminazione indiscriminata. Segnalato al coordinatore.
+Percorso: OpenDental/Forms Reports/FormRpLaserLabels.cs. Git numstat: 2 aggiunte, 2 rimozioni. Nessuna riformattazione o modifica ad altri rami.
 
-## Verifiche statiche e limiti
+```diff
+diff --git a/OpenDental/Forms Reports/FormRpLaserLabels.cs b/OpenDental/Forms Reports/FormRpLaserLabels.cs
+index 1e5e6d5..3c261c7 100644
+--- a/OpenDental/Forms Reports/FormRpLaserLabels.cs	
++++ b/OpenDental/Forms Reports/FormRpLaserLabels.cs	
+@@ -147 +147 @@ namespace OpenDental {
+-						command += " WHERE " + DbHelper.Concat("carrier.CarrierName","carrier.Address") + " = '" + textInsCoStart.Text + labInsCoStartAddr.Text + "'";
++						command += " WHERE " + DbHelper.Concat("carrier.CarrierName","carrier.Address") + " = '" + POut.String(textInsCoStart.Text + labInsCoStartAddr.Text) + "'";
+@@ -161 +161 @@ namespace OpenDental {
+-						command += " WHERE CONCAT(CONCAT(carrier.CarrierName,carrier.Address),carrier.City) >= '" + textInsCoStart.Text + labInsCoStartAddr.Text + "' AND CONCAT(CONCAT(carrier.CarrierName,carrier.Address),carrier.City) <= '" + textInsCoEnd.Text + labInsCoEndAddr + "'";
++						command += " WHERE CONCAT(CONCAT(carrier.CarrierName,carrier.Address),carrier.City) >= '" + POut.String(textInsCoStart.Text + labInsCoStartAddr.Text) + "' AND CONCAT(CONCAT(carrier.CarrierName,carrier.Address),carrier.City) <= '" + POut.String(textInsCoEnd.Text + labInsCoEndAddr.Text) + "'";
+```
 
-- Letti CLAUDE.md, BUILD-NOTES.md, install-local.ps1 e proposta-miglioramenti P2; nessuno di questi file modificato.
-- Script con i parametri richiesti, restore condizionale, due progetti/piattaforme, sorgenti DLL dell'installer, log separati e riepilogo. Temporanei configurati nell'ambiente Process e ripristinati nel finally; nessuna modifica persistente User/Machine.
-- Intermedi C++ indirizzati sotto .build-tmp; evento post-build C++ disattivato dalla riga di comando per evitare copie Debug a cartelle upstream esterne. La copia delle tre DLL e gestita dallo script. Proprieta PostBuildEventUseInBuild verificata nei target VC locali.
-- Sintassi e CRLF verificati; script riletto. Non collaudati: successo end-to-end, Debug, Rebuild, restore NuGet/rete, fallback senza vswhere, errori tool mancanti, copia DLL e installazione/avvio. Ripristino delle variabili verificato nel codice, non misurato dopo l'uscita del processo della prova.
-- Nessun progetto o altro sorgente esistente modificato, nessun database o applicazione avviato. Causa della build fallita non accertata; domanda registrata, nessuna seconda build.
+## Verifiche sul codice
+
+- OpenDental/Forms Reports/FormRpLaserLabels.cs:147: POut.String avvolge la concatenazione textInsCoStart.Text + labInsCoStartAddr.Text nella ricerca singola.
+- OpenDental/Forms Reports/FormRpLaserLabels.cs:161: entrambi gli estremi della ricerca per intervallo passano per POut.String; il secondo usa labInsCoEndAddr.Text, senza concatenare l'oggetto Label.
+- Gli apici SQL esterni sono conservati; lo stile con spazi e l'indentazione originali delle due righe sono conservati.
+- OpenDentBusiness/Db/POut.cs:6: POut eredita SOut. Il metodo ereditato e in DataConnectionBase/SOut.cs:206; gestisce null a riga 207, apostrofi Oracle a riga 215, apostrofi MySQL a riga 223, virgolette e backslash alle righe 224-225. Per lettura dell'implementazione, O'Brien viene quindi sottoposto all'escape previsto dal progetto; nessuna query e stata eseguita.
+- Conferma nel business: OpenDentBusiness/Data Interface/Carriers.cs:418 e :419 usano POut.String per CarrierName e Address tra apici SQL. Lo stesso pattern e gia nel file modificato a OpenDental/Forms Reports/FormRpLaserLabels.cs:116 e :123.
+- Confronto prima/dopo in memoria: differiscono soltanto le righe 147 e 161. Scrittura UTF-8 con gli stessi byte di BOM originari e terminatori CRLF preservati.
+- git diff --check standard ha segnalato i CR come trailing whitespace; git -c core.whitespace=cr-at-eol diff --check sul solo file e passato (exit 0). Nessuna configurazione Git persistente modificata.
+- Nessuna compilazione, test eseguibile, avvio dell'applicazione o accesso al database. Il controllo funzionale e la build restano al coordinatore, come prescritto.
+
+## Altri punti esaminati nello stesso file, senza modifiche
+
+- Non trovate altre concatenazioni SQL di testo libero dell'utente senza escape oltre alle due righe corrette. Il ramo pazienti applica POut.String a textStartName.Text e textEndName.Text alle righe 116 e 123.
+- OpenDental/Forms Reports/FormRpLaserLabels.cs:217 e :218 concatenano valori senza POut.String, ma sono DateTime ottenuti con PIn.Date alle righe 209-210 e formattati come MM-dd: non concatenano il testo libero originale. Segnalati per completezza, senza qualificarli come la stessa vulnerabilita e senza modificarli.
+- OpenDental/Forms Reports/FormRpLaserLabels.cs:542 concatena i campi liberi delle etichette personalizzate senza POut.String, ma soltanto per una stringa della lista UI; il case 2 alle righe 170-199 costruisce un DataTable locale. Non e un percorso SQL, quindi non richiede escape SQL in quel punto.
+- Filtri provider/stato: riga 104 usa POut.Long; BuildPatStatList alle righe 252-269 usa valori enum convertiti in int. Nessun altro testo libero non protetto individuato in questi filtri.

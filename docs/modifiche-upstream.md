@@ -23,11 +23,12 @@ cd D:\Progetti\opendental-src
 & $git diff --name-status --diff-filter=A d804c19 local/24_3               # file nuovi
 ```
 
-Risultato: **14 file** modificati (6 `.csproj`, 8 `.cs`), **65 righe aggiunte / 64 rimosse**.
+Risultato: **15 file** modificati (6 `.csproj`, 9 `.cs`), **67 righe aggiunte / 66 rimosse**
+(14 file al 12/11, più `FormRpLaserLabels.cs` di C10 il 13/11).
 Nessun file upstream cancellato o rinominato (`--diff-filter=DRT`: vuoto). Nessun altro file
 modificato (`.gitignore`, `README.md`, ecc.).
 
-## I 14 file
+## I 15 file
 
 | File | Commit | +/- | Motivo | Rischio di conflitto |
 |---|---|---|---|---|
@@ -45,8 +46,9 @@ modificato (`.gitignore`, `README.md`, ecc.).
 | `OpenDental/InternalTools/Job Manager/FormJobManager.cs` | `3b8359b`<br>chore(cleanup): remove unused catch variables and dead locals (CS0168) | +3/-3 | Righe 357, 366, 2109: `catch(Exception ex)` → `catch(Exception)`. | **basso/medio** — il Job Manager cambia spesso: se upstream riscrive quei blocchi la modifica si perde senza danni (solo CS0168) |
 | `OpenDental/User Controls/Preferences/UserControlManageGeneral.cs` | `3b8359b`<br>chore(cleanup): remove unused catch variables and dead locals (CS0168) | +3/-3 | Righe 45, 55, 65: `catch(Exception ex)` → `catch(Exception)` nei tre `Process.Start` dei manuali. | **basso** — blocchi stabili |
 | `OpenDental/User Controls/UserControlSecurityTree.cs` | `3b8359b`<br>chore(cleanup): remove unused catch variables and dead locals (CS0168) | +0/-1 | Riga 746: rimosso il locale `GroupPermission perm;` inutilizzato. | **basso** — riga singola |
+| `OpenDental/Forms Reports/FormRpLaserLabels.cs` | da committare<br>fix [upstream]: escape SQL e `.Text` mancante nel report etichette (C10) | +2/-2 | Righe 147 e 161: testo dell'utente passato per `POut.String` (un apostrofo rompeva la query); `labInsCoEndAddr` → `labInsCoEndAddr.Text` (in query finiva il nome del controllo). | **basso** — due righe in un report stabile; se upstream corregge per conto suo, tenere la sua versione |
 
-Riepilogo: **1 file ad alto rischio** (`OpenDental.csproj`), **3 a medio**, **10 a basso**.
+Riepilogo: **1 file ad alto rischio** (`OpenDental.csproj`), **3 a medio**, **11 a basso**.
 In tutti i casi una modifica persa si nota subito: i `.csproj` fanno fallire la build (progetti
 proprietari assenti), le pulizie `.cs` fanno solo ricomparire i warning CS0105/CS0168.
 

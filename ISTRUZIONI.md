@@ -202,6 +202,7 @@ Modifiche autorizzate: `docs/coordinamento/` e i tentativi sopra.
 | `C7-percorsi-installazione` | opencode | completato — `C:\OpenDental` → `D:\Progetti\OpenDental` in `install-local.ps1`, `BUILD-NOTES.md`, `docker/README.md`; diff verificato | 2026-11-12 14:12 |
 | `C8-modifiche-upstream` | opencode | completato — `docs/modifiche-upstream.md`, 14 file e conteggi verificati dal coordinatore | 2026-11-12 14:50 |
 | `C9-build-script` | codex | completato — `build.ps1`; nella sandbox MSBuild fallisce (nodi worker orfani), eseguito dal coordinatore: exit 0, 89 s, 0 errori, 1.178 + 14 warning C++ | 2026-11-12 14:50 |
+| `C10-etichette-sql` | codex | completato — `FormRpLaserLabels.cs:147,161`: `POut.String` e `.Text` mancante; diff di 2 righe e build (0 errori, nessun warning nuovo) verificati dal coordinatore | 2026-11-13 11:36 |
 
 Nota per `codex`: la sandbox rende `.git` di sola lettura e blocca la rete. Se un compito
 richiede la rete (es. `nuget restore`), il coordinatore lo indica e ti avvia con la rete

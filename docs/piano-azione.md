@@ -118,9 +118,9 @@ Aggiornata a ogni compito chiuso.
 
 | ID | Esecutore | Stato | Commit |
 |---|---|---|---|
-| C8-modifiche-upstream | opencode | ✅ chiuso 12/11 — verificato | da committare |
-| C9-build-script | codex | ✅ chiuso 12/11 — build eseguita dal coordinatore: exit 0, 89 s | da committare |
-| C10-etichette-sql | codex | da assegnare | |
+| C8-modifiche-upstream | opencode | ✅ chiuso 12/11 — verificato | `12c2eee` |
+| C9-build-script | codex | ✅ chiuso 12/11 — build eseguita dal coordinatore: exit 0, 89 s | `f91d47b` |
+| C10-etichette-sql | codex | ✅ chiuso 13/11 — diff e build verificati; prova manuale del report da fare | da committare |
 | C11-test-compilabili | codex | — | |
 | C12-test-db-config | codex | — | |
 | C13-verifica-affermazioni | opencode | — | |

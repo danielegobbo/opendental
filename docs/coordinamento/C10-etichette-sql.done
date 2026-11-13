@@ -1,0 +1,9 @@
+compito: C10-etichette-sql
+esecutore: codex
+stato: completato
+fine: 2026-11-13 11:33
+output: OpenDental/Forms Reports/FormRpLaserLabels.cs; docs/coordinamento/STATO-codex.md
+sintesi:
+- Modificate esclusivamente le righe 147 e 161: escape con POut.String dell'intero valore concatenato, nella ricerca singola e nei due estremi dell'intervallo.
+- Corretto labInsCoEndAddr.Text; verificati diff 2+/2-, indentazione e CRLF preservati, controllo whitespace compatibile con CRLF superato.
+- Confermato uso POut.String in OpenDentBusiness con riferimenti file:riga e segnalati gli altri percorsi di input nello stato; nessuna build o operazione sul database.
