@@ -209,6 +209,8 @@ Modifiche autorizzate: `docs/coordinamento/` e i tentativi sopra.
 | `C14-docs-numeri` | opencode | completato — `BUILD-NOTES.md` (12 progetti su 33, nuget e `build.ps1`), `docker/README.md` (10.5/10.11), `docs/rust-rewrite-feasibility.md` (154 DLL nella radice); numeri rimisurati dal coordinatore | 2026-11-13 12:45 |
 | `C20-setuptest-pubblici` | codex | completato — 3 `SetupTest` resi `public void`; il coordinatore ha corretto anche 2 `TearDownTest` analoghi segnalati da Codex; le 3 classi ora vengono eseguite (1 test upstream fallisce: `Adjustments_..._UsesClinicProvIfNoSalesTaxDefaultProv`, preesistente) | 2026-11-13 13:20 |
 | `C16-sin-cultura` | opencode | completato — `SInCultureTests.cs`, 14 test: 9 passano, i 5 `_BugAttuale` falliscono come previsto (data → `MinValue`, "1.5" → 15 in it-IT e 0 in pt-AO); frequenza reale del caso decimali da verificare | 2026-11-13 13:20 |
+| `C15-dataconnection` | codex | completato — `throw;`, `_dr?.Close()`, retry a ciclo (max 3, scelta dell'utente), flag azzerati, `IsTableCrashed` a tre esiti; 9 test nuovi; suite completa confrontata con la baseline: nessuna regressione (187 falliti contro 198 senza C15) | 2026-11-13 14:40 |
+| `C21-culture-percorsi` | opencode | completato — `docs/proposte-codice/culture-percorsi.md`: giro DB stessa-cultura sicuro; rischio in 4 scritture localizzate e nel testo esterno (listino, EDI); verificati `FeeScheds.cs:244`, `FeeL.cs:68`, `SOut.cs:141`, `DateTimeOD.cs` | 2026-11-13 14:40 |
 
 Nota per `codex`: la sandbox rende `.git` di sola lettura e blocca la rete. Se un compito
 richiede la rete (es. `nuget restore`), il coordinatore lo indica e ti avvia con la rete

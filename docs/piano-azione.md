@@ -125,9 +125,58 @@ Aggiornata a ogni compito chiuso.
 | C12-test-db-config | codex | ✅ chiuso 13/11 — **cancello fase 1 superato**: `CarrierTests` 6/6 in 33 s sul container 3308 | `79ad02c` |
 | C13-verifica-affermazioni | opencode | ✅ chiuso 13/11 — 4 su 4 confermate; C15 si allarga a retry a ciclo + `IsTableCrashed` a tre stati | `c7ffca4` |
 | C14-docs-numeri | opencode | ✅ chiuso 13/11 — numeri rimisurati e verificati | `b83a15e` |
-| C15-dataconnection | codex | — | |
+| C15-dataconnection | codex | ✅ verificato 13/11 — diff letto, 17/17 test mirati; suite completa: 187 falliti con C15 contro 198 senza; i 3 che fallivano solo con C15 passano rieseguiti da soli (instabilità); limite di **3 tentativi deciso dall'utente** | da committare |
 | C16-sin-cultura | opencode | ✅ chiuso 13/11 — 14 test, 5 `_BugAttuale` falliscono come previsto | da committare |
 | C17-bugreport-privacy | codex | — | |
 | C18-sin-invariante | codex | — | |
 | C19-analizzatori | codex | — | |
-| C20-setuptest-pubblici | codex | ✅ chiuso 13/11 — 3 classi recuperate; 1 test upstream fallisce (preesistente) | da committare |
+| C20-setuptest-pubblici | codex | ✅ chiuso 13/11 — 3 classi recuperate; 1 test upstream fallisce (preesistente) | `aa4b0fa` |
+| C21-culture-percorsi | opencode | ✅ chiuso 13/11 — giro DB sicuro; C18 = 4 scritture invarianti (classe A) + lettura esplicita ai confini (classe B: listino, X835) | da committare |
+
+### Ripresa del lavoro (stato al 13/11, pomeriggio)
+
+Da fare, in ordine:
+0. **Esito (fatto)**: confronto completato. Con C15 187 falliti, senza 198; 7 dei 14 "solo senza"
+   sono i test nuovi di C15; i 3 "solo con" (Recalls_MultipleInsSubsAndRecallTypes,
+   PaymentEdit_..._InsPayPlanTest3_Open/Closed) passano rieseguiti da soli due volte: suite con
+   test instabili (dipendono dall'ordine). **Baseline: ~185-198 test upstream falliscono già.**
+   C15 è ripristinato e la build Debug di `UnitTests` è con C15. C15 e C21 **chiusi** in
+   `ISTRUZIONI.md` alle 14:40; resta il commit (serve l'approvazione dell'utente).
+   **C18 ridefinito da C21**: non toccare `SIn`; (A) scrivere invariante in
+   `CentralSyncHelper.cs:54`, `FormAvaTax.cs:179`, `FeeScheds.cs:244`,
+   `UserControlAccountAdjustments.cs:105`; (B) leggere con formato esplicito il testo esterno:
+   `FeeL.cs:68,77` (listino, priorità per l'Angola) e `X835.cs:778-780` (ERA).
+   Storico del passo: suite completa **con** C15 = 2.043 test, 1.856 superati, **187 non
+   superati** (elenco in `.build-tmp\failed-c15.txt`, dettaglio in `suite-c15.trx`). Lanciata la
+   suite **senza** C15 (`suite-base.txt`/`.trx`): `DataConnection.cs` è stato rimesso
+   all'originale e poi **ripristinato alla versione C15** dalla copia `.build-tmp\DataConnection.C15.cs`.
+   Prima di tutto controllare che `git diff --stat DataConnectionBase/DataConnection.cs` mostri
+   ancora ~270 righe; se no, ricopiarlo da quella copia. Poi confrontare i falliti delle due
+   suite: contano solo quelli che falliscono **con** C15 e passano **senza**. Ricordarsi di
+   ricompilare `UnitTests` dopo il ripristino.
+1. **Suite completa con C15**: leggere `.build-tmp\suite-c15.txt` (riepilogo) e `.build-tmp\suite-c15.trx`
+   (dettaglio). Se il file non c'è o è incompleto, rilanciare (comando in `CLAUDE.md` §Tests, senza
+   filtro, `OD_TEST_DB_PORT=3308`). Per ogni test fallito: rieseguirlo su una build **senza** C15
+   (`git stash push DataConnectionBase/DataConnection.cs`, build Debug di `UnitTests`, test,
+   `git stash pop`) per capire se il fallimento è preesistente. Fallimento preesistente noto:
+   `Adjustments_CreateAdjustmentForSalesTax_UsesClinicProvIfNoSalesTaxDefaultProv`.
+2. **Chiudere C15**: riga in `ISTRUZIONI.md` (compiti chiusi), compito attivo di codex → "Nessuno",
+   riga in `docs/modifiche-upstream.md` (`DataConnectionBase/DataConnection.cs`, `[upstream]`,
+   rischio **alto**: ~270 righe in un file centrale; `UnitTests.csproj` quarta modifica;
+   `DataConnectionRobustnessTests.cs` è file nuovo del fork). Proporre commit
+   `fix [upstream]: DataConnection, stack conservato, retry a ciclo (max 3), controllo tabelle a tre esiti`.
+3. **Verificare C21** quando arriva il `.done`; chiuderlo; decidere C18 con l'utente.
+4. Poi: C17 (bug report senza `PatNum`, Codex), C19 (analizzatori), e il binario L3 (catalogo stringhe, opencode).
+
+Punti aperti da ricordare:
+- C15 cambia il comportamento: dopo 3 perdite di connessione di fila sulla stessa query l'errore
+  esce (prima: attesa infinita). Scelta dell'utente del 13/11.
+- `IsTableCrashed` ora restituisce `true` anche quando il controllo non riesce; unico chiamante
+  esterno `FormOpenDentalThreads.cs:296` (pulsante Riprova): la finestra resta aperta.
+- C16: il caso "importo come testo con il punto" (→ 15 in it-IT, 0 in pt-AO) è dimostrato nei test
+  ma la sua frequenza reale non è verificata: è la domanda 1 di C21.
+- Il test upstream `Adjustments_..._UsesClinicProvIfNoSalesTaxDefaultProv` fallisce (37 invece di
+  38): probabilmente passa `proc` invece di `updatedProc` alla riga 95. Non corretto.
+- Container: `opendental-db` (3306, sviluppo), `opendental-db-demo` (3307, **dell'utente**, non
+  toccare), `opendental-db-test` (3308, test). Docker Desktop va avviato a mano se è spento
+  (`%LOCALAPPDATA%\Programs\DockerDesktop\Docker Desktop.exe`).

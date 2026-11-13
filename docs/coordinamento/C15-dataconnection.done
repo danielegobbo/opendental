@@ -1,0 +1,9 @@
+compito: C15-dataconnection
+esecutore: codex
+stato: completato
+fine: 2026-11-13 13:31
+output: DataConnectionBase/DataConnection.cs; UnitTests/UnitTests/DataConnectionRobustnessTests.cs; UnitTests/UnitTests.csproj; docs/coordinamento/STATO-codex.md
+sintesi:
+- Cinque rilanci con throw, GetList null-safe e retry iterativi limitati a tre tentativi; flag di recupero azzerati all'inizio delle attese.
+- CHECK TABLE interno a tre esiti; monitor e wrapper pubblico dichiarano recupero soltanto su OK verificato. Chiamanti ed effetti documentati nello stato.
+- Aggiunti nove test e una sola riga Compile; controlli statici, XML, diff e CRLF verificati. Nessuna build o esecuzione; piano manuale retry nello stato.

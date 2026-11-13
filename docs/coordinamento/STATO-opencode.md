@@ -1,50 +1,31 @@
 esecutore: opencode
-compito: C16-sin-cultura
+compito: C21-culture-percorsi
 stato: completato
-aggiornato: 2026-11-13 13:06
-fatto: creato `UnitTests\UnitTests\SInCultureTests.cs` (219 righe, 16 `[TestMethod]`, CRLF + BOM, tab) e aggiunta **una sola** riga `<Compile Include="UnitTests\SInCultureTests.cs" />` in `UnitTests\UnitTests.csproj` (dopo `POutTests.cs`, riga 291). Nessuna correzione al codice: solo test.
+aggiornato: 2026-11-13 13:49
+fatto: scritto `docs/proposte-codice/culture-percorsi.md` (270 righe, sola lettura sul codice, nessuna modifica ai sorgenti).
 
-### Come ho ricavato gli attesi
-Ho misurato il comportamento reale di `DateTime.Parse` e `Convert.ToDecimal` su .NET Framework 4.8 (lo stesso runtime dei test) con uno script temporaneo eseguito con `powershell.exe -NoProfile` (5.1), impostando `Thread.CurrentThread.CurrentCulture` e provando i valori usati nei test. Dati misurati:
+### Metodo e conteggi (comandi usati)
+Una passata su tutti i `*.cs` esclusi `bin`, `obj`, `packages`, `.build-tmp`, `.opencode`, `.git` (**5.957 file**) con `\b(PIn|SIn)\.(Decimal|Double|Date|DateT)\s*\(` e classificazione del primo token dell'argomento; seconda passata sulle cartelle di protocollo (`X12`, `Eclaims`, `Bridges`, `OpenDentalHL7`, `WebServices`, `WebBridges`: 115 file); terza passata su `(PrefC|Prefs)\.(GetDate|GetDateT|UpdateDate|UpdateDateT)\(\s*PrefName\.(\w+)` più `Prefs\.(UpdateString|UpdateStringNoCache|UpdateDate|UpdateDateT)\(`.
 
-| cultura | separatore decimale / gruppi | data breve | `Parse("05/04/2026")` | `Parse("11/13/2026 14:30")` | `ToDecimal("1.5")` | `ToDecimal("1,5")` |
-|---|---|---|---|---|---|---|
-| en-US | `.` / `,` | M/d/yyyy | 2026-05-04 | 2026-11-13 14:30 | 1.5 | 15 |
-| it-IT | `,` / `.` | dd/MM/yyyy | 2026-04-05 | eccezione | 15 | 1.5 |
-| pt-AO | `,` / spazio | dd/MM/yyyy | 2026-04-05 | eccezione | eccezione | 1.5 |
+| famiglia | chiamate | file |
+|---|---:|---:|
+| importi (`Decimal` 319 + `Double` 1.156) | 1.475 | 42 + 247 |
+| date (`Date` 1.132 + `DateT` 685) | 1.817 | 323 + 299 |
 
-### Test e esito atteso
-| # | test | esito atteso | perché |
-|---|---|---|---|
-| 1-3 | `..._DbRoundTrip_EnUs` / `_ItIt` / `_PtAo` | **passa** | `DateTime.ToString()` e `SIn.Date` usano la stessa cultura: il giro `row[...].ToString()` -> parse torna al valore di partenza in tutte e tre |
-| 4 | `..._MySqlDateFormat_AllCultures` | **passa** | `"2026-11-13 14:30:00"` e `"2026-11-13"` non dipendono dai separatori locali e si leggono in tutte e tre |
-| 5-7 | `..._UserInput_AmbiguousDayMonth_EnUs` / `_ItIt` / `_PtAo` | **passa** | `"05/04/2026"`: 4 maggio in en-US, 5 aprile in it-IT e pt-AO, come deve essere per l'input utente |
-| 8 | `..._EnUsTextReadInPtAo_BugAttuale` | **fallisce** | oggi `SIn.Date` restituisce `MinValue` (eccezione inghiottita, `SIn.cs:83-86`) invece del 2026-11-13 scritto in en-US |
-| 9 | `..._EnUsTextReadInItIt_BugAttuale` | **fallisce** | idem, anche per `SIn.DateT` |
-| 10 | `..._ItItTextReadInEnUs_BugAttuale` | **fallisce** | "13/11/2026 14:30:00" letto in en-US: mese 13 -> `MinValue` |
-| 11 | `..._Decimal_DbText_EnUs` | **passa** | in en-US il punto è il separatore decimale: `"1.5"` e `"1500.50"` si leggono correttamente |
-| 12 | `..._Decimal_DbText_ItIt_BugAttuale` | **fallisce** | in it-IT il punto è separatore di gruppi: `"1.5"` -> 15 e `"1500.50"` -> 150050 |
-| 13 | `..._Decimal_DbText_PtAo_BugAttuale` | **fallisce** | in pt-AO il punto non è ammesso: eccezione -> `SIn.Decimal` restituisce **0** |
-| 14 | `..._Decimal_UserInputComma_ItItAndPtAo` | **passa** | `"1,5"` digitato dall'utente vale 1,5 in it-IT e pt-AO |
-| 15 | `..._Decimal_CommaIsGroupSeparator_EnUs` | **passa** | documenta il conflitto: lo stesso `"1,5"` in en-US vale 15 |
-| 16 | `..._EmptyAndInvalid_ReturnDefaults` | **passa** | contratto silenzioso: `""` e `"13/13/2026"` danno `MinValue` / `0` |
+Ripartizione misurata (importi / date): righe di `DataTable` 403/719; `.Text` utente 403/509; `Db.GetScalar` 16/24; testo di preferenza 3/5; letterali 16/16; "altro" 634/544 (campione dei primi 30 nomi: 23/30 righe di `DataTable`, il resto griglie o testo in-process; per gli importi 2 esterni: EDI e file).
 
-Totale atteso: **11 verdi, 5 rossi** (i cinque `_BugAttuale`). Se il coordinatore vede un rosso fuori da quei cinque, è un mio errore di atteso, non un difetto del codice.
+### Risposte in breve
+1. **Importi**: il giro normale è sicuro (colonna tipizzata + `ToString()` nello stesso processo; `Db.GetScalar` restituisce numeri per i 15/16 `SUM`). Arrivano come **testo già formattato**: EDI X12 (38 chiamate: `X835.cs:778-780` CLP03/04/05, altre 26, `EB271.cs` 9), file dei fee (`FeeScheds.cs:244` scrive `ToString("n")` → `FeeL.cs:68` rilegge con `PIn.Double`), `AvaTax.cs:180` (percentuale da programproperty), `Canadian.cs:739,742` (solo debug), e **una preferenza scritta localizzata**: `SalesTaxPercentage` (`UserControlAccountAdjustments.cs:105` → `Prefs.cs:320` → `SOut.cs:140-141`).
+2. **Date**: 2 casi di testo persistito localizzato — `CentralManager\Db\CentralSyncHelper.cs:54` (`ToShortDateString()`) usato a `:226` e `:364`, mentre il client scrive la stessa pref in ISO (`FormSecurityLock.cs:92`); e `FormAvaTax.cs:179` (testo digitato) letto da `AvaTax.cs:381`. Le altre scritture delle 40 preferenze data sono invarianti: 32 `UpdateDateT` (`POut.DateT`), 18 `POut.Date*`, 10 azzeramenti, 1 `POut.Time`, 2 `prefValSync` da verificare, 2 localizzate. Nessun giro file→parse di date; XML e Middle Tier usano tipi forti (`XmlConverterSerializer.cs:36`).
+3. **Cultura del processo**: non viene forzata. `ODInitialize.cs:23` → `DateTimeOD.cs:23-57` normalizza **solo** il pattern della data breve (anno a 4 cifre) e lascia lingua e separatori della macchina; il Central Manager ritocca solo en-US (`FormCentralManager.cs:272-276`). La coerenza tra postazioni è solo un **avviso** (`FormOpenDental.cs:871-881`, disattivabile con `NoShowLanguage`). Quindi: giri stessa cultura sicuri; rischio quando una postazione ha cultura diversa dal pref `LanguageAndRegion` e per tutto il testo esterno.
+4. **Raccomandazione C18**: tre classi. **A)** correggere chi scrive per il testo OD→OD, invariante: 4 file, ~6 righe (`CentralSyncHelper.cs:54`, `FormAvaTax.cs:179`, `FeeScheds.cs:244`, `UserControlAccountAdjustments.cs:105`) — priorità per l'Angola. **B)** correggere chi legge solo ai confini esterni: 6 file, ~20-40 righe, aggiungendo `PIn.Decimal(string,bool doUseEnUSFormat)` (simmetrico di `SIn.Double`) e `ParseExact` per le date EDI; alta priorità `X835` CLP e `FeeL`. **C)** non toccare `SIn` su input utente e colonne tipizzate (i test C16 5-7 e 14 devono restare verdi), né le 1.795 `ToShortDateString()` di uscita.
 
-### Evidenze richieste dal compito
+### Letto / supposto
+Letto e contato: tutti i conteggi, le 40 preferenze e 65 scritture, `POut.Double/Decimal` invarianti, `UpdateDouble(...,doRounding:false)` come unica scrittura localizzata indiretta, `Db.GetScalar` → `ToString()` in `DataConnection.cs:854`, la cultura non forzata.
+Supposto: formato di `prescriptiondate` di NewCrop (`NewCrop.cs:298`, nessun esempio nel codice); origine di `prefValSync.PrefVal` (`FormPreferences.cs:887,903`); frequenza reale (import listino probabile, ERA/AvaTax/NewCrop da escludere in Angola); che i `ToShortDateString()` siano tutti di uscita (campionati).
+Non verificato: `Claims.cs:1594` (uno dei 24 `Db.GetScalar` data).
 
-**Punto 1 — giro dal database (stessa cultura).** `OpenDentBusiness\Crud\AdjustmentCrud.cs:52`: `adjustment.AdjDate=PIn.Date(row["AdjDate"].ToString())` — la colonna `DataTable` è un `DateTime`, `.ToString()` la formatta con la cultura corrente e `SIn.Date` la rilegge con la stessa; `Crud\ActiveInstanceCrud.cs:54-55` fa lo stesso con `PIn.DateT`. `PIn` è `SIn` senza override (`OpenDentBusiness\Db\PIn.cs:6`), quindi i test su `SIn` coprono il CRUD. Test 1-3.
-
-**Punto 2 — cultura diversa tra scrittura e lettura: succede, sì.** Il percorso verificato è la preferenza `SecurityLockDate`:
-- `CentralManager\Db\CentralSyncHelper.cs:54`: `_securityLockDate=PrefC.GetDate(PrefName.SecurityLockDate).ToShortDateString();` — formattazione **dipendente dalla cultura**;
-- `CentralManager\Db\CentralSyncHelper.cs:226`: `Prefs.UpdateStringNoCache(PrefName.SecurityLockDate,_securityLockDate);` — quel testo finisce nel database del server remoto, scritto da una macchina (Central Manager) diversa da quella che lo legge;
-- `OpenDentBusiness\Cache\PrefC.cs:301`: `PrefC.GetDate` = `PIn.Date(Prefs.GetOne(prefName).ValueString)` — letto con la cultura **della postazione**;
-- controprova del percorso sicuro: `Prefs.UpdateDateT` scrive `POut.DateT(newValue,false)` (`Data Interface\Prefs.cs:442,453`), cioè `yyyy-MM-dd HH:mm:ss` invariante; `OpenDental\Forms\FormDepositEdit.cs:123,903` usa quel formato per `DateDepositsStarted`.
-- Il **Middle Tier non è un percorso testuale**: gli argomenti passano da `XmlSerializer` (`OpenDentBusiness\Remoting\XmlConverterSerializer.cs:36`), dove un `DateTime` viaggia come `xsd:dateTime` invariante. Anche i file (`.xml`) usano `XmlSerializer` con tipi forti (`SheetFramework\SheetsInternal.cs:108`, `DataConnectionBase\ConnectionStoreBase.cs:209`).
-
-### Note
-- I test chiamano `SIn` (namespace `DataConnectionBase`): `UnitTests.csproj:602` referenzia già quel progetto.
-- Nessuna compilazione e nessuna esecuzione, come richiesto; gli esiti attesi vengono dalle misure sopra, non dall'esecuzione della suite.
-- Stile: tab, `if(x) {`, commenti `///<summary>`; cultura sempre ripristinata (helper `RunWithCulture` con `try/finally` più `TearDownTest`).
+### Ambiente
+Nessuna modifica al codice, nessuna build, database non avviato, nessun comando git di scrittura. Modificati solo `docs/proposte-codice/culture-percorsi.md` (nuovo), questo file e il `.done`.
 in corso: niente
 prossimo: nessuno
