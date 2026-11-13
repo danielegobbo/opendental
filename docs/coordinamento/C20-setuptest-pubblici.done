@@ -1,0 +1,9 @@
+compito: C20-setuptest-pubblici
+esecutore: codex
+stato: completato
+fine: 2026-11-13 13:03
+output: UnitTests/UnitTests/AdjustmentsTests.cs; UnitTests/UnitTests/LimitedBetaFeatureTests.cs; UnitTests/UnitTests/ChartModulesTests.cs; docs/coordinamento/STATO-codex.md
+sintesi:
+- Resi public void di istanza i tre SetupTest, modificando esclusivamente le dichiarazioni (3 righe totali).
+- Nessun chiamante dei metodi interessati o classe derivata trovato nel progetto; le chiamate esplicite omonime in EtransTests non sono coinvolte.
+- Diff e terminatori originali verificati; nessuna build. Segnalati i due TestCleanup protected static, lasciati invariati perche fuori perimetro.

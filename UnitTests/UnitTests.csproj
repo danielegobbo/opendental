@@ -288,6 +288,7 @@
     <Compile Include="UnitTests\CentralManagerTests.cs" />
     <Compile Include="UnitTests\LimitedBetaFeatureTests.cs" />
     <Compile Include="UnitTests\POutTests.cs" />
+    <Compile Include="UnitTests\SInCultureTests.cs" />
     <Compile Include="UI Testing\FormTextBoxTests.cs">
       <SubType>Form</SubType>
     </Compile>

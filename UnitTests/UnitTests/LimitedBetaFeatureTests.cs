@@ -17,13 +17,13 @@ namespace UnitTests.LimitedBetaFeatureTests {
 
 		///<summary>This method will execute just before each test in this class.</summary>
 		[TestInitialize]
-		protected static void SetupTest() {
+		public void SetupTest() {
 			LimitedBetaFeatures.SyncFromHQ(new List<LimitedBetaFeature>());
 		}
 
 		///<summary>This method will execute after each test in this class.</summary>
 		[TestCleanup]
-		protected static void TearDownTest() {
+		public void TearDownTest() {
 
 		}
 

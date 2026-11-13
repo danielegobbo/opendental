@@ -207,6 +207,8 @@ Modifiche autorizzate: `docs/coordinamento/` e i tentativi sopra.
 | `C13-verifica-affermazioni` | opencode | completato — `docs/proposte-codice/verifica-aperte.md`: 4 affermazioni confermate; punti 1, 3, 4 ricontrollati dal coordinatore | 2026-11-13 12:20 |
 | `C12-test-db-config` | codex | completato — `OD_TEST_DB_*` in `TestBase.cs`, porta propagata in `DatabaseTools.cs`; smoke test `CarrierTests` 6/6 contro il container su 3308, rieseguito dal coordinatore | 2026-11-13 12:45 |
 | `C14-docs-numeri` | opencode | completato — `BUILD-NOTES.md` (12 progetti su 33, nuget e `build.ps1`), `docker/README.md` (10.5/10.11), `docs/rust-rewrite-feasibility.md` (154 DLL nella radice); numeri rimisurati dal coordinatore | 2026-11-13 12:45 |
+| `C20-setuptest-pubblici` | codex | completato — 3 `SetupTest` resi `public void`; il coordinatore ha corretto anche 2 `TearDownTest` analoghi segnalati da Codex; le 3 classi ora vengono eseguite (1 test upstream fallisce: `Adjustments_..._UsesClinicProvIfNoSalesTaxDefaultProv`, preesistente) | 2026-11-13 13:20 |
+| `C16-sin-cultura` | opencode | completato — `SInCultureTests.cs`, 14 test: 9 passano, i 5 `_BugAttuale` falliscono come previsto (data → `MinValue`, "1.5" → 15 in it-IT e 0 in pt-AO); frequenza reale del caso decimali da verificare | 2026-11-13 13:20 |
 
 Nota per `codex`: la sandbox rende `.git` di sola lettura e blocca la rete. Se un compito
 richiede la rete (es. `nuget restore`), il coordinatore lo indica e ti avvia con la rete

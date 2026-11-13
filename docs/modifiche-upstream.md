@@ -23,13 +23,13 @@ cd D:\Progetti\opendental-src
 & $git diff --name-status --diff-filter=A d804c19 local/24_3               # file nuovi
 ```
 
-Risultato: **19 file** modificati (7 `.csproj`, 11 `.cs`, 1 `packages.config`), **113 righe
-aggiunte / 72 rimosse** (14 file al 12/11; il 13/11 `FormRpLaserLabels.cs` di C10 e i file dei
-test di C11 e C12; `UnitTests.csproj` compare due volte in tabella, una per commit).
+Risultato: **22 file** modificati (7 `.csproj`, 14 `.cs`, 1 `packages.config`), **119 righe
+aggiunte / 77 rimosse** (14 file al 12/11; il 13/11 `FormRpLaserLabels.cs` di C10 e i file dei
+test di C11, C12, C16, C20; `UnitTests.csproj` compare tre volte in tabella, una per commit).
 Nessun file upstream cancellato o rinominato (`--diff-filter=DRT`: vuoto). Nessun altro file
 modificato (`.gitignore`, `README.md`, ecc.).
 
-## I 19 file
+## I 22 file
 
 | File | Commit | +/- | Motivo | Rischio di conflitto |
 |---|---|---|---|---|
@@ -52,9 +52,13 @@ modificato (`.gitignore`, `README.md`, ecc.).
 | `UnitTestsCore/UnitTestsCore.csproj` | da committare<br>test [upstream]: MSTest da NuGet (C11) | +11/-1 | Come `UnitTests.csproj`, solo `MSTest.TestFramework` (il progetto non contiene test); aggiunto `packages.config` (file nuovo del fork). | **basso** |
 | `UnitTests/Misc/TestBase.cs` | da committare<br>test [upstream]: connessione dei test da variabili d'ambiente (C12) | +11/-3 | Host, porta, utente e password del DB di test da `OD_TEST_DB_*`, default invariati (`localhost`, `3306`, `root`, vuota). | **basso** — righe 54-56 e quattro campi statici |
 | `UnitTestsCore/Misc/DatabaseTools.cs` | da committare<br>test [upstream]: connessione dei test da variabili d'ambiente (C12) | +5/-1 | `SetDbConnection` (MySQL) ignorava `port`: ora passa `host:porta` a `SetDb`. | **basso** |
+| `UnitTests/UnitTests/AdjustmentsTests.cs` | da committare<br>test [upstream]: SetupTest/TearDownTest pubblici (C20) | +2/-2 | `protected static` → `public void` su `SetupTest` e `TearDownTest`: con MSTest 2 la classe veniva scartata. | **basso** |
+| `UnitTests/UnitTests/LimitedBetaFeatureTests.cs` | da committare<br>test [upstream]: SetupTest/TearDownTest pubblici (C20) | +2/-2 | Come sopra. | **basso** |
+| `UnitTests/UnitTests/ChartModulesTests.cs` | da committare<br>test [upstream]: SetupTest/TearDownTest pubblici (C20) | +1/-1 | `private` → `public` su `SetupTest`. | **basso** |
+| `UnitTests/UnitTests.csproj` (terza modifica) | da committare<br>test: SInCultureTests (C16) | +1/-0 | `Compile` del file nuovo `UnitTests\SInCultureTests.cs`. | **basso** — riga nell'elenco dei `Compile` |
 | `OpenDental/Forms Reports/FormRpLaserLabels.cs` | `4a6797b`<br>fix [upstream]: escape SQL e `.Text` mancante nel report etichette (C10) | +2/-2 | Righe 147 e 161: testo dell'utente passato per `POut.String` (un apostrofo rompeva la query); `labInsCoEndAddr` → `labInsCoEndAddr.Text` (in query finiva il nome del controllo). | **basso** — due righe in un report stabile; se upstream corregge per conto suo, tenere la sua versione |
 
-Riepilogo: **1 file ad alto rischio** (`OpenDental.csproj`), **3 a medio**, **15 a basso** (più la seconda modifica di `UnitTests.csproj`, medio).
+Riepilogo: **1 file ad alto rischio** (`OpenDental.csproj`), **3 a medio**, **18 a basso** (più la seconda modifica di `UnitTests.csproj`, medio).
 In tutti i casi una modifica persa si nota subito: i `.csproj` fanno fallire la build (progetti
 proprietari assenti), le pulizie `.cs` fanno solo ricomparire i warning CS0105/CS0168.
 

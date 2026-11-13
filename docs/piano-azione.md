@@ -122,11 +122,12 @@ Aggiornata a ogni compito chiuso.
 | C9-build-script | codex | ✅ chiuso 12/11 — build eseguita dal coordinatore: exit 0, 89 s | `f91d47b` |
 | C10-etichette-sql | codex | ✅ chiuso 13/11 — diff e build verificati; prova manuale del report da fare | `4a6797b` |
 | C11-test-compilabili | codex | ✅ chiuso 13/11 — 0 errori, 1.986 test elencati; 3 classi con `SetupTest` non pubblico | `b433eb3` |
-| C12-test-db-config | codex | ✅ chiuso 13/11 — **cancello fase 1 superato**: `CarrierTests` 6/6 in 33 s sul container 3308 | da committare |
+| C12-test-db-config | codex | ✅ chiuso 13/11 — **cancello fase 1 superato**: `CarrierTests` 6/6 in 33 s sul container 3308 | `79ad02c` |
 | C13-verifica-affermazioni | opencode | ✅ chiuso 13/11 — 4 su 4 confermate; C15 si allarga a retry a ciclo + `IsTableCrashed` a tre stati | `c7ffca4` |
-| C14-docs-numeri | opencode | ✅ chiuso 13/11 — numeri rimisurati e verificati | da committare |
+| C14-docs-numeri | opencode | ✅ chiuso 13/11 — numeri rimisurati e verificati | `b83a15e` |
 | C15-dataconnection | codex | — | |
-| C16-sin-cultura | opencode | — | |
+| C16-sin-cultura | opencode | ✅ chiuso 13/11 — 14 test, 5 `_BugAttuale` falliscono come previsto | da committare |
 | C17-bugreport-privacy | codex | — | |
 | C18-sin-invariante | codex | — | |
 | C19-analizzatori | codex | — | |
+| C20-setuptest-pubblici | codex | ✅ chiuso 13/11 — 3 classi recuperate; 1 test upstream fallisce (preesistente) | da committare |

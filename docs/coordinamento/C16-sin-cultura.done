@@ -1,0 +1,13 @@
+compito: C16-sin-cultura
+esecutore: opencode
+stato: completato
+fine: 2026-11-13 13:06
+output: UnitTests\UnitTests\SInCultureTests.cs (nuovo, 219 righe, 16 test) e UnitTests\UnitTests.csproj (una sola riga, Compile Include alla riga 291)
+sintesi:
+- 16 [TestMethod] in un nuovo [TestClass] che eredita da TestBase (modello POutTests.cs), culture en-US/it-IT/pt-AO, cultura sempre ripristinata (helper RunWithCulture con try/finally + TearDownTest). Nessuna correzione al codice.
+- Atteso 11 verdi e 5 rossi. Rossi, tutti _BugAttuale e con commento sul percorso reale: EnUsTextReadInPtAo, EnUsTextReadInItIt (anche DateT), ItItTextReadInEnUs, Decimal_DbText_ItIt, Decimal_DbText_PtAo.
+- Dati misurati su .NET Framework 4.8 con un probe PowerShell (stesso runtime dei test): in it-IT il punto e' separatore di gruppi ("1.5" -> 15, "1500.50" -> 150050); in pt-AO il punto non e' ammesso (eccezione -> SIn.Decimal restituisce 0); "11/13/2026 14:30" letto in it-IT/pt-AO da MinValue; "13/11/2026 14:30" letto in en-US da MinValue. Gli attesi dei test vengono da queste misure, non da ipotesi.
+- Punto 1 (giro dal database, stessa cultura): evidenza Crud\AdjustmentCrud.cs:52 (PIn.Date(row["AdjDate"].ToString())) e Crud\ActiveInstanceCrud.cs:54-55; PIn eredita SIn senza override (Db\PIn.cs:6). I tre test DbRoundTrip passano anche con la data 2026-01-05, dove solo l'ordine giorno/mese puo' sbagliare.
+- Punto 2 (date come testo tra processi): si', esiste, ed e' la preferenza SecurityLockDate: CentralManager\Db\CentralSyncHelper.cs:54 la formatta con ToShortDateString() e :226 la salva come testo nel DB remoto; la postazione la rilegge con PrefC.GetDate -> PIn.Date (Cache\PrefC.cs:301). Controprova sicura: Prefs.UpdateDateT scrive ISO (Data Interface\Prefs.cs:442,453) come FormDepositEdit.cs:123,903. Il Middle Tier non e' un percorso testuale: XmlSerializer (Remoting\XmlConverterSerializer.cs:36) trasporta xsd:dateTime, e i file .xml usano tipi forti (SheetFramework\SheetsInternal.cs:108, DataConnectionBase\ConnectionStoreBase.cs:209).
+- Non compilato e non eseguito, come richiesto. File .cs in CRLF + BOM e tab, come il resto di UnitTests; csproj con una sola riga aggiunta e terminazioni invariate.
+manca: nulla

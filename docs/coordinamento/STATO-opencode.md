@@ -1,35 +1,50 @@
 esecutore: opencode
-compito: C14-docs-numeri
+compito: C16-sin-cultura
 stato: completato
-aggiornato: 2026-11-13 12:19
-fatto: corretti e rimisurati i numeri dei tre documenti; 5 modifiche in 3 file (il `154` è confermato, ho aggiunto solo la precisazione radice/sottocartelle).
-- misure eseguite il 2026-11-13 (sola lettura):
-  - progetti in `OpenDental.sln`: 33 voci `Project(...)`, di cui 21 con file esistente e 12 mancanti (comando: `Select-String OpenDental.sln -Pattern '^Project\('` + `Test-Path` sul percorso relativo). Mancanti, in ordine di comparsa: xEHR, OpenDentalHelp, OpenDentalWebCore, xCDT, xODCrypt, OpenDentalSocket, VirtualWeb, OpenDentBusiness.ODXam, xImagingDeviceManager, xODApi, OpenDentBusiness.WebApis, xBridges. Il documento diceva 13 progetti e 34 voci.
-  - `Required dlls\`: 154 file `.dll` nella radice (numero del documento corretto), 157 file totali nella radice (154 .dll + 2 .exe + 1 .winmd), 173 file e 169 `.dll` includendo le 3 sottocartelle (comando: `Get-ChildItem 'Required dlls' -File` e `-Recurse`)
-  - `docker/Dockerfile:1`: `FROM mariadb:10.11` (comando: lettura del file)
-  - `D:\nuget\nuget.exe`: presente (`Test-Path` -> True); `build.ps1` righe 136-157 (restore su RdlEngine, SlowQueryLogTool, UnitTests, UnitTestsCore), 161-185 (OpenDental x86 + Direct2dWrapper Win32), 187-200 (copia delle tre DLL native)
+aggiornato: 2026-11-13 13:06
+fatto: creato `UnitTests\UnitTests\SInCultureTests.cs` (219 righe, 16 `[TestMethod]`, CRLF + BOM, tab) e aggiunta **una sola** riga `<Compile Include="UnitTests\SInCultureTests.cs" />` in `UnitTests\UnitTests.csproj` (dopo `POutTests.cs`, riga 291). Nessuna correzione al codice: solo test.
 
-### Tabella modifiche
+### Come ho ricavato gli attesi
+Ho misurato il comportamento reale di `DateTime.Parse` e `Convert.ToDecimal` su .NET Framework 4.8 (lo stesso runtime dei test) con uno script temporaneo eseguito con `powershell.exe -NoProfile` (5.1), impostando `Thread.CurrentThread.CurrentCulture` e provando i valori usati nei test. Dati misurati:
 
-| file | riga (dopo) | prima | dopo | comando / evidenza |
-|---|---|---|---|---|
-| BUILD-NOTES.md | 40-42 | `non include 13 progetti proprietari` | `non include 12 progetti proprietari (2026-11-13: Select-String su OpenDental.sln + Test-Path sulle 33 voci -> 12 mancanti, 21 presenti)` | `Select-String OpenDental.sln -Pattern '^Project\('` + `Test-Path`: 33 voci, 21 presenti, 12 mancanti |
-| BUILD-NOTES.md | 75-79 | `13 progetti su 34 non esistono nel repo` + 6 nomi con `…` | `12 progetti su 33` + i 12 nomi completi + nota data/comando | come sopra |
-| BUILD-NOTES.md | 31-34 | assente | nota: `nuget.exe` è in `D:\nuget\nuget.exe`; `.\build.ps1 -Restore` dalla radice fa restore, build, wrapper C++, copia delle DLL | `Test-Path D:\nuget\nuget.exe` -> True; lettura di `build.ps1` |
-| docker/README.md | 10-11 | assente | frase: il datadir di prova è 10.5, il server `mariadb:10.11` (`docker/Dockerfile:1`) | lettura di `docker/Dockerfile` |
-| docs/rust-rewrite-feasibility.md | 63-64 | `154 DLL in Required dlls:` | `154 DLL nella radice di Required dlls` + nota data/comando | `Get-ChildItem 'Required dlls' -File` filtrato `.dll` -> 154 nella radice; 169 con le 3 sottocartelle (.NET Core 3, .NET Standard 10, Sparks3D 2); 157 file totali nella radice |
+| cultura | separatore decimale / gruppi | data breve | `Parse("05/04/2026")` | `Parse("11/13/2026 14:30")` | `ToDecimal("1.5")` | `ToDecimal("1,5")` |
+|---|---|---|---|---|---|---|
+| en-US | `.` / `,` | M/d/yyyy | 2026-05-04 | 2026-11-13 14:30 | 1.5 | 15 |
+| it-IT | `,` / `.` | dd/MM/yyyy | 2026-04-05 | eccezione | 15 | 1.5 |
+| pt-AO | `,` / spazio | dd/MM/yyyy | 2026-04-05 | eccezione | eccezione | 1.5 |
 
-### Segnalazioni (non modificate)
+### Test e esito atteso
+| # | test | esito atteso | perché |
+|---|---|---|---|
+| 1-3 | `..._DbRoundTrip_EnUs` / `_ItIt` / `_PtAo` | **passa** | `DateTime.ToString()` e `SIn.Date` usano la stessa cultura: il giro `row[...].ToString()` -> parse torna al valore di partenza in tutte e tre |
+| 4 | `..._MySqlDateFormat_AllCultures` | **passa** | `"2026-11-13 14:30:00"` e `"2026-11-13"` non dipendono dai separatori locali e si leggono in tutte e tre |
+| 5-7 | `..._UserInput_AmbiguousDayMonth_EnUs` / `_ItIt` / `_PtAo` | **passa** | `"05/04/2026"`: 4 maggio in en-US, 5 aprile in it-IT e pt-AO, come deve essere per l'input utente |
+| 8 | `..._EnUsTextReadInPtAo_BugAttuale` | **fallisce** | oggi `SIn.Date` restituisce `MinValue` (eccezione inghiottita, `SIn.cs:83-86`) invece del 2026-11-13 scritto in en-US |
+| 9 | `..._EnUsTextReadInItIt_BugAttuale` | **fallisce** | idem, anche per `SIn.DateT` |
+| 10 | `..._ItItTextReadInEnUs_BugAttuale` | **fallisce** | "13/11/2026 14:30:00" letto in en-US: mese 13 -> `MinValue` |
+| 11 | `..._Decimal_DbText_EnUs` | **passa** | in en-US il punto è il separatore decimale: `"1.5"` e `"1500.50"` si leggono correttamente |
+| 12 | `..._Decimal_DbText_ItIt_BugAttuale` | **fallisce** | in it-IT il punto è separatore di gruppi: `"1.5"` -> 15 e `"1500.50"` -> 150050 |
+| 13 | `..._Decimal_DbText_PtAo_BugAttuale` | **fallisce** | in pt-AO il punto non è ammesso: eccezione -> `SIn.Decimal` restituisce **0** |
+| 14 | `..._Decimal_UserInputComma_ItItAndPtAo` | **passa** | `"1,5"` digitato dall'utente vale 1,5 in it-IT e pt-AO |
+| 15 | `..._Decimal_CommaIsGroupSeparator_EnUs` | **passa** | documenta il conflitto: lo stesso `"1,5"` in en-US vale 15 |
+| 16 | `..._EmptyAndInvalid_ReturnDefaults` | **passa** | contratto silenzioso: `""` e `"13/13/2026"` danno `MinValue` / `0` |
 
-- `CLAUDE.md` (protetto): riga 25-26 `13 of 34 projects are proprietary` -> misurato **12 su 33**; riga 57 commento `# MariaDB 10.5 on :3306` -> il server è 10.11 (datadir 10.5). Le righe 35-39 invece documentano già `nuget.exe` in `D:\nuget\nuget.exe`, niente da aggiungere. Da correggere a cura del coordinatore.
-- `docs/rust-rewrite-feasibility.md`: lo stesso `13` errato compare anche alle righe **26, 126 (`13 progetti su 34`), 182, 259, 310**, fuori dal punto assegnato (a me era chiesto solo il numero di DLL): non li ho toccati per non allargare il diff. Se vuoi, sono cinque sostituzioni `13` -> `12` (`34` -> `33` a riga 126).
-- `docker/README.md` **non cita** `nuget restore` né `build.ps1` (grep `nuget|build.ps1|restore` senza risultati): nessuna aggiunta oltre alla frase 10.5/10.11, come da condizione del compito.
-- In `docs/rust-rewrite-feasibility.md` il numero `154` è confermato; ho reso esplicito che è il conteggio della radice, perché includendo le tre sottocartelle sono 169 e con i 3 file non-DLL a fianco 173. Se preferisci tornare al testo secco, è una sola riga.
+Totale atteso: **11 verdi, 5 rossi** (i cinque `_BugAttuale`). Se il coordinatore vede un rosso fuori da quei cinque, è un mio errore di atteso, non un difetto del codice.
 
-### Ambiente / divieti
+### Evidenze richieste dal compito
 
-- Due comandi shell sono stati **negati** e non li ho ritentati in quella forma: (1) una `Select-String` che conteneva il nome del file di guida protetto (regola `*CLAUDE.md*`); (2) una `Select-String` su più file che conteneva sia `docker\README.md` sia la parola `datadir` (regola `*docker*data*`, falso positivo). Nessuna delle due era un'azione vietata: erano letture. Il contenuto del file di guida, che il compito mi chiede di controllare, l'ho letto con gli strumenti di lettura (consentiti) e non ho ritentato il comando shell.
-- Terminazioni di riga: tutti i file toccati sono LF-only (0 CRLF, nessun BOM, nessun carattere sostituito) sia prima sia dopo; le modifiche non hanno introdotto righe miste.
-- Nessuna build, nessun database, nessun comando git di scrittura. Modificati solo i file autorizzati.
+**Punto 1 — giro dal database (stessa cultura).** `OpenDentBusiness\Crud\AdjustmentCrud.cs:52`: `adjustment.AdjDate=PIn.Date(row["AdjDate"].ToString())` — la colonna `DataTable` è un `DateTime`, `.ToString()` la formatta con la cultura corrente e `SIn.Date` la rilegge con la stessa; `Crud\ActiveInstanceCrud.cs:54-55` fa lo stesso con `PIn.DateT`. `PIn` è `SIn` senza override (`OpenDentBusiness\Db\PIn.cs:6`), quindi i test su `SIn` coprono il CRUD. Test 1-3.
+
+**Punto 2 — cultura diversa tra scrittura e lettura: succede, sì.** Il percorso verificato è la preferenza `SecurityLockDate`:
+- `CentralManager\Db\CentralSyncHelper.cs:54`: `_securityLockDate=PrefC.GetDate(PrefName.SecurityLockDate).ToShortDateString();` — formattazione **dipendente dalla cultura**;
+- `CentralManager\Db\CentralSyncHelper.cs:226`: `Prefs.UpdateStringNoCache(PrefName.SecurityLockDate,_securityLockDate);` — quel testo finisce nel database del server remoto, scritto da una macchina (Central Manager) diversa da quella che lo legge;
+- `OpenDentBusiness\Cache\PrefC.cs:301`: `PrefC.GetDate` = `PIn.Date(Prefs.GetOne(prefName).ValueString)` — letto con la cultura **della postazione**;
+- controprova del percorso sicuro: `Prefs.UpdateDateT` scrive `POut.DateT(newValue,false)` (`Data Interface\Prefs.cs:442,453`), cioè `yyyy-MM-dd HH:mm:ss` invariante; `OpenDental\Forms\FormDepositEdit.cs:123,903` usa quel formato per `DateDepositsStarted`.
+- Il **Middle Tier non è un percorso testuale**: gli argomenti passano da `XmlSerializer` (`OpenDentBusiness\Remoting\XmlConverterSerializer.cs:36`), dove un `DateTime` viaggia come `xsd:dateTime` invariante. Anche i file (`.xml`) usano `XmlSerializer` con tipi forti (`SheetFramework\SheetsInternal.cs:108`, `DataConnectionBase\ConnectionStoreBase.cs:209`).
+
+### Note
+- I test chiamano `SIn` (namespace `DataConnectionBase`): `UnitTests.csproj:602` referenzia già quel progetto.
+- Nessuna compilazione e nessuna esecuzione, come richiesto; gli esiti attesi vengono dalle misure sopra, non dall'esecuzione della suite.
+- Stile: tab, `if(x) {`, commenti `///<summary>`; cultura sempre ripristinata (helper `RunWithCulture` con `try/finally` più `TearDownTest`).
 in corso: niente
 prossimo: nessuno
