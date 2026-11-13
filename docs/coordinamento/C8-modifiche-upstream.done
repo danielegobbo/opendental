@@ -1,0 +1,11 @@
+compito: C8-modifiche-upstream
+esecutore: opencode
+stato: completato
+fine: 2026-11-12 14:44
+output: docs/modifiche-upstream.md
+sintesi:
+- 14 file di Open Dental modificati dal fork (6 .csproj, 8 .cs), 65 righe aggiunte / 64 rimosse; nessun file cancellato o rinominato; nessun file modificato fuori dai 14 attesi
+- tabella con, per ogni file: percorso, commit (hash + titolo), righe +/-, motivo in una frase, rischio con il perché; 1 alto (OpenDental.csproj), 3 medi (xDataConnectionBase, OpenDentBusiness, WpfControlsOD), 10 bassi
+- motivi verificati sui diff: i 6 .csproj (commit 2194a54) convertono i ProjectReference ai progetti proprietari in Reference+HintPath su `Required dlls\` e aggiungono a WpfControlsOD le configurazioni x86; gli 8 .cs sono pulizia warning (ef7a130: 3 using duplicati, CS0105; 3b8359b: 7 catch e 2 locali inutilizzati, CS0168)
+- in coda: sezione "Come aggiornare questo file" (procedura di merge + una riga per i tre commit che porterebbero `[upstream]`, oggi nessuno lo ha) e sezione "File nuovi del fork" (solo elenco: 38 file, cartelle raggruppate)
+- numeri e commit presi dai comandi git in lettura (diff --stat/--numstat/--name-status, log --oneline per file, diff -U0) e ricontrollati: 14/14 commit della tabella coincidono con `git log`; nessuna build, nessun comando di scrittura, database non avviato

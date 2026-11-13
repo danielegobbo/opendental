@@ -1,0 +1,10 @@
+compito: C9-build-script
+esecutore: codex
+stato: parziale
+fine: 2026-11-12 14:40
+output: build.ps1; docs/coordinamento/STATO-codex.md; docs/coordinamento/DOMANDE.md
+sintesi:
+- Creato build.ps1 con i parametri richiesti, ricerca MSBuild, restore condizionale, build gestita/nativa e copia DLL; temporanei su D:, log e riepilogo.
+- Una sola prova Release: exit 1 dopo 8,62 s al primo MSBuild; 0 warning e 0 errori raccolti in log privi di diagnostiche. Causa non accertata, nessun rilancio.
+- Exe e tre DLL presenti ma preesistenti; wrapper e copia non raggiunti. Segnalati processi MSBuild residui non attribuiti e diniego Get-CimInstance. Nessuna installazione o avvio.
+manca: Collaudo riuscito end-to-end; il coordinatore deve accertare il fallimento MSBuild e i processi residui prima di autorizzare una nuova prova. Dettagli e limiti in STATO-codex.md e DOMANDE.md.

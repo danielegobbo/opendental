@@ -200,10 +200,13 @@ Modifiche autorizzate: `docs/coordinamento/` e i tentativi sopra.
 | `C5-proposta-codice-opencode` | opencode | completato — `docs/proposte-codice/opencode.md`; confronto in `confronto.md` | 2026-11-12 12:15 |
 | `C6-proposta-codice-codex` | codex | completato — `docs/proposte-codice/codex.md`; confronto in `confronto.md` | 2026-11-12 12:12 |
 | `C7-percorsi-installazione` | opencode | completato — `C:\OpenDental` → `D:\Progetti\OpenDental` in `install-local.ps1`, `BUILD-NOTES.md`, `docker/README.md`; diff verificato | 2026-11-12 14:12 |
+| `C8-modifiche-upstream` | opencode | completato — `docs/modifiche-upstream.md`, 14 file e conteggi verificati dal coordinatore | 2026-11-12 14:50 |
+| `C9-build-script` | codex | completato — `build.ps1`; nella sandbox MSBuild fallisce (nodi worker orfani), eseguito dal coordinatore: exit 0, 89 s, 0 errori, 1.178 + 14 warning C++ | 2026-11-12 14:50 |
 
 Nota per `codex`: la sandbox rende `.git` di sola lettura e blocca la rete. Se un compito
 richiede la rete (es. `nuget restore`), il coordinatore lo indica e ti avvia con la rete
-abilitata.
+abilitata. **MSBuild non funziona nella sandbox** (C9: esce con codice 1 senza diagnostiche e
+lascia nodi worker orfani): non lanciare build; le esegue il coordinatore con `.\build.ps1`.
 
 ---
 
