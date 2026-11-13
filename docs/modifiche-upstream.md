@@ -1,0 +1,93 @@
+# File di Open Dental modificati dal fork
+
+Aggiornato: 12 novembre 2026. Base upstream `vendor/24_3` = `d804c19` (*version 24.3.63.0*);
+fork `local/24_3` (HEAD `f91acd9`).
+
+Serve a chi fa il merge del prossimo rilascio: dice quali file di Open Dental il fork ha toccato,
+con quale commit, perché, e quanto è probabile un conflitto. I file **nuovi** del fork (docker,
+script, docs, agenti) non si scontrano con upstream: sono solo elencati in fondo.
+Conteggi presi dallo stato **committato** di `local/24_3`: il lavoro non ancora committato
+(`build.ps1`, `docs/piano-azione.md`, `docker/docker-compose.test.yml`) non è incluso.
+
+## Comandi usati
+
+```powershell
+$git = "C:\Users\a068515\Desktop\Tools\GitPortable\cmd\git.exe"
+cd D:\Progetti\opendental-src
+& $git diff --stat --diff-filter=M d804c19 local/24_3                      # elenco + righe
+& $git diff --numstat --diff-filter=M d804c19 local/24_3                   # +/-
+& $git diff --name-status --diff-filter=DRT d804c19 local/24_3             # cancellati/rinominati
+& $git diff -U0 d804c19 local/24_3 -- "*.cs"                               # righe cambiate
+& $git log --oneline d804c19..local/24_3 -- <file>                         # commit per file
+& $git log --oneline d804c19..local/24_3                                   # 18 commit del fork
+& $git diff --name-status --diff-filter=A d804c19 local/24_3               # file nuovi
+```
+
+Risultato: **14 file** modificati (6 `.csproj`, 8 `.cs`), **65 righe aggiunte / 64 rimosse**.
+Nessun file upstream cancellato o rinominato (`--diff-filter=DRT`: vuoto). Nessun altro file
+modificato (`.gitignore`, `README.md`, ecc.).
+
+## I 14 file
+
+| File | Commit | +/- | Motivo | Rischio di conflitto |
+|---|---|---|---|---|
+| `DataConnectionBase/xDataConnectionBase.csproj` | `2194a54`<br>build: adapt public 24_3 sources for local x86 build | +3/-4 | `ProjectReference` a `..\..\CDT\xCDT.csproj` (progetto proprietario assente dal fork) sostituito da `Reference` + `HintPath` a `Required dlls\CDT.dll`. | **medio** — hunk unico e meccanico, ma se si perde la build locale fallisce subito (progetto referenziato inesistente) |
+| `OpenDentBusiness/OpenDentBusiness.csproj` | `2194a54`<br>build: adapt public 24_3 sources for local x86 build | +3/-4 | Come sopra: `xCDT` → `Required dlls\CDT.dll`. | **medio** — file da 3.018 righe ma hunk isolato nei `ProjectReference` |
+| `OpenDental/OpenDental.csproj` | `2194a54`<br>build: adapt public 24_3 sources for local x86 build | +18/-24 | Sei `ProjectReference` proprietari (`xBridges`, `xCDT`, `xImagingDeviceManager`, `xODApi`, `OpenDentalHelp`, `VirtualWeb`) convertiti in `Reference` + `HintPath` alle DLL in `Required dlls\` (già presenti in upstream). | **alto** — file da 11.191 righe, cambia a ogni rilascio; i 6 riferimenti stanno in un unico `ItemGroup` che upstream può estendere con un nuovo progetto |
+| `OpenDentalServer/OpenDentalServer.csproj` | `2194a54`<br>build: adapt public 24_3 sources for local x86 build | +3/-4 | Come sopra: `xCDT` → `Required dlls\CDT.dll`. | **basso** — file da 145 righe, toccato raramente |
+| `UnitTests/UnitTests.csproj` | `2194a54`<br>build: adapt public 24_3 sources for local x86 build | +3/-4 | `ProjectReference` a `OpenDentalHelp.csproj` → `Reference` a `Required dlls\OpenDentalHelp.dll`. | **basso** — upstream aggiunge file di test al gruppo `Compile`, non ai `ProjectReference` |
+| `WpfControlsOD/WpfControlsOD.csproj` | `2194a54`<br>build: adapt public 24_3 sources for local x86 build | +28/-12 | Tre `ProjectReference` (`VirtualWeb`, `xCDT`, `OpenDentalHelp`) convertiti in `Reference`; **inoltre** aggiunte le configurazioni `Debug\|x86` e `Release\|x86` (prima c'erano solo `AnyCPU`) perché la soluzione compila x86. | **medio** — se upstream aggiunge a sua volta le configurazioni x86 si duplicano i `PropertyGroup` (MSBuild non fallisce, vince l'ultimo) e va tenuto il loro; l'output passa a `bin\x86\Release\` |
+| `OpenDental/Forms/FormCounties.designer.cs` | `ef7a130`<br>chore(cleanup): remove duplicate using directives (CS0105) | +0/-1 | Duplicato di `using System;` (era la riga 2) rimosso. | **basso** — riga singola; se il designer viene rigenerato torna il duplicato (e il warning, innocuo) |
+| `OpenDental/User Controls/Preferences/UserControlChartGeneral.cs` | `ef7a130`<br>chore(cleanup): remove duplicate using directives (CS0105) | +0/-1 | Riga 13: `using OpenDentBusiness;` duplicato rimosso. | **basso** — riga singola, area stabile |
+| `OpenDental/User Controls/Preferences/UserControlFamilyInsurance.cs` | `ef7a130`<br>chore(cleanup): remove duplicate using directives (CS0105) | +0/-1 | Riga 12: `using OpenDentBusiness;` duplicato rimosso. | **basso** — riga singola, area stabile |
+| `OpenDental/Forms/FormMessageToPayEdit.cs` | `3b8359b`<br>chore(cleanup): remove unused catch variables and dead locals (CS0168) | +1/-1 | Riga 148: `catch(Exception ex)` → `catch(Exception)`, la variabile non era usata. | **basso** — riga singola |
+| `OpenDental/Forms/FormPayment.cs` | `3b8359b`<br>chore(cleanup): remove unused catch variables and dead locals (CS0168) | +0/-1 | Riga 1018: rimosso il locale `long provNum;` mai usato in `GetProvNum()`. | **basso** — metodo molto modificato da upstream, ma la riga non serve: se ricompare è solo un warning |
+| `OpenDental/InternalTools/Job Manager/FormJobManager.cs` | `3b8359b`<br>chore(cleanup): remove unused catch variables and dead locals (CS0168) | +3/-3 | Righe 357, 366, 2109: `catch(Exception ex)` → `catch(Exception)`. | **basso/medio** — il Job Manager cambia spesso: se upstream riscrive quei blocchi la modifica si perde senza danni (solo CS0168) |
+| `OpenDental/User Controls/Preferences/UserControlManageGeneral.cs` | `3b8359b`<br>chore(cleanup): remove unused catch variables and dead locals (CS0168) | +3/-3 | Righe 45, 55, 65: `catch(Exception ex)` → `catch(Exception)` nei tre `Process.Start` dei manuali. | **basso** — blocchi stabili |
+| `OpenDental/User Controls/UserControlSecurityTree.cs` | `3b8359b`<br>chore(cleanup): remove unused catch variables and dead locals (CS0168) | +0/-1 | Riga 746: rimosso il locale `GroupPermission perm;` inutilizzato. | **basso** — riga singola |
+
+Riepilogo: **1 file ad alto rischio** (`OpenDental.csproj`), **3 a medio**, **10 a basso**.
+In tutti i casi una modifica persa si nota subito: i `.csproj` fanno fallire la build (progetti
+proprietari assenti), le pulizie `.cs` fanno solo ricomparire i warning CS0105/CS0168.
+
+## Come aggiornare questo file
+
+Quando arriva un rilascio upstream:
+1. `git fetch upstream`; aggiornare `vendor/<versione>` al commit del rilascio.
+2. Creare il branch di prova da `local/24_3` e lanciare il merge; risolvere i conflitti usando la
+   tabella qui sopra (per i `.csproj` la regola è una sola: `<ProjectReference>` verso un progetto
+   assente → `<Reference>` + `HintPath` in `Required dlls\`).
+3. Rilanciare i comandi di sopra con `vendor/<versione>` al posto di `d804c19` e `local/<versione>`
+   al posto di `local/24_3`; riscrivere tabella, conteggi e data.
+4. Togliere dalla tabella i file che upstream ha corretto per conto suo (es. se upstream elimina i
+   `using` duplicati, la riga di `ef7a130` sparisce).
+
+Verifica per commit (oggi **nessun** commit porta il marcatore `[upstream]` previsto dalla
+strategia §5, perché la convenzione è arrivata dopo; questi sono i tre che lo meriterebbero):
+
+- `2194a54` build: adapt public 24_3 sources for local x86 build — controllare che nei 6 `.csproj` non siano tornati `ProjectReference` ai progetti proprietari (`..\..\CDT\xCDT.csproj`, `..\..\Bridges\xBridges.csproj`, `..\..\ImagingDeviceManager\xImagingDeviceManager.csproj`, `..\..\ODApi\xODApi.csproj`, `..\..\OpenDentalHelp\OpenDentalHelp\OpenDentalHelp.csproj`, `..\..\..\Unversioned\VirtualWeb\VirtualWeb.csproj`) e che `WpfControlsOD` abbia ancora `Debug|x86`/`Release|x86`.
+- `ef7a130` chore(cleanup): remove duplicate using directives (CS0105) — verificare che i 3 `using` duplicati non siano ricomparsi (o togliere la riga se upstream li ha già eliminati).
+- `3b8359b` chore(cleanup): remove unused catch variables and dead locals (CS0168) — verificare i 7 `catch(Exception)` e i 2 locali rimossi; se upstream ha toccato quelle righe, rifare la pulizia a mano (perderla non è un problema).
+
+## File nuovi del fork
+
+Nessun conflitto possibile: sono file che in `d804c19` non esistono (38 file, tutti committati;
+cartelle raggruppate).
+
+- `.gitignore`
+- `AGENTS.md`
+- `BUILD-NOTES.md`
+- `CLAUDE.md`
+- `ISTRUZIONI.md`
+- `install-local.ps1`
+- `.claude/skills/gestione-agenti/`
+- `.codex/rules/executor.rules`
+- `scripts/run-executor.ps1`
+- `docker/`
+- `docs/coordinamento/`
+- `docs/proposte-codice/`
+- `docs/localizzazione-pt-AO-fattibilita.md`
+- `docs/proposta-miglioramenti.md`
+- `docs/rust-rewrite-feasibility.md`
+- `docs/rewrite-architecture-proposal.md`
+- `docs/strategia-migliorie.md`

@@ -1,0 +1,44 @@
+# Database per i test automatici (UnitTests), separato da quello di sviluppo.
+#
+#   docker compose -f docker/docker-compose.test.yml up -d
+#   docker compose -f docker/docker-compose.test.yml down -v     # azzera
+#
+# I test (UnitTests\Misc\TestBase.cs) si collegano come root con password VUOTA e creano da soli
+# il database unittest<Major><Minor> (es. unittest243). Per questo:
+#   - root senza password, ma porta pubblicata SOLO su 127.0.0.1 (non raggiungibile dalla rete);
+#   - porta 3307, per non scontrarsi con il container di sviluppo su 3306;
+#   - nessun dato precaricato: immagine mariadb ufficiale, volume proprio.
+# I test si puntano qui con le variabili OD_TEST_DB_HOST=localhost e OD_TEST_DB_PORT=3307
+# (compito C12 di docs/piano-azione.md).
+# I parametri del server sono gli stessi del container di sviluppo (vedi docker/README.md) e
+# valgono solo alla creazione del volume.
+
+name: opendental-test
+
+services:
+  db-test:
+    image: mariadb:10.11
+    container_name: opendental-db-test
+    restart: "no"
+    command:
+      - --sql-mode=
+      - --lower-case-table-names=1
+      - --default-storage-engine=MyISAM
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+      - --max-allowed-packet=64M
+    environment:
+      MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - od-test-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  od-test-data:
