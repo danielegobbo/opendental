@@ -107,7 +107,9 @@ $session = if ((-not $NewSession) -and (Test-Path $sessionFile)) { (Get-Content 
 
 switch ($Agent) {
     "opencode" {
-        if (-not $session) { $session = "ses_odesecutore" }
+        # La sessione opencode resta legata alla cartella in cui e' nata: un ID fisso riaprirebbe
+        # sempre la stessa (anche con -NewSession). Ne genera uno nuovo a ogni sessione nuova.
+        if (-not $session) { $session = "ses_od" + ($stamp -replace '-', '') }
         if (-not $Model)   { $Model = "deepseek/deepseek-flash" }
         $exe = "opencode"
         $agentArgs = @("run", "--auto", "--title", "Esecutore opendental", "--session", $session, "--model", $Model, $Message)
