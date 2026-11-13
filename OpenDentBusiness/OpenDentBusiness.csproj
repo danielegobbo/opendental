@@ -716,6 +716,7 @@
     <Compile Include="InternalTools\WebChat\WebChatMisc.cs" />
     <Compile Include="Misc\ConvertDatabases7.cs" />
     <Compile Include="Misc\ConvertDatabases8.cs" />
+    <Compile Include="Misc\CrashReportLocal.cs" />
     <Compile Include="Misc\Currency.cs" />
     <Compile Include="Misc\FamilyBalancer.cs" />
     <Compile Include="Misc\FHIRUtils.cs" />

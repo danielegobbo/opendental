@@ -437,6 +437,7 @@
     <Compile Include="Misc\SchemaT.cs" />
     <Compile Include="UnitTests\ODInstallerTests.cs" />
     <Compile Include="UnitTests\FriendlyExceptionTests.cs" />
+    <Compile Include="UnitTests\CrashReportLocalTests.cs" />
     <Compile Include="UnitTests\CultureWriteTests.cs" />
     <Compile Include="UnitTests\DataConnectionRobustnessTests.cs" />
     <Compile Include="UnitTests\DataConnectionTests.cs" />

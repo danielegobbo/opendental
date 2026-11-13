@@ -657,6 +657,7 @@ namespace OpenDental{
 			Logger.LogToPath("LogOnOpenDentalUser",LogPath.Startup,LogPhase.End);
 			//At this point a user has successfully logged in.  Flag the userod cache as safe to cache data.
 			Userods.SetIsCacheAllowed(true);
+			CrashReportLocal.FlushPending();//Retry local crash alerts after successful DB authentication.
 			//Active Instances Validation for OD Cloud
 			if(!ActiveInstanceUnderLimit()) {
 				return;
@@ -3917,14 +3918,14 @@ namespace OpenDental{
 			return true;
 		}
 
-		///<summary>Catches an exception from signal processing and sends the first one to HQ.</summary>
+		///<summary>Catches an exception from signal processing and records the first one locally.</summary>
 		private void SignalsTickExceptionHandler(Exception ex) {
 			//If an exception happens during processing signals, we will not close the program because the user is not trying to do anything. We will
-			//send the first exception to HQ.
+			//record the first exception locally and create an internal alert.
 			if(_exceptionSignalsTick==null) {
 				_exceptionSignalsTick=new Exception("SignalsTick exception.",ex);
 				ODException.SwallowAnyException(() => {
-					BugSubmissions.SubmitException(_exceptionSignalsTick,patNumCur: PatNumCur,moduleName: GetSelectedModuleName());
+					BugSubmissions.SubmitException(_exceptionSignalsTick,moduleName: GetSelectedModuleName());
 				});
 			}
 		}
@@ -8226,8 +8227,8 @@ namespace OpenDental{
 			}
 			catch(Exception ex) {
 				try {
-					//Allow the program to close quietly, but send us at HQ a bug report so we can look into the problem.
-					BugSubmissions.SubmitException(ex,patNumCur:PatNumCur);
+					//Allow the program to close quietly, recording the failure locally with an internal alert.
+					BugSubmissions.SubmitException(ex);
 				}
 				catch(Exception exp) {
 					exp.DoNothing();

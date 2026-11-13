@@ -17,6 +17,9 @@ namespace OpenDental {
 	static class ProgramEntry {
 		[STAThread]
 		static void Main(string[] args) {
+			AppDomain.CurrentDomain.UnhandledException+=(sender,e) => {
+				CrashReportLocal.Report(e.ExceptionObject as Exception,out _,Thread.CurrentThread.Name,"AppDomain");
+			};
 			System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
 			//Application.EnableVisualStyles() uses version 6 of comctl32.dll instead of version 5.
 			//See https://support.microsoft.com/en-us/topic/system-accessviolationexception-occurs-with-tooltips-in-windows-forms-application-71a775b2-8a03-6846-f810-76930766cda0?ui=en-us&rs=en-us&ad=us
@@ -41,11 +44,10 @@ namespace OpenDental {
 				Security.CurComputerName=ODEnvironment.MachineName;
 			}
 			catch(Exception e) {
-				FriendlyException.Show("Critical Error: "+e.Message,e,isUnhandledException:true);
+				BugSubmissions.SubmitException(e,out string displayMsg,moduleName:"Initialization");
+				FriendlyException.Show(displayMsg,e,isUnhandledException:true);
 				return;
 			}
-			//Register an EventHandler which handles unhandled exceptions.
-			//AppDomain.CurrentDomain.UnhandledException+=new UnhandledExceptionEventHandler(OnUnhandeledExceptionPolicy);
 			bool isSecondInstance=false ;//or more.
 			Process[] processes=Process.GetProcesses();
 			for(int i=0;i<processes.Length;i++) {
@@ -111,21 +113,12 @@ namespace OpenDental {
 				}
 			}
 			FormOpenDental formOpenDental=new FormOpenDental(commandLineArgs);
-			Exception submittedException=null;
 			Action<Exception,string> actionUnhandled=new Action<Exception,string>((e,threadName) => {
-				//Try to automatically submit a bug report to HQ.
-				string displayMsg="";
-				try {
-					//We want to submit a maximum of one exception per instance of OD.
-					if(submittedException==null) {
-						submittedException=e;
-						BugSubmissions.SubmitException(e,out displayMsg,threadName,FormOpenDental.PatNumCur,formOpenDental.GetSelectedModuleName());
-					}
-				}
-				catch(Exception ex) {
-					ex.DoNothing();
-				}
-				FriendlyException.Show((displayMsg.IsNullOrEmpty()) ? "Critical Error: "+e.Message : displayMsg,e,isUnhandledException:true);
+				string displayMsg="Application error. Contact the practice director.";
+				string moduleName="ProgramEntry";
+				ODException.SwallowAnyException(() => moduleName=formOpenDental.GetSelectedModuleName());
+				BugSubmissions.SubmitException(e,out displayMsg,threadName,moduleName:moduleName);
+				FriendlyException.Show(displayMsg,e,isUnhandledException:true);
 				formOpenDental.ProcessKillCommand();
 			});
 			CodeBase.ODThread.RegisterForUnhandledExceptions(formOpenDental,actionUnhandled);

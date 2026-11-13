@@ -23,14 +23,15 @@ cd D:\Progetti\opendental-src
 & $git diff --name-status --diff-filter=A d804c19 local/24_3               # file nuovi
 ```
 
-Risultato: **28 file** modificati (7 `.csproj`, 20 `.cs`, 1 `packages.config`), **325 righe
-aggiunte / 197 rimosse** (14 file al 12/11; il 13/11 `FormRpLaserLabels.cs` di C10,
-`DataConnection.cs` di C15, i 5 file di C18 e i file dei test di C11, C12, C15, C16, C18, C20;
-`UnitTests.csproj` compare cinque volte in tabella, una per commit).
+Risultato: **32 file** modificati (7 `.csproj`, 24 `.cs`, 1 `packages.config`), **350 righe
+aggiunte / 258 rimosse** (14 file al 12/11; il 13/11 `FormRpLaserLabels.cs` di C10,
+`DataConnection.cs` di C15, i 5 file di C18, i 4 file di C17 e i file dei test di C11, C12, C15,
+C16, C17, C18, C20; `UnitTests.csproj` e `OpenDentBusiness.csproj` compaiono più volte in
+tabella, una per commit).
 Nessun file upstream cancellato o rinominato (`--diff-filter=DRT`: vuoto). Nessun altro file
 modificato (`.gitignore`, `README.md`, ecc.).
 
-## I 28 file
+## I 32 file
 
 | File | Commit | +/- | Motivo | Rischio di conflitto |
 |---|---|---|---|---|
@@ -65,6 +66,12 @@ modificato (`.gitignore`, `README.md`, ecc.).
 | `OpenDental/Logic/FeeL.cs` | da committare<br>fix [upstream]: (C18) | +2/-2 | Import del listino (righe 68, 77) con `FeeScheds.ParseAmount` invece di `PIn.Double`. | **basso** |
 | `OpenDental/User Controls/Preferences/UserControlAccountAdjustments.cs` | da committare<br>fix [upstream]: (C18) | +1/-1 | `SalesTaxPercentage` scritta con `doUseEnUSFormat:true` (punto decimale). | **basso** |
 | `UnitTests/UnitTests.csproj` (quinta modifica) | da committare<br>test: CultureWriteTests (C18) | +1/-0 | `Compile` del file nuovo `UnitTests\CultureWriteTests.cs`. | **basso** |
+| `OpenDentBusiness/Data Interface/BugSubmissions.cs` | da committare<br>fix [upstream]: bug report a Open Dental USA rimossi; log locale e avviso al direttore (C17) | +6/-37 | `SubmitException` non costruisce più `BugSubmission` e non chiama `WebServiceMainHQ.SubmitUnhandledException`: delega a `CrashReportLocal.Report` (file nuovo del fork). Firme invariate; `patNumCur` ignorato. Decisione dell'utente del 13/11. | **medio** — se upstream cambia `SubmitException` va riapplicata la sostituzione del corpo |
+| `OpenDentBusiness/OpenDentBusiness.csproj` (seconda modifica) | da committare<br>(C17) | +1/-0 | `Compile` di `Misc\CrashReportLocal.cs`. | **basso** |
+| `OpenDental/Main Modules/ProgramEntry.cs` | da committare<br>(C17) | +10/-17 | Gestore delle eccezioni non gestite: niente `PatNumCur`, niente "una sola segnalazione per istanza"; `AppDomain.UnhandledException` registrato; errore di inizializzazione registrato in locale. | **medio** — punto d'ingresso dell'app |
+| `OpenDental/Main Modules/FormOpenDental.cs` | da committare<br>(C17) | +6/-5 | `CrashReportLocal.FlushPending()` dopo il login (avvisi in sospeso); due chiamate a `SubmitException` senza `PatNumCur`. | **medio** — file enorme e molto modificato da upstream, ma righe isolate |
+| `OpenDental/User Controls/Preferences/UserControlMainWindowMisc.cs` | da committare<br>(C17) | +1/-2 | Casella "invia eccezioni a HQ" nascosta e non più salvata. | **basso** |
+| `UnitTests/UnitTests.csproj` (sesta modifica) | da committare<br>test: CrashReportLocalTests (C17) | +1/-0 | `Compile` del file nuovo. | **basso** |
 | `OpenDental/Forms Reports/FormRpLaserLabels.cs` | `4a6797b`<br>fix [upstream]: escape SQL e `.Text` mancante nel report etichette (C10) | +2/-2 | Righe 147 e 161: testo dell'utente passato per `POut.String` (un apostrofo rompeva la query); `labInsCoEndAddr` → `labInsCoEndAddr.Text` (in query finiva il nome del controllo). | **basso** — due righe in un report stabile; se upstream corregge per conto suo, tenere la sua versione |
 
 Riepilogo: **2 file ad alto rischio** (`OpenDental.csproj`, `DataConnection.cs`), **3 a medio**, **18 a basso** (più la seconda modifica di `UnitTests.csproj`, medio).
