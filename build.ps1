@@ -137,10 +137,14 @@ try {
     $packagesDir = Join-Path $repoRoot 'packages'
     if ($Restore -or -not (Test-Path -LiteralPath $packagesDir -PathType Container)) {
         $nuget = Get-Command nuget.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        if (-not $nuget) {
-            throw 'Restore necessario, ma nuget.exe non e nel PATH. Aggiungerlo al PATH e ripetere il comando; i pacchetti vanno nella cartella packages del repository.'
+        if (-not $nuget -and (Test-Path -LiteralPath 'D:\nuget\nuget.exe' -PathType Leaf)) {
+            # Su questa macchina nuget.exe non e nel PATH.
+            $nuget = Get-Command 'D:\nuget\nuget.exe' -CommandType Application
         }
-        foreach ($project in @('RdlEngine', 'SlowQueryLogTool', 'UnitTests')) {
+        if (-not $nuget) {
+            throw 'Restore necessario, ma nuget.exe non e nel PATH ne in D:\nuget. Aggiungerlo al PATH e ripetere il comando; i pacchetti vanno nella cartella packages del repository.'
+        }
+        foreach ($project in @('RdlEngine', 'SlowQueryLogTool', 'UnitTests', 'UnitTestsCore')) {
             Write-Step "Restore NuGet: $project"
             Invoke-Checked -Program $nuget.Source -CommandArguments @(
                 'restore', (Join-Path $repoRoot "$project\packages.config"),

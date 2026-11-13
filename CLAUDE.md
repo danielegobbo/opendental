@@ -32,6 +32,8 @@ projects instead:
 $msb = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
 
 # NuGet restore (packages.config style, shared packages\ folder)
+# nuget.exe is NOT on PATH: it is D:\nuget\nuget.exe (alias below)
+Set-Alias nuget D:\nuget\nuget.exe
 nuget restore RdlEngine\packages.config        -PackagesDirectory packages
 nuget restore SlowQueryLogTool\packages.config -PackagesDirectory packages
 nuget restore UnitTests\packages.config        -PackagesDirectory packages

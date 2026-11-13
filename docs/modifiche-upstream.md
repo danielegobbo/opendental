@@ -23,12 +23,13 @@ cd D:\Progetti\opendental-src
 & $git diff --name-status --diff-filter=A d804c19 local/24_3               # file nuovi
 ```
 
-Risultato: **15 file** modificati (6 `.csproj`, 9 `.cs`), **67 righe aggiunte / 66 rimosse**
-(14 file al 12/11, più `FormRpLaserLabels.cs` di C10 il 13/11).
+Risultato: **17 file** modificati (7 `.csproj`, 9 `.cs`, 1 `packages.config`), **97 righe
+aggiunte / 68 rimosse** (14 file al 12/11; il 13/11 `FormRpLaserLabels.cs` di C10 e i file dei
+test di C11; `UnitTests.csproj` compare due volte in tabella, una per commit).
 Nessun file upstream cancellato o rinominato (`--diff-filter=DRT`: vuoto). Nessun altro file
 modificato (`.gitignore`, `README.md`, ecc.).
 
-## I 15 file
+## I 17 file
 
 | File | Commit | +/- | Motivo | Rischio di conflitto |
 |---|---|---|---|---|
@@ -46,9 +47,12 @@ modificato (`.gitignore`, `README.md`, ecc.).
 | `OpenDental/InternalTools/Job Manager/FormJobManager.cs` | `3b8359b`<br>chore(cleanup): remove unused catch variables and dead locals (CS0168) | +3/-3 | Righe 357, 366, 2109: `catch(Exception ex)` → `catch(Exception)`. | **basso/medio** — il Job Manager cambia spesso: se upstream riscrive quei blocchi la modifica si perde senza danni (solo CS0168) |
 | `OpenDental/User Controls/Preferences/UserControlManageGeneral.cs` | `3b8359b`<br>chore(cleanup): remove unused catch variables and dead locals (CS0168) | +3/-3 | Righe 45, 55, 65: `catch(Exception ex)` → `catch(Exception)` nei tre `Process.Start` dei manuali. | **basso** — blocchi stabili |
 | `OpenDental/User Controls/UserControlSecurityTree.cs` | `3b8359b`<br>chore(cleanup): remove unused catch variables and dead locals (CS0168) | +0/-1 | Riga 746: rimosso il locale `GroupPermission perm;` inutilizzato. | **basso** — riga singola |
-| `OpenDental/Forms Reports/FormRpLaserLabels.cs` | da committare<br>fix [upstream]: escape SQL e `.Text` mancante nel report etichette (C10) | +2/-2 | Righe 147 e 161: testo dell'utente passato per `POut.String` (un apostrofo rompeva la query); `labInsCoEndAddr` → `labInsCoEndAddr.Text` (in query finiva il nome del controllo). | **basso** — due righe in un report stabile; se upstream corregge per conto suo, tenere la sua versione |
+| `UnitTests/UnitTests.csproj` (seconda modifica) | da committare<br>test [upstream]: MSTest da NuGet (C11) | +17/-1 | Riferimento `Microsoft.VisualStudio.QualityTools.UnitTestFramework` 10.0 (non risolvibile con Build Tools 2022) sostituito da `MSTest.TestFramework` 2.2.10; import di `.props`/`.targets` di `MSTest.TestAdapter` e target `EnsureNuGetPackageBuildImports`. | **medio** — upstream può cambiare il riferimento MSTest; i nostri import stanno in testa e in coda al file |
+| `UnitTests/packages.config` | da committare<br>test [upstream]: MSTest da NuGet (C11) | +2/-0 | Aggiunti `MSTest.TestAdapter` e `MSTest.TestFramework` 2.2.10. | **basso** |
+| `UnitTestsCore/UnitTestsCore.csproj` | da committare<br>test [upstream]: MSTest da NuGet (C11) | +11/-1 | Come `UnitTests.csproj`, solo `MSTest.TestFramework` (il progetto non contiene test); aggiunto `packages.config` (file nuovo del fork). | **basso** |
+| `OpenDental/Forms Reports/FormRpLaserLabels.cs` | `4a6797b`<br>fix [upstream]: escape SQL e `.Text` mancante nel report etichette (C10) | +2/-2 | Righe 147 e 161: testo dell'utente passato per `POut.String` (un apostrofo rompeva la query); `labInsCoEndAddr` → `labInsCoEndAddr.Text` (in query finiva il nome del controllo). | **basso** — due righe in un report stabile; se upstream corregge per conto suo, tenere la sua versione |
 
-Riepilogo: **1 file ad alto rischio** (`OpenDental.csproj`), **3 a medio**, **11 a basso**.
+Riepilogo: **1 file ad alto rischio** (`OpenDental.csproj`), **3 a medio**, **13 a basso** (più la seconda modifica di `UnitTests.csproj`, medio).
 In tutti i casi una modifica persa si nota subito: i `.csproj` fanno fallire la build (progetti
 proprietari assenti), le pulizie `.cs` fanno solo ricomparire i warning CS0105/CS0168.
 
