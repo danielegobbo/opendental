@@ -1,0 +1,14 @@
+compito: C13-verifica-affermazioni
+esecutore: opencode
+stato: completato
+fine: 2026-11-13 12:10
+output: docs/proposte-codice/verifica-aperte.md (nuovo, 205 righe)
+sintesi:
+- Tutte e quattro le affermazioni sono CONFERMATE. Evidenza puntuale con percorso:riga, percorso del codice (chi chiama, quando), impatto concreto e correzione minima di 2-3 righe per ciascuna, con distinzione esplicita letto/supposto.
+- 1) Retry ricorsivo: cinque siti (DataConnection.cs:715, 745, 786, 823, 849), nessun contatore; retry attivo solo per le tre famiglie di errore gestite (1040/1042/1045/1194), 4 ore di timeout nel client e DoThrowOnAutoRetryTimeout=false, percio' alla scadenza la ricorsione riparte. Aggravante nuova: _isConnectionRestored (60) e _isCrashedTableOK (84) non tornano mai a false, quindi un secondo guasto della stessa famiglia nella stessa chiamata fa uscire subito il monitor e la ricorsione puo' arrivare a StackOverflowException (processo morto senza bug report).
+- 2) NULL -> "": meccanismo confermato (SOut.cs:206-209, 241-244, 258-261; POut=SOut; CRUD concatena "'"+POut.String(x)+"'"), portata limitata: la lettura fa gia' DBNull -> "" (CarrierCrud.cs:51-57) e non esiste alcun IsDBNull nel repository, quindi il caso certo e' che un NULL diventa '' alla prima modifica della riga; quanti NULL reali ci siano non e' misurabile senza database.
+- 3) Registro query annullabili: scritture sotto lock (61-63, 105-107, 163-165), letture no (57, 89, 139); corsa reale fra thread query e UI; un'eccezione sull'UI thread chiude l'app (ProgramEntry.cs:129). Correzione di poche righe.
+- 4) Controllo tabelle: IsTableCrashed (684-695) restituisce false = "sana" su qualunque eccezione e su risultato vuoto; nel monitor (1158-1161) dichiara sana una tabella ancora crashata (si lega al punto 1), nel pulsante Riprova (FormOpenDentalThreads.cs:295-304) blocca la finestra.
+- Chiusura con le conseguenze: C15 va fatto e i punti 1 e 4 sono lo stesso intervento in un solo file; fase 4 (concorrenza) resta giustificata, con il registro a poche righe e la cache da trattare con piu' cautela; il punto 2 va deciso prima di una rigenerazione dei Crud.
+- Sola lettura rispettata: nessuna build, nessuna esecuzione, database non avviato, nessun comando git di scrittura; modificati solo verifica-aperte.md, STATO-opencode.md e questo .done.
+manca: nulla

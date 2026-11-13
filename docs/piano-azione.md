@@ -120,10 +120,10 @@ Aggiornata a ogni compito chiuso.
 |---|---|---|---|
 | C8-modifiche-upstream | opencode | ✅ chiuso 12/11 — verificato | `12c2eee` |
 | C9-build-script | codex | ✅ chiuso 12/11 — build eseguita dal coordinatore: exit 0, 89 s | `f91d47b` |
-| C10-etichette-sql | codex | ✅ chiuso 13/11 — diff e build verificati; prova manuale del report da fare | da committare |
-| C11-test-compilabili | codex | — | |
+| C10-etichette-sql | codex | ✅ chiuso 13/11 — diff e build verificati; prova manuale del report da fare | `4a6797b` |
+| C11-test-compilabili | codex | ✅ chiuso 13/11 — 0 errori, 1.986 test elencati; 3 classi con `SetupTest` non pubblico | da committare |
 | C12-test-db-config | codex | — | |
-| C13-verifica-affermazioni | opencode | — | |
+| C13-verifica-affermazioni | opencode | ✅ chiuso 13/11 — 4 su 4 confermate; C15 si allarga a retry a ciclo + `IsTableCrashed` a tre stati | da committare |
 | C14-docs-numeri | opencode | — | |
 | C15-dataconnection | codex | — | |
 | C16-sin-cultura | opencode | — | |

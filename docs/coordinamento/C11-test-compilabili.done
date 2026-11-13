@@ -1,0 +1,9 @@
+compito: C11-test-compilabili
+esecutore: codex
+stato: completato
+fine: 2026-11-13 12:06
+output: UnitTests/UnitTests.csproj; UnitTests/packages.config; UnitTestsCore/UnitTestsCore.csproj; UnitTestsCore/packages.config; docs/coordinamento/STATO-codex.md
+sintesi:
+- Sostituiti i due riferimenti QualityTools legacy con MSTest.TestFramework 2.2.10, HintPath lib/net45 e copia locale; nessun .cs modificato.
+- Aggiunto adapter 2.2.10 solo a UnitTests con import build/net46 e EnsureNuGetPackageBuildImports; Core usa solo il framework per Assert.
+- XML, CRLF e diff verificati; percorsi confrontati con sorgenti Microsoft del tag v2.2.10. Restore e build Debug riservati al coordinatore, non eseguiti.
