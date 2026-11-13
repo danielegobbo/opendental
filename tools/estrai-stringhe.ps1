@@ -3,11 +3,12 @@
     Estrae staticamente il catalogo delle stringhe dell'interfaccia di Open Dental da tradurre.
 
 .DESCRIPTION
-    Legge i sorgenti C# e produce tre file CSV UTF-8 (separatore ';'):
+    Legge i sorgenti C# e i file XAML e produce tre file CSV UTF-8 (separatore ';'):
 
       1. catalogo-stringhe.csv        chiavi da tradurre, una riga per chiave distinta
                                       (ClassType;English;Origine;File;Riga;Occorrenze)
-      2. catalogo-non-estraibili.csv  chiamate con testo o sender non letterale, da rivedere a mano
+      2. catalogo-non-estraibili.csv  chiamate con testo o sender non letterale e attributi XAML
+                                      non estraibili, da rivedere a mano
                                       (Origine;File;Riga;Motivo;Espressione)
       3. messagebox-non-tradotti.csv  MessageBox.Show e MsgBox.Show("...") con testo fisso: l'app
                                       non li traduce (Tipo;File;Riga;Testo)
@@ -21,13 +22,21 @@
       - Lan.F(this) usa il nome della classe del form per il titolo e per i controlli, tranne i
         testi comuni (OK, Cancel, Close, Add, Delete, Up, Down, Print) che vanno in 'All';
         per le griglie usa grid.TranslationName (Lan.cs:149-158, 209, 279-300);
+      - Lang.F(this) (WPF) fa lo stesso sui testi dei XAML: titolo del form (FrmODBase.Text),
+        Button/CheckBox/GroupBox/Label/LinkLabel/RadioButton (.Text, con Save in 'All'),
+        TabPage (.Header), Grid (.Title con TranslationName); gli altri controlli (TextBox,
+        ComboBox, ListBox, TabControl, controlli standard WPF) non sono tradotti
+        (WpfControlsOD\Misc\Lang.cs:41-127);
       - il testo vuoto o di soli spazi non viene salvato (Lans.cs:117-119).
 
     Limiti noti (riportati anche nel file di stato):
       - le stringhe composte (variabili, concatenazioni, interpolazioni) non si estraggono;
-      - i testi XAML di WPF (Lang.F) non sono coperti;
+      - i XAML dei form che non chiamano Lang.F(this) non sono tradotti dall'app e non si estraggono;
+      - i valori XAML con binding ({Binding...}/{StaticResource...}) o vuoti non si estraggono:
+        finiscono in catalogo-non-estraibili.csv con il motivo;
       - le intestazioni di colonna delle griglie impostate nel codice non sono coperte;
-      - le esclusioni di Lan.F(this,new Control[]{...}) non sono valutate;
+      - le esclusioni di Lan.F(this,new Control[]{...}) e Lang.F(this,new FrameworkElement[]{...})
+        non sono valutate;
       - i testi impostati a runtime (proprieta' .Text assegnate nel codice) non sono coperti.
 
 .PARAMETER Root
@@ -246,9 +255,22 @@ function Get-IniziRiga([string]$testo) {
 }
 
 
-# Classe contenitrice: l'ultima dichiarazione che precede la posizione. Nei sorgenti di Open Dental
-# c'e' una classe per file, quindi il criterio e' affidabile e non dipende dal conteggio delle graffe
-# (che le stringhe interpolate possono falsare).
+# Decodifica le entita' XML di un valore di attributo: il runtime vede il testo decodificato.
+# &amp; va sostituito per ultimo, altrimenti "&amp;lt;" diventerebbe "<".
+function Converti-EntitaXml([string]$valore) {
+    if ($valore.IndexOf('&') -lt 0) { return $valore }
+    $s = $valore.Replace('&lt;', '<').Replace('&gt;', '>').Replace('&quot;', '"').Replace('&apos;', "'")
+    $s = [regex]::Replace($s, '&#x([0-9A-Fa-f]+);', { param($m) [string][char][Convert]::ToInt32($m.Groups[1].Value, 16) })
+    $s = [regex]::Replace($s, '&#([0-9]+);', { param($m) [string][char][Convert]::ToInt32($m.Groups[1].Value, 10) })
+    return $s.Replace('&amp;', '&')
+}
+
+# Normalizzazione XML degli attributi: ogni a capo o tabulazione diventa uno spazio.
+function NormalizzaAttributoXml([string]$valore) {
+    return $valore.Replace("`r`n", ' ').Replace("`r", ' ').Replace("`n", ' ').Replace("`t", ' ')
+}
+
+
 function Get-ClasseContenitrice([object[]]$classi, [int]$posizione) {
     $nome = ''
     foreach ($classe in $classi) {
@@ -265,6 +287,7 @@ Write-Step "Radice: $Root"
 if (-not (Test-Path -LiteralPath $Root -PathType Container)) { throw "La radice non esiste: $Root" }
 
 $fileSorgente = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+$fileXaml = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
 $daVisitare = [System.Collections.Generic.Stack[System.IO.DirectoryInfo]]::new()
 $daVisitare.Push((Get-Item -LiteralPath $Root))
 while ($daVisitare.Count -gt 0) {
@@ -274,8 +297,10 @@ while ($daVisitare.Count -gt 0) {
         $daVisitare.Push($figlia)
     }
     foreach ($file in $cartella.EnumerateFiles('*.cs')) { $fileSorgente.Add($file) }
+    foreach ($file in $cartella.EnumerateFiles('*.xaml')) { $fileXaml.Add($file) }
 }
 Write-Ok "file C# da analizzare: $($fileSorgente.Count)"
+Write-Ok "file XAML da analizzare: $($fileXaml.Count)"
 
 # Form WinForms che chiamano Lan.F(this): il loro Designer.cs contiene i testi dei controlli.
 $designerDiFormConLanF = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
@@ -484,6 +509,168 @@ foreach ($designer in $designerDiFormConLanF) {
 }
 
 # ---------------------------------------------------------------------------------------------
+# Testi XAML dei form WPF con Lang.F(this)
+# ---------------------------------------------------------------------------------------------
+# Lang.F (WpfControlsOD\Misc\Lang.cs:41-103) traduce, in base al tipo runtime degli elementi:
+#   - titolo del form: frmODBase.Text (riga 52), ClassType = nome della classe del form (46-49);
+#   - Button (WpfControls.UI.Button) -> .Text (62), con i testi comuni in "All" (106-127);
+#   - CheckBox (66), GroupBox (75), Label (79), LinkLabel (83), RadioButton (91) -> .Text;
+#   - TabPage -> .Header (96);
+#   - Grid (WpfControls.UI.Grid) -> .Title con grid.TranslationName (71) e default "" (Grid.xaml.cs:438).
+# Non traduce TextBox/ComboBox/ListBox/Panel/TabControl ne' i controlli standard WPF (il tipo non
+# corrisponde): quegli attributi finiscono in catalogo-non-estraibili.csv.
+$rxElementoXaml = [regex]::new('(?s)<([A-Za-z_][\w.:]*)((?:[^>"'']|"[^"]*"|''[^'']*'')*)>', 'Compiled')
+$rxAttributoXaml = [regex]::new('([A-Za-z_][\w.:]*)\s*=\s*"([^"]*)"', 'Compiled')
+$rxCommentoXaml = [regex]::new('(?s)<!--.*?-->', 'Compiled')
+$rxClasseXaml = [regex]::new('x:Class\s*=\s*"([^"]+)"', 'Compiled')
+$script:elementiTitoloXaml = @('FrmODBase')
+$script:elementiTestoXaml = @('Button', 'CheckBox', 'GroupBox', 'Label', 'LinkLabel', 'RadioButton')
+$script:elementiHeaderXaml = @('TabPage')
+
+$chiaviPrimaXaml = $catalogo.Count
+$script:xamlFile = 0
+$script:xamlAttributi = 0
+$script:xamlNuove = 0
+$script:xamlUnite = 0
+
+# Come Aggiungi-Chiave, ma tiene il conto delle chiavi portate dai XAML per il confronto col
+# catalogo non-XAML.
+function Aggiungi-ChiaveXaml([string]$classType, [string]$english, [string]$origine, [string]$file, [int]$riga) {
+    if ([string]::IsNullOrWhiteSpace($english)) { return }
+    $script:xamlAttributi++
+    $chiave = (Converti-ClassType $classType) + [char]1 + $english
+    if ($catalogo.ContainsKey($chiave)) { $script:xamlUnite++ } else { $script:xamlNuove++ }
+    Aggiungi-Chiave $classType $english $origine $file $riga
+}
+
+# Sostituisce un commento XAML con spazi (mantiene lunghezza e fine riga, cosi' le righe restano giuste).
+$script:valutatoreCommentoXaml = [System.Text.RegularExpressions.MatchEvaluator] {
+    param($m)
+    $valore = $m.Value
+    $sb = [Text.StringBuilder]::new($valore.Length)
+    for ($i = 0; $i -lt $valore.Length; $i++) {
+        $ch = $valore[$i]
+        if ($ch -eq "`r" -or $ch -eq "`n") { [void]$sb.Append($ch) } else { [void]$sb.Append(' ') }
+    }
+    return $sb.ToString()
+}
+
+foreach ($file in $fileXaml) {
+    $codeBehind = "$($file.FullName).cs"
+    if (-not (Test-Path -LiteralPath $codeBehind -PathType Leaf)) { continue }
+    if ((Get-CodiceSenzaTesti ([IO.File]::ReadAllText($codeBehind))) -notmatch '\bLang\.F\s*\(') { continue }
+    $script:xamlFile++
+    $rel = $file.FullName.Substring($Root.Length + 1)
+    $testo = $rxCommentoXaml.Replace([IO.File]::ReadAllText($file.FullName), $script:valutatoreCommentoXaml)
+    $iniziRiga = Get-IniziRiga $testo
+
+    # Classe del form: x:Class nel XAML, altrimenti l'ultima dichiarazione nel code-behind.
+    $nomeClasse = ''
+    $mClasse = $rxClasseXaml.Match($testo)
+    if ($mClasse.Success) { $nomeClasse = ($mClasse.Groups[1].Value -split '\.')[-1] }
+    if ([string]::IsNullOrWhiteSpace($nomeClasse)) {
+        foreach ($m in $rxClasseDesigner.Matches((Get-CodiceSenzaTesti ([IO.File]::ReadAllText($codeBehind))))) { $nomeClasse = $m.Groups[1].Value }
+    }
+    if ([string]::IsNullOrWhiteSpace($nomeClasse)) { continue }
+
+    foreach ($m in $rxElementoXaml.Matches($testo)) {
+        $elemento = ($m.Groups[1].Value -split ':')[-1]
+        $attributi = @{}
+        foreach ($a in $rxAttributoXaml.Matches($m.Groups[2].Value)) {
+            $nomeAttributo = ($a.Groups[1].Value -split ':')[-1]
+            if (-not $attributi.ContainsKey($nomeAttributo)) { $attributi[$nomeAttributo] = $a.Groups[2].Value }
+        }
+        if ($attributi.Count -eq 0) { continue }
+        $riga = Get-Riga $iniziRiga $m.Index
+
+        # Restituisce il valore decodificato, oppure $null se non e' estraibile (vuoto o binding).
+        $valoreDi = {
+            param([string]$grezzo)
+            $v = Converti-EntitaXml (NormalizzaAttributoXml $grezzo)
+            if ($v.Trim() -eq '') { return $null }
+            if ($v -match '^\s*\{') { return $null }
+            return $v
+        }
+
+        $tipo = ''
+        if ($script:elementiTitoloXaml -contains $elemento) { $tipo = 'titolo' }
+        elseif ($script:elementiTestoXaml -contains $elemento) { $tipo = 'testo' }
+        elseif ($script:elementiHeaderXaml -contains $elemento) { $tipo = 'header' }
+        elseif ($elemento -eq 'Grid') { $tipo = 'griglia' }
+        else { $tipo = 'altro' }
+
+        # Attributo tradotto per ciascun tipo di elemento.
+        $attributo = switch ($tipo) {
+            'titolo' { 'Text' }
+            'testo' { 'Text' }
+            'header' { 'Header' }
+            'griglia' { 'Title' }
+            default { $null }
+        }
+        if ($null -eq $attributo -or -not $attributi.ContainsKey($attributo)) {
+            # Elemento che Lang.F non traduce ma con un attributo di testo: resta da rivedere a mano.
+            if ($tipo -eq 'altro') {
+                foreach ($attr in @('Text', 'Header', 'Title')) {
+                    if (-not $attributi.ContainsKey($attr)) { continue }
+                    $decodificato = Converti-EntitaXml (NormalizzaAttributoXml $attributi[$attr])
+                    if ($decodificato.Trim() -eq '') {
+                        Aggiungi-NonEstraibile 'Lang.F(this) xaml' $rel $riga 'elemento non tradotto da Lang.F; vuoto' "$elemento.$attr=$($attributi[$attr])"
+                    }
+                    elseif ($decodificato -match '^\s*\{') {
+                        Aggiungi-NonEstraibile 'Lang.F(this) xaml' $rel $riga 'elemento non tradotto da Lang.F; binding o risorsa' "$elemento.$attr=$($attributi[$attr])"
+                    }
+                    else {
+                        Aggiungi-NonEstraibile 'Lang.F(this) xaml' $rel $riga 'elemento non tradotto da Lang.F' "$elemento.$attr=$decodificato"
+                    }
+                }
+            }
+            continue
+        }
+
+        $grezzo = $attributi[$attributo]
+        $english = & $valoreDi $grezzo
+        if ($null -eq $english) {
+            $decodificato = Converti-EntitaXml (NormalizzaAttributoXml $grezzo)
+            $motivoAttr = if ($decodificato.Trim() -eq '') { 'vuoto' } else { 'binding o risorsa' }
+            Aggiungi-NonEstraibile 'Lang.F(this) xaml' $rel $riga $motivoAttr "$elemento.$attributo=$grezzo"
+            continue
+        }
+
+        switch ($tipo) {
+            'titolo' {
+                # Lang.F: frmODBase.Text tradotto con il nome della classe del form (Lang.cs:52).
+                Aggiungi-ChiaveXaml $nomeClasse $english 'Lang.F(this) xaml titolo' $rel $riga
+            }
+            'testo' {
+                # I testi comuni vanno in "All" (Lang.cs:106-127; i pulsanti usano "_" come prefisso).
+                if ($script:testiAll.Contains($english)) {
+                    Aggiungi-ChiaveXaml 'All' $english 'Lang.F(this) xaml All' $rel $riga
+                }
+                else {
+                    Aggiungi-ChiaveXaml $nomeClasse $english 'Lang.F(this) xaml' $rel $riga
+                }
+            }
+            'header' {
+                Aggiungi-ChiaveXaml $nomeClasse $english 'Lang.F(this) xaml TabPage' $rel $riga
+            }
+            'griglia' {
+                # Grid.TranslationName vale "" per default (WpfControlsOD\UI\Controls\Grid.xaml.cs:438).
+                if ($attributi.ContainsKey('TranslationName')) {
+                    $translation = & $valoreDi $attributi['TranslationName']
+                    if ($null -eq $translation) { $translation = '' }
+                    Aggiungi-ChiaveXaml $translation $english 'Lang.F(this) xaml griglia' $rel $riga
+                }
+                else {
+                    Aggiungi-ChiaveXaml '' $english 'Lang.F(this) xaml griglia (TranslationName vuoto)' $rel $riga
+                }
+            }
+        }
+    }
+}
+Write-Ok "form WPF con Lang.F(this): $($script:xamlFile); chiavi XAML nuove: $($script:xamlNuove), unite a chiavi esistenti: $($script:xamlUnite)"
+Write-Ok "chiavi non-XAML (prima dei XAML): $chiaviPrimaXaml"
+
+# ---------------------------------------------------------------------------------------------
 # Scrittura dei CSV
 # ---------------------------------------------------------------------------------------------
 $cartella = Split-Path -Parent $Output
@@ -527,6 +714,8 @@ Write-Step 'Riepilogo'
 Write-Host "   chiavi distinte:        $($catalogo.Count)"
 Write-Host "   occorrenze totali:      $totOccorrenze"
 foreach ($g in $perOrigine) { Write-Host "     $($g.Name): $($g.Count)" }
+Write-Host "   chiavi non-XAML:        $chiaviPrimaXaml (prima dell'estrazione dai XAML)"
+Write-Host "   form WPF (Lang.F):      $($script:xamlFile); attributi XAML letti: $($script:xamlAttributi); chiavi nuove: $($script:xamlNuove), unite a chiavi esistenti: $($script:xamlUnite)"
 Write-Host "   stringhe vuote saltate: $saltateVuote"
 Write-Host "   non estraibili:         $($nonEstraibili.Count) chiamate in $($perFileNonEst.Count) file"
 foreach ($g in ($perFileNonEst | Select-Object -First 8)) { Write-Host "     $($g.Name): $($g.Count)" }

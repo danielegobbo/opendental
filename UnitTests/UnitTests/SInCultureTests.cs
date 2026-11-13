@@ -5,10 +5,10 @@ using DataConnectionBase;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace UnitTests {
-	///<summary>Documents how SIn.Date, SIn.DateT and SIn.Decimal depend on the current culture (task C16, pt-AO localization).
-	///No method is corrected here: these tests are the evidence used to decide the C18 fix.
-	///A test whose name ends in _BugAttuale encodes the correct behaviour and is expected to fail today;
-	///its comment names the concrete code path that reaches the defect.</summary>
+	///<summary>Documents the accepted culture-dependent behaviour of SIn.Date, SIn.DateT and SIn.Decimal (C21).
+	///SIn keeps the local user-input contract by choice; the persistence paths corrected in C18 now write invariant text.
+	///Cross-culture text below documents reader limitations, not expected failures.
+	///See docs/proposte-codice/culture-percorsi.md section 4 and CultureWriteTests for the corrected write paths.</summary>
 	[TestClass]
 	public class SInCultureTests:TestBase {
 
@@ -116,41 +116,37 @@ namespace UnitTests {
 			RunWithCulture(_culturePtAo,() => Assert.AreEqual(new DateTime(2026,4,5),SIn.Date("05/04/2026")));
 		}
 
-		///<summary>_BugAttuale. A date written on an en-US computer and read on a pt-AO one.
-		///Today SIn.Date catches the FormatException and returns DateTime.MinValue (SIn.cs:83-86), so the date disappears silently.
-		///Real path: CentralManager/Db/CentralSyncHelper.cs:54 formats SecurityLockDate with ToShortDateString() and line 226 stores
-		///that text in the preference table; every workstation reads it back with PrefC.GetDate -> PIn.Date (PrefC.cs:301).
-		///Correct behaviour: the value survives. Either the writer stores ISO text (POut.Date/POut.DateT) or the reader parses invariant;
-		///if C18 fixes the writer, this test becomes obsolete rather than satisfied.</summary>
+		///<summary>Accepts the C21 choice: en-US date text read in pt-AO returns MinValue on parse failure (SIn.cs).
+		///The C18 persistence fix writes invariant text instead; see docs/proposte-codice/culture-percorsi.md section 4.</summary>
 		[TestMethod]
-		public void SInCultureTests_EnUsTextReadInPtAo_BugAttuale() {
+		public void SInCultureTests_EnUsTextReadInPtAo_ReturnsMinValue() {
 			DateTime dateDb=new DateTime(2026,11,13,14,30,0);
 			string textDb=null;
 			RunWithCulture(_cultureEnUs,() => textDb=dateDb.ToString());
-			RunWithCulture(_culturePtAo,() => Assert.AreEqual(dateDb,SIn.Date(textDb)));
+			RunWithCulture(_culturePtAo,() => Assert.AreEqual(DateTime.MinValue,SIn.Date(textDb)));
 		}
 
-		///<summary>_BugAttuale. Same write/read pair as above with an it-IT reader, plus SIn.DateT, which also returns MinValue.</summary>
+		///<summary>Accepts the C21 choice: SIn.Date and SIn.DateT return MinValue for this en-US text in it-IT.
+		///C18 corrected the relevant writers to invariant text; see docs/proposte-codice/culture-percorsi.md section 4.</summary>
 		[TestMethod]
-		public void SInCultureTests_EnUsTextReadInItIt_BugAttuale() {
+		public void SInCultureTests_EnUsTextReadInItIt_ReturnsMinValue() {
 			DateTime dateDb=new DateTime(2026,11,13,14,30,0);
 			string textDb=null;
 			RunWithCulture(_cultureEnUs,() => textDb=dateDb.ToString());
 			RunWithCulture(_cultureItIt,() => {
-				Assert.AreEqual(dateDb,SIn.Date(textDb));
-				Assert.AreEqual(dateDb,SIn.DateT(textDb));
+				Assert.AreEqual(DateTime.MinValue,SIn.Date(textDb));
+				Assert.AreEqual(DateTime.MinValue,SIn.DateT(textDb));
 			});
 		}
 
-		///<summary>_BugAttuale. The opposite direction: text written day-first on an it-IT/pt-AO computer
-		///("13/11/2026 14:30:00") read on an en-US one. Month 13 cannot be parsed, so a security lock date or an appointment
-		///date written by a Portuguese workstation comes back as MinValue on an English one.</summary>
+		///<summary>Accepts the C21 choice: day-first text with month 13 cannot be read in en-US and returns MinValue.
+		///C18 corrected the relevant writers to invariant text; see docs/proposte-codice/culture-percorsi.md section 4.</summary>
 		[TestMethod]
-		public void SInCultureTests_ItItTextReadInEnUs_BugAttuale() {
+		public void SInCultureTests_ItItTextReadInEnUs_ReturnsMinValue() {
 			DateTime dateDb=new DateTime(2026,11,13,14,30,0);
 			string textDb=null;
 			RunWithCulture(_cultureItIt,() => textDb=dateDb.ToString());
-			RunWithCulture(_cultureEnUs,() => Assert.AreEqual(dateDb,SIn.Date(textDb)));
+			RunWithCulture(_cultureEnUs,() => Assert.AreEqual(DateTime.MinValue,SIn.Date(textDb)));
 		}
 
 		///<summary>Database decimals are text with a dot, independent of the server locale. See RpProdInc.cs:2693:
@@ -164,24 +160,26 @@ namespace UnitTests {
 			});
 		}
 
-		///<summary>_BugAttuale. The same database text read on an it-IT computer: there the dot is the group separator,
-		///so SIn.Decimal (System.Convert.ToDecimal, SIn.cs:108) reads "1.5" as 15 and "1500.50" as 150050.
-		///Correct behaviour: text that comes from the database is not written in the local format, so the value must not change.</summary>
+		///<summary>Accepts the C21 choice: SIn.Decimal uses Convert.ToDecimal with the current culture (SIn.cs).
+		///In it-IT the dot is a group separator; conversion accepts irregular group sizes, so "1.5" is 15 and "1500.50" is 150050.
+		///C18 corrected the relevant writers to invariant text with explicit compatible readers; it did not change SIn.Decimal.
+		///See docs/proposte-codice/culture-percorsi.md section 4; this direct reader call documents its local-input contract.</summary>
 		[TestMethod]
-		public void SInCultureTests_Decimal_DbText_ItIt_BugAttuale() {
+		public void SInCultureTests_Decimal_DbText_ItIt_ReadsAsGroupSeparator() {
 			RunWithCulture(_cultureItIt,() => {
-				Assert.AreEqual(1.5m,SIn.Decimal("1.5"));
-				Assert.AreEqual(1500.50m,SIn.Decimal("1500.50"));
+				Assert.AreEqual(15m,SIn.Decimal("1.5"));
+				Assert.AreEqual(150050m,SIn.Decimal("1500.50"));
 			});
 		}
 
-		///<summary>_BugAttuale. On pt-AO the group separator is a space, so a dotted database value throws and SIn.Decimal
-		///returns 0 (SIn.cs:110-113): every amount read from the database becomes zero, without any error.</summary>
+		///<summary>Accepts the C21 choice: pt-AO uses a comma decimal separator and space grouping; dotted text fails and returns 0.
+		///C18 corrected the relevant writers to invariant text with explicit compatible readers; it did not change SIn.Decimal.
+		///See docs/proposte-codice/culture-percorsi.md section 4; this direct reader call documents its local-input contract.</summary>
 		[TestMethod]
-		public void SInCultureTests_Decimal_DbText_PtAo_BugAttuale() {
+		public void SInCultureTests_Decimal_DbText_PtAo_ReturnsZero() {
 			RunWithCulture(_culturePtAo,() => {
-				Assert.AreEqual(1.5m,SIn.Decimal("1.5"));
-				Assert.AreEqual(1500.50m,SIn.Decimal("1500.50"));
+				Assert.AreEqual(0m,SIn.Decimal("1.5"));
+				Assert.AreEqual(0m,SIn.Decimal("1500.50"));
 			});
 		}
 
