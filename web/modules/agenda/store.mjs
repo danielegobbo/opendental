@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { attachReportStore } from '../reports/store.mjs';
+import { attachExchangeStore } from '../exchange/store.mjs';
 import { attachInsuranceStore } from '../insurance/store.mjs';
 import { attachRecallStore } from '../recalls/store.mjs';
 import { attachDocumentStore } from '../documents/store.mjs';
@@ -41,6 +43,9 @@ export function createAgendaStore(filename = ':memory:') {
     }
     db.exec('CREATE INDEX IF NOT EXISTS appointments_patient ON appointments(patient_id, start_minute)');
   });
+
+  const reports = attachReportStore(db);
+  const exchange = attachExchangeStore(db);
 
   const columns = `id, patient_id AS patientId, patient_name AS patientName, operatory_id AS operatoryId,
     start_minute AS startMinute, pattern, status, version`;
@@ -134,5 +139,5 @@ export function createAgendaStore(filename = ':memory:') {
     });
   }
 
-  return { patients, clinical, treatment, account, documents, recalls, insurance, list, listByPatient: id => byPatient.all(id), save, remove, close: () => db.close() };
+  return { patients, clinical, treatment, account, documents, recalls, insurance, reports, exchange, list, listByPatient: id => byPatient.all(id), save, remove, close: () => db.close() };
 }

@@ -30,6 +30,9 @@ const staticFiles = new Map([
   ['/recalls.css', ['recalls.css', 'text/css; charset=utf-8']],
   ['/insurance.mjs', ['insurance.mjs', 'text/javascript; charset=utf-8']],
   ['/insurance.css', ['insurance.css', 'text/css; charset=utf-8']],
+  ['/reports.mjs', ['reports.mjs', 'text/javascript; charset=utf-8']],
+  ['/reports.css', ['reports.css', 'text/css; charset=utf-8']],
+  ['/exchange.mjs', ['exchange.mjs', 'text/javascript; charset=utf-8']],
 ]);
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const patientPath = new RegExp('^/api/patients/(' + uuid + ')$');
@@ -42,6 +45,7 @@ const documentExtensions = new Map([
 ]);
 const recallPath = new RegExp('^/api/patients/(' + uuid + ')/(?:recalls(?:/(' + uuid + '))?|(communications))$');
 const insurancePath = new RegExp('^/api/patients/(' + uuid + ')/insurance(?:/(estimate))?$');
+const exchangePath = new RegExp('^/api/patients/(' + uuid + ')/exchange[.]json$');
 const clinicalPath = new RegExp('^/api/patients/(' + uuid + ')/clinical(?:/(notes|teeth|procedures))?$');
 const clinicalWrites = new Map([
   ['PATCH:', 'updateProfile'],
@@ -126,6 +130,14 @@ function applyInput(operation) {
     if (error instanceof TypeError) throw new HttpError(400, error.message);
     throw error;
   }
+}
+
+function reportCsv(days) {
+  const rows = ['data_utc,appuntamenti_attivi,appuntamenti_disdetti,prestazioni,incassi_centesimi,addebiti_centesimi'];
+  for (const { date, scheduled, broken, procedures, receivedCents, billedCents } of days) {
+    rows.push([date, scheduled, broken, procedures, receivedCents, billedCents].join(','));
+  }
+  return rows.join('\r\n') + '\r\n';
 }
 
 function writeDocument(response, document, preview) {
@@ -330,6 +342,33 @@ export function createAgendaServer(store) {
           id, title, status, totalCents,
         }));
         json(response, method === 'POST' ? 201 : 200, { coverages: store.insurance.list(patientId), plans });
+        return;
+      }
+
+      if (url.pathname === '/api/reports' || url.pathname === '/api/reports.csv') {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        const report = applyInput(() => store.reports.get({
+          from: url.searchParams.get('from'), to: url.searchParams.get('to'),
+        }));
+        if (url.pathname === '/api/reports.csv') {
+          response.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="report-operativo.csv"',
+          });
+          response.end(reportCsv(report.days));
+        } else {
+          json(response, 200, report);
+        }
+        return;
+      }
+
+      const exchangeMatch = exchangePath.exec(url.pathname);
+      if (exchangeMatch) {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        const [, patientId] = exchangeMatch;
+        if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
+        response.setHeader('Content-Disposition', 'attachment; filename="opendental-web-v1.json"');
+        json(response, 200, store.exchange.get(patientId));
         return;
       }
 

@@ -328,3 +328,68 @@ test('estimates a patient plan against active coverage using server totals and l
     method: 'POST', body: { ...coverage, coverageBps: 10001 },
   })).status, 400);
 });
+
+test('returns operational aggregates and CSV for the same inclusive UTC range', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const path = '/api/patients/' + patient.id;
+  const from = '2024-01-15';
+  const to = '2024-01-16';
+  const query = '?from=' + from + '&to=' + to;
+  const startMinute = Date.parse(from + 'T23:55:00Z') / 60_000;
+  const scheduled = await request(agenda, { method: 'POST', body: { ...visit, patientId: patient.id, startMinute } });
+  assert.equal(scheduled.status, 201);
+  const procedure = { code: 'DEMO-VISITA', date: to };
+  assert.equal((await request(path + '/clinical/procedures', { method: 'POST', body: procedure })).status, 201);
+  const debit = { kind: 'debit', amountCents: 5001, date: from, label: 'Addebito fittizio' };
+  const payment = { ...debit, kind: 'payment', amountCents: 3001, date: to };
+  assert.equal((await request(path + '/account', { method: 'POST', body: debit })).status, 201);
+  assert.equal((await request(path + '/account', { method: 'POST', body: payment })).status, 201);
+
+  const firstDay = { date: from, scheduled: 1, broken: 0, procedures: 0, receivedCents: '0', billedCents: '5001' };
+  const secondDay = { date: to, scheduled: 0, broken: 0, procedures: 1, receivedCents: '3001', billedCents: '0' };
+  const report = await request('/api/reports' + query);
+  assert.equal(report.status, 200);
+  assert.deepEqual(report.data, {
+    from, to, days: [firstDay, secondDay],
+    totals: { scheduled: 1, broken: 0, procedures: 1, receivedCents: '3001', billedCents: '5001' },
+  });
+  const csv = await request('/api/reports.csv' + query);
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers.get('content-disposition'), /^attachment;/);
+  assert.ok(csv.data.toString('utf8').endsWith('2024-01-15,1,0,0,0,5001\r\n2024-01-16,0,0,1,3001,0\r\n'));
+  assert.equal((await request('/api/reports?from=2024-01-01&to=2025-01-01')).status, 400);
+});
+
+test('exports a versioned patient exchange without names, notes or another patient’s records', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const other = await registerPatient(request, { ...patientDetails, firstName: 'Bea' });
+  const first = '/api/patients/' + patient.id;
+  const second = '/api/patients/' + other.id;
+  const appointment = await request(agenda, {
+    method: 'POST', body: { ...visit, patientId: patient.id, startMinute: baseMinute },
+  });
+  assert.equal(appointment.status, 201);
+  const procedure = { code: 'DEMO-VISITA', tooth: '11', date: '2024-01-15', note: 'Nota fittizia esclusa' };
+  assert.equal((await request(first + '/clinical/procedures', { method: 'POST', body: procedure })).status, 201);
+  assert.equal((await request(second + '/clinical/procedures', { method: 'POST', body: procedure })).status, 201);
+
+  const exchange = await request(first + '/exchange.json');
+  assert.equal(exchange.status, 200);
+  assert.equal(exchange.data.schema, 'opendental-web.patient-exchange');
+  assert.equal(exchange.data.version, 1);
+  assert.equal(exchange.data.subjectId, patient.id);
+  assert.match(exchange.headers.get('content-disposition'), /opendental-web-v1\.json/);
+  assert.deepEqual(exchange.data.appointments, [{
+    id: appointment.data.appointment.id, operatoryId: 'chair-a', status: 'scheduled', durationMinutes: 20,
+    beginsAt: day + 'T09:00:00.000Z',
+  }]);
+  assert.equal(exchange.data.procedures.length, 1);
+  const [{ id, ...fields }] = exchange.data.procedures;
+  assert.equal(typeof id, 'string');
+  assert.deepEqual(fields, { code: procedure.code, tooth: procedure.tooth, date: procedure.date });
+  assert.doesNotMatch(JSON.stringify(exchange.data), /Álvaro|Nota fittizia|Bea/);
+  assert.deepEqual((await request(second + '/exchange.json')).data.appointments, []);
+  assert.equal((await request('/api/patients/00000000-0000-0000-0000-000000000001/exchange.json')).status, 404);
+});

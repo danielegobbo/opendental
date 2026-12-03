@@ -6,6 +6,8 @@ import { mountAccount } from './account.mjs';
 import { mountDocuments } from './documents.mjs';
 import { mountRecalls } from './recalls.mjs';
 import { mountInsurance } from './insurance.mjs';
+import { mountReports } from './reports.mjs';
+import { mountExchange } from './exchange.mjs';
 
 const date = document.querySelector('#date');
 const previous = document.querySelector('#previous-day');
@@ -275,6 +277,8 @@ const modules = {
   documents: { button: document.querySelector('#documents-module'), section: document.querySelector('#documents-section'), mount: mountDocuments },
   recalls: { button: document.querySelector('#recalls-module'), section: document.querySelector('#recalls-section'), mount: mountRecalls },
   insurance: { button: document.querySelector('#insurance-module'), section: document.querySelector('#insurance-section'), mount: mountInsurance },
+  reports: { button: document.querySelector('#reports-module'), section: document.querySelector('#reports-section'), mount: mountReports, global: true },
+  exchange: { button: document.querySelector('#exchange-module'), section: document.querySelector('#exchange-section'), mount: mountExchange },
 };
 let activeModule = 'agenda';
 for (const [name, module] of Object.entries(modules)) {
@@ -292,6 +296,7 @@ function showModule(module) {
   }
   document.querySelector('#workspace-head').hidden = module !== 'agenda';
   if (module === 'agenda') renderAgenda();
+  else if (modules[module].global) modules[module].panel.select();
   else modules[module].panel.select(selectedPatient ?? null, { force: refreshInsurance });
 }
 
@@ -300,7 +305,7 @@ const patientPanel = mountPatients({
   onSelect(patient) {
     selectedPatient = patient;
     updateCreateButton();
-    modules[activeModule].panel?.select(patient);
+    if (!modules[activeModule].global) modules[activeModule].panel?.select(patient);
   },
   onAppointment(appointment) {
     const targetDate = new Date(appointment.startMinute * minuteMs).toISOString().slice(0, 10);

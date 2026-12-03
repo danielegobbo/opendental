@@ -170,3 +170,7 @@ dialog .feedback { margin-top: .8rem; }
 
 .module-nav { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: 1.15rem; }
 .module-nav button[aria-pressed="true"] { border-color: #166c54; background: #e6f4ed; color: #15533e; }
+
+.exchange-content { padding: .8rem 1.25rem 1.25rem; }
+.exchange-content p { margin: .4rem 0 .75rem; }
+.exchange-download { color: #15533e; font-weight: 650; }

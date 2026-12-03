@@ -52,11 +52,27 @@ Seleziona un paziente e apri **Assicurazioni**. Registra una copertura fittizia 
 
 La demo applica la percentuale al totale del piano, arrotonda al centesimo e applica il limite della stima, se presente. La data deve rientrare nel periodo della copertura, estremi inclusi. Il calcolo è consultivo, privo di franchigie o coordinamento tra polizze, e non registra addebiti, rimborsi o pratiche. Le regole contrattuali e le integrazioni con assicuratori vanno definite per il mercato di destinazione.
 
+## Report operativi
+
+In **Report operativi**, scegli un intervallo inclusivo in UTC fino a 366 giorni. Il report mostra totali e dettaglio per giorno di appuntamenti attivi, disdette, prestazioni registrate, incassi e addebiti fittizi. Gli appuntamenti sono contati nel giorno di inizio anche se attraversano la mezzanotte. Nei report gli importi sono aggregati in centesimi. Il CSV separato da virgole usa date ISO e importi interi in centesimi. Il report non contiene nominativi.
+
+## Scambio dati e backup
+
+**Scambio dati** scarica un JSON versione 1 con identificativo del paziente, appuntamenti e riferimenti alle prestazioni. Il campo `schema` vale `opendental-web.patient-exchange`. Ogni appuntamento contiene `id`, `beginsAt` in UTC, `durationMinutes`, `operatoryId` e `status`. Ogni prestazione contiene `id`, `code`, `tooth` e `date`. Il file esclude nominativi, recapiti, note, documenti e movimenti. Gli identificativi appartengono alla demo e il formato serve a collaudare un futuro connettore.
+
+Per salvare una copia del database SQLite dimostrativo usa un percorso di destinazione nuovo in una cartella esistente:
+
+```sh
+node web/modules/maintenance/backup.mjs ./agenda.sqlite ./backup-agenda.sqlite
+```
+
+Per collaudare la copia, avvia una seconda istanza della demo impostando `AGENDA_DB` sul percorso della copia e una porta libera in `AGENDA_PORT`.
+
 ## Ordine di sviluppo
 
 | Priorità | Modulo | Stato |
 |---|---|---|
-| P0 | Utenti, ruoli, sedi, audit e backup | Da sviluppare. La demo usa un server locale e tre poltrone fittizie. |
+| P0 | Utenti, ruoli, sedi, audit e backup | Backup SQLite collaudabile. Utenti, ruoli, sedi e audit da sviluppare. |
 | P1 | Anagrafica e Agenda | Primo flusso integrato. Familiari, garante, conferme e riprogrammazione avanzata da sviluppare. |
 | P1 | Cartella clinica | Primo flusso dimostrativo. Parodontologia, superfici dentali, audit clinico e firma da sviluppare. |
 | P1 | Piani di cura | Proposte con voci, priorità, preventivo e accettazione. Avanzamento e collegamento alle prestazioni da sviluppare. |
@@ -64,8 +80,8 @@ La demo applica la percentuale al totale del piano, arrotonda al centesimo e app
 | P2 | Documenti e imaging | Allegati PDF, PNG e JPEG, elenco, anteprima e download. DICOM e dispositivi da sviluppare. |
 | P2 | Richiami e comunicazioni | Scadenze, lista operativa, chiusura e storico manuale per paziente. Invii e ricorrenze automatiche da sviluppare. |
 | P2 | Assicurazioni | Coperture associate al paziente e stima delle quote sui piani. Pratiche e integrazioni da sviluppare. |
-| P2 | Report operativi | Prossimo incremento. Appuntamenti, prestazioni e incassi per periodo. |
-| P3 | Integrazioni con dispositivi e sistemi esterni | Da definire per ogni modulo. |
+| P2 | Report operativi | Appuntamenti, prestazioni, incassi e addebiti per giorno, con esportazione CSV. Filtri per operatore e sede richiedono le anagrafiche corrispondenti. |
+| P3 | Integrazioni con dispositivi e sistemi esterni | Esportazione JSON versionata per scambio dati. Connettori per laboratori, imaging, dispositivi e gestionali da definire per ciascun sistema. |
 
 Il flusso integrato si prova con il server Node.js locale. GitHub Pages può servire l’HTML e gli asset, mentre anagrafica e agenda interattive usano le API locali e SQLite.
 
