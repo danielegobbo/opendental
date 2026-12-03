@@ -1,0 +1,110 @@
+.account-panel {
+  margin-top: 1.25rem;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  overflow: hidden;
+}
+
+.account-meta,
+.account-state {
+  color: var(--muted);
+  font-size: .9rem;
+}
+
+.account-meta { margin-top: .35rem; }
+.account-state { padding: clamp(1rem, 3vw, 1.6rem); }
+
+.account-content {
+  display: grid;
+  gap: 1.1rem;
+  padding: clamp(1rem, 3vw, 1.6rem);
+}
+
+.account-overview {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr);
+  gap: 1.1rem;
+  align-items: start;
+}
+
+.account-balance,
+.account-form-card,
+.account-ledger {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: .75rem;
+  padding: clamp(.85rem, 2.4vw, 1.15rem);
+}
+
+.account-balance {
+  border-color: #cee3d7;
+  background: #eaf5ee;
+  color: #174636;
+}
+
+.account-balance h3,
+.account-form-card h3,
+.account-ledger h3 {
+  font-size: 1rem;
+  font-weight: 720;
+}
+
+.account-balance output {
+  display: block;
+  margin-block: .35rem;
+  font-size: clamp(1.45rem, 4vw, 2.35rem);
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.04em;
+  overflow-wrap: anywhere;
+}
+
+.account-balance p { font-size: .85rem; }
+.account-form-card form { margin-top: .8rem; }
+.account-form-card fieldset { margin: 0; border: 0; min-width: 0; padding: 0; }
+.account-form-card .feedback { margin-top: .65rem; }
+
+.account-form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .8fr) minmax(0, 1fr);
+  gap: .75rem;
+  align-items: end;
+}
+
+.account-form-grid label {
+  display: grid;
+  gap: .3rem;
+  min-width: 0;
+  font-size: .85rem;
+  font-weight: 650;
+}
+
+.account-form-grid :is(input, select) { width: 100%; min-width: 0; }
+.account-form-grid .account-label { grid-column: span 2; }
+
+.account-ledger .table-wrap {
+  margin-top: .8rem;
+  border: 1px solid var(--border);
+  border-radius: .55rem;
+}
+
+.account-ledger table { min-width: 25rem; font-size: .9rem; }
+.account-ledger tbody th { font-weight: 600; overflow-wrap: anywhere; min-width: 8rem; }
+.account-ledger thead th:last-child, .account-entry-amount { text-align: right; }
+.account-entry-amount, .account-entry-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 52rem) {
+  .account-overview { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 35rem) {
+  .account-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .account-form-grid button { grid-column: span 2; }
+}
+
+@media (max-width: 24rem) {
+  .account-form-grid { grid-template-columns: 1fr; }
+  .account-form-grid .account-label, .account-form-grid button { grid-column: auto; }
+}

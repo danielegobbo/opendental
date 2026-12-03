@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { attachPatientStore } from '../patients/store.mjs';
+import { attachTreatmentStore } from './store.mjs';
+
+const line = Object.freeze({ code: 'DEMO-IGIENE', tooth: '11', priority: 'normal', quantity: 3, unitCents: 1999 });
+
+function setup(t) {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const patients = attachPatientStore(db);
+  const store = attachTreatmentStore(db);
+  const patient = patients.create({ firstName: 'Ada', lastName: 'Demo' });
+  const other = patients.create({ firstName: 'Leo', lastName: 'Esempio' });
+  return { db, patient, other, store };
+}
+
+test('creates an ordered treatment proposal and computes totals in integer cents', t => {
+  const { patient, other, store } = setup(t);
+  const plan = store.create(patient.id, {
+    title: '  Piano prova  ',
+    lines: [line, { ...line, code: 'DEMO-VISITA', tooth: '', priority: 'high', quantity: 1, unitCents: 10 }],
+  });
+  assert.equal(plan.title, 'Piano prova');
+  assert.equal(plan.status, 'proposed');
+  assert.equal(plan.version, 1);
+  assert.equal(plan.acceptedAt, null);
+  assert.equal(plan.totalCents, 6007);
+  assert.deepEqual(plan.lines.map(item => item.totalCents), [5997, 10]);
+  assert.deepEqual(store.list(patient.id), [plan]);
+  assert.deepEqual(store.list(other.id), []);
+});
+
+test('accepts a proposal once with the expected version and scoped patient', t => {
+  const { patient, other, store } = setup(t);
+  const plan = store.create(patient.id, { title: 'Proposta', lines: [line] });
+  assert.equal(store.accept(other.id, { planId: plan.id, version: 1 }), 'missing');
+  assert.equal(store.accept(patient.id, { planId: plan.id, version: 2 }), 'stale');
+  assert.equal(store.accept(patient.id, { planId: plan.id, version: 1 }), 'accepted');
+  for (const version of [1, 2]) {
+    assert.equal(store.accept(patient.id, { planId: plan.id, version }), 'stale');
+  }
+  const [accepted] = store.list(patient.id);
+  assert.equal(accepted.version, 2);
+  assert.equal(accepted.status, 'accepted');
+  assert.ok(accepted.acceptedAt);
+  assert.equal(accepted.totalCents, plan.totalCents);
+});
+
+test('rejects malformed or out-of-range data before writing anything', t => {
+  const { patient, store } = setup(t);
+  for (const body of [undefined, { title: '' }, { title: 'Piano', lines: [] }, { title: 'Piano', lines: Array(31).fill(line) }]) {
+    assert.throws(() => store.create(patient.id, body), TypeError);
+  }
+  for (const bad of [null, { unitCents: 0 }, { unitCents: 1.1 }, { unitCents: 100_000_001 }, { quantity: -1 },
+    { quantity: 1001 }, { tooth: '59' }, { tooth: 11 }, { code: 'CDT' }, { priority: 'now' }]) {
+    const invalid = bad ? { ...line, ...bad } : null;
+    assert.throws(() => store.create(patient.id, { title: 'Piano', lines: [line, invalid] }), TypeError);
+  }
+  assert.throws(() => store.accept(patient.id, { planId: 'invalid', version: NaN }), TypeError);
+  assert.deepEqual(store.list(patient.id), []);
+});
+
+test('rolls back a proposal and its lines when a database write fails mid-save', t => {
+  const { db, patient, store } = setup(t);
+  db.exec(`
+    CREATE TRIGGER reject_second_treatment_line
+    BEFORE INSERT ON treatment_plan_lines WHEN NEW.position = 1
+    BEGIN SELECT RAISE(ABORT, 'test rejection'); END;
+  `);
+  assert.throws(() => store.create(patient.id, { title: 'Proposta incompleta', lines: [line, line] }));
+  assert.equal(db.prepare('SELECT count(*) AS total FROM treatment_plans').get().total, 0);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM treatment_plan_lines').get().total, 0);
+});

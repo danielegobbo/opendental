@@ -1,6 +1,8 @@
 import { renderAgendaGrid } from './agenda-grid.mjs';
 import { mountPatients } from './patients.mjs';
 import { mountClinical } from './clinical.mjs';
+import { mountTreatment } from './treatment.mjs';
+import { mountAccount } from './account.mjs';
 
 const date = document.querySelector('#date');
 const previous = document.querySelector('#previous-day');
@@ -262,31 +264,36 @@ function moveDay(days) {
   if (adjacentDate >= date.min && adjacentDate <= date.max) loadAgenda(adjacentDate);
 }
 
-const agendaSection = document.querySelector('#agenda-section');
-const clinicalSection = document.querySelector('#clinical-section');
-const agendaModule = document.querySelector('#agenda-module');
-const clinicalModule = document.querySelector('#clinical-module');
-const clinicalPanel = mountClinical({ request, container: clinicalSection });
-
-function showModule(module) {
-  const showAgenda = module === 'agenda';
-  agendaSection.hidden = !showAgenda;
-  document.querySelector('#workspace-head').hidden = !showAgenda;
-  clinicalSection.hidden = showAgenda;
-  agendaModule.setAttribute('aria-pressed', String(showAgenda));
-  clinicalModule.setAttribute('aria-pressed', String(!showAgenda));
-  if (showAgenda) renderAgenda();
+const modules = {
+  agenda: { button: document.querySelector('#agenda-module'), section: document.querySelector('#agenda-section') },
+  clinical: { button: document.querySelector('#clinical-module'), section: document.querySelector('#clinical-section'), mount: mountClinical },
+  treatment: { button: document.querySelector('#treatment-module'), section: document.querySelector('#treatment-section'), mount: mountTreatment },
+  account: { button: document.querySelector('#account-module'), section: document.querySelector('#account-section'), mount: mountAccount },
+};
+let activeModule = 'agenda';
+for (const [name, module] of Object.entries(modules)) {
+  module.panel = module.mount?.({ request, container: module.section });
+  module.button.addEventListener('click', () => showModule(name));
 }
 
-agendaModule.addEventListener('click', () => showModule('agenda'));
-clinicalModule.addEventListener('click', () => showModule('clinical'));
+function showModule(module) {
+  activeModule = module;
+  for (const [name, { button, section }] of Object.entries(modules)) {
+    const active = name === module;
+    section.hidden = !active;
+    button.setAttribute('aria-pressed', String(active));
+  }
+  document.querySelector('#workspace-head').hidden = module !== 'agenda';
+  if (module === 'agenda') renderAgenda();
+  else modules[module].panel.select(selectedPatient ?? null);
+}
 
 const patientPanel = mountPatients({
   request,
   onSelect(patient) {
     selectedPatient = patient;
     updateCreateButton();
-    clinicalPanel.select(patient);
+    modules[activeModule].panel?.select(patient);
   },
   onAppointment(appointment) {
     const targetDate = new Date(appointment.startMinute * minuteMs).toISOString().slice(0, 10);

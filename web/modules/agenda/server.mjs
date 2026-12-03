@@ -20,9 +20,14 @@ const staticFiles = new Map([
   ['/patients.mjs', ['patients.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical.mjs', ['clinical.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical.css', ['clinical.css', 'text/css; charset=utf-8']],
+  ['/treatment.mjs', ['treatment.mjs', 'text/javascript; charset=utf-8']],
+  ['/treatment.css', ['treatment.css', 'text/css; charset=utf-8']],
+  ['/account.mjs', ['account.mjs', 'text/javascript; charset=utf-8']],
+  ['/account.css', ['account.css', 'text/css; charset=utf-8']],
 ]);
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const patientPath = new RegExp('^/api/patients/(' + uuid + ')$');
+const patientModulePath = new RegExp('^/api/patients/(' + uuid + ')/(treatment|account)$');
 const clinicalPath = new RegExp('^/api/patients/(' + uuid + ')/clinical(?:/(notes|teeth|procedures))?$');
 const clinicalWrites = new Map([
   ['PATCH:', 'updateProfile'],
@@ -100,6 +105,15 @@ function versionFrom(body) {
   return body.version;
 }
 
+function applyInput(operation) {
+  try {
+    return operation();
+  } catch (error) {
+    if (error instanceof TypeError) throw new HttpError(400, error.message);
+    throw error;
+  }
+}
+
 function saved(result) {
   if (result.missing) throw new HttpError(404, 'Appuntamento non trovato.');
   if (result.stale) throw new HttpError(409, 'L’appuntamento è cambiato. Aggiorna l’agenda e riprova.');
@@ -148,13 +162,7 @@ export function createAgendaServer(store) {
         }
         if (method === 'POST') {
           const body = await parseBody(request);
-          let patient;
-          try {
-            patient = store.patients.create(body);
-          } catch (error) {
-            if (error instanceof TypeError) throw new HttpError(400, error.message);
-            throw error;
-          }
+          const patient = applyInput(() => store.patients.create(body));
           json(response, 201, { patient });
           return;
         }
@@ -168,19 +176,50 @@ export function createAgendaServer(store) {
         if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
         if (change) {
           const body = await parseBody(request, 16_384);
-          let outcome;
-          try {
-            outcome = store.clinical[change](id, body);
-          } catch (error) {
-            if (error instanceof TypeError) throw new HttpError(400, error.message);
-            throw error;
-          }
+          const outcome = applyInput(() => store.clinical[change](id, body));
           if (change === 'updateProfile' && !outcome) {
             throw new HttpError(409, 'L’anamnesi è cambiata. Ricarica la cartella prima di salvare.');
           }
         }
         json(response, method === 'POST' ? 201 : 200, store.clinical.get(id));
         return;
+      }
+
+      const patientModuleMatch = patientModulePath.exec(url.pathname);
+      if (patientModuleMatch) {
+        const [, id, module] = patientModuleMatch;
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+
+        if (module === 'account') {
+          if (method === 'POST') {
+            const body = await parseBody(request);
+            applyInput(() => store.account.add(id, body));
+          } else if (method !== 'GET') {
+            throw new HttpError(405, 'Metodo non supportato.');
+          }
+          json(response, method === 'POST' ? 201 : 200, store.account.get(id));
+          return;
+        }
+
+        if (method === 'GET') {
+          json(response, 200, { plans: store.treatment.list(id) });
+          return;
+        }
+        if (method === 'POST') {
+          const body = await parseBody(request, 32_768);
+          const plan = applyInput(() => store.treatment.create(id, body));
+          json(response, 201, { plan });
+          return;
+        }
+        if (method === 'PATCH') {
+          const body = await parseBody(request);
+          const outcome = applyInput(() => store.treatment.accept(id, body));
+          if (outcome === 'missing') throw new HttpError(404, 'Piano di cura non trovato.');
+          if (outcome === 'stale') throw new HttpError(409, 'Piano di cura aggiornato. Ricarica e riprova.');
+          json(response, 200, { plans: store.treatment.list(id) });
+          return;
+        }
+        throw new HttpError(405, 'Metodo non supportato.');
       }
 
       const patientMatch = patientPath.exec(url.pathname);

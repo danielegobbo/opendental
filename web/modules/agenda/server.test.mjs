@@ -156,3 +156,49 @@ test('rejects invalid clinical records, unsupported operations and unknown patie
   assert.equal((await request('/api/patients/00000000-0000-0000-0000-000000000001/clinical')).status, 404);
   assert.deepEqual((await request(path)).data.procedures, []);
 });
+
+test('creates and accepts treatment proposals with exact totals and patient isolation', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const other = await registerPatient(request, { ...patientDetails, phone: '67890' });
+  const first = '/api/patients/' + patient.id + '/treatment';
+  const second = '/api/patients/' + other.id + '/treatment';
+  const body = {
+    title: 'Piano sintetico',
+    lines: [
+      { code: 'DEMO-VISITA', tooth: '', priority: 'normal', quantity: 2, unitCents: 3341 },
+      { code: 'DEMO-RESTAURO', tooth: '11', priority: 'high', quantity: 1, unitCents: 1018 },
+    ],
+  };
+  const created = await request(first, { method: 'POST', body });
+  assert.equal(created.status, 201);
+  const { plan } = created.data;
+  assert.equal(plan.status, 'proposed');
+  assert.equal(plan.totalCents, 7700);
+  assert.equal(plan.lines[1].tooth, '11');
+  assert.deepEqual((await request(second)).data.plans, []);
+  const accept = { planId: plan.id, version: plan.version };
+  assert.equal((await request(second, { method: 'PATCH', body: accept })).status, 404);
+  const accepted = await request(first, { method: 'PATCH', body: accept });
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.data.plans[0].status, 'accepted');
+  assert.equal((await request(first, { method: 'PATCH', body: accept })).status, 409);
+  assert.deepEqual((await request('/api/patients/' + patient.id + '/account')).data, { entries: [], balanceCents: 0 });
+});
+
+test('records independent synthetic debits and payments in cents', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const other = await registerPatient(request, { ...patientDetails, phone: '67890' });
+  const first = '/api/patients/' + patient.id + '/account';
+  const second = '/api/patients/' + other.id + '/account';
+  const debit = { kind: 'debit', amountCents: 3341, date: '2024-01-15', label: 'Addebito fittizio' };
+  const payment = { ...debit, kind: 'payment', amountCents: 1042, label: 'Incasso fittizio' };
+  assert.equal((await request(first, { method: 'POST', body: debit })).status, 201);
+  assert.equal((await request(first, { method: 'POST', body: payment })).status, 201);
+  assert.equal((await request(first, { method: 'POST', body: { ...debit, amountCents: 1.1 } })).status, 400);
+  const { entries, balanceCents } = (await request(first)).data;
+  assert.equal(balanceCents, 2299);
+  assert.deepEqual(new Set(entries.map(entry => entry.kind)), new Set(['debit', 'payment']));
+  assert.deepEqual((await request(second)).data, { entries: [], balanceCents: 0 });
+});

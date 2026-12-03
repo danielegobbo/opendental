@@ -28,6 +28,12 @@ La cartella è legata all’identificativo paziente. SQLite salva anamnesi, note
 
 Riferimento funzionale: [Chart Module 24.3](https://www.opendental.com/manual243/chart.html).
 
+## Piani di cura e contabilità
+
+Seleziona un paziente e apri **Piani di cura**. Un piano proposto contiene prestazioni dimostrative, priorità, quantità, prezzo unitario in EUR e dente facoltativo. Il totale è calcolato in centesimi. L’accettazione registra la decisione sul piano; una seconda accettazione con la versione precedente viene respinta.
+
+In **Contabilità** puoi registrare addebiti e incassi fittizi e vedere il saldo del paziente. Gli incassi simulati non trasferiscono denaro. L’accettazione del piano non genera movimenti: nel pilota gli addebiti sono registrati manualmente. Avanzamento del piano, collegamento con le prestazioni eseguite, documenti fiscali, ricevute, incassi reali e pratiche assicurative richiedono altre tappe.
+
 ## Ordine di sviluppo
 
 | Priorità | Modulo | Stato |
@@ -35,8 +41,12 @@ Riferimento funzionale: [Chart Module 24.3](https://www.opendental.com/manual243
 | P0 | Utenti, ruoli, sedi, audit e backup | Da sviluppare. La demo usa un server locale e tre poltrone fittizie. |
 | P1 | Anagrafica e Agenda | Primo flusso integrato. Familiari, garante, conferme e riprogrammazione avanzata da sviluppare. |
 | P1 | Cartella clinica | Primo flusso dimostrativo. Parodontologia, superfici dentali, audit clinico e firma da sviluppare. |
-| P1 | Piani di cura e Contabilità | Da sviluppare in quest’ordine. |
-| P2 | Documenti, Imaging, Richiami, Assicurazioni, Report | In attesa delle funzioni del primo rilascio. |
+| P1 | Piani di cura | Proposte con voci, priorità, preventivo e accettazione. Avanzamento e collegamento alle prestazioni da sviluppare. |
+| P1 | Contabilità | Addebiti, incassi simulati e saldo. Ricevute e collegamento alle prestazioni da sviluppare. |
+| P2 | Documenti e imaging | Prossimo incremento. Allegati dimostrativi, metadati, lista per paziente e anteprima di file supportati. |
+| P2 | Richiami e comunicazioni | Da sviluppare. Scadenze, elenco da contattare e storico. |
+| P2 | Assicurazioni | Da sviluppare. Coperture associate al paziente e ripartizione simulata. |
+| P2 | Report operativi | Da sviluppare. Appuntamenti, prestazioni e incassi per periodo. |
 | P3 | Integrazioni con dispositivi e sistemi esterni | Da definire per ogni modulo. |
 
 Il flusso integrato si prova con il server Node.js locale. GitHub Pages può servire l’HTML e gli asset, mentre anagrafica e agenda interattive usano le API locali e SQLite.
@@ -74,7 +84,7 @@ Usare due poltrone fittizie, un appuntamento A nella poltrona 1 dalle 09:00 alle
 Dalla radice del repository:
 
 ```sh
-node --test web/modules/agenda/*.test.mjs web/modules/patients/*.test.mjs web/modules/clinical/*.test.mjs
+node --test web/modules/*/*.test.mjs
 ```
 
 Le funzioni di dominio ricevono intervalli e prenotazioni già normalizzati. La demo conserva gli orari UTC e include nel controllo solo gli appuntamenti attivi. Per la parità con il desktop restano da gestire gli orari locali, i permessi effettivi, la ricerca di una poltrona alternativa e le eccezioni dei singoli flussi.
