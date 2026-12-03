@@ -55,7 +55,11 @@ export function attachAccountStore(db) {
     return { entries, balanceCents: Number(netAmount(entries)) };
   }
 
-  function add(patientId, { kind, amountCents, date, label }) {
+  function add(patientId, body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new TypeError('Inserisci i dati del movimento.');
+    }
+    const { kind, amountCents, date, label } = body;
     if (kind !== 'debit' && kind !== 'payment') {
       throw new TypeError('Scegli un tipo di movimento valido.');
     }
@@ -63,11 +67,11 @@ export function attachAccountStore(db) {
       throw new TypeError('Inserisci un importo positivo in centesimi interi.');
     }
     requireDate(date);
-    label = typeof label === 'string' ? label.trim() : '';
-    if (!label || label.length > 120 || /[\u0000-\u001f\u007f]/.test(label)) {
+    const description = typeof label === 'string' ? label.trim() : '';
+    if (!description || description.length > 120 || /[\u0000-\u001f\u007f]/.test(description)) {
       throw new TypeError('Inserisci una descrizione del movimento di massimo 120 caratteri.');
     }
-    const entry = { id: randomUUID(), kind, amountCents, date, label, createdAt: new Date().toISOString() };
+    const entry = { id: randomUUID(), kind, amountCents, date, label: description, createdAt: new Date().toISOString() };
 
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -75,7 +79,7 @@ export function attachAccountStore(db) {
       if (balance > maxBalance || balance < -maxBalance) {
         throw new TypeError('Questo movimento porterebbe il saldo oltre il limite consentito.');
       }
-      insert.run(entry.id, patientId, kind, amountCents, date, label, entry.createdAt);
+      insert.run(entry.id, patientId, kind, amountCents, date, description, entry.createdAt);
       db.exec('COMMIT');
       return entry;
     } catch (error) {

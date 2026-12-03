@@ -245,7 +245,10 @@ export function mountTreatment({ request, container }) {
     current = patient;
     pendingPlan = null;
     if (confirm.open) confirm.close();
+    $('#treatment-confirm-context').textContent = '';
     workspace.hidden = true;
+    visiblePlans = [];
+    allPlans.replaceChildren();
     subject.textContent = patient ? patient.firstName + ' ' + patient.lastName : '';
     retry.hidden = true;
     notify(feedback);

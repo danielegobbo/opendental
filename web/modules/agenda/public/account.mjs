@@ -208,7 +208,7 @@ export function mountAccount({ request, container }) {
       updateFeedback('Movimento registrato.');
     } catch (error) {
       if (token !== generation) return;
-      blockedByUncertainSave = !error.status || error.status >= 500;
+      blockedByUncertainSave = !error.status || error.status < 400 || error.status >= 500;
       updateFeedback(blockedByUncertainSave
         ? 'Aggiorna il conto e verifica se il movimento è presente prima di riprovare.'
         : error.message, true);
