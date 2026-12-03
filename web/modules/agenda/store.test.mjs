@@ -118,6 +118,7 @@ test('opens the previous demo schema without inventing patient links', async t =
     store.clinical.addNote(patient.id, { text: 'Nota fittizia conservata al riavvio' });
     const recall = store.recalls.addRecall(patient.id, { title: 'Richiamo fittizio', dueDate: '2027-01-11' });
     store.recalls.addCommunication(patient.id, { channel: 'phone', outcome: 'reached', recallId: recall.id });
+    store.insurance.add(patient.id, { insurer: 'Assicuratore fittizio', coverageBps: 2500, validFrom: '2027-01-11' });
     const moved = store.save({ id: 'legacy', startMinute: 70, version: 1 });
     assert.equal(moved.appointment.patientId, null);
     assert.equal(moved.appointment.patientName, 'Nome Demo');
@@ -130,6 +131,10 @@ test('opens the previous demo schema without inventing patient links', async t =
     const { recalls, communications } = reopened.recalls.get(patientId);
     assert.equal(recalls[0].title, 'Richiamo fittizio');
     assert.equal(communications[0].recallId, recalls[0].id);
+    const [coverage] = reopened.insurance.list(patientId);
+    assert.deepEqual(reopened.insurance.estimate(patientId, { coverageId: coverage.id, date: '2027-01-11', totalCents: 102 }), {
+      totalCents: 102, insuranceCents: 26, patientCents: 76,
+    });
     assert.equal(reopened.list(70, 80)[0].patientId, null);
   } finally {
     reopened.close();

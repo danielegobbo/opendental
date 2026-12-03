@@ -5,6 +5,7 @@ import { mountTreatment } from './treatment.mjs';
 import { mountAccount } from './account.mjs';
 import { mountDocuments } from './documents.mjs';
 import { mountRecalls } from './recalls.mjs';
+import { mountInsurance } from './insurance.mjs';
 
 const date = document.querySelector('#date');
 const previous = document.querySelector('#previous-day');
@@ -273,6 +274,7 @@ const modules = {
   account: { button: document.querySelector('#account-module'), section: document.querySelector('#account-section'), mount: mountAccount },
   documents: { button: document.querySelector('#documents-module'), section: document.querySelector('#documents-section'), mount: mountDocuments },
   recalls: { button: document.querySelector('#recalls-module'), section: document.querySelector('#recalls-section'), mount: mountRecalls },
+  insurance: { button: document.querySelector('#insurance-module'), section: document.querySelector('#insurance-section'), mount: mountInsurance },
 };
 let activeModule = 'agenda';
 for (const [name, module] of Object.entries(modules)) {
@@ -281,6 +283,7 @@ for (const [name, module] of Object.entries(modules)) {
 }
 
 function showModule(module) {
+  const refreshInsurance = module === 'insurance' && activeModule !== module;
   activeModule = module;
   for (const [name, { button, section }] of Object.entries(modules)) {
     const active = name === module;
@@ -289,7 +292,7 @@ function showModule(module) {
   }
   document.querySelector('#workspace-head').hidden = module !== 'agenda';
   if (module === 'agenda') renderAgenda();
-  else modules[module].panel.select(selectedPatient ?? null);
+  else modules[module].panel.select(selectedPatient ?? null, { force: refreshInsurance });
 }
 
 const patientPanel = mountPatients({

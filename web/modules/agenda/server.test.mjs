@@ -283,3 +283,48 @@ test('filters pending recalls by date and stores patient-linked manual contact h
   assert.equal((await request('/api/recalls?through=2027-02-29')).status, 400);
   assert.equal((await request(first + '/communications', { method: 'POST', body: { ...body, channel: 'fax' } })).status, 400);
 });
+
+test('estimates a patient plan against active coverage using server totals and leaves the ledger alone', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const other = await registerPatient(request, { ...patientDetails, firstName: 'Bea' });
+  const first = '/api/patients/' + patient.id;
+  const second = '/api/patients/' + other.id;
+  const proposed = {
+    title: 'Preventivo fittizio',
+    lines: [{ code: 'DEMO-VISITA', priority: 'normal', quantity: 1, unitCents: 10001 }],
+  };
+  const createPlan = async path => {
+    const response = await request(path + '/treatment', { method: 'POST', body: proposed });
+    assert.equal(response.status, 201);
+    return response.data.plan;
+  };
+  const plan = await createPlan(first);
+  const otherPlan = await createPlan(second);
+  const coverage = {
+    insurer: 'Assicuratore demo', policy: 'POL-FITTIZIA',
+    coverageBps: 5000, limitCents: 4000, validFrom: '2027-01-01', validTo: '2027-01-31',
+  };
+  const added = await request(first + '/insurance', { method: 'POST', body: coverage });
+  assert.equal(added.status, 201);
+  const [registered] = added.data.coverages;
+  assert.equal(registered.policy, coverage.policy);
+  assert.deepEqual(added.data.plans, [{ id: plan.id, title: plan.title, status: 'proposed', totalCents: 10001 }]);
+  assert.deepEqual((await request(second + '/insurance')).data.coverages, []);
+
+  const body = { planId: plan.id, coverageId: registered.id, date: '2027-01-31', totalCents: 1 };
+  const estimate = async (path, fields = {}) => request(path + '/insurance/estimate', {
+    method: 'POST', body: { ...body, ...fields },
+  });
+  const valid = await estimate(first);
+  assert.equal(valid.status, 200);
+  assert.deepEqual(valid.data, { totalCents: 10001, insuranceCents: 4000, patientCents: 6001 });
+  assert.equal((await estimate(first, { date: '2027-02-01' })).status, 400);
+  assert.equal((await estimate(first, { planId: otherPlan.id })).status, 404);
+  assert.equal((await estimate(second, { planId: otherPlan.id })).status, 404);
+  assert.deepEqual((await request(first + '/account')).data, { entries: [], balanceCents: 0 });
+  assert.equal((await request(first + '/treatment')).data.plans[0].status, 'proposed');
+  assert.equal((await request(first + '/insurance', {
+    method: 'POST', body: { ...coverage, coverageBps: 10001 },
+  })).status, 400);
+});

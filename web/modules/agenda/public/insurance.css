@@ -1,0 +1,95 @@
+.insurance-panel {
+  --insurance-border: #dce5df;
+  --insurance-ink: #213832;
+  margin-top: 1.15rem;
+}
+
+#insurance-patient:empty { display: none; }
+.insurance-state { padding: .8rem 1.2rem; color: #526760; }
+#insurance-retry { margin: 0 1.2rem 1rem; }
+
+.insurance-workspace {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: .75rem;
+  padding: clamp(.85rem, 3vw, 1.35rem);
+  background: #f7f9f7;
+}
+
+.insurance-card {
+  min-width: 0;
+  border: 1px solid var(--insurance-border);
+  border-radius: .65rem;
+  padding: .9rem;
+  background: #fff;
+}
+
+.insurance-card h3 { margin: 0; color: var(--insurance-ink); font-size: 1rem; }
+.insurance-empty { margin-top: .65rem; }
+.insurance-card .feedback { margin-top: .65rem; }
+
+.insurance-fields {
+  display: grid;
+  gap: .5rem;
+  min-width: 0;
+  margin: .7rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.insurance-fields label {
+  display: grid;
+  align-content: start;
+  gap: .22rem;
+  min-width: 0;
+  color: var(--insurance-ink);
+  font-size: .85rem;
+  font-weight: 650;
+}
+
+.insurance-fields :is(input, select) { width: 100%; min-width: 0; font-size: .9rem; }
+.insurance-fields button { justify-self: start; }
+
+.insurance-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .42rem;
+}
+
+.insurance-coverages {
+  margin: .7rem 0 0;
+  padding: 0;
+  border-top: 1px solid var(--insurance-border);
+  list-style: none;
+}
+
+.insurance-coverages li {
+  border-bottom: 1px solid var(--insurance-border);
+  padding: .58rem 0;
+  overflow-wrap: anywhere;
+}
+
+.insurance-coverages li:last-child { padding-bottom: 0; border-bottom: 0; }
+.insurance-coverages .muted { margin: .08rem 0 0; font-size: .8rem; }
+
+.insurance-result {
+  margin-top: .75rem;
+  border: 1px solid #cfe3d6;
+  border-radius: .55rem;
+  padding: .6rem .7rem;
+  background: #edf6ef;
+}
+
+.insurance-result dl { display: grid; gap: .35rem; margin: 0; }
+.insurance-result dl div { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .2rem .4rem; }
+.insurance-result dt { color: var(--insurance-ink); font-size: .85rem; }
+.insurance-result dd { margin: 0; color: #164635; font-variant-numeric: tabular-nums; font-weight: 700; }
+.insurance-result dl div:last-child { border-top: 1px solid #cfe3d6; padding-top: .3rem; }
+
+@media (max-width: 700px) {
+  .insurance-workspace { grid-template-columns: minmax(0, 1fr); gap: .55rem; }
+}
+@media (max-width: 390px) {
+  .insurance-row { grid-template-columns: minmax(0, 1fr); }
+}

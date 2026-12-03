@@ -46,6 +46,12 @@ Apri **Richiami e comunicazioni** per vedere la lista dei richiami aperti fino a
 
 Completamento e annullamento tolgono il richiamo dalla lista operativa e mantengono lo storico. La demo conserva tutto in SQLite, usa dati fittizi e non invia email, SMS o telefonate. Ricorrenze automatiche e connettori per invio e conferme sono sviluppi successivi.
 
+## Assicurazioni
+
+Seleziona un paziente e apri **Assicurazioni**. Registra una copertura fittizia con assicuratore, polizza facoltativa, percentuale, periodo di validità e limite facoltativo per singola stima. Scegli la copertura, un piano di cura dello stesso paziente e la data per calcolare quota assicurativa e quota paziente.
+
+La demo applica la percentuale al totale del piano, arrotonda al centesimo e applica il limite della stima, se presente. La data deve rientrare nel periodo della copertura, estremi inclusi. Il calcolo è consultivo, privo di franchigie o coordinamento tra polizze, e non registra addebiti, rimborsi o pratiche. Le regole contrattuali e le integrazioni con assicuratori vanno definite per il mercato di destinazione.
+
 ## Ordine di sviluppo
 
 | Priorità | Modulo | Stato |
@@ -57,8 +63,8 @@ Completamento e annullamento tolgono il richiamo dalla lista operativa e manteng
 | P1 | Contabilità | Addebiti, incassi simulati e saldo. Ricevute e collegamento alle prestazioni da sviluppare. |
 | P2 | Documenti e imaging | Allegati PDF, PNG e JPEG, elenco, anteprima e download. DICOM e dispositivi da sviluppare. |
 | P2 | Richiami e comunicazioni | Scadenze, lista operativa, chiusura e storico manuale per paziente. Invii e ricorrenze automatiche da sviluppare. |
-| P2 | Assicurazioni | Prossimo incremento. Coperture associate al paziente e ripartizione simulata. |
-| P2 | Report operativi | Da sviluppare. Appuntamenti, prestazioni e incassi per periodo. |
+| P2 | Assicurazioni | Coperture associate al paziente e stima delle quote sui piani. Pratiche e integrazioni da sviluppare. |
+| P2 | Report operativi | Prossimo incremento. Appuntamenti, prestazioni e incassi per periodo. |
 | P3 | Integrazioni con dispositivi e sistemi esterni | Da definire per ogni modulo. |
 
 Il flusso integrato si prova con il server Node.js locale. GitHub Pages può servire l’HTML e gli asset, mentre anagrafica e agenda interattive usano le API locali e SQLite.

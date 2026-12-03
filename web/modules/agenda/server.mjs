@@ -28,6 +28,8 @@ const staticFiles = new Map([
   ['/documents.css', ['documents.css', 'text/css; charset=utf-8']],
   ['/recalls.mjs', ['recalls.mjs', 'text/javascript; charset=utf-8']],
   ['/recalls.css', ['recalls.css', 'text/css; charset=utf-8']],
+  ['/insurance.mjs', ['insurance.mjs', 'text/javascript; charset=utf-8']],
+  ['/insurance.css', ['insurance.css', 'text/css; charset=utf-8']],
 ]);
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const patientPath = new RegExp('^/api/patients/(' + uuid + ')$');
@@ -39,6 +41,7 @@ const documentExtensions = new Map([
   ['image/jpeg', '.jpg'],
 ]);
 const recallPath = new RegExp('^/api/patients/(' + uuid + ')/(?:recalls(?:/(' + uuid + '))?|(communications))$');
+const insurancePath = new RegExp('^/api/patients/(' + uuid + ')/insurance(?:/(estimate))?$');
 const clinicalPath = new RegExp('^/api/patients/(' + uuid + ')/clinical(?:/(notes|teeth|procedures))?$');
 const clinicalWrites = new Map([
   ['PATCH:', 'updateProfile'],
@@ -299,6 +302,34 @@ export function createAgendaServer(store) {
           if (outcome === 'stale') throw new HttpError(409, 'Richiamo già aggiornato. Ricarica e riprova.');
         }
         json(response, method === 'POST' ? 201 : 200, store.recalls.get(patientId));
+        return;
+      }
+
+      const insuranceMatch = insurancePath.exec(url.pathname);
+      if (insuranceMatch) {
+        const [, patientId, estimate] = insuranceMatch;
+        if (method !== 'POST' && (method !== 'GET' || estimate)) {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
+        if (method === 'POST') {
+          const body = await parseBody(request);
+          if (estimate) {
+            const plan = store.treatment.list(patientId).find(plan => plan.id === body.planId);
+            if (!plan) throw new HttpError(404, 'Piano di cura non trovato per questo paziente.');
+            const totals = applyInput(() => store.insurance.estimate(patientId, {
+              coverageId: body.coverageId, date: body.date, totalCents: plan.totalCents,
+            }));
+            if (!totals) throw new HttpError(404, 'Copertura non trovata per questo paziente.');
+            json(response, 200, totals);
+            return;
+          }
+          applyInput(() => store.insurance.add(patientId, body));
+        }
+        const plans = store.treatment.list(patientId).map(({ id, title, status, totalCents }) => ({
+          id, title, status, totalCents,
+        }));
+        json(response, method === 'POST' ? 201 : 200, { coverages: store.insurance.list(patientId), plans });
         return;
       }
 

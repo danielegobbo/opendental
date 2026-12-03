@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { attachInsuranceStore } from '../insurance/store.mjs';
 import { attachRecallStore } from '../recalls/store.mjs';
 import { attachDocumentStore } from '../documents/store.mjs';
 import { attachAccountStore } from '../account/store.mjs';
@@ -32,6 +33,7 @@ export function createAgendaStore(filename = ':memory:') {
   const account = attachAccountStore(db);
   const documents = attachDocumentStore(db);
   const recalls = attachRecallStore(db);
+  const insurance = attachInsuranceStore(db);
   write(() => {
     const columns = db.prepare('PRAGMA table_info(appointments)').all();
     if (!columns.some(column => column.name === 'patient_id')) {
@@ -132,5 +134,5 @@ export function createAgendaStore(filename = ':memory:') {
     });
   }
 
-  return { patients, clinical, treatment, account, documents, recalls, list, listByPatient: id => byPatient.all(id), save, remove, close: () => db.close() };
+  return { patients, clinical, treatment, account, documents, recalls, insurance, list, listByPatient: id => byPatient.all(id), save, remove, close: () => db.close() };
 }
