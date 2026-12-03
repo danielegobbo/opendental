@@ -1,3 +1,6 @@
+import { renderAgendaGrid } from './agenda-grid.mjs';
+import { mountPatients } from './patients.mjs';
+
 const date = document.querySelector('#date');
 const previous = document.querySelector('#previous-day');
 const next = document.querySelector('#next-day');
@@ -16,7 +19,9 @@ const formTitle = document.querySelector('#form-title');
 const formContext = document.querySelector('#form-context');
 const formFeedback = document.querySelector('#form-feedback');
 const fields = document.querySelector('#edit-fields');
-const patient = document.querySelector('#patient');
+const grid = document.querySelector('#agenda-grid');
+const gridButton = document.querySelector('#grid-view');
+const listButton = document.querySelector('#list-view');
 const operatory = document.querySelector('#operatory');
 const appointmentDate = document.querySelector('#appointment-date');
 const appointmentTime = document.querySelector('#appointment-time');
@@ -36,6 +41,9 @@ const formModes = {
 };
 
 let operatories = [];
+let appointments;
+let selectedPatient;
+let view = 'grid';
 let lastDate = todayUtc();
 let loadId = 0;
 let edit;
@@ -84,7 +92,7 @@ function addRowAction(container, label, mode, appointment) {
   container.append(button);
 }
 
-function renderAppointments(appointments) {
+function renderList(appointments) {
   list.replaceChildren();
   const names = new Map(operatories.map(({ id, name }) => [id, name]));
   for (const appointment of appointments) {
@@ -106,9 +114,34 @@ function renderAppointments(appointments) {
     }
     addRowAction(actions, 'Elimina', 'delete', appointment);
   }
+}
+
+function updateCreateButton() {
+  createButton.disabled = !selectedPatient || !appointments || operatories.length === 0;
+}
+
+function renderAgenda() {
+  if (!appointments) return;
+  gridButton.setAttribute('aria-pressed', String(view === 'grid'));
+  listButton.setAttribute('aria-pressed', String(view === 'list'));
+  grid.hidden = view !== 'grid';
+  tableWrap.hidden = view !== 'list' || appointments.length === 0;
+  empty.hidden = view === 'grid' || appointments.length > 0;
   emptyTitle.textContent = 'Nessun appuntamento per questa data';
-  empty.hidden = appointments.length > 0;
-  tableWrap.hidden = appointments.length === 0;
+  if (view === 'grid') {
+    renderAgendaGrid(grid, { appointments, operatories, date: lastDate, onAction: openDialog,
+      onSlot(slot) {
+        if (!selectedPatient) {
+          showMessage(feedback, 'Seleziona un paziente per prenotare.');
+          document.querySelector('#patient-query').focus();
+          return;
+        }
+        openDialog('create', undefined, slot);
+      },
+    });
+  } else {
+    renderList(appointments);
+  }
 }
 
 async function loadAgenda(selectedDate) {
@@ -120,7 +153,9 @@ async function loadAgenda(selectedDate) {
   heading.textContent = dayFormat.format(new Date(selectedDate + 'T00:00:00Z'));
   dayContext.textContent = 'Orari in UTC';
   results.setAttribute('aria-busy', 'true');
-  createButton.disabled = true;
+  appointments = undefined;
+  updateCreateButton();
+  grid.hidden = true;
   tableWrap.hidden = true;
   empty.hidden = false;
   emptyTitle.textContent = 'Caricamento appuntamenti…';
@@ -129,10 +164,11 @@ async function loadAgenda(selectedDate) {
     const agenda = await request('/api/agenda?' + new URLSearchParams({ date: selectedDate }));
     if (id !== loadId) return false;
     operatories = agenda.operatories;
-    renderAppointments(agenda.appointments);
+    appointments = agenda.appointments;
+    renderAgenda();
     const count = agenda.appointments.length;
     dayContext.textContent = (count === 1 ? '1 appuntamento' : count + ' appuntamenti') + ' · orari in UTC';
-    createButton.disabled = operatories.length === 0;
+    updateCreateButton();
     return true;
   } catch (error) {
     if (id !== loadId) return false;
@@ -144,40 +180,40 @@ async function loadAgenda(selectedDate) {
   }
 }
 
-function openDialog(mode, appointment) {
-  edit = { appointment, mode };
+function openDialog(mode, appointment, slot) {
+  if (mode === 'create' && !selectedPatient) return;
+  edit = { appointment, mode, patient: selectedPatient };
   const labels = formModes[mode];
   const editing = mode === 'create' || mode === 'move';
   form.reset();
   fields.hidden = !editing;
   for (const control of fields.querySelectorAll('input, select')) control.disabled = !editing;
-  patient.disabled = mode !== 'create';
   duration.disabled = mode !== 'create';
-  document.querySelector('#patient-field').hidden = mode !== 'create';
   document.querySelector('#duration-field').hidden = mode !== 'create';
   formTitle.textContent = labels.title;
   formContext.textContent = appointment
     ? appointment.patientName + (mode === 'delete' ? ' · questa azione è definitiva.' : '')
-    : 'Usa un nome fittizio in questa demo.';
+    : 'Paziente: ' + selectedPatient.firstName + ' ' + selectedPatient.lastName;
   submit.textContent = labels.button;
   submit.className = mode === 'delete' ? 'danger' : 'primary';
   showMessage(formFeedback, '');
   if (editing) {
     operatory.replaceChildren(...operatories.map(({ id, name }) => new Option(name, id)));
-    const start = appointment ? new Date(appointment.startMinute * minuteMs).toISOString() : '';
-    operatory.value = appointment?.operatoryId ?? operatories[0]?.id ?? '';
+    const booking = appointment ?? slot;
+    const start = booking ? new Date(booking.startMinute * minuteMs).toISOString() : '';
+    operatory.value = booking?.operatoryId ?? operatories[0]?.id ?? '';
     appointmentDate.value = start ? start.slice(0, 10) : date.value;
     appointmentTime.value = start ? start.slice(11, 16) : '09:00';
   }
   dialog.showModal();
-  if (editing) (mode === 'create' ? patient : appointmentDate).focus();
+  if (editing) (mode === 'create' ? operatory : appointmentDate).focus();
   else close.focus();
 }
 
 async function saveAppointment(event) {
   event.preventDefault();
   if (saving || !edit) return;
-  const { mode, appointment } = edit;
+  const { mode, appointment, patient } = edit;
   const labels = formModes[mode];
   const path = '/api/agenda' + (appointment ? '/' + encodeURIComponent(appointment.id) : '');
   const targetDate = mode === 'create' || mode === 'move' ? appointmentDate.value : lastDate;
@@ -190,8 +226,7 @@ async function saveAppointment(event) {
   try {
     switch (mode) {
       case 'create':
-        if (!patient.value.trim()) throw new Error('Inserisci il nome del paziente.');
-        await request(path, { method: 'POST', body: { ...slot, patientName: patient.value.trim(), pattern: 'X'.repeat(duration.valueAsNumber / 5) } });
+        await request(path, { method: 'POST', body: { ...slot, patientId: patient.id, pattern: 'X'.repeat(duration.valueAsNumber / 5) } });
         break;
       case 'move':
         await request(path, { method: 'PATCH', body: { ...slot, version: appointment.version } });
@@ -212,13 +247,33 @@ async function saveAppointment(event) {
     close.disabled = false;
   }
   dialog.close();
-  if (await loadAgenda(targetDate)) showMessage(feedback, labels.success);
+  const [loaded] = await Promise.all([loadAgenda(targetDate), patientPanel.refresh()]);
+  if (loaded) showMessage(feedback, labels.success);
 }
 
 function moveDay(days) {
   const start = new Date(lastDate + 'T00:00:00Z');
   const adjacentDate = new Date(start.valueOf() + dayMs * days).toISOString().slice(0, 10);
   if (adjacentDate >= date.min && adjacentDate <= date.max) loadAgenda(adjacentDate);
+}
+
+const patientPanel = mountPatients({
+  request,
+  onSelect(patient) {
+    selectedPatient = patient;
+    updateCreateButton();
+  },
+  onAppointment(appointment) {
+    const targetDate = new Date(appointment.startMinute * minuteMs).toISOString().slice(0, 10);
+    loadAgenda(targetDate);
+    heading.scrollIntoView({ block: 'center' });
+  },
+});
+for (const [button, selectedView] of [[gridButton, 'grid'], [listButton, 'list']]) {
+  button.addEventListener('click', () => {
+    view = selectedView;
+    renderAgenda();
+  });
 }
 
 form.addEventListener('submit', saveAppointment);

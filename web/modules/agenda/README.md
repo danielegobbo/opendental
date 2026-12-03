@@ -4,7 +4,9 @@ Riferimento pubblico: Open Dental 24.3.63.0, commit `d804c19546233593d8a66af0591
 
 ## Demo web locale
 
-La demo gestisce consultazione giornaliera, creazione, spostamento, disdetta ed eliminazione degli appuntamenti. Tutti gli orari a schermo sono UTC. Usare soltanto nominativi fittizi.
+La demo collega l’Anagrafica all’Agenda. Registra o cerca un paziente per nome, cognome o telefono, poi seleziona la scheda. Crea un appuntamento cliccando una fascia della griglia, usando il pulsante della poltrona o scegliendo orario e poltrona da Nuovo appuntamento. La visita compare sia nell’agenda giornaliera sia nella scheda paziente. Puoi poi spostarla, disdirla o eliminarla dall’Agenda. Tutti gli orari a schermo sono UTC. Usare soltanto dati fittizi.
+
+L’archivio aggiunge automaticamente il collegamento al paziente al primo avvio. Gli appuntamenti delle versioni precedenti conservano il nome inserito e rimangono modificabili nella loro agenda. Il collegamento alla scheda richiede un identificativo paziente e gli omonimi restano separati.
 
 Dalla radice del repository, con Node.js 24:
 
@@ -17,6 +19,18 @@ Aprire [127.0.0.1:3080](http://127.0.0.1:3080). Il server ascolta sulla sola int
 Il progetto ha moduli distinti per regole di collocamento, mappa dei permessi, archivio, API e interfaccia. Per il pilota l’interfaccia usa i componenti nativi del browser e JavaScript senza dipendenze esterne. In SQLite il controllo di sovrapposizione e la scrittura avvengono nella stessa transazione. Una versione per appuntamento permette di rifiutare aggiornamenti basati su dati obsoleti.
 
 La demo usa tre poltrone fittizie, appuntamenti di durata da 5 a 540 minuti e disdetta semplificata. Il database storico MariaDB, i ruoli effettivi, i blocchi di agenda configurabili, la ricerca per operatore, lo storico e le notifiche richiedono altre tappe prima dell’uso clinico.
+
+## Ordine di sviluppo
+
+| Priorità | Modulo | Stato |
+|---|---|---|
+| P0 | Utenti, ruoli, sedi, audit e backup | Da sviluppare. La demo usa un server locale e tre poltrone fittizie. |
+| P1 | Anagrafica e Agenda | Primo flusso integrato. Familiari, garante, conferme e riprogrammazione avanzata da sviluppare. |
+| P1 | Cartella clinica, Piani di cura, Contabilità | Da sviluppare in quest’ordine. |
+| P2 | Documenti, Imaging, Richiami, Assicurazioni, Report | In attesa delle funzioni del primo rilascio. |
+| P3 | Integrazioni con dispositivi e sistemi esterni | Da definire per ogni modulo. |
+
+Il flusso integrato si prova con il server Node.js locale. GitHub Pages può servire l’HTML e gli asset, mentre anagrafica e agenda interattive usano le API locali e SQLite.
 
 ## Regole verificate nel sorgente
 
@@ -51,7 +65,7 @@ Usare due poltrone fittizie, un appuntamento A nella poltrona 1 dalle 09:00 alle
 Dalla radice del repository:
 
 ```sh
-node --test web/modules/agenda/*.test.mjs
+node --test web/modules/agenda/agenda.test.mjs web/modules/agenda/server.test.mjs web/modules/agenda/store.test.mjs web/modules/patients/store.test.mjs
 ```
 
 Le funzioni di dominio ricevono intervalli e prenotazioni già normalizzati. La demo conserva gli orari UTC e include nel controllo solo gli appuntamenti attivi. Per la parità con il desktop restano da gestire gli orari locali, i permessi effettivi, la ricerca di una poltrona alternativa e le eccezioni dei singoli flussi.

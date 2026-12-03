@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Agenda | OpenDental Web</title>
-  <link rel="stylesheet" href="/agenda.css">
-  <script type="module" src="/agenda.mjs"></script>
+  <link rel="stylesheet" href="./agenda.css">
+  <link rel="stylesheet" href="./agenda-grid.css">
+  <script type="module" src="./agenda.mjs"></script>
 </head>
 <body>
   <header class="topbar">
@@ -25,6 +26,32 @@
       <button class="primary" id="new-appointment" type="button" disabled><span aria-hidden="true">+</span> Nuovo appuntamento</button>
     </div>
 
+    <section class="schedule patient-panel" aria-labelledby="patients-title">
+      <header class="schedule-head">
+        <h2 id="patients-title">Pazienti</h2>
+        <button id="new-patient" type="button">Registra paziente</button>
+      </header>
+      <div class="patient-panel-body">
+        <div>
+          <form id="patient-search">
+            <label for="patient-query">Cerca per nome, cognome o telefono</label>
+            <div class="patient-search-line">
+              <input id="patient-query" type="search" maxlength="120">
+              <button type="submit">Cerca</button>
+            </div>
+          </form>
+          <p id="patient-search-status" class="muted" role="status"></p>
+          <ul id="patient-results" class="patient-results" aria-label="Risultati ricerca"></ul>
+        </div>
+        <div class="patient-profile" id="patient-profile" aria-live="polite">
+          <h3 id="patient-name">Nessun paziente selezionato</h3>
+          <p id="patient-details" class="muted"></p>
+          <h4 id="patient-history-title" hidden>Appuntamenti del paziente</h4>
+          <ul id="patient-history" class="patient-history"></ul>
+        </div>
+      </div>
+    </section>
+
     <section class="schedule" aria-labelledby="selected-day">
       <header class="schedule-head">
         <div>
@@ -39,12 +66,17 @@
         </div>
       </header>
 
+      <div class="agenda-views" aria-label="Vista dell’agenda">
+        <button id="grid-view" type="button" aria-pressed="true">Griglia</button>
+        <button id="list-view" type="button" aria-pressed="false">Elenco</button>
+      </div>
       <p class="feedback" id="feedback" role="status" hidden></p>
       <div id="results" aria-busy="true">
         <div id="empty" class="empty">
           <span class="calendar-mark" aria-hidden="true"><span></span><span></span><span></span></span>
           <h3 id="empty-title">Caricamento appuntamenti…</h3>
         </div>
+        <div id="agenda-grid" hidden></div>
         <div id="table-wrap" class="table-wrap" hidden>
           <table>
             <thead>
@@ -62,7 +94,6 @@
       <h2 id="form-title">Nuovo appuntamento</h2>
       <p id="form-context" class="muted"></p>
       <div id="edit-fields" class="fields">
-        <label id="patient-field">Nome paziente <input id="patient" type="text" maxlength="100" required></label>
         <label>Poltrona <select id="operatory" required></select></label>
         <div class="inline-fields">
           <label>Data UTC <input id="appointment-date" type="date" min="2000-01-01" max="2099-12-31" required></label>
@@ -74,6 +105,27 @@
       <div class="dialog-actions">
         <button id="close-dialog" type="button">Chiudi</button>
         <button id="save-appointment" class="primary" type="submit">Salva</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="patient-dialog" aria-labelledby="patient-dialog-title">
+    <form id="patient-form">
+      <h2 id="patient-dialog-title">Registra paziente</h2>
+      <p class="muted">Usa soltanto dati fittizi.</p>
+      <div class="fields">
+        <div class="inline-fields">
+          <label>Nome <input name="firstName" maxlength="60" required></label>
+          <label>Cognome <input name="lastName" maxlength="60" required></label>
+        </div>
+        <div class="inline-fields">
+          <label>Data di nascita <input name="birthDate" type="date"></label>
+          <label>Telefono <input name="phone" type="tel" maxlength="40"></label>
+        </div>
+      </div>
+      <p id="patient-form-error" class="feedback error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="close-patient" type="button">Chiudi</button>
+        <button id="save-patient" class="primary" type="submit">Salva paziente</button>
       </div>
     </form>
   </dialog>

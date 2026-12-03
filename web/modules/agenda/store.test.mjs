@@ -86,3 +86,37 @@ test('only one writer can reserve the same slot across independent connections',
     { conflicts: [{ kind: 'appointment', id: reservation.appointment.id }] },
   ]);
 });
+
+test('opens the previous demo schema without inventing patient links', async t => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const directory = mkdtempSync(join(tmpdir(), 'agenda-previous-'));
+  const filename = join(directory, 'agenda.sqlite');
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const old = new DatabaseSync(filename);
+  old.exec(`
+    CREATE TABLE appointments (
+      id TEXT PRIMARY KEY NOT NULL,
+      patient_name TEXT NOT NULL,
+      operatory_id TEXT NOT NULL,
+      start_minute INTEGER NOT NULL,
+      pattern TEXT NOT NULL,
+      status TEXT NOT NULL,
+      version INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO appointments VALUES ('legacy', 'Nome Demo', 'chair-A', 60, 'XX', 'scheduled', 1);
+  `);
+  old.close();
+
+  const store = createAgendaStore(filename);
+  try {
+    assert.equal(store.list(60, 70)[0].patientName, 'Nome Demo');
+    assert.equal(store.list(60, 70)[0].patientId, null);
+    const patient = store.patients.create({ firstName: 'Nome', lastName: 'Demo' });
+    assert.deepEqual(store.listByPatient(patient.id), []);
+    const moved = store.save({ id: 'legacy', startMinute: 70, version: 1 });
+    assert.equal(moved.appointment.patientId, null);
+    assert.equal(moved.appointment.patientName, 'Nome Demo');
+  } finally {
+    store.close();
+  }
+});

@@ -15,7 +15,13 @@ const staticFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/agenda.css', ['agenda.css', 'text/css; charset=utf-8']],
   ['/agenda.mjs', ['agenda.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-grid.mjs', ['agenda-grid.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-grid.css', ['agenda-grid.css', 'text/css; charset=utf-8']],
+  ['/patients.mjs', ['patients.mjs', 'text/javascript; charset=utf-8']],
 ]);
+const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const patientPath = new RegExp('^/api/patients/(' + uuid + ')$');
+const appointmentPath = new RegExp('^/api/agenda/(' + uuid + ')$');
 const maxBodyBytes = 8192;
 const firstMinute = Date.UTC(2000, 0, 1) / 60_000;
 const lastMinute = Date.UTC(2100, 0, 1) / 60_000;
@@ -122,6 +128,38 @@ export function createAgendaServer(store) {
       if (method !== 'GET' && headers.origin && headers.origin !== origin) {
         throw new HttpError(403, 'Origine della richiesta non autorizzata.');
       }
+      if (url.pathname === '/api/patients') {
+        if (method === 'GET') {
+          const query = (url.searchParams.get('q') ?? '').trim();
+          if (query.length > 120 || /[\u0000-\u001f\u007f]/.test(query)) {
+            throw new HttpError(400, 'Inserisci un testo di ricerca valido di massimo 120 caratteri.');
+          }
+          json(response, 200, { patients: store.patients.search(query) });
+          return;
+        }
+        if (method === 'POST') {
+          const body = await parseBody(request);
+          let patient;
+          try {
+            patient = store.patients.create(body);
+          } catch (error) {
+            if (error instanceof TypeError) throw new HttpError(400, error.message);
+            throw error;
+          }
+          json(response, 201, { patient });
+          return;
+        }
+        throw new HttpError(405, 'Metodo non supportato.');
+      }
+      const patientMatch = patientPath.exec(url.pathname);
+      if (patientMatch && method === 'GET') {
+        const [, id] = patientMatch;
+        const patient = store.patients.get(id);
+        if (!patient) throw new HttpError(404, 'Paziente non trovato.');
+        json(response, 200, { patient, appointments: store.listByPatient(id) });
+        return;
+      }
+
       if (url.pathname === '/api/agenda') {
         if (method === 'GET') {
           const { date, start, end } = requestDate(url.searchParams.get('date') ?? undefined);
@@ -130,21 +168,25 @@ export function createAgendaServer(store) {
         }
         if (method === 'POST') {
           const body = await parseBody(request);
-          const patientName = typeof body.patientName === 'string' ? body.patientName.trim() : '';
-          if (!patientName || patientName.length > 100 || typeof body.pattern !== 'string'
+          if (typeof body.pattern !== 'string'
             || !/^[X/]{1,108}$/.test(body.pattern)) {
-            throw new HttpError(400, 'Inserisci un nome fittizio e una durata valida, da 5 a 540 minuti.');
+            throw new HttpError(400, 'Inserisci una durata valida, da 5 a 540 minuti.');
           }
-          const result = store.save({ ...placement(body), patientName, pattern: body.pattern, status: 'scheduled' });
+          const patient = typeof body.patientId === 'string' && store.patients.get(body.patientId);
+          if (!patient) throw new HttpError(400, 'Seleziona un paziente registrato.');
+          const patientName = patient.firstName + ' ' + patient.lastName;
+          const result = store.save({
+            ...placement(body), patientId: patient.id, patientName, pattern: body.pattern, status: 'scheduled',
+          });
           json(response, 201, saved(result));
           return;
         }
         throw new HttpError(405, 'Metodo non supportato.');
       }
 
-      const appointmentPath = /^\/api\/agenda\/([\da-f-]{36})$/i.exec(url.pathname);
-      if (appointmentPath && (method === 'PATCH' || method === 'DELETE')) {
-        const [, id] = appointmentPath;
+      const appointmentMatch = appointmentPath.exec(url.pathname);
+      if (appointmentMatch && (method === 'PATCH' || method === 'DELETE')) {
+        const [, id] = appointmentMatch;
         const body = await parseBody(request);
         const version = versionFrom(body);
         if (method === 'DELETE') {
