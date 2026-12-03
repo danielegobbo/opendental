@@ -7,6 +7,7 @@
   <title>Agenda | OpenDental Web</title>
   <link rel="stylesheet" href="./agenda.css">
   <link rel="stylesheet" href="./agenda-grid.css">
+  <link rel="stylesheet" href="./clinical.css">
   <script type="module" src="./agenda.mjs"></script>
 </head>
 <body>
@@ -21,7 +22,11 @@
   </header>
 
   <main>
-    <div class="page-head">
+    <nav class="module-nav" aria-label="Moduli OpenDental Web">
+      <button id="agenda-module" type="button" aria-pressed="true" aria-controls="agenda-section">Agenda</button>
+      <button id="clinical-module" type="button" aria-pressed="false" aria-controls="clinical-section">Cartella clinica</button>
+    </nav>
+    <div class="page-head" id="workspace-head">
       <h1>Agenda</h1>
       <button class="primary" id="new-appointment" type="button" disabled><span aria-hidden="true">+</span> Nuovo appuntamento</button>
     </div>
@@ -52,7 +57,7 @@
       </div>
     </section>
 
-    <section class="schedule" aria-labelledby="selected-day">
+    <section id="agenda-section" class="schedule" aria-labelledby="selected-day">
       <header class="schedule-head">
         <div>
           <h2 id="selected-day">Agenda del giorno</h2>
@@ -87,6 +92,7 @@
         </div>
       </div>
     </section>
+    <section id="clinical-section" hidden aria-label="Cartella clinica"></section>
   </main>
 
   <dialog id="appointment-dialog" aria-labelledby="form-title">

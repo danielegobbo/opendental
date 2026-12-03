@@ -20,13 +20,22 @@ Il progetto ha moduli distinti per regole di collocamento, mappa dei permessi, a
 
 La demo usa tre poltrone fittizie, appuntamenti di durata da 5 a 540 minuti e disdetta semplificata. Il database storico MariaDB, i ruoli effettivi, i blocchi di agenda configurabili, la ricerca per operatore, lo storico e le notifiche richiedono altre tappe prima dell’uso clinico.
 
+## Cartella clinica
+
+Seleziona un paziente e apri **Cartella clinica**. Puoi salvare l’anamnesi e le allergie, aggiungere note, registrare lo stato di un dente e inserire una prestazione eseguita a scopo dimostrativo. L’odontogramma distingue dentizione permanente e decidua con numerazione FDI. Il catalogo è composto da codici `DEMO-*` e non ha tariffe.
+
+La cartella è legata all’identificativo paziente. SQLite salva anamnesi, note, stati dentali e prestazioni in tabelle dedicate. Il salvataggio di anamnesi e allergie rifiuta una versione superata. Le note e le prestazioni registrate restano in cronologia. La demo salva dati fittizi sul server locale. Autenticazione, audit clinico, firma e integrazione con i dati Open Dental richiedono altre tappe.
+
+Riferimento funzionale: [Chart Module 24.3](https://www.opendental.com/manual243/chart.html).
+
 ## Ordine di sviluppo
 
 | Priorità | Modulo | Stato |
 |---|---|---|
 | P0 | Utenti, ruoli, sedi, audit e backup | Da sviluppare. La demo usa un server locale e tre poltrone fittizie. |
 | P1 | Anagrafica e Agenda | Primo flusso integrato. Familiari, garante, conferme e riprogrammazione avanzata da sviluppare. |
-| P1 | Cartella clinica, Piani di cura, Contabilità | Da sviluppare in quest’ordine. |
+| P1 | Cartella clinica | Primo flusso dimostrativo. Parodontologia, superfici dentali, audit clinico e firma da sviluppare. |
+| P1 | Piani di cura e Contabilità | Da sviluppare in quest’ordine. |
 | P2 | Documenti, Imaging, Richiami, Assicurazioni, Report | In attesa delle funzioni del primo rilascio. |
 | P3 | Integrazioni con dispositivi e sistemi esterni | Da definire per ogni modulo. |
 
@@ -65,7 +74,7 @@ Usare due poltrone fittizie, un appuntamento A nella poltrona 1 dalle 09:00 alle
 Dalla radice del repository:
 
 ```sh
-node --test web/modules/agenda/agenda.test.mjs web/modules/agenda/server.test.mjs web/modules/agenda/store.test.mjs web/modules/patients/store.test.mjs
+node --test web/modules/agenda/*.test.mjs web/modules/patients/*.test.mjs web/modules/clinical/*.test.mjs
 ```
 
 Le funzioni di dominio ricevono intervalli e prenotazioni già normalizzati. La demo conserva gli orari UTC e include nel controllo solo gli appuntamenti attivi. Per la parità con il desktop restano da gestire gli orari locali, i permessi effettivi, la ricerca di una poltrona alternativa e le eccezioni dei singoli flussi.

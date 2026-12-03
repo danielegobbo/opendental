@@ -108,3 +108,51 @@ test('validates input and rejects cross-origin writes', async context => {
   assert.equal((await request(agenda, { method: 'POST', body: details, headers: { 'Content-Type': 'text/plain' } })).status, 415);
   assert.deepEqual((await request(agenda + '?date=' + day)).data.appointments, []);
 });
+
+test('keeps charts separate and records a note, a tooth and a completed demo procedure', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const other = await registerPatient(request, { ...patientDetails, phone: '67890' });
+  const first = '/api/patients/' + patient.id + '/clinical';
+  const second = '/api/patients/' + other.id + '/clinical';
+
+  const initial = await request(first);
+  assert.deepEqual(initial.data, {
+    profile: { medicalHistory: '', allergies: '', version: 0 },
+    notes: [],
+    teeth: [],
+    procedures: [],
+  });
+  const body = { medicalHistory: 'Anamnesi demo', allergies: 'Dato fittizio', version: 0 };
+  const saved = await request(first, { method: 'PATCH', body });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data.profile, { ...body, version: 1 });
+  assert.equal((await request(first, { method: 'PATCH', body: { ...body, allergies: '' } })).status, 409);
+
+  const note = await request(first + '/notes', { method: 'POST', body: { text: 'Controllo demo' } });
+  assert.equal(note.status, 201);
+  assert.equal(note.data.notes[0].text, 'Controllo demo');
+  const tooth = await request(first + '/teeth', { method: 'PUT', body: { tooth: '51', status: 'observed' } });
+  assert.equal(tooth.status, 200);
+  assert.deepEqual(tooth.data.teeth, [{ tooth: '51', status: 'observed' }]);
+  const procedure = await request(first + '/procedures', {
+    method: 'POST', body: { code: 'DEMO-VISITA', tooth: '51', date: '2024-01-15', note: 'Procedura simulata' },
+  });
+  assert.equal(procedure.status, 201);
+  assert.equal(procedure.data.procedures[0].code, 'DEMO-VISITA');
+  assert.equal(procedure.data.procedures[0].tooth, '51');
+  assert.deepEqual((await request(first)).data, procedure.data);
+  assert.deepEqual((await request(second)).data, initial.data);
+});
+
+test('rejects invalid clinical records, unsupported operations and unknown patient IDs', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const path = '/api/patients/' + patient.id + '/clinical';
+  assert.equal((await request(path + '/notes')).status, 405);
+  assert.equal((await request(path + '/notes', { method: 'POST', body: { text: '   ' } })).status, 400);
+  assert.equal((await request(path + '/teeth', { method: 'PUT', body: { tooth: '49', status: 'present' } })).status, 400);
+  assert.equal((await request(path + '/procedures', { method: 'POST', body: { code: 'INVALID', date: '2024-01-01' } })).status, 400);
+  assert.equal((await request('/api/patients/00000000-0000-0000-0000-000000000001/clinical')).status, 404);
+  assert.deepEqual((await request(path)).data.procedures, []);
+});

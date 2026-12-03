@@ -108,15 +108,25 @@ test('opens the previous demo schema without inventing patient links', async t =
   old.close();
 
   const store = createAgendaStore(filename);
+  let patientId;
   try {
     assert.equal(store.list(60, 70)[0].patientName, 'Nome Demo');
     assert.equal(store.list(60, 70)[0].patientId, null);
     const patient = store.patients.create({ firstName: 'Nome', lastName: 'Demo' });
+    patientId = patient.id;
     assert.deepEqual(store.listByPatient(patient.id), []);
+    store.clinical.addNote(patient.id, { text: 'Nota fittizia conservata al riavvio' });
     const moved = store.save({ id: 'legacy', startMinute: 70, version: 1 });
     assert.equal(moved.appointment.patientId, null);
     assert.equal(moved.appointment.patientName, 'Nome Demo');
   } finally {
     store.close();
+  }
+  const reopened = createAgendaStore(filename);
+  try {
+    assert.equal(reopened.clinical.get(patientId).notes[0].text, 'Nota fittizia conservata al riavvio');
+    assert.equal(reopened.list(70, 80)[0].patientId, null);
+  } finally {
+    reopened.close();
   }
 });

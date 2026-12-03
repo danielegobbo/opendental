@@ -18,9 +18,18 @@ const staticFiles = new Map([
   ['/agenda-grid.mjs', ['agenda-grid.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-grid.css', ['agenda-grid.css', 'text/css; charset=utf-8']],
   ['/patients.mjs', ['patients.mjs', 'text/javascript; charset=utf-8']],
+  ['/clinical.mjs', ['clinical.mjs', 'text/javascript; charset=utf-8']],
+  ['/clinical.css', ['clinical.css', 'text/css; charset=utf-8']],
 ]);
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const patientPath = new RegExp('^/api/patients/(' + uuid + ')$');
+const clinicalPath = new RegExp('^/api/patients/(' + uuid + ')/clinical(?:/(notes|teeth|procedures))?$');
+const clinicalWrites = new Map([
+  ['PATCH:', 'updateProfile'],
+  ['POST:notes', 'addNote'],
+  ['PUT:teeth', 'setTooth'],
+  ['POST:procedures', 'addProcedure'],
+]);
 const appointmentPath = new RegExp('^/api/agenda/(' + uuid + ')$');
 const maxBodyBytes = 8192;
 const firstMinute = Date.UTC(2000, 0, 1) / 60_000;
@@ -39,7 +48,7 @@ function json(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-async function parseBody(request) {
+async function parseBody(request, byteLimit = maxBodyBytes) {
   if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new HttpError(415, 'Il corpo della richiesta deve essere JSON.');
   }
@@ -47,7 +56,7 @@ async function parseBody(request) {
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > maxBodyBytes) {
+    if (size > byteLimit) {
       request.resume();
       throw new HttpError(413, 'Richiesta troppo grande.');
     }
@@ -151,6 +160,29 @@ export function createAgendaServer(store) {
         }
         throw new HttpError(405, 'Metodo non supportato.');
       }
+      const clinicalMatch = clinicalPath.exec(url.pathname);
+      if (clinicalMatch) {
+        const [, id, area = ''] = clinicalMatch;
+        const change = clinicalWrites.get(method + ':' + area);
+        if (!change && (method !== 'GET' || area)) throw new HttpError(405, 'Metodo non supportato.');
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        if (change) {
+          const body = await parseBody(request, 16_384);
+          let outcome;
+          try {
+            outcome = store.clinical[change](id, body);
+          } catch (error) {
+            if (error instanceof TypeError) throw new HttpError(400, error.message);
+            throw error;
+          }
+          if (change === 'updateProfile' && !outcome) {
+            throw new HttpError(409, 'L’anamnesi è cambiata. Ricarica la cartella prima di salvare.');
+          }
+        }
+        json(response, method === 'POST' ? 201 : 200, store.clinical.get(id));
+        return;
+      }
+
       const patientMatch = patientPath.exec(url.pathname);
       if (patientMatch && method === 'GET') {
         const [, id] = patientMatch;

@@ -167,3 +167,6 @@ dialog .feedback { margin-top: .8rem; }
   .patient-panel-body { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
   .patient-profile { border-inline-start: 0; border-top: 1px solid #dfe6ef; padding: .75rem 0 0; }
 }
+
+.module-nav { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: 1.15rem; }
+.module-nav button[aria-pressed="true"] { border-color: #166c54; background: #e6f4ed; color: #15533e; }

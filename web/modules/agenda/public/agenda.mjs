@@ -1,5 +1,6 @@
 import { renderAgendaGrid } from './agenda-grid.mjs';
 import { mountPatients } from './patients.mjs';
+import { mountClinical } from './clinical.mjs';
 
 const date = document.querySelector('#date');
 const previous = document.querySelector('#previous-day');
@@ -72,7 +73,11 @@ async function request(path, { method = 'GET', body } = {}) {
     throw new Error('Connessione non disponibile. Riprova.');
   }
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new Error(data?.error || 'Risposta non disponibile. Riprova.');
+  if (!response.ok || !data) {
+    const error = new Error(data?.error || 'Risposta non disponibile. Riprova.');
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -257,14 +262,35 @@ function moveDay(days) {
   if (adjacentDate >= date.min && adjacentDate <= date.max) loadAgenda(adjacentDate);
 }
 
+const agendaSection = document.querySelector('#agenda-section');
+const clinicalSection = document.querySelector('#clinical-section');
+const agendaModule = document.querySelector('#agenda-module');
+const clinicalModule = document.querySelector('#clinical-module');
+const clinicalPanel = mountClinical({ request, container: clinicalSection });
+
+function showModule(module) {
+  const showAgenda = module === 'agenda';
+  agendaSection.hidden = !showAgenda;
+  document.querySelector('#workspace-head').hidden = !showAgenda;
+  clinicalSection.hidden = showAgenda;
+  agendaModule.setAttribute('aria-pressed', String(showAgenda));
+  clinicalModule.setAttribute('aria-pressed', String(!showAgenda));
+  if (showAgenda) renderAgenda();
+}
+
+agendaModule.addEventListener('click', () => showModule('agenda'));
+clinicalModule.addEventListener('click', () => showModule('clinical'));
+
 const patientPanel = mountPatients({
   request,
   onSelect(patient) {
     selectedPatient = patient;
     updateCreateButton();
+    clinicalPanel.select(patient);
   },
   onAppointment(appointment) {
     const targetDate = new Date(appointment.startMinute * minuteMs).toISOString().slice(0, 10);
+    showModule('agenda');
     loadAgenda(targetDate);
     heading.scrollIntoView({ block: 'center' });
   },
