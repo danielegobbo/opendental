@@ -129,5 +129,5 @@ export function mountPatients({ request, onSelect, onAppointment }) {
     }
   });
 
-  return { refresh: () => selectedId ? select(selectedId) : undefined };
+  return { select, refresh: () => selectedId ? select(selectedId) : undefined };
 }

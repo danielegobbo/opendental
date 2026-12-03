@@ -116,6 +116,8 @@ test('opens the previous demo schema without inventing patient links', async t =
     patientId = patient.id;
     assert.deepEqual(store.listByPatient(patient.id), []);
     store.clinical.addNote(patient.id, { text: 'Nota fittizia conservata al riavvio' });
+    const recall = store.recalls.addRecall(patient.id, { title: 'Richiamo fittizio', dueDate: '2027-01-11' });
+    store.recalls.addCommunication(patient.id, { channel: 'phone', outcome: 'reached', recallId: recall.id });
     const moved = store.save({ id: 'legacy', startMinute: 70, version: 1 });
     assert.equal(moved.appointment.patientId, null);
     assert.equal(moved.appointment.patientName, 'Nome Demo');
@@ -125,6 +127,9 @@ test('opens the previous demo schema without inventing patient links', async t =
   const reopened = createAgendaStore(filename);
   try {
     assert.equal(reopened.clinical.get(patientId).notes[0].text, 'Nota fittizia conservata al riavvio');
+    const { recalls, communications } = reopened.recalls.get(patientId);
+    assert.equal(recalls[0].title, 'Richiamo fittizio');
+    assert.equal(communications[0].recallId, recalls[0].id);
     assert.equal(reopened.list(70, 80)[0].patientId, null);
   } finally {
     reopened.close();

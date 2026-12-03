@@ -26,6 +26,8 @@ const staticFiles = new Map([
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
   ['/documents.mjs', ['documents.mjs', 'text/javascript; charset=utf-8']],
   ['/documents.css', ['documents.css', 'text/css; charset=utf-8']],
+  ['/recalls.mjs', ['recalls.mjs', 'text/javascript; charset=utf-8']],
+  ['/recalls.css', ['recalls.css', 'text/css; charset=utf-8']],
 ]);
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const patientPath = new RegExp('^/api/patients/(' + uuid + ')$');
@@ -36,6 +38,7 @@ const documentExtensions = new Map([
   ['image/png', '.png'],
   ['image/jpeg', '.jpg'],
 ]);
+const recallPath = new RegExp('^/api/patients/(' + uuid + ')/(?:recalls(?:/(' + uuid + '))?|(communications))$');
 const clinicalPath = new RegExp('^/api/patients/(' + uuid + ')/clinical(?:/(notes|teeth|procedures))?$');
 const clinicalWrites = new Map([
   ['PATCH:', 'updateProfile'],
@@ -267,6 +270,35 @@ export function createAgendaServer(store) {
           throw new HttpError(405, 'Metodo non supportato.');
         }
         json(response, method === 'POST' ? 201 : 200, { documents: store.documents.list(patientId) });
+        return;
+      }
+
+      if (url.pathname === '/api/recalls') {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        const { date: through } = requestDate(url.searchParams.get('through') ?? undefined);
+        json(response, 200, { recalls: store.recalls.queue(through), through });
+        return;
+      }
+
+      const recallMatch = recallPath.exec(url.pathname);
+      if (recallMatch) {
+        const [, patientId, recallId, communications] = recallMatch;
+        const allowed = recallId ? ['PATCH'] : communications ? ['POST'] : ['GET', 'POST'];
+        if (!allowed.includes(method)) throw new HttpError(405, 'Metodo non supportato.');
+        if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
+        if (method === 'POST') {
+          const body = await parseBody(request);
+          applyInput(() => communications
+            ? store.recalls.addCommunication(patientId, body)
+            : store.recalls.addRecall(patientId, body));
+        }
+        if (method === 'PATCH') {
+          const body = await parseBody(request);
+          const outcome = applyInput(() => store.recalls.transitionRecall(patientId, recallId, body));
+          if (outcome === 'missing') throw new HttpError(404, 'Richiamo non trovato.');
+          if (outcome === 'stale') throw new HttpError(409, 'Richiamo già aggiornato. Ricarica e riprova.');
+        }
+        json(response, method === 'POST' ? 201 : 200, store.recalls.get(patientId));
         return;
       }
 

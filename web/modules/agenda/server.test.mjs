@@ -241,3 +241,45 @@ test('uploads, previews and downloads patient attachments without crossing patie
   assert.match((await request(first + '/' + document.id)).headers.get('content-disposition'), /^attachment;/);
   assert.equal((await request(first, { method: 'POST', body: { ...body, contentBase64: 'ZGVtbw==' } })).status, 400);
 });
+
+test('filters pending recalls by date and stores patient-linked manual contact history', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const other = await registerPatient(request, { ...patientDetails, firstName: 'Bea' });
+  const first = '/api/patients/' + patient.id;
+  const second = '/api/patients/' + other.id;
+  const queue = '/api/recalls?through=2027-01-11';
+  const create = async (path, title, dueDate) => {
+    const response = await request(path + '/recalls', { method: 'POST', body: { title, dueDate } });
+    assert.equal(response.status, 201);
+    return response.data.recalls.find(item => item.title === title);
+  };
+  const morning = await create(first, 'Controllo demo', '2027-01-11');
+  const overdue = await create(second, 'Richiamo scaduto', '2027-01-10');
+  await create(first, 'Richiamo futuro', '2027-01-12');
+  const due = await request(queue);
+  assert.equal(due.data.through, '2027-01-11');
+  assert.deepEqual(due.data.recalls.map(item => [item.id, item.firstName]), [
+    [overdue.id, 'Bea'],
+    [morning.id, 'Álvaro'],
+  ]);
+
+  const body = { channel: 'phone', outcome: 'reached', note: 'Contatto fittizio', recallId: morning.id };
+  assert.equal((await request(second + '/communications', { method: 'POST', body })).status, 400);
+  const logged = await request(first + '/communications', { method: 'POST', body });
+  assert.equal(logged.status, 201);
+  assert.equal(logged.data.communications[0].recallId, morning.id);
+  assert.equal(logged.data.communications[0].note, body.note);
+  assert.deepEqual((await request(second + '/recalls')).data.communications, []);
+
+  const complete = { status: 'completed', version: morning.version };
+  assert.equal((await request(second + '/recalls/' + morning.id, { method: 'PATCH', body: complete })).status, 404);
+  const changed = await request(first + '/recalls/' + morning.id, { method: 'PATCH', body: complete });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.data.recalls.find(item => item.id === morning.id).status, 'completed');
+  assert.equal((await request(first + '/recalls/' + morning.id, { method: 'PATCH', body: complete })).status, 409);
+  assert.equal((await request(second + '/recalls/' + overdue.id, { method: 'PATCH', body: { status: 'cancelled', version: overdue.version } })).status, 200);
+  assert.deepEqual((await request(queue)).data.recalls, []);
+  assert.equal((await request('/api/recalls?through=2027-02-29')).status, 400);
+  assert.equal((await request(first + '/communications', { method: 'POST', body: { ...body, channel: 'fax' } })).status, 400);
+});

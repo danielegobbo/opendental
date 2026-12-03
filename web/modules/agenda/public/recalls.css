@@ -1,0 +1,133 @@
+.recalls-panel {
+  --recalls-border: #dce5df;
+  --recalls-ink: #213832;
+  margin-top: 1.15rem;
+}
+
+.recalls-workspace {
+  display: grid;
+  gap: .85rem;
+  padding: clamp(.85rem, 3vw, 1.35rem);
+  background: #f7f9f7;
+}
+
+.recalls-card {
+  min-width: 0;
+  border: 1px solid var(--recalls-border);
+  border-radius: .65rem;
+  padding: .9rem;
+  background: #fff;
+}
+
+.recalls-card h3,
+.recalls-card h4,
+.recalls-patient-head h3 {
+  margin: 0;
+  color: var(--recalls-ink);
+  font-size: 1rem;
+}
+
+.recalls-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem;
+}
+
+.recalls-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem;
+}
+
+.recalls-filter label,
+.recall-fields label {
+  color: var(--recalls-ink);
+  font-size: .85rem;
+  font-weight: 650;
+}
+
+.recalls-filter :is(input, button) { font-size: .85rem; }
+#recall-queue-state { margin: .55rem 0 0; }
+.recalls-patient-head { margin: .2rem 0 .45rem; }
+#recall-patient-name:empty { display: none; }
+#recall-patient-retry { margin-top: .55rem; }
+
+.recall-patient-content {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+
+.recall-fields {
+  display: grid;
+  gap: .55rem;
+  min-width: 0;
+  margin: .7rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.recall-fields label { display: grid; align-content: start; gap: .22rem; }
+.recall-fields :is(input, select, textarea) { width: 100%; min-width: 0; font-size: .9rem; }
+.recall-fields textarea {
+  min-height: 3.5rem;
+  resize: vertical;
+  padding: .55rem .65rem;
+  border: 1px solid #c9d6ce;
+  border-radius: .55rem;
+  background: #fff;
+  color: inherit;
+  font-family: inherit;
+}
+
+.recall-fields button { justify-self: start; }
+.recalls-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
+.recalls-card .feedback, .recalls-empty { margin-top: .55rem; }
+
+.recalls-list {
+  margin: .65rem 0 0;
+  padding: 0;
+  border-top: 1px solid var(--recalls-border);
+  list-style: none;
+}
+
+.recalls-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem .65rem;
+  padding: .55rem 0;
+  border-bottom: 1px solid var(--recalls-border);
+}
+
+.recalls-list li:last-child { padding-bottom: 0; border-bottom: 0; }
+.recall-info { min-width: 0; overflow-wrap: anywhere; }
+.recall-info :is(.muted, .recall-note) { margin-top: .12rem; font-size: .82rem; }
+.recall-note { white-space: pre-wrap; }
+
+.recall-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
+.recalls-list button { min-height: 2rem; padding: .2rem .48rem; font-size: .8rem; }
+.recall-status {
+  border-radius: .85rem;
+  padding: .2rem .48rem;
+  background: #f6f0dc;
+  color: #5e501e;
+  font-size: .78rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.recall-status[data-status="completed"] { background: #e4f2e9; color: #205643; }
+.recall-status[data-status="cancelled"] { background: #f1f3f2; color: #475b52; }
+
+@media (max-width: 700px) {
+  .recall-patient-content { grid-template-columns: minmax(0, 1fr); gap: .55rem; }
+}
+
+@media (max-width: 390px) {
+  .recalls-choice { grid-template-columns: minmax(0, 1fr); }
+  .recalls-filter label { width: 100%; }
+}

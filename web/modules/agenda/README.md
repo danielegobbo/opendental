@@ -40,6 +40,12 @@ Seleziona un paziente e apri **Documenti e immagini**. Carica PDF, PNG o JPEG di
 
 SQLite conserva i file insieme ai metadati associati all’identificativo paziente. La demo limita l’archivio a 50 file e 25 MiB per paziente e verifica estensione e firma iniziale dei formati. Il modulo gira sul server locale e serve per file fittizi. Acquisizione da dispositivi, DICOM e regole cliniche di conservazione richiedono altre tappe.
 
+## Richiami e comunicazioni
+
+Apri **Richiami e comunicazioni** per vedere la lista dei richiami aperti fino alla data selezionata, compresi quelli scaduti. Dalla lista puoi aprire la scheda paziente. Nel pannello paziente puoi registrare una scadenza, completare o annullare un richiamo e registrare manualmente un contatto con canale, esito e nota facoltativa. Il contatto può essere collegato a un richiamo dello stesso paziente.
+
+Completamento e annullamento tolgono il richiamo dalla lista operativa e mantengono lo storico. La demo conserva tutto in SQLite, usa dati fittizi e non invia email, SMS o telefonate. Ricorrenze automatiche e connettori per invio e conferme sono sviluppi successivi.
+
 ## Ordine di sviluppo
 
 | Priorità | Modulo | Stato |
@@ -50,8 +56,8 @@ SQLite conserva i file insieme ai metadati associati all’identificativo pazien
 | P1 | Piani di cura | Proposte con voci, priorità, preventivo e accettazione. Avanzamento e collegamento alle prestazioni da sviluppare. |
 | P1 | Contabilità | Addebiti, incassi simulati e saldo. Ricevute e collegamento alle prestazioni da sviluppare. |
 | P2 | Documenti e imaging | Allegati PDF, PNG e JPEG, elenco, anteprima e download. DICOM e dispositivi da sviluppare. |
-| P2 | Richiami e comunicazioni | Prossimo incremento. Scadenze, elenco da contattare e storico. |
-| P2 | Assicurazioni | Da sviluppare. Coperture associate al paziente e ripartizione simulata. |
+| P2 | Richiami e comunicazioni | Scadenze, lista operativa, chiusura e storico manuale per paziente. Invii e ricorrenze automatiche da sviluppare. |
+| P2 | Assicurazioni | Prossimo incremento. Coperture associate al paziente e ripartizione simulata. |
 | P2 | Report operativi | Da sviluppare. Appuntamenti, prestazioni e incassi per periodo. |
 | P3 | Integrazioni con dispositivi e sistemi esterni | Da definire per ogni modulo. |
 

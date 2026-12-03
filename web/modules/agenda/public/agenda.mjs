@@ -4,6 +4,7 @@ import { mountClinical } from './clinical.mjs';
 import { mountTreatment } from './treatment.mjs';
 import { mountAccount } from './account.mjs';
 import { mountDocuments } from './documents.mjs';
+import { mountRecalls } from './recalls.mjs';
 
 const date = document.querySelector('#date');
 const previous = document.querySelector('#previous-day');
@@ -271,10 +272,11 @@ const modules = {
   treatment: { button: document.querySelector('#treatment-module'), section: document.querySelector('#treatment-section'), mount: mountTreatment },
   account: { button: document.querySelector('#account-module'), section: document.querySelector('#account-section'), mount: mountAccount },
   documents: { button: document.querySelector('#documents-module'), section: document.querySelector('#documents-section'), mount: mountDocuments },
+  recalls: { button: document.querySelector('#recalls-module'), section: document.querySelector('#recalls-section'), mount: mountRecalls },
 };
 let activeModule = 'agenda';
 for (const [name, module] of Object.entries(modules)) {
-  module.panel = module.mount?.({ request, container: module.section });
+  module.panel = module.mount?.({ request, container: module.section, onPatient: id => patientPanel.select(id) });
   module.button.addEventListener('click', () => showModule(name));
 }
 
