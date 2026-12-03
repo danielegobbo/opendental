@@ -3,6 +3,7 @@ import { mountPatients } from './patients.mjs';
 import { mountClinical } from './clinical.mjs';
 import { mountTreatment } from './treatment.mjs';
 import { mountAccount } from './account.mjs';
+import { mountDocuments } from './documents.mjs';
 
 const date = document.querySelector('#date');
 const previous = document.querySelector('#previous-day');
@@ -269,6 +270,7 @@ const modules = {
   clinical: { button: document.querySelector('#clinical-module'), section: document.querySelector('#clinical-section'), mount: mountClinical },
   treatment: { button: document.querySelector('#treatment-module'), section: document.querySelector('#treatment-section'), mount: mountTreatment },
   account: { button: document.querySelector('#account-module'), section: document.querySelector('#account-section'), mount: mountAccount },
+  documents: { button: document.querySelector('#documents-module'), section: document.querySelector('#documents-section'), mount: mountDocuments },
 };
 let activeModule = 'agenda';
 for (const [name, module] of Object.entries(modules)) {

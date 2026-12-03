@@ -24,10 +24,18 @@ const staticFiles = new Map([
   ['/treatment.css', ['treatment.css', 'text/css; charset=utf-8']],
   ['/account.mjs', ['account.mjs', 'text/javascript; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
+  ['/documents.mjs', ['documents.mjs', 'text/javascript; charset=utf-8']],
+  ['/documents.css', ['documents.css', 'text/css; charset=utf-8']],
 ]);
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const patientPath = new RegExp('^/api/patients/(' + uuid + ')$');
 const patientModulePath = new RegExp('^/api/patients/(' + uuid + ')/(treatment|account)$');
+const documentsPath = new RegExp('^/api/patients/(' + uuid + ')/documents(?:/(' + uuid + '))?$');
+const documentExtensions = new Map([
+  ['application/pdf', '.pdf'],
+  ['image/png', '.png'],
+  ['image/jpeg', '.jpg'],
+]);
 const clinicalPath = new RegExp('^/api/patients/(' + uuid + ')/clinical(?:/(notes|teeth|procedures))?$');
 const clinicalWrites = new Map([
   ['PATCH:', 'updateProfile'],
@@ -114,6 +122,21 @@ function applyInput(operation) {
   }
 }
 
+function writeDocument(response, document, preview) {
+  const { metadata, content } = document;
+  const extension = documentExtensions.get(metadata.mimeType);
+  const original = encodeURIComponent(metadata.name.toWellFormed()).replace(/[!'()*]/g, character =>
+    '%' + character.charCodeAt(0).toString(16).toUpperCase());
+  const disposition = preview ? 'inline' : 'attachment';
+  response.writeHead(200, {
+    'Content-Type': metadata.mimeType,
+    'Content-Length': content.length,
+    'Content-Disposition': disposition + '; filename="allegato' + extension + '"'
+      + "; filename*=UTF-8''" + original,
+  });
+  response.end(content);
+}
+
 function saved(result) {
   if (result.missing) throw new HttpError(404, 'Appuntamento non trovato.');
   if (result.stale) throw new HttpError(409, 'L’appuntamento è cambiato. Aggiorna l’agenda e riprova.');
@@ -128,7 +151,7 @@ export function createAgendaServer(store) {
   const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
-    response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     const { method, headers } = request;
     try {
       const actualPort = server.address().port;
@@ -220,6 +243,31 @@ export function createAgendaServer(store) {
           return;
         }
         throw new HttpError(405, 'Metodo non supportato.');
+      }
+
+      const documentsMatch = documentsPath.exec(url.pathname);
+      if (documentsMatch) {
+        const [, patientId, documentId] = documentsMatch;
+        if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
+        if (documentId) {
+          if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+          const document = store.documents.get(patientId, documentId);
+          if (!document) throw new HttpError(404, 'Allegato non trovato.');
+          const preview = url.searchParams.get('preview') === '1';
+          if (preview && document.metadata.category !== 'image') {
+            throw new HttpError(415, 'L’anteprima è disponibile per PNG e JPEG.');
+          }
+          writeDocument(response, document, preview);
+          return;
+        }
+        if (method === 'POST') {
+          const body = await parseBody(request, 7 * 1024 * 1024);
+          applyInput(() => store.documents.add(patientId, body));
+        } else if (method !== 'GET') {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, method === 'POST' ? 201 : 200, { documents: store.documents.list(patientId) });
+        return;
       }
 
       const patientMatch = patientPath.exec(url.pathname);

@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="./clinical.css">
   <link rel="stylesheet" href="./treatment.css">
   <link rel="stylesheet" href="./account.css">
+  <link rel="stylesheet" href="./documents.css">
   <script type="module" src="./agenda.mjs"></script>
 </head>
 <body>
@@ -29,6 +30,7 @@
       <button id="clinical-module" type="button" aria-pressed="false" aria-controls="clinical-section">Cartella clinica</button>
       <button id="treatment-module" type="button" aria-pressed="false" aria-controls="treatment-section">Piani di cura</button>
       <button id="account-module" type="button" aria-pressed="false" aria-controls="account-section">Contabilità</button>
+      <button id="documents-module" type="button" aria-pressed="false" aria-controls="documents-section">Documenti e immagini</button>
     </nav>
     <div class="page-head" id="workspace-head">
       <h1>Agenda</h1>
@@ -99,6 +101,7 @@
     <section id="clinical-section" hidden aria-label="Cartella clinica"></section>
     <section id="treatment-section" hidden aria-label="Piani di cura"></section>
     <section id="account-section" hidden aria-label="Contabilità"></section>
+    <section id="documents-section" hidden aria-label="Documenti e immagini"></section>
   </main>
 
   <dialog id="appointment-dialog" aria-labelledby="form-title">

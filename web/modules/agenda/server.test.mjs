@@ -20,7 +20,9 @@ async function setup(context) {
       headers: { ...(body && { 'Content-Type': 'application/json' }), ...headers },
       body: body && JSON.stringify(body),
     });
-    return { status: response.status, data: await response.json() };
+    const isJson = response.headers.get('content-type')?.startsWith('application/json');
+    const data = isJson ? await response.json() : Buffer.from(await response.arrayBuffer());
+    return { status: response.status, data, headers: response.headers };
   };
 }
 
@@ -201,4 +203,41 @@ test('records independent synthetic debits and payments in cents', async context
   assert.equal(balanceCents, 2299);
   assert.deepEqual(new Set(entries.map(entry => entry.kind)), new Set(['debit', 'payment']));
   assert.deepEqual((await request(second)).data, { entries: [], balanceCents: 0 });
+});
+
+test('uploads, previews and downloads patient attachments without crossing patient records', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const other = await registerPatient(request, { ...patientDetails, phone: '67890' });
+  const first = '/api/patients/' + patient.id + '/documents';
+  const second = '/api/patients/' + other.id + '/documents';
+  const contentBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0yQAAAAASUVORK5CYII=';
+  const body = { name: 'Immagine fittizia é.png', category: 'image', mimeType: 'image/png', contentBase64 };
+
+  const added = await request(first, { method: 'POST', body });
+  assert.equal(added.status, 201);
+  const [image] = added.data.documents;
+  assert.equal(image.name, body.name);
+  assert.equal(image.sizeBytes, Buffer.from(contentBase64, 'base64').length);
+  assert.equal(Object.hasOwn(image, 'contentBase64'), false);
+  assert.deepEqual((await request(second)).data.documents, []);
+  assert.equal((await request(second + '/' + image.id)).status, 404);
+
+  const download = await request(first + '/' + image.id);
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('content-type'), 'image/png');
+  assert.match(download.headers.get('content-disposition'), /^attachment;.*filename\*=UTF-8''Immagine%20fittizia%20%C3%A9\.png$/);
+  assert.equal(download.headers.get('cache-control'), 'no-store');
+  assert.equal(download.data.toString('base64'), contentBase64);
+  const preview = await request(first + '/' + image.id + '?preview=1');
+  assert.match(preview.headers.get('content-disposition'), /^inline;/);
+  assert.deepEqual(preview.data, download.data);
+
+  const pdf = { name: 'Documento fittizio.pdf', category: 'document', mimeType: 'application/pdf', contentBase64: Buffer.from('%PDF-1.7\n%%EOF\n').toString('base64') };
+  const attachedPdf = await request(first, { method: 'POST', body: pdf });
+  assert.equal(attachedPdf.status, 201);
+  const document = attachedPdf.data.documents.find(item => item.name === pdf.name);
+  assert.equal((await request(first + '/' + document.id + '?preview=1')).status, 415);
+  assert.match((await request(first + '/' + document.id)).headers.get('content-disposition'), /^attachment;/);
+  assert.equal((await request(first, { method: 'POST', body: { ...body, contentBase64: 'ZGVtbw==' } })).status, 400);
 });

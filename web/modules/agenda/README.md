@@ -34,6 +34,12 @@ Seleziona un paziente e apri **Piani di cura**. Un piano proposto contiene prest
 
 In **Contabilità** puoi registrare addebiti e incassi fittizi e vedere il saldo del paziente. Gli incassi simulati non trasferiscono denaro. L’accettazione del piano non genera movimenti: nel pilota gli addebiti sono registrati manualmente. Avanzamento del piano, collegamento con le prestazioni eseguite, documenti fiscali, ricevute, incassi reali e pratiche assicurative richiedono altre tappe.
 
+## Documenti e immagini
+
+Seleziona un paziente e apri **Documenti e immagini**. Carica PDF, PNG o JPEG dimostrativi fino a 5 MiB. L’elenco mostra nome, tipo, dimensione e data. Puoi visualizzare in anteprima PNG e JPEG e scaricare tutti i formati supportati. I PDF si aprono con un lettore dopo il download.
+
+SQLite conserva i file insieme ai metadati associati all’identificativo paziente. La demo limita l’archivio a 50 file e 25 MiB per paziente e verifica estensione e firma iniziale dei formati. Il modulo gira sul server locale e serve per file fittizi. Acquisizione da dispositivi, DICOM e regole cliniche di conservazione richiedono altre tappe.
+
 ## Ordine di sviluppo
 
 | Priorità | Modulo | Stato |
@@ -43,8 +49,8 @@ In **Contabilità** puoi registrare addebiti e incassi fittizi e vedere il saldo
 | P1 | Cartella clinica | Primo flusso dimostrativo. Parodontologia, superfici dentali, audit clinico e firma da sviluppare. |
 | P1 | Piani di cura | Proposte con voci, priorità, preventivo e accettazione. Avanzamento e collegamento alle prestazioni da sviluppare. |
 | P1 | Contabilità | Addebiti, incassi simulati e saldo. Ricevute e collegamento alle prestazioni da sviluppare. |
-| P2 | Documenti e imaging | Prossimo incremento. Allegati dimostrativi, metadati, lista per paziente e anteprima di file supportati. |
-| P2 | Richiami e comunicazioni | Da sviluppare. Scadenze, elenco da contattare e storico. |
+| P2 | Documenti e imaging | Allegati PDF, PNG e JPEG, elenco, anteprima e download. DICOM e dispositivi da sviluppare. |
+| P2 | Richiami e comunicazioni | Prossimo incremento. Scadenze, elenco da contattare e storico. |
 | P2 | Assicurazioni | Da sviluppare. Coperture associate al paziente e ripartizione simulata. |
 | P2 | Report operativi | Da sviluppare. Appuntamenti, prestazioni e incassi per periodo. |
 | P3 | Integrazioni con dispositivi e sistemi esterni | Da definire per ogni modulo. |
