@@ -1,0 +1,111 @@
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { placementConflicts } from './placement.mjs';
+
+export function createAgendaStore(filename = ':memory:') {
+  const db = new DatabaseSync(filename);
+  db.exec(`
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS appointments (
+      id TEXT PRIMARY KEY NOT NULL,
+      patient_name TEXT NOT NULL,
+      operatory_id TEXT NOT NULL,
+      start_minute INTEGER NOT NULL,
+      pattern TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('scheduled', 'broken')),
+      version INTEGER NOT NULL CHECK (version > 0)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS appointments_placement
+      ON appointments (operatory_id, status, start_minute);
+  `);
+
+  const columns = `id, patient_name AS patientName, operatory_id AS operatoryId,
+    start_minute AS startMinute, pattern, status, version`;
+  const byId = db.prepare(`SELECT ${columns} FROM appointments WHERE id = ?`);
+  const byInterval = db.prepare(`
+    SELECT ${columns} FROM appointments
+    WHERE start_minute < ? AND start_minute + length(pattern) * 5 > ?
+    ORDER BY start_minute, operatory_id, id
+  `);
+  const scheduledForOperatory = db.prepare(`
+    SELECT ${columns} FROM appointments
+    WHERE operatory_id = ? AND status = 'scheduled' AND start_minute < ? + length(?) * 5
+    ORDER BY start_minute, id
+  `);
+  const insert = db.prepare(`
+    INSERT INTO appointments (id, patient_name, operatory_id, start_minute, pattern, status, version)
+    VALUES (?, ?, ?, ?, ?, ?, 1)
+  `);
+  const update = db.prepare(`
+    UPDATE appointments
+    SET patient_name = ?, operatory_id = ?, start_minute = ?, pattern = ?, status = ?, version = version + 1
+    WHERE id = ?
+  `);
+  const deleteById = db.prepare('DELETE FROM appointments WHERE id = ?');
+
+  // Acquire the write lock before reading versions or checking reservations.
+  function write(operation) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = operation();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  function list(startMinute, endMinute) {
+    return byInterval.all(endMinute, startMinute).map(row => ({ ...row }));
+  }
+
+  function save(candidate, { allowOverlap = false } = {}) {
+    const { id, version } = candidate;
+    return write(() => {
+      let proposed = candidate;
+      if (id !== undefined) {
+        const existing = byId.get(id);
+        if (!existing) return { missing: true };
+        if (existing.version !== version) return { stale: true };
+        if (existing.status === 'broken') return { broken: true };
+        proposed = { ...existing, ...candidate };
+      }
+
+      const { patientName, operatoryId, startMinute, pattern, status } = proposed;
+      if (status === 'scheduled') {
+        const conflicts = placementConflicts(proposed, {
+          reservations: allowOverlap ? [] : scheduledForOperatory.all(operatoryId, startMinute, pattern),
+          blockouts: [],
+          allowOverlap,
+        });
+        if (conflicts.length > 0) return { conflicts };
+      }
+
+      const appointmentId = id ?? randomUUID();
+      if (id === undefined) {
+        insert.run(appointmentId, patientName, operatoryId, startMinute, pattern, status);
+      } else {
+        update.run(patientName, operatoryId, startMinute, pattern, status, id);
+      }
+      return {
+        appointment: {
+          id: appointmentId, patientName, operatoryId, startMinute, pattern, status,
+          version: id === undefined ? 1 : version + 1,
+        },
+      };
+    });
+  }
+
+  function remove(id, version) {
+    return write(() => {
+      const existing = byId.get(id);
+      if (!existing) return { missing: true };
+      if (existing.version !== version) return { stale: true };
+      deleteById.run(id);
+      return { removed: true };
+    });
+  }
+
+  return { list, save, remove, close: () => db.close() };
+}

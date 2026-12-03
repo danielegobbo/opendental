@@ -1,6 +1,22 @@
 # Pilota Agenda
 
-Riferimento pubblico: Open Dental 24.3.63.0, commit `d804c19546233593d8a66af0591ed118a9e2c794`. Il prototipo copre le regole del dominio in JavaScript. Le prove usano prenotazioni sintetiche e non richiedono un database.
+Riferimento pubblico: Open Dental 24.3.63.0, commit `d804c19546233593d8a66af0591ed118a9e2c794`. La demo implementa un flusso web in JavaScript. Le prove usano prenotazioni sintetiche e SQLite integrato in Node.js.
+
+## Demo web locale
+
+La demo gestisce consultazione giornaliera, creazione, spostamento, disdetta ed eliminazione degli appuntamenti. Tutti gli orari a schermo sono UTC. Usare soltanto nominativi fittizi.
+
+Dalla radice del repository, con Node.js 24:
+
+```sh
+node web/modules/agenda/server.mjs
+```
+
+Aprire [127.0.0.1:3080](http://127.0.0.1:3080). Il server ascolta sulla sola interfaccia locale. Per impostazione predefinita salva il database SQLite in `~/.opendental-web-demo/agenda.sqlite`. Le variabili `AGENDA_DB` e `AGENDA_PORT` impostano rispettivamente percorso e porta. Il valore `:memory:` crea una demo che riparte vuota.
+
+Il progetto ha moduli distinti per regole di collocamento, mappa dei permessi, archivio, API e interfaccia. Per il pilota l’interfaccia usa i componenti nativi del browser e JavaScript senza dipendenze esterne. In SQLite il controllo di sovrapposizione e la scrittura avvengono nella stessa transazione. Una versione per appuntamento permette di rifiutare aggiornamenti basati su dati obsoleti.
+
+La demo usa tre poltrone fittizie, appuntamenti di durata da 5 a 540 minuti e disdetta semplificata. Il database storico MariaDB, i ruoli effettivi, i blocchi di agenda configurabili, la ricerca per operatore, lo storico e le notifiche richiedono altre tappe prima dell’uso clinico.
 
 ## Regole verificate nel sorgente
 
@@ -18,14 +34,15 @@ Usare due poltrone fittizie, un appuntamento A nella poltrona 1 dalle 09:00 alle
 
 | Caso | Esito atteso nel Web | Stato |
 |---|---|---|
-| Richiesta dalle 09:10 alle 09:20 nella poltrona 1 | Restituisce conflitto. | Test di dominio |
+| Richiesta dalle 09:10 alle 09:20 nella poltrona 1 | Restituisce conflitto. | Test di dominio e HTTP |
 | Richiesta dalle 09:20 alle 09:30 o nella poltrona 2 | Nessun conflitto con A. | Test di dominio |
 | Spostamento di A con il proprio identificativo | A è escluso dal confronto. | Test di dominio |
 | Sovrapposizioni abilitate, poltrona con blocco vietato | Il blocco impedisce comunque la prenotazione. | Test di dominio |
 | Tipo di appuntamento con lista esplicita di blocchi ammessi | Un tipo di blocco assente dalla lista produce conflitto. | Test di dominio |
 | Creazione, modifica, spostamento, disdetta ed eliminazione | Il dominio restituisce il permesso richiesto per l'azione e lo stato. | Test di dominio |
+| Creazione, spostamento, disdetta ed eliminazione dalla UI e dall’API | I dati tornano con la versione aggiornata. La disdetta libera la fascia e conserva la riga. L’eliminazione rimuove la riga. | Test HTTP e prova in Chromium |
 | Tentativo di movimento o eliminazione senza permesso | L'API respinge la richiesta e non cambia i dati. Verificare anche il caso completato. | Da testare con API e storage |
-| Due richieste concorrenti sullo stesso intervallo | Con sovrapposizione disabilitata una sola prenotazione è confermata. | Da testare con transazione persistente |
+| Due richieste concorrenti sullo stesso intervallo | Con sovrapposizione disabilitata una sola prenotazione è confermata. | Test HTTP e SQLite |
 | Disdetta ed eliminazione di una prenotazione collegata | Confrontare storico e riferimenti a procedure e laboratorio con il desktop. | Da collaudare su copia di prova |
 | Ricerca disponibilità per operatore su più poltrone | Confrontare le fasce riservate al dentista e all'igienista con i test desktop. | Da sviluppare e collaudare |
 
@@ -34,10 +51,10 @@ Usare due poltrone fittizie, un appuntamento A nella poltrona 1 dalle 09:00 alle
 Dalla radice del repository:
 
 ```sh
-node --test web/modules/agenda/agenda.test.mjs
+node --test web/modules/agenda/*.test.mjs
 ```
 
-Le funzioni ricevono intervalli e prenotazioni già normalizzati. La persistenza e l'API dovranno fornire le prenotazioni che occupano uno slot, convertire gli orari locali, verificare i permessi effettivi dell'utente e eseguire controllo e scrittura in una sola transazione. La ricerca di una poltrona alternativa e le eccezioni dei singoli flussi desktop restano fuori dal prototipo.
+Le funzioni di dominio ricevono intervalli e prenotazioni già normalizzati. La demo conserva gli orari UTC e include nel controllo solo gli appuntamenti attivi. Per la parità con il desktop restano da gestire gli orari locali, i permessi effettivi, la ricerca di una poltrona alternativa e le eccezioni dei singoli flussi.
 
 ## Prova degli agenti gratuiti del 3 dicembre 2026
 

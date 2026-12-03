@@ -1,0 +1,237 @@
+const date = document.querySelector('#date');
+const previous = document.querySelector('#previous-day');
+const next = document.querySelector('#next-day');
+const heading = document.querySelector('#selected-day');
+const dayContext = document.querySelector('#day-context');
+const results = document.querySelector('#results');
+const tableWrap = document.querySelector('#table-wrap');
+const list = document.querySelector('#appointment-list');
+const empty = document.querySelector('#empty');
+const emptyTitle = document.querySelector('#empty-title');
+const feedback = document.querySelector('#feedback');
+const createButton = document.querySelector('#new-appointment');
+const dialog = document.querySelector('#appointment-dialog');
+const form = document.querySelector('#appointment-form');
+const formTitle = document.querySelector('#form-title');
+const formContext = document.querySelector('#form-context');
+const formFeedback = document.querySelector('#form-feedback');
+const fields = document.querySelector('#edit-fields');
+const patient = document.querySelector('#patient');
+const operatory = document.querySelector('#operatory');
+const appointmentDate = document.querySelector('#appointment-date');
+const appointmentTime = document.querySelector('#appointment-time');
+const duration = document.querySelector('#duration');
+const submit = document.querySelector('#save-appointment');
+const close = document.querySelector('#close-dialog');
+
+const minuteMs = 60_000;
+const dayMs = 24 * 60 * minuteMs;
+const dayFormat = new Intl.DateTimeFormat('it-IT', { dateStyle: 'full', timeZone: 'UTC' });
+const timeFormat = new Intl.DateTimeFormat('it-IT', { timeStyle: 'short', timeZone: 'UTC' });
+const formModes = {
+  create: { title: 'Nuovo appuntamento', button: 'Crea appuntamento', success: 'Appuntamento creato.' },
+  move: { title: 'Sposta appuntamento', button: 'Sposta appuntamento', success: 'Appuntamento spostato.' },
+  cancel: { title: 'Annulla appuntamento', button: 'Annulla appuntamento', success: 'Appuntamento annullato.' },
+  delete: { title: 'Elimina appuntamento', button: 'Elimina definitivamente', success: 'Appuntamento eliminato.' },
+};
+
+let operatories = [];
+let lastDate = todayUtc();
+let loadId = 0;
+let edit;
+let saving = false;
+
+function todayUtc() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function showMessage(element, message, error = false) {
+  element.textContent = message;
+  element.classList.toggle('error', error);
+  element.hidden = !message;
+}
+
+async function request(path, { method = 'GET', body } = {}) {
+  const options = { method };
+  if (body !== undefined) {
+    options.headers = { 'Content-Type': 'application/json' };
+    options.body = JSON.stringify(body);
+  }
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch {
+    throw new Error('Connessione non disponibile. Riprova.');
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.error || 'Risposta non disponibile. Riprova.');
+  return data;
+}
+
+function appendCell(row, value, className = '') {
+  const cell = row.insertCell();
+  cell.textContent = value;
+  if (className) cell.className = className;
+  return cell;
+}
+
+function addRowAction(container, label, mode, appointment) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  button.setAttribute('aria-label', label + ' appuntamento di ' + appointment.patientName);
+  button.addEventListener('click', () => openDialog(mode, appointment));
+  container.append(button);
+}
+
+function renderAppointments(appointments) {
+  list.replaceChildren();
+  const names = new Map(operatories.map(({ id, name }) => [id, name]));
+  for (const appointment of appointments) {
+    const row = list.insertRow();
+    const start = appointment.startMinute * minuteMs;
+    const end = start + appointment.pattern.length * 5 * minuteMs;
+    appendCell(row, timeFormat.format(start) + '–' + timeFormat.format(end), 'time-cell');
+    appendCell(row, appointment.patientName, 'patient-cell');
+    appendCell(row, names.get(appointment.operatoryId) ?? appointment.operatoryId);
+    const status = document.createElement('span');
+    const broken = appointment.status === 'broken';
+    status.className = broken ? 'status broken' : 'status';
+    status.textContent = broken ? 'Annullato' : 'Prenotato';
+    row.insertCell().append(status);
+    const actions = appendCell(row, '', 'row-actions');
+    if (!broken) {
+      addRowAction(actions, 'Sposta', 'move', appointment);
+      addRowAction(actions, 'Annulla', 'cancel', appointment);
+    }
+    addRowAction(actions, 'Elimina', 'delete', appointment);
+  }
+  emptyTitle.textContent = 'Nessun appuntamento per questa data';
+  empty.hidden = appointments.length > 0;
+  tableWrap.hidden = appointments.length === 0;
+}
+
+async function loadAgenda(selectedDate) {
+  const id = ++loadId;
+  lastDate = selectedDate;
+  date.value = selectedDate;
+  previous.disabled = selectedDate === date.min;
+  next.disabled = selectedDate === date.max;
+  heading.textContent = dayFormat.format(new Date(selectedDate + 'T00:00:00Z'));
+  dayContext.textContent = 'Orari in UTC';
+  results.setAttribute('aria-busy', 'true');
+  createButton.disabled = true;
+  tableWrap.hidden = true;
+  empty.hidden = false;
+  emptyTitle.textContent = 'Caricamento appuntamenti…';
+  showMessage(feedback, '');
+  try {
+    const agenda = await request('/api/agenda?' + new URLSearchParams({ date: selectedDate }));
+    if (id !== loadId) return false;
+    operatories = agenda.operatories;
+    renderAppointments(agenda.appointments);
+    const count = agenda.appointments.length;
+    dayContext.textContent = (count === 1 ? '1 appuntamento' : count + ' appuntamenti') + ' · orari in UTC';
+    createButton.disabled = operatories.length === 0;
+    return true;
+  } catch (error) {
+    if (id !== loadId) return false;
+    emptyTitle.textContent = 'Agenda non disponibile';
+    showMessage(feedback, error.message, true);
+    return false;
+  } finally {
+    if (id === loadId) results.setAttribute('aria-busy', 'false');
+  }
+}
+
+function openDialog(mode, appointment) {
+  edit = { appointment, mode };
+  const labels = formModes[mode];
+  const editing = mode === 'create' || mode === 'move';
+  form.reset();
+  fields.hidden = !editing;
+  for (const control of fields.querySelectorAll('input, select')) control.disabled = !editing;
+  patient.disabled = mode !== 'create';
+  duration.disabled = mode !== 'create';
+  document.querySelector('#patient-field').hidden = mode !== 'create';
+  document.querySelector('#duration-field').hidden = mode !== 'create';
+  formTitle.textContent = labels.title;
+  formContext.textContent = appointment
+    ? appointment.patientName + (mode === 'delete' ? ' · questa azione è definitiva.' : '')
+    : 'Usa un nome fittizio in questa demo.';
+  submit.textContent = labels.button;
+  submit.className = mode === 'delete' ? 'danger' : 'primary';
+  showMessage(formFeedback, '');
+  if (editing) {
+    operatory.replaceChildren(...operatories.map(({ id, name }) => new Option(name, id)));
+    const start = appointment ? new Date(appointment.startMinute * minuteMs).toISOString() : '';
+    operatory.value = appointment?.operatoryId ?? operatories[0]?.id ?? '';
+    appointmentDate.value = start ? start.slice(0, 10) : date.value;
+    appointmentTime.value = start ? start.slice(11, 16) : '09:00';
+  }
+  dialog.showModal();
+  if (editing) (mode === 'create' ? patient : appointmentDate).focus();
+  else close.focus();
+}
+
+async function saveAppointment(event) {
+  event.preventDefault();
+  if (saving || !edit) return;
+  const { mode, appointment } = edit;
+  const labels = formModes[mode];
+  const path = '/api/agenda' + (appointment ? '/' + encodeURIComponent(appointment.id) : '');
+  const targetDate = mode === 'create' || mode === 'move' ? appointmentDate.value : lastDate;
+  const slot = { operatoryId: operatory.value, startMinute: Date.parse(appointmentDate.value + 'T' + appointmentTime.value + ':00Z') / minuteMs };
+
+  saving = true;
+  submit.disabled = true;
+  close.disabled = true;
+  showMessage(formFeedback, '');
+  try {
+    switch (mode) {
+      case 'create':
+        if (!patient.value.trim()) throw new Error('Inserisci il nome del paziente.');
+        await request(path, { method: 'POST', body: { ...slot, patientName: patient.value.trim(), pattern: 'X'.repeat(duration.valueAsNumber / 5) } });
+        break;
+      case 'move':
+        await request(path, { method: 'PATCH', body: { ...slot, version: appointment.version } });
+        break;
+      case 'cancel':
+        await request(path, { method: 'PATCH', body: { status: 'broken', version: appointment.version } });
+        break;
+      case 'delete':
+        await request(path, { method: 'DELETE', body: { version: appointment.version } });
+        break;
+    }
+  } catch (error) {
+    showMessage(formFeedback, error.message, true);
+    return;
+  } finally {
+    saving = false;
+    submit.disabled = false;
+    close.disabled = false;
+  }
+  dialog.close();
+  if (await loadAgenda(targetDate)) showMessage(feedback, labels.success);
+}
+
+function moveDay(days) {
+  const start = new Date(lastDate + 'T00:00:00Z');
+  const adjacentDate = new Date(start.valueOf() + dayMs * days).toISOString().slice(0, 10);
+  if (adjacentDate >= date.min && adjacentDate <= date.max) loadAgenda(adjacentDate);
+}
+
+form.addEventListener('submit', saveAppointment);
+dialog.addEventListener('cancel', (event) => {
+  if (saving) event.preventDefault();
+});
+close.addEventListener('click', () => dialog.close());
+createButton.addEventListener('click', () => openDialog('create'));
+previous.addEventListener('click', () => moveDay(-1));
+next.addEventListener('click', () => moveDay(1));
+document.querySelector('#today').addEventListener('click', () => loadAgenda(todayUtc()));
+date.addEventListener('change', () => {
+  if (date.value && date.validity.valid) loadAgenda(date.value);
+  else date.value = lastDate;
+});
+loadAgenda(todayUtc());
