@@ -4,6 +4,8 @@ import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createOidcAuth, OidcHttpError } from '../auth/oidc.mjs';
+import { apiRule, permissionsFor } from '../auth/permissions.mjs';
 import { createAgendaStore } from './store.mjs';
 
 const bindAddress = '127.0.0.1';
@@ -13,6 +15,9 @@ const operatories = ['a', 'b', 'c'].map((suffix, index) => ({
 }));
 const staticFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/login', ['login.html', 'text/html; charset=utf-8']],
+  ['/access.mjs', ['access.mjs', 'text/javascript; charset=utf-8']],
+  ['/access.css', ['access.css', 'text/css; charset=utf-8']],
   ['/agenda.css', ['agenda.css', 'text/css; charset=utf-8']],
   ['/agenda.mjs', ['agenda.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-grid.mjs', ['agenda-grid.mjs', 'text/javascript; charset=utf-8']],
@@ -165,22 +170,65 @@ function saved(result) {
   return result;
 }
 
-export function createAgendaServer(store) {
+export function createAgendaServer(store, { oidc, publicOrigin } = {}) {
+  const oidcOrigin = oidc && new URL(publicOrigin);
+  if (oidcOrigin && (oidcOrigin.protocol !== 'https:' || publicOrigin !== oidcOrigin.origin)) {
+    throw new TypeError('L’origine pubblica deve essere un’origine HTTPS senza percorso.');
+  }
+  function audit(entry) {
+    try {
+      store.audit.add(entry);
+    } catch (error) {
+      console.error('Scrittura audit non riuscita:', error.code ?? error.name);
+    }
+  }
+
   const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     const { method, headers } = request;
     try {
       const actualPort = server.address().port;
-      const origin = 'http://' + bindAddress + ':' + actualPort;
-      if (headers.host !== bindAddress + ':' + actualPort) {
-        throw new HttpError(403, 'Usa l’indirizzo locale indicato dal server.');
-      }
+      const host = oidcOrigin ? oidcOrigin.host : bindAddress + ':' + actualPort;
+      const origin = oidcOrigin ? oidcOrigin.origin : 'http://' + host;
+      if (headers.host !== host) throw new HttpError(403, 'Usa l’indirizzo configurato per il server.');
       if (!request.url.startsWith('/') || request.url.startsWith('//')) {
         throw new HttpError(400, 'Percorso non valido.');
       }
       const url = new URL(request.url, origin);
+      if (url.origin !== origin) throw new HttpError(400, 'Percorso non valido.');
+      let user = oidc ? oidc.session(request) : null;
+      const permissions = oidc
+        ? permissionsFor(user?.roles ?? [])
+        : permissionsFor(['reception', 'clinico', 'contabilita', 'esportazione']);
+
+      if (oidc && url.pathname === '/auth/login' && method === 'GET') {
+        return await oidc.begin(request, response);
+      }
+      if (oidc && url.pathname === '/auth/callback' && method === 'GET') {
+        try {
+          user = await oidc.callback(request, response, url);
+          audit({ actor: user?.sub, operation: 'auth:login', status: response.statusCode });
+        } catch (error) {
+          audit({ operation: 'auth:login', status: error.status ?? 500 });
+          throw error;
+        }
+        return;
+      }
+      if (oidc && url.pathname === '/auth/logout' && method === 'POST') {
+        if (headers.origin !== origin) throw new HttpError(403, 'Origine della richiesta non autorizzata.');
+        await oidc.logout(request, response);
+        audit({ actor: user?.sub, operation: 'auth:logout', status: response.statusCode });
+        return;
+      }
+
+      if (oidc && method === 'GET' && url.pathname === '/' && !user) {
+        response.writeHead(303, { Location: '/login' });
+        response.end();
+        return;
+      }
       if (method === 'GET' && staticFiles.has(url.pathname)) {
         const [file, type] = staticFiles.get(url.pathname);
         const bytes = await readFile(new URL('./public/' + file, import.meta.url));
@@ -189,8 +237,36 @@ export function createAgendaServer(store) {
         return;
       }
 
-      if (method !== 'GET' && headers.origin && headers.origin !== origin) {
+      if (url.pathname === '/api/session' && method === 'GET') {
+        if (oidc && !user) throw new HttpError(401, 'Accedi per continuare.');
+        json(response, 200, {
+          mode: oidc ? 'oidc' : 'demo',
+          user: { name: user?.name ?? 'Demo locale', roles: user?.roles ?? [] },
+          permissions,
+        });
+        return;
+      }
+
+      if (url.pathname.startsWith('/api/') && oidc) {
+        const rule = apiRule(url.pathname, method);
+        response.once('finish', () => audit({
+          actor: user?.sub,
+          operation: rule?.permission ?? 'api:unknown',
+          targetId: rule?.targetId,
+          status: response.statusCode,
+        }));
+        if (!user) throw new HttpError(401, 'Accedi per continuare.');
+        if (!rule || !permissions.includes(rule.permission)) {
+          throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        }
+      }
+
+      if (method !== 'GET' && (oidc || headers.origin) && headers.origin !== origin) {
         throw new HttpError(403, 'Origine della richiesta non autorizzata.');
+      }
+      if (url.pathname === '/api/audit' && method === 'GET' && oidc) {
+        json(response, 200, { events: store.audit.latest() });
+        return;
       }
       if (url.pathname === '/api/patients') {
         if (method === 'GET') {
@@ -377,7 +453,7 @@ export function createAgendaServer(store) {
         const [, id] = patientMatch;
         const patient = store.patients.get(id);
         if (!patient) throw new HttpError(404, 'Paziente non trovato.');
-        json(response, 200, { patient, appointments: store.listByPatient(id) });
+        json(response, 200, { patient, appointments: permissions.includes('agenda:read') ? store.listByPatient(id) : [] });
         return;
       }
 
@@ -428,7 +504,7 @@ export function createAgendaServer(store) {
       }
       throw new HttpError(404, 'Risorsa non trovata.');
     } catch (error) {
-      if (error instanceof HttpError) {
+      if (error instanceof HttpError || error instanceof OidcHttpError) {
         json(response, error.status, { error: error.message, ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);
@@ -442,10 +518,27 @@ export function createAgendaServer(store) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const filename = process.env.AGENDA_DB ?? join(homedir(), '.opendental-web-demo', 'agenda.sqlite');
   if (filename !== ':memory:') mkdirSync(dirname(resolve(filename)), { recursive: true, mode: 0o700 });
+  const publicOrigin = process.env.OPENDENTAL_PUBLIC_ORIGIN;
+  const oidcRequested = publicOrigin || process.env.OPENDENTAL_OIDC_ISSUER
+    || process.env.OPENDENTAL_OIDC_CLIENT_ID || process.env.OPENDENTAL_OIDC_CLIENT_SECRET
+    || process.env.OPENDENTAL_OIDC_ACR;
+  const mode = process.env.OPENDENTAL_AUTH ?? (oidcRequested ? 'oidc' : 'demo');
+  if (!['demo', 'oidc'].includes(mode)) throw new TypeError('OPENDENTAL_AUTH deve essere demo o oidc.');
+  if (mode === 'demo' && oidcRequested) throw new TypeError('La configurazione del provider richiede OPENDENTAL_AUTH=oidc.');
+  let oidc;
+  if (mode === 'oidc') {
+    oidc = await createOidcAuth({
+      origin: publicOrigin,
+      issuer: process.env.OPENDENTAL_OIDC_ISSUER,
+      clientId: process.env.OPENDENTAL_OIDC_CLIENT_ID,
+      clientSecret: process.env.OPENDENTAL_OIDC_CLIENT_SECRET,
+      requiredAcr: process.env.OPENDENTAL_OIDC_ACR,
+    });
+  }
   const store = createAgendaStore(filename);
-  const server = createAgendaServer(store);
+  const server = createAgendaServer(store, { oidc, publicOrigin });
   server.once('close', () => store.close());
   server.listen(Number(process.env.AGENDA_PORT ?? 3080), bindAddress, () => {
-    console.log('Agenda demo disponibile su http://' + bindAddress + ':' + server.address().port);
+    console.log('OpenDental Web disponibile su ' + (publicOrigin ?? 'http://' + bindAddress + ':' + server.address().port));
   });
 }

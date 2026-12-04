@@ -8,6 +8,7 @@ import { mountRecalls } from './recalls.mjs';
 import { mountInsurance } from './insurance.mjs';
 import { mountReports } from './reports.mjs';
 import { mountExchange } from './exchange.mjs';
+import { initializeAccess } from './access.mjs';
 
 const date = document.querySelector('#date');
 const previous = document.querySelector('#previous-day');
@@ -48,6 +49,9 @@ const formModes = {
   delete: { title: 'Elimina appuntamento', button: 'Elimina definitivamente', success: 'Appuntamento eliminato.' },
 };
 
+let allowed = new Set();
+let accessMode = 'demo';
+let patientPanel;
 let operatories = [];
 let appointments;
 let selectedPatient;
@@ -80,6 +84,7 @@ async function request(path, { method = 'GET', body } = {}) {
     throw new Error('Connessione non disponibile. Riprova.');
   }
   const data = await response.json().catch(() => null);
+  if (response.status === 401 && accessMode === 'oidc') window.location.replace('/login');
   if (!response.ok || !data) {
     const error = new Error(data?.error || 'Risposta non disponibile. Riprova.');
     error.status = response.status;
@@ -120,6 +125,7 @@ function renderList(appointments) {
     status.textContent = broken ? 'Annullato' : 'Prenotato';
     row.insertCell().append(status);
     const actions = appendCell(row, '', 'row-actions');
+    if (!allowed.has('agenda:write')) continue;
     if (!broken) {
       addRowAction(actions, 'Sposta', 'move', appointment);
       addRowAction(actions, 'Annulla', 'cancel', appointment);
@@ -129,7 +135,7 @@ function renderList(appointments) {
 }
 
 function updateCreateButton() {
-  createButton.disabled = !selectedPatient || !appointments || operatories.length === 0;
+  createButton.disabled = !allowed.has('agenda:write') || !selectedPatient || !appointments || operatories.length === 0;
 }
 
 function renderAgenda() {
@@ -141,15 +147,17 @@ function renderAgenda() {
   empty.hidden = view === 'grid' || appointments.length > 0;
   emptyTitle.textContent = 'Nessun appuntamento per questa data';
   if (view === 'grid') {
-    renderAgendaGrid(grid, { appointments, operatories, date: lastDate, onAction: openDialog,
-      onSlot(slot) {
+    const editable = allowed.has('agenda:write');
+    renderAgendaGrid(grid, {
+      appointments, operatories, date: lastDate, onAction: editable ? openDialog : undefined,
+      onSlot: editable ? slot => {
         if (!selectedPatient) {
           showMessage(feedback, 'Seleziona un paziente per prenotare.');
           document.querySelector('#patient-query').focus();
           return;
         }
         openDialog('create', undefined, slot);
-      },
+      } : undefined,
     });
   } else {
     renderList(appointments);
@@ -279,11 +287,28 @@ const modules = {
   insurance: { button: document.querySelector('#insurance-module'), section: document.querySelector('#insurance-section'), mount: mountInsurance },
   reports: { button: document.querySelector('#reports-module'), section: document.querySelector('#reports-section'), mount: mountReports, global: true },
   exchange: { button: document.querySelector('#exchange-module'), section: document.querySelector('#exchange-section'), mount: mountExchange },
+  audit: { button: document.querySelector('#audit-module'), section: document.querySelector('#audit-section'), global: true },
+
 };
-let activeModule = 'agenda';
-for (const [name, module] of Object.entries(modules)) {
-  module.panel = module.mount?.({ request, container: module.section, onPatient: id => patientPanel.select(id) });
-  module.button.addEventListener('click', () => showModule(name));
+let activeModule;
+
+async function showAudit() {
+  const state = document.querySelector('#audit-state');
+  const list = document.querySelector('#audit-list');
+  showMessage(state, 'Caricamento degli eventi…');
+  try {
+    const { events } = await request('/api/audit');
+    list.replaceChildren(...events.map(event => {
+      const row = document.createElement('tr');
+      for (const value of [event.occurredAt, event.actor ?? '—', event.operation, event.targetId ?? '—', event.status]) {
+        appendCell(row, value);
+      }
+      return row;
+    }));
+    showMessage(state, events.length ? '' : 'Nessun evento registrato.');
+  } catch (error) {
+    showMessage(state, error.message, true);
+  }
 }
 
 function showModule(module) {
@@ -296,42 +321,67 @@ function showModule(module) {
   }
   document.querySelector('#workspace-head').hidden = module !== 'agenda';
   if (module === 'agenda') renderAgenda();
-  else if (modules[module].global) modules[module].panel.select();
-  else modules[module].panel.select(selectedPatient ?? null, { force: refreshInsurance });
+  else if (module === 'audit') showAudit();
+  else if (module && modules[module].global) modules[module].panel.select();
+  else if (module) modules[module].panel.select(selectedPatient ?? null, { force: refreshInsurance });
 }
 
-const patientPanel = mountPatients({
-  request,
-  onSelect(patient) {
-    selectedPatient = patient;
-    updateCreateButton();
-    if (!modules[activeModule].global) modules[activeModule].panel?.select(patient);
-  },
-  onAppointment(appointment) {
-    const targetDate = new Date(appointment.startMinute * minuteMs).toISOString().slice(0, 10);
-    showModule('agenda');
-    loadAgenda(targetDate);
-    heading.scrollIntoView({ block: 'center' });
-  },
-});
-for (const [button, selectedView] of [[gridButton, 'grid'], [listButton, 'list']]) {
-  button.addEventListener('click', () => {
-    view = selectedView;
-    renderAgenda();
+function startAgenda(session) {
+  allowed = new Set(session.permissions);
+  accessMode = session.mode;
+  document.querySelector('.demo').hidden = session.mode === 'oidc';
+  document.querySelector('#patient-panel').hidden = !allowed.has('patients:read');
+  document.querySelector('#new-patient').hidden = !allowed.has('patients:write');
+  createButton.hidden = !allowed.has('agenda:write');
+  const available = [];
+  for (const [name, module] of Object.entries(modules)) {
+    const canOpen = allowed.has(name + ':read');
+    module.button.hidden = !canOpen;
+    module.section.hidden = !canOpen;
+    if (!canOpen) continue;
+    available.push(name);
+    module.panel = module.mount?.({ request, container: module.section, onPatient: id => patientPanel.select(id) });
+    module.button.addEventListener('click', () => showModule(name));
+  }
+  document.querySelector('#audit-refresh').addEventListener('click', showAudit);
+  document.querySelector('#no-modules').hidden = available.length > 0;
+  showModule(available[0]);
+  if (allowed.has('patients:read')) patientPanel = mountPatients({
+    request,
+    onSelect(patient) {
+      selectedPatient = patient;
+      updateCreateButton();
+      if (activeModule && !modules[activeModule].global) modules[activeModule].panel?.select(patient);
+    },
+    onAppointment(appointment) {
+      const targetDate = new Date(appointment.startMinute * minuteMs).toISOString().slice(0, 10);
+      showModule('agenda');
+      loadAgenda(targetDate);
+      heading.scrollIntoView({ block: 'center' });
+    },
   });
+  for (const [button, selectedView] of [[gridButton, 'grid'], [listButton, 'list']]) {
+    button.addEventListener('click', () => {
+      view = selectedView;
+      renderAgenda();
+    });
+  }
+
+  form.addEventListener('submit', saveAppointment);
+  dialog.addEventListener('cancel', (event) => {
+    if (saving) event.preventDefault();
+  });
+  close.addEventListener('click', () => dialog.close());
+  createButton.addEventListener('click', () => openDialog('create'));
+  previous.addEventListener('click', () => moveDay(-1));
+  next.addEventListener('click', () => moveDay(1));
+  document.querySelector('#today').addEventListener('click', () => loadAgenda(todayUtc()));
+  date.addEventListener('change', () => {
+    if (date.value && date.validity.valid) loadAgenda(date.value);
+    else date.value = lastDate;
+  });
+  if (allowed.has('agenda:read')) loadAgenda(todayUtc());
 }
 
-form.addEventListener('submit', saveAppointment);
-dialog.addEventListener('cancel', (event) => {
-  if (saving) event.preventDefault();
-});
-close.addEventListener('click', () => dialog.close());
-createButton.addEventListener('click', () => openDialog('create'));
-previous.addEventListener('click', () => moveDay(-1));
-next.addEventListener('click', () => moveDay(1));
-document.querySelector('#today').addEventListener('click', () => loadAgenda(todayUtc()));
-date.addEventListener('change', () => {
-  if (date.value && date.validity.valid) loadAgenda(date.value);
-  else date.value = lastDate;
-});
-loadAgenda(todayUtc());
+const session = await initializeAccess();
+if (session) startAgenda(session);

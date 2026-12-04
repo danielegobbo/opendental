@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="./recalls.css">
   <link rel="stylesheet" href="./insurance.css">
   <link rel="stylesheet" href="./reports.css">
+  <link rel="stylesheet" href="./access.css">
   <script type="module" src="./agenda.mjs"></script>
 </head>
 <body>
@@ -24,6 +25,7 @@
         <span>OpenDental <strong>Web</strong></span>
       </div>
       <span class="demo"><span aria-hidden="true"></span>Demo · dati fittizi</span>
+      <div id="app-access"></div>
     </div>
   </header>
 
@@ -38,13 +40,14 @@
       <button id="insurance-module" type="button" aria-pressed="false" aria-controls="insurance-section">Assicurazioni</button>
       <button id="reports-module" type="button" aria-pressed="false" aria-controls="reports-section">Report operativi</button>
       <button id="exchange-module" type="button" aria-pressed="false" aria-controls="exchange-section">Scambio dati</button>
+      <button id="audit-module" type="button" aria-pressed="false" aria-controls="audit-section" hidden>Audit accessi</button>
     </nav>
     <div class="page-head" id="workspace-head">
       <h1>Agenda</h1>
       <button class="primary" id="new-appointment" type="button" disabled><span aria-hidden="true">+</span> Nuovo appuntamento</button>
     </div>
 
-    <section class="schedule patient-panel" aria-labelledby="patients-title">
+    <section id="patient-panel" class="schedule patient-panel" aria-labelledby="patients-title">
       <header class="schedule-head">
         <h2 id="patients-title">Pazienti</h2>
         <button id="new-patient" type="button">Registra paziente</button>
@@ -113,6 +116,17 @@
     <section id="insurance-section" hidden aria-label="Assicurazioni"></section>
     <section id="reports-section" hidden aria-label="Report operativi"></section>
     <section id="exchange-section" hidden aria-label="Scambio dati"></section>
+    <section id="audit-section" class="schedule" hidden aria-labelledby="audit-title">
+      <header class="schedule-head"><h2 id="audit-title">Audit accessi</h2><button id="audit-refresh" type="button">Aggiorna</button></header>
+      <p class="feedback" id="audit-state" role="status" hidden></p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Data UTC</th><th scope="col">Identificativo utente</th><th scope="col">Operazione</th><th scope="col">Riferimento</th><th scope="col">Esito HTTP</th></tr></thead>
+          <tbody id="audit-list"></tbody>
+        </table>
+      </div>
+    </section>
+    <p id="no-modules" role="status" hidden>Nessun modulo assegnato al tuo account.</p>
   </main>
 
   <dialog id="appointment-dialog" aria-labelledby="form-title">

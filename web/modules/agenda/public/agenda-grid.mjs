@@ -66,8 +66,8 @@ function showActions(popover, button, item, chairName, dayStart, onAction) {
   const details = element('p', 'agenda-grid__popover-details', chairName + ' · ' + when + ' UTC');
   const status = element('p', 'agenda-grid__popover-status', broken ? 'Annullato' : 'Prenotato');
   const actions = element('div', 'agenda-grid__popover-actions');
-  const choices = broken ? [] : [['Sposta', 'move'], ['Annulla', 'cancel']];
-  choices.push(['Elimina', 'delete']);
+  const choices = !onAction || broken ? [] : [['Sposta', 'move'], ['Annulla', 'cancel']];
+  if (onAction) choices.push(['Elimina', 'delete']);
 
   for (const [label, mode] of choices) {
     const action = element('button', 'agenda-grid__popover-action', label);
@@ -89,7 +89,8 @@ function showActions(popover, button, item, chairName, dayStart, onAction) {
   });
   popover.replaceChildren(heading, details, status, actions, close);
   popover.showPopover({ source: button });
-  actions.firstElementChild.focus();
+  const initialFocus = actions.firstElementChild ?? close;
+  initialFocus.focus();
 }
 
 function renderCard(item, chairName, dayStart, popover, onAction) {

@@ -16,7 +16,7 @@ node web/modules/agenda/server.mjs
 
 Aprire [127.0.0.1:3080](http://127.0.0.1:3080). Il server ascolta sulla sola interfaccia locale. Per impostazione predefinita salva il database SQLite in `~/.opendental-web-demo/agenda.sqlite`. Le variabili `AGENDA_DB` e `AGENDA_PORT` impostano rispettivamente percorso e porta. Il valore `:memory:` crea una demo che riparte vuota.
 
-Il progetto ha moduli distinti per regole di collocamento, mappa dei permessi, archivio, API e interfaccia. Per il pilota l’interfaccia usa i componenti nativi del browser e JavaScript senza dipendenze esterne. In SQLite il controllo di sovrapposizione e la scrittura avvengono nella stessa transazione. Una versione per appuntamento permette di rifiutare aggiornamenti basati su dati obsoleti.
+Il progetto ha moduli distinti per regole di collocamento, mappa dei permessi, archivio, API e interfaccia. Per il pilota l’interfaccia usa i componenti nativi del browser e JavaScript senza dipendenze esterne. La modalità OIDC usa openid-client sul server. In SQLite il controllo di sovrapposizione e la scrittura avvengono nella stessa transazione. Una versione per appuntamento permette di rifiutare aggiornamenti basati su dati obsoleti.
 
 La demo usa tre poltrone fittizie, appuntamenti di durata da 5 a 540 minuti e disdetta semplificata. Il database storico MariaDB, i ruoli effettivi, i blocchi di agenda configurabili, la ricerca per operatore, lo storico e le notifiche richiedono altre tappe prima dell’uso clinico.
 
@@ -24,7 +24,7 @@ La demo usa tre poltrone fittizie, appuntamenti di durata da 5 a 540 minuti e di
 
 Seleziona un paziente e apri **Cartella clinica**. Puoi salvare l’anamnesi e le allergie, aggiungere note, registrare lo stato di un dente e inserire una prestazione eseguita a scopo dimostrativo. L’odontogramma distingue dentizione permanente e decidua con numerazione FDI. Il catalogo è composto da codici `DEMO-*` e non ha tariffe.
 
-La cartella è legata all’identificativo paziente. SQLite salva anamnesi, note, stati dentali e prestazioni in tabelle dedicate. Il salvataggio di anamnesi e allergie rifiuta una versione superata. Le note e le prestazioni registrate restano in cronologia. La demo salva dati fittizi sul server locale. Autenticazione, audit clinico, firma e integrazione con i dati Open Dental richiedono altre tappe.
+La cartella è legata all’identificativo paziente. SQLite salva anamnesi, note, stati dentali e prestazioni in tabelle dedicate. Il salvataggio di anamnesi e allergie rifiuta una versione superata. Le note e le prestazioni registrate restano in cronologia. La demo salva dati fittizi sul server locale. La modalità OIDC permette accessi per ruolo. Audit clinico completo, firma e integrazione con i dati Open Dental richiedono altre tappe.
 
 Riferimento funzionale: [Chart Module 24.3](https://www.opendental.com/manual243/chart.html).
 
@@ -68,11 +68,45 @@ node web/modules/maintenance/backup.mjs ./agenda.sqlite ./backup-agenda.sqlite
 
 Per collaudare la copia, avvia una seconda istanza della demo impostando `AGENDA_DB` sul percorso della copia e una porta libera in `AGENDA_PORT`.
 
+## Accesso con Keycloak
+
+Il server parte in modalità demo locale quando manca una configurazione OIDC. Per provare l’accesso autenticato, installa le dipendenze in `web` con `npm ci` e configura un realm Keycloak di prova con dati fittizi.
+
+1. Crea un client OpenID Connect con autenticazione client e Standard Flow attivi. Disattiva Implicit Flow e Direct Access Grants. Imposta come URI di reindirizzamento l’origine pubblica HTTPS seguita da `/auth/callback`.
+2. Crea questi **ruoli del client** e assegnali agli utenti. Configura un mapper **User Client Role** per inserire i ruoli di quel client nell’ID token come array `resource_access.<CLIENT_ID>.roles`.
+3. Configura il flusso browser Keycloak per richiedere un secondo fattore e associare il completamento MFA all’ACR richiesto, ad esempio `2` con il corrispondente LoA. Verifica che il realm emetta tale valore nell’ID token dopo il secondo fattore. OpenDental Web richiede l’uguaglianza dell’ACR e rifiuta il callback se il valore manca o è diverso.
+4. Metti il server Node.js dietro un reverse proxy HTTPS sullo stesso host. Il processo Node ascolta soltanto su `127.0.0.1`. Il proxy deve conservare l’header `Host` dell’origine configurata e non registrare i parametri del callback OIDC.
+
+| Ruolo client | Accesso |
+|---|---|
+| `reception` | Ricerca e registrazione pazienti, gestione Agenda e Richiami. |
+| `clinico` | Ricerca pazienti, sola lettura Agenda, Cartella clinica, Piani di cura e Documenti. |
+| `contabilita` | Ricerca pazienti, Contabilità, Assicurazioni e Report operativi. |
+| `amministratore` | Consultazione audit tecnico. L’amministrazione identità avviene in Keycloak. |
+| `esportazione` | Ricerca pazienti e download JSON. Permesso assegnabile separatamente. |
+
+Una persona può avere più ruoli. Ogni API verifica il permesso lato server. Le richieste di modifica richiedono l’origine HTTPS configurata. L’app usa lo scambio Authorization Code con PKCE e nonce, poi crea un cookie di sessione opaco, sicuro e HttpOnly. La durata è limitata alla scadenza dei token e comunque a otto ore. Le sessioni restano in memoria nel processo Node. L’uscita chiude la sessione dell’app. L’SSO del provider può restare attivo. La modifica di un ruolo in Keycloak entra in vigore dopo il successivo accesso o alla scadenza della sessione corrente.
+
+Configura questi valori nell’ambiente del servizio. Fornisci il segreto del client tramite il gestore dei segreti del servizio.
+
+| Variabile | Esempio |
+|---|---|
+| `OPENDENTAL_AUTH` | `oidc` |
+| `OPENDENTAL_PUBLIC_ORIGIN` | `https://odontoiatria.example.org` |
+| `OPENDENTAL_OIDC_ISSUER` | `https://identita.example.org/realms/studio` |
+| `OPENDENTAL_OIDC_CLIENT_ID` | `opendental-web` |
+| `OPENDENTAL_OIDC_CLIENT_SECRET` | Segreto del client Keycloak |
+| `OPENDENTAL_OIDC_ACR` | `2` |
+
+Dalla radice del repository avvia `node web/modules/agenda/server.mjs` e apri l’origine HTTPS configurata. In modalità OIDC, **Audit accessi** mostra gli ultimi 100 eventi. L’audit SQLite registra soggetto OIDC, operazione, riferimento quando presente ed esito HTTP. Evita corpi delle richieste, contenuti clinici, codici di accesso e token. È un audit dimostrativo a livello richiesta; conservazione, monitoraggio e protezione da manomissioni richiedono una configurazione separata prima dell’uso in studio.
+
+Fonti per la configurazione: [Keycloak Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/) e [OpenID Client](https://github.com/panva/openid-client).
+
 ## Ordine di sviluppo
 
 | Priorità | Modulo | Stato |
 |---|---|---|
-| P0 | Utenti, ruoli, sedi, audit e backup | Backup SQLite collaudabile. Utenti, ruoli, sedi e audit da sviluppare. |
+| P0 | Utenti, ruoli, sedi, audit e backup | Accesso OIDC, permessi, audit dimostrativo e backup. Collaudo sul realm dello studio, sedi e audit di produzione da completare. |
 | P1 | Anagrafica e Agenda | Primo flusso integrato. Familiari, garante, conferme e riprogrammazione avanzata da sviluppare. |
 | P1 | Cartella clinica | Primo flusso dimostrativo. Parodontologia, superfici dentali, audit clinico e firma da sviluppare. |
 | P1 | Piani di cura | Proposte con voci, priorità, preventivo e accettazione. Avanzamento e collegamento alle prestazioni da sviluppare. |
@@ -118,6 +152,7 @@ Usare due poltrone fittizie, un appuntamento A nella poltrona 1 dalle 09:00 alle
 Dalla radice del repository:
 
 ```sh
+npm --prefix web ci
 node --test web/modules/*/*.test.mjs
 ```
 
