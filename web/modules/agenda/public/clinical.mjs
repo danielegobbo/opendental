@@ -1,5 +1,6 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { mountClinicalRecords } from './clinical-records.mjs';
+import { mountNoteTemplates } from './clinical-note-templates.mjs';
 
 const dentitions = {
   permanent: [['18', '17', '16', '15', '14', '13', '12', '11'], ['21', '22', '23', '24', '25', '26', '27', '28'],
@@ -42,7 +43,34 @@ function appendHistory(list, entries, describe, actionFor) {
   list.nextElementSibling.hidden = entries.length > 0;
 }
 
-export function mountClinical({ request, container }) {
+export function clinicalProgressEntries({ notes, procedures }, { from = '', to = '' } = {}) {
+  return [
+    ...notes.map(entry => ({ entry, kind: 'note', date: entry.createdAt.slice(0, 10) })),
+    ...procedures.map(entry => ({ entry, kind: 'procedure', date: entry.date })),
+  ].filter(({ date }) => (!from || date >= from) && (!to || date <= to))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.entry.createdAt.localeCompare(a.entry.createdAt));
+}
+
+function describeNote(entry) {
+  return {
+    metadata: timestampFormat.format(new Date(entry.createdAt)) + ' UTC'
+      + (entry.validatedAt ? ' · ' + t('Validata da {0} il {1}', entry.validatedBy,
+        timestampFormat.format(new Date(entry.validatedAt)) + ' UTC') : ''),
+    detail: entry.text,
+  };
+}
+
+function describeProcedure(entry) {
+  return {
+    heading: (entry.label ? t(entry.label) : procedureLabels[entry.code] ?? entry.code)
+      + (entry.quantity ? ' × ' + entry.quantity : ''),
+    metadata: dayFormat.format(new Date(entry.date + 'T00:00:00Z')) + (entry.tooth ? t(' · Dente ') + entry.tooth : '')
+      + (entry.surfaces ? ' ' + entry.surfaces : ''),
+    detail: entry.note,
+  };
+}
+
+export function mountClinical({ request, container, canWrite = true }) {
   container.classList.add('clinical-chart');
   container.setAttribute('aria-labelledby', 'clinical-title');
   container.innerHTML = translateMarkup(`
@@ -51,6 +79,7 @@ export function mountClinical({ request, container }) {
         <h2 id="clinical-title">Cartella clinica</h2>
         <p id="clinical-subject" class="clinical-meta"></p>
       </div>
+      <button id="clinical-progress-open" type="button" disabled>Stampa cronologia clinica</button>
     </header>
     <p id="clinical-state" class="clinical-state" role="status">Seleziona un paziente per aprire la cartella.</p>
     <button id="clinical-retry" class="clinical-retry" type="button" hidden>Riprova</button>
@@ -83,6 +112,10 @@ export function mountClinical({ request, container }) {
           </div>
           <p class="feedback" role="status" hidden></p>
         </form>
+        <div id="clinical-tooth-history" class="clinical-tooth-history" hidden>
+          <h4 id="clinical-tooth-history-title">Storia del dente</h4>
+          <ul class="clinical-history" aria-labelledby="clinical-tooth-history-title"></ul>
+        </div>
       </section>
       <section class="clinical-card clinical-profile" aria-labelledby="clinical-profile-title">
         <h3 id="clinical-profile-title">Anamnesi e allergie</h3>
@@ -121,7 +154,10 @@ export function mountClinical({ request, container }) {
         <p class="clinical-empty">Nessuna prestazione registrata.</p>
       </section>
       <section class="clinical-card" aria-labelledby="clinical-notes-title">
-        <h3 id="clinical-notes-title">Note cliniche</h3>
+        <div class="clinical-card-head">
+          <h3 id="clinical-notes-title">Note cliniche</h3>
+          <button id="clinical-note-templates-open" type="button" disabled>Modelli di nota</button>
+        </div>
         <form id="clinical-note-form" class="clinical-fields">
           <label for="clinical-note">Nota clinica</label>
           <textarea id="clinical-note" rows="3" maxlength="2000" required></textarea>
@@ -132,7 +168,22 @@ export function mountClinical({ request, container }) {
         <p class="clinical-empty">Nessuna nota registrata.</p>
       </section>
       <div id="clinical-records" class="clinical-records"></div>
-    </div>`);
+    </div>
+    <dialog id="clinical-progress" aria-labelledby="clinical-progress-title">
+      <h2 id="clinical-progress-title">Cronologia clinica</h2>
+      <div class="clinical-progress-controls">
+        <label>Dal <input name="from" type="date"></label>
+        <label>Al <input name="to" type="date"></label>
+        <label><input name="includeProfile" type="checkbox"> Includi anamnesi e allergie</label>
+        <label><input name="includeTeeth" type="checkbox"> Includi lo stato dei denti</label>
+      </div>
+      <p class="feedback" role="status" hidden></p>
+      <article class="clinical-progress-report"></article>
+      <div class="dialog-actions">
+        <button type="button" data-close>Chiudi</button>
+        <button type="button" class="primary" data-print>Stampa</button>
+      </div>
+    </dialog>`);
 
   const $ = (selector) => container.querySelector(selector);
   const subject = $('#clinical-subject');
@@ -147,12 +198,20 @@ export function mountClinical({ request, container }) {
   const history = $('#clinical-history');
   const allergies = $('#clinical-allergies');
   const note = $('#clinical-note');
+  const templatesButton = $('#clinical-note-templates-open');
+  const noteTemplates = mountNoteTemplates({ container, request, note, canWrite });
+  templatesButton.hidden = !canWrite;
   const code = $('#clinical-procedure');
   const procedureDate = $('#clinical-procedure-date');
   const procedureTooth = $('#clinical-procedure-tooth');
   const procedureNote = $('#clinical-procedure-note');
   const procedureSurfaces = $('#clinical-procedure-surfaces');
   const records = mountClinicalRecords({ request, container: $('#clinical-records') });
+  const progressOpen = $('#clinical-progress-open');
+  const progressDialog = $('#clinical-progress');
+  const progressReport = progressDialog.querySelector('article');
+  const progressFeedback = progressDialog.querySelector('.feedback');
+  const progressPrint = progressDialog.querySelector('[data-print]');
   const selectedLabel = $('#clinical-selected-tooth');
   const toothStatus = $('#clinical-tooth-status');
   const forms = [profileForm, noteForm, procedureForm, toothForm];
@@ -187,6 +246,38 @@ export function mountClinical({ request, container }) {
     procedureForm.querySelector('button[type="submit"]').disabled ||= code.options.length === 0;
     toothStatus.disabled = !tooth;
     reload.disabled = saving;
+    progressOpen.disabled = !chart || content.hidden || saving;
+    templatesButton.disabled = !canWrite || !chart || content.hidden || saving;
+  }
+
+  // Storia del dente selezionato: stati registrati, prestazioni e problemi, dal più recente.
+  const toothHistory = $('#clinical-tooth-history');
+  let toothHistoryToken = 0;
+  async function loadToothHistory() {
+    const token = ++toothHistoryToken;
+    if (!tooth || !selectedPatient) {
+      toothHistory.hidden = true;
+      return;
+    }
+    try {
+      const data = await request(path(selectedPatient) + '/teeth/' + tooth + '/history');
+      if (token !== toothHistoryToken) return;
+      const day = value => dayFormat.format(new Date(value.length === 10 ? value + 'T00:00:00Z' : value));
+      const entries = [
+        ...data.events.map(event => ({ when: event.recordedAt.slice(0, 10), text: t('Stato: {0}', toothLabels[event.status] ?? event.status) })),
+        ...data.procedures.map(item => ({ when: item.date, text: (item.label ?? item.code) + (item.surfaces ? ' · ' + item.surfaces : '') + (item.note ? ' · ' + item.note : '') })),
+        ...data.problems.map(problem => ({ when: problem.onset, text: t('Problema: {0}', problem.description) + (problem.status === 'resolved' ? ' · ' + t('risolto') : '') })),
+      ].sort((a, b) => b.when.localeCompare(a.when));
+      toothHistory.querySelector('h4').textContent = t('Storia del dente {0}', data.tooth);
+      toothHistory.querySelector('ul').replaceChildren(...(entries.length ? entries.map(entry => {
+        const item = create('li');
+        item.append(create('strong', day(entry.when)), ' ' + entry.text);
+        return item;
+      }) : [create('li', t('Nessun evento registrato per questo dente.'))]));
+      toothHistory.hidden = false;
+    } catch {
+      if (token === toothHistoryToken) toothHistory.hidden = true;
+    }
   }
 
   function updateTeeth({ syncSelection = true } = {}) {
@@ -224,6 +315,7 @@ export function mountClinical({ request, container }) {
             tooth = number;
             setFeedback(toothForm.querySelector('.feedback'));
             updateTeeth();
+            loadToothHistory();
           });
           toothButtons.push(button);
           group.append(button);
@@ -245,12 +337,7 @@ export function mountClinical({ request, container }) {
     if (!profileDirty()) applyProfile(next.profile);
     chart = next;
     updateTeeth({ syncSelection: syncTooth });
-    appendHistory($('#clinical-note-log'), chart.notes, entry => ({
-      metadata: timestampFormat.format(new Date(entry.createdAt)) + ' UTC'
-        + (entry.validatedAt ? ' · ' + t('Validata da {0} il {1}', entry.validatedBy,
-          timestampFormat.format(new Date(entry.validatedAt)) + ' UTC') : ''),
-      detail: entry.text,
-    }), entry => {
+    appendHistory($('#clinical-note-log'), chart.notes, describeNote, entry => {
       if (entry.validatedAt) return;
       const button = create('button', t('Valida nota'));
       button.type = 'button';
@@ -259,13 +346,40 @@ export function mountClinical({ request, container }) {
       }));
       return button;
     });
-    appendHistory($('#clinical-procedure-log'), chart.procedures, entry => ({
-      heading: (entry.label ? t(entry.label) : procedureLabels[entry.code] ?? entry.code)
-        + (entry.quantity ? ' × ' + entry.quantity : ''),
-      metadata: dayFormat.format(new Date(entry.date + 'T00:00:00Z')) + (entry.tooth ? t(' · Dente ') + entry.tooth : '')
-        + (entry.surfaces ? ' ' + entry.surfaces : ''),
-      detail: entry.note,
-    }));
+    appendHistory($('#clinical-procedure-log'), chart.procedures, describeProcedure);
+    if (progressDialog.open) renderProgress();
+  }
+
+  function renderProgress() {
+    if (!chart) return;
+    const from = progressDialog.querySelector('[name="from"]').value;
+    const to = progressDialog.querySelector('[name="to"]').value;
+    const invalid = from && to && from > to;
+    progressPrint.disabled = Boolean(invalid);
+    progressReport.replaceChildren();
+    setFeedback(progressFeedback, invalid ? t('La data finale precede quella iniziale.') : '', Boolean(invalid));
+    if (invalid) return;
+    progressReport.append(create('h3', t('Cronologia clinica')), create('p', subject.textContent));
+    const period = [from && t('Dal') + ' ' + dayFormat.format(new Date(from + 'T00:00:00Z')),
+      to && t('Al') + ' ' + dayFormat.format(new Date(to + 'T00:00:00Z'))].filter(Boolean).join(' · ');
+    if (period) progressReport.append(create('p', period));
+    if (progressDialog.querySelector('[name="includeProfile"]').checked) {
+      progressReport.append(create('h4', t('Anamnesi')), create('p', chart.profile.medicalHistory || '—'),
+        create('h4', t('Allergie')), create('p', chart.profile.allergies || '—'));
+    }
+    if (progressDialog.querySelector('[name="includeTeeth"]').checked) {
+      progressReport.append(create('h4', t('Odontogramma FDI')), create('p', chart.teeth.map(({ tooth, status }) =>
+        tooth + ' ' + toothLabels[status]).join(' · ') || '—'));
+    }
+    const events = create('ol', undefined, 'clinical-progress-events');
+    for (const { entry, kind } of clinicalProgressEntries(chart, { from, to })) {
+      const { heading, metadata, detail } = kind === 'note' ? describeNote(entry) : describeProcedure(entry);
+      const item = create('li');
+      item.append(create('strong', heading ?? t('Nota clinica')), create('p', metadata));
+      if (detail) item.append(create('p', detail));
+      events.append(item);
+    }
+    progressReport.append(events.childElementCount ? events : create('p', t('Nessuna voce nel periodo selezionato.')));
   }
 
   function path(patient) {
@@ -277,10 +391,15 @@ export function mountClinical({ request, container }) {
     const token = ++generation;
     selectedPatient = patient;
     chart = null;
+    noteTemplates.close();
+    if (progressDialog.open) progressDialog.close();
+    progressReport.replaceChildren();
     saving = false;
     profileBase = null;
     profileStale = false;
     tooth = null;
+    toothHistoryToken++;
+    toothHistory.hidden = true;
     dentition = 'permanent';
     content.hidden = true;
     retry.hidden = true;
@@ -308,6 +427,7 @@ export function mountClinical({ request, container }) {
       if (token !== generation) return;
       state.hidden = true;
       content.hidden = false;
+      updateControls();
     } catch (error) {
       if (token !== generation) return;
       state.textContent = error.message;
@@ -328,6 +448,7 @@ export function mountClinical({ request, container }) {
       accept?.(next);
       renderChart(next, { syncTooth });
       setFeedback(feedback, message);
+      if (tooth) loadToothHistory();
     } catch (error) {
       if (token !== generation) return;
       onFailure?.(error);
@@ -341,6 +462,27 @@ export function mountClinical({ request, container }) {
   }
 
   profileForm.addEventListener('input', updateControls);
+  templatesButton.addEventListener('click', () => noteTemplates.open());
+  progressOpen.addEventListener('click', () => {
+    if (!chart || progressOpen.disabled) return;
+    for (const filter of progressDialog.querySelectorAll('input')) {
+      if (filter.type === 'checkbox') filter.checked = false;
+      else filter.value = '';
+    }
+    renderProgress();
+    progressDialog.showModal();
+  });
+  progressDialog.addEventListener('input', renderProgress);
+  progressDialog.querySelector('[data-close]').addEventListener('click', () => progressDialog.close());
+  progressPrint.addEventListener('click', () => {
+    if (!chart || !progressDialog.open || progressPrint.disabled) return;
+    document.body.querySelector(':scope > .clinical-print-sheet')?.remove();
+    const sheet = progressReport.cloneNode(true);
+    sheet.classList.add('clinical-print-sheet');
+    document.body.append(sheet);
+    window.addEventListener('afterprint', () => sheet.remove(), { once: true });
+    window.print();
+  });
   profileForm.addEventListener('submit', event => {
     event.preventDefault();
     if (!profileBase || !profileDirty() || profileStale) return;

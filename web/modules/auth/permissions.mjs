@@ -14,12 +14,13 @@ export function permissionsFor(userRoles) {
 const id = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const patient = '^/api/patients/' + id;
 export const procedureCatalogPath = /^\/api\/tables\/procedures(?:\/([^/]+))?$/;
+export const procedureHistoryPath = /^\/api\/tables\/procedure-history\/([A-Z0-9][A-Z0-9._-]{0,63})$/;
 export const agendaAvailabilityPath = new RegExp('^/api/tables/agenda(?:/(providers|windows|repeat)(?:/(' + id + '))?)?$');
 export const agendaWaitlistPath = new RegExp('^/api/agenda/waitlist(?:/(' + id + '))?$');
 export const agendaViewsPath = new RegExp('^/api/agenda/views(?:/(' + id + '))?$');
 const resourceRules = [
   [new RegExp('^/api/patients(?:/' + id + ')?$'), 'patients'],
-  [new RegExp(patient + '/(?:registration-status|duplicates|household|relationships(?:/' + id + ')?)$'), 'patients'],
+  [new RegExp(patient + '/(?:registration-status|duplicates|household|relationships(?:/' + id + ')?|alerts(?:/' + id + ')?)$'), 'patients'],
   [new RegExp('^/api/agenda(?:/' + id + ')?$'), 'agenda'],
   [new RegExp('^/api/agenda/(?:confirmations|' + id + '/confirmation)$'), 'agenda'],
   [new RegExp('^/api/agenda/' + id + '/reminder$'), 'agenda'],
@@ -30,20 +31,24 @@ const resourceRules = [
   [/^\/api\/agenda\/waitlist-matches$/, 'agenda'],
   [new RegExp('^/api/agenda/' + id + '/treatment(?:/complete)?$'), 'workflow'],
   [new RegExp(patient + '/clinical(?:/(?:notes|teeth|procedures))?$'), 'clinical'],
+  [new RegExp(patient + '/clinical/teeth/[0-9]{2}/history$'), 'clinical'],
+  [new RegExp('^/api/clinical/note-templates(?:/' + id + ')?$'), 'clinical'],
   [new RegExp(patient + '/clinical/notes/' + id + '/validation$'), 'clinical'],
   [new RegExp(patient + '/clinical/(?:perio|prescriptions|problems)(?:/' + id + ')?$'), 'clinical'],
   [new RegExp(patient + '/treatment$'), 'treatment'],
-  [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|entries/' + id + '/reverse))?$'), 'account'],
+  [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|invoices(?:/' + id + ')?|entries/' + id + '/reverse))?$'), 'account'],
   [new RegExp(patient + '/documents(?:/' + id + '|/consents)?$'), 'documents'],
-  [new RegExp('^/api/recalls(?:/communications)?$|' + patient + '/(?:recalls(?:/' + id + ')?|communications)$'), 'recalls'],
-  [/^\/api\/insurance\/(?:claims|remittance)$/, 'insurance'],
+  [new RegExp(patient + '/letters$'), 'documents'],
+  [new RegExp('^/api/recalls(?:/communications|/campaign)?$|' + patient + '/(?:recalls(?:/' + id + ')?|communications)$'), 'recalls'],
+  [/^\/api\/insurance\/(?:claims|remittance|carriers)$/, 'insurance'],
   [new RegExp(patient + '/insurance(?:/estimate|/coordinated-estimate|/claims(?:/' + id + ')?|/' + id + ')?$'), 'insurance'],
   [/^\/api\/reports(?:\.csv)?$/, 'reports'],
   [new RegExp(patient + '/exchange(?:[.]json|[.]fhir[.]json|[.]hl7|/preview|/import)$'), 'exchange'],
-  [/^\/api\/exchange\/(?:agenda[.](?:csv|ics)|patients\/(?:preview|import))$/, 'exchange'],
+  [/^\/api\/exchange\/(?:agenda[.](?:csv|ics|hl7)|patients[.]csv|patients\/(?:preview|import))$/, 'exchange'],
   [/^\/api\/audit(?:\.csv|\/summary|\/verify)?$/, 'audit'],
   [procedureCatalogPath, 'tables'],
-  [/^\/api\/tables\/(?:recall-rules(?:\/[^/]+)?|price-tools\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
+  [procedureHistoryPath, 'tables'],
+  [/^\/api\/tables\/(?:carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
   [agendaAvailabilityPath, 'tables'],
 ];
 const firstId = new RegExp('/(' + id + ')(?:/|$)');

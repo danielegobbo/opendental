@@ -493,7 +493,8 @@ const visitTreatment = mountAppointmentTreatment({
 });
 const modules = {
   agenda: { button: document.querySelector('#agenda-module'), section: document.querySelector('#agenda-section') },
-  clinical: { button: document.querySelector('#clinical-module'), section: document.querySelector('#clinical-section'), mount: mountClinical },
+  clinical: { button: document.querySelector('#clinical-module'), section: document.querySelector('#clinical-section'),
+    mount: options => mountClinical({ ...options, canWrite: allowed.has('clinical:write') }) },
   treatment: {
     button: document.querySelector('#treatment-module'), section: document.querySelector('#treatment-section'),
     mount: options => mountTreatment({ ...options, onBook: allowed.has('agenda:write') && allowed.has('workflow:write')
@@ -533,6 +534,7 @@ async function showAudit(before = null) {
   const filters = document.querySelector('#audit-filters');
   const first = document.querySelector('#audit-first');
   const older = document.querySelector('#audit-next');
+  const csv = document.querySelector('#audit-csv');
   const query = new URLSearchParams({ page: '1' });
   for (const [key, value] of new FormData(filters)) {
     if (value) query.set(key, value);
@@ -541,6 +543,7 @@ async function showAudit(before = null) {
   auditNext = null;
   first.disabled = true;
   older.disabled = true;
+  csv.removeAttribute('href');
   list.replaceChildren();
   showMessage(state, t('Caricamento degli eventi…'));
   try {
@@ -548,17 +551,32 @@ async function showAudit(before = null) {
     if (generation !== auditGeneration) return;
     list.replaceChildren(...events.map(event => {
       const row = document.createElement('tr');
-      for (const value of [auditDate.format(new Date(event.occurredAt)), event.actor ?? '—', event.operation,
-        event.targetId ?? '—', event.status]) {
+      for (const value of [auditDate.format(new Date(event.occurredAt)), event.actor ?? '—', event.operation]) {
         appendCell(row, value);
       }
+      if (event.targetId) {
+        const reference = row.insertCell();
+        const filterByReference = document.createElement('button');
+        filterByReference.type = 'button';
+        filterByReference.textContent = event.targetId;
+        filterByReference.setAttribute('aria-label', t('Filtra per riferimento {0}', event.targetId));
+        filterByReference.addEventListener('click', () => {
+          filters.elements.targetId.value = event.targetId;
+          filters.elements.targetId.focus();
+          showAudit();
+        });
+        reference.append(filterByReference);
+      } else {
+        appendCell(row, '—');
+      }
+      appendCell(row, event.status);
       return row;
     }));
     auditNext = next;
     const filtersOnly = new URLSearchParams(query);
     for (const key of ['page', 'before']) filtersOnly.delete(key);
-    document.querySelector('#audit-csv').href = '/api/audit.csv?' + filtersOnly;
-    if (before === null) showAuditSummary(filtersOnly, generation);
+    csv.href = '/api/audit.csv?' + filtersOnly;
+    showAuditSummary(filtersOnly, generation);
     first.disabled = before === null;
     older.disabled = next === null;
     showMessage(state, events.length ? '' : t('Nessun evento registrato.'));
@@ -569,10 +587,20 @@ async function showAudit(before = null) {
 
 async function showAuditSummary(filters, generation) {
   const range = new URLSearchParams();
-  for (const key of ['from', 'to']) if (filters.get(key)) range.set(key, filters.get(key));
+  for (const key of ['from', 'to', 'targetId']) if (filters.get(key)) range.set(key, filters.get(key));
   try {
-    const { operations, deniedActors } = await request('/api/audit/summary?' + range);
+    const { operations, deniedActors, alerts = [] } = await request('/api/audit/summary?' + range);
     if (generation !== auditGeneration) return;
+    const alertText = {
+      'many-targets': entry => t('{0}: {1} schede diverse in un’ora ({2})', entry.actor, entry.total, auditDate.format(new Date(entry.at))),
+      'off-hours': entry => t('{0}: {1} eventi fuori orario, ultimo {2}', entry.actor, entry.total, auditDate.format(new Date(entry.at))),
+      denied: entry => t('{0}: {1} accessi negati, ultimo {2}', entry.actor ?? '—', entry.total, auditDate.format(new Date(entry.at))),
+    };
+    document.querySelector('#audit-alerts').replaceChildren(...(alerts.length ? alerts.map(entry => {
+      const item = document.createElement('li');
+      item.textContent = alertText[entry.kind](entry);
+      return item;
+    }) : [Object.assign(document.createElement('li'), { textContent: t('Nessuna segnalazione nel periodo.') })]));
     document.querySelector('#audit-operations').replaceChildren(...operations.slice(0, 20).map(entry => {
       const row = document.createElement('tr');
       for (const value of [entry.operation, entry.total, entry.denied, entry.errors]) appendCell(row, value);
@@ -638,9 +666,17 @@ function startAgenda(session) {
   document.querySelector('#audit-first').addEventListener('click', () => showAudit());
   document.querySelector('#audit-next').addEventListener('click', () => showAudit(auditNext));
   document.querySelector('#audit-filters').addEventListener('submit', event => { event.preventDefault(); showAudit(); });
+  const auditSelectedPatient = document.querySelector('#audit-selected-patient');
+  auditSelectedPatient.hidden = !allowed.has('patients:read');
+  auditSelectedPatient.addEventListener('click', () => {
+    if (!selectedPatient) return;
+    document.querySelector('#audit-filters').elements.targetId.value = selectedPatient.id;
+    showAudit();
+  });
   document.querySelector('.module-nav').hidden = available.length === 0;
   document.querySelector('#no-modules').hidden = available.length > 0;
-  showModule(available[0]);
+  const insuranceLink = new URLSearchParams(location.search).has('insuranceStatus') && available.includes('insurance');
+  showModule(insuranceLink ? 'insurance' : available[0]);
   if (allowed.has('patients:read')) patientPanel = mountPatients({
     request,
     canWrite: allowed.has('patients:write'),
@@ -648,6 +684,7 @@ function startAgenda(session) {
     onRegistrationChanged: () => { if (allowed.has('agenda:read')) loadAgenda(lastDate); },
     onSelect(patient) {
       selectedPatient = patient;
+      auditSelectedPatient.disabled = !patient;
       updateCreateButton();
       if (activeModule && !modules[activeModule].global) modules[activeModule].panel?.select(patient);
     },

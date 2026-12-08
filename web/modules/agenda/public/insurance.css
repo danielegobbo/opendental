@@ -132,3 +132,8 @@
 .insurance-worklist input { width: 7rem; }
 .insurance-worklist .link-button { background: none; border: 0; padding: 0; color: #1f5f46; text-decoration: underline; cursor: pointer; font: inherit; }
 .insurance-remittance { display: flex; gap: .75rem; align-items: end; flex-wrap: wrap; margin-top: .6rem; }
+.insurance-remittance label { display: grid; gap: .2rem; }
+.insurance-followups { margin-top: .55rem; }
+.insurance-followups summary { cursor: pointer; font-weight: 650; }
+.insurance-followups .insurance-fields { max-width: 32rem; }
+.insurance-followup-history { margin: .4rem 0 0; padding-inline-start: 1.15rem; }

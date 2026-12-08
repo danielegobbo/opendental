@@ -59,6 +59,7 @@ export function attachAuditStore(db) {
     WHERE ($before IS NULL OR sequence < $before)
       AND ($actor IS NULL OR actor = $actor)
       AND ($operation IS NULL OR operation = $operation)
+      AND ($targetId IS NULL OR target_id = $targetId)
       AND ($from IS NULL OR occurred_at >= $from)
       AND ($to IS NULL OR occurred_at < $to)
       ${outcome ? 'AND ' + outcomes[outcome] : ''}`;
@@ -74,14 +75,34 @@ export function attachAuditStore(db) {
       SUM(CASE WHEN status IN (401, 403) THEN 1 ELSE 0 END) AS denied,
       SUM(CASE WHEN status >= 400 AND status NOT IN (401, 403) THEN 1 ELSE 0 END) AS errors
     FROM access_audit WHERE ($from IS NULL OR occurred_at >= $from) AND ($to IS NULL OR occurred_at < $to)
+      AND ($targetId IS NULL OR target_id = $targetId)
     GROUP BY operation ORDER BY total DESC, operation`);
   const deniedByActor = db.prepare(`SELECT COALESCE(actor, '') AS actor, COUNT(*) AS denied, MAX(occurred_at) AS lastAt
     FROM access_audit WHERE status IN (401, 403) AND ($from IS NULL OR occurred_at >= $from) AND ($to IS NULL OR occurred_at < $to)
+      AND ($targetId IS NULL OR target_id = $targetId)
     GROUP BY actor ORDER BY denied DESC, actor LIMIT 20`);
 
-  function readFilters({ before = null, actor = null, operation = null, from = null, to = null, outcome = null }) {
+  // Segnalazioni: molte schede diverse in un'ora, attività notturna (UTC) e accessi negati ripetuti.
+  const range = `($from IS NULL OR occurred_at >= $from) AND ($to IS NULL OR occurred_at < $to)`;
+  const manyTargets = db.prepare(`SELECT actor, substr(occurred_at, 1, 13) AS hour, COUNT(DISTINCT target_id) AS total
+    FROM access_audit WHERE actor IS NOT NULL AND target_id IS NOT NULL AND status < 400 AND ${range}
+    GROUP BY actor, hour HAVING total >= $threshold ORDER BY total DESC, hour DESC LIMIT 20`);
+  const offHours = db.prepare(`SELECT actor, COUNT(*) AS total, MAX(occurred_at) AS lastAt
+    FROM access_audit WHERE actor IS NOT NULL AND CAST(substr(occurred_at, 12, 2) AS INTEGER) NOT BETWEEN 6 AND 21 AND ${range}
+    GROUP BY actor ORDER BY total DESC LIMIT 20`);
+  const deniedBurst = db.prepare(`SELECT COALESCE(actor, '') AS actor, COUNT(*) AS total, MAX(occurred_at) AS lastAt
+    FROM access_audit WHERE status IN (401, 403) AND ${range} GROUP BY actor HAVING total >= $threshold ORDER BY total DESC LIMIT 20`);
+  function alerts({ from = null, to = null, targetThreshold = 20, deniedThreshold = 5 } = {}) {
+    return [
+      ...manyTargets.all({ from, to, threshold: targetThreshold }).map(row => ({ kind: 'many-targets', actor: row.actor, total: row.total, at: row.hour + ':00:00.000Z' })),
+      ...offHours.all({ from, to }).map(row => ({ kind: 'off-hours', actor: row.actor, total: row.total, at: row.lastAt })),
+      ...deniedBurst.all({ from, to, threshold: deniedThreshold }).map(row => ({ kind: 'denied', actor: row.actor || null, total: row.total, at: row.lastAt })),
+    ];
+  }
+
+  function readFilters({ before = null, actor = null, operation = null, targetId = null, from = null, to = null, outcome = null }) {
     if (outcome !== null && !Object.hasOwn(outcomes, outcome)) throw new TypeError('Filtri del registro non validi.');
-    return { params: { before, actor, operation, from, to }, outcome };
+    return { params: { before, actor, operation, targetId, from, to }, outcome };
   }
 
   return {
@@ -114,12 +135,14 @@ export function attachAuditStore(db) {
       const events = pageFor(outcome, 'export').all({ ...params, size: limit + 1 }).map(row => ({ ...row }));
       return { events: events.slice(0, limit), truncated: events.length > limit };
     },
-    summary({ from = null, to = null } = {}) {
+    summary({ targetId = null, from = null, to = null } = {}) {
       return {
-        operations: byOperation.all({ from, to }).map(row => ({ ...row })),
-        deniedActors: deniedByActor.all({ from, to }).map(row => ({ ...row, actor: row.actor || null })),
+        operations: byOperation.all({ targetId, from, to }).map(row => ({ ...row })),
+        deniedActors: deniedByActor.all({ targetId, from, to }).map(row => ({ ...row, actor: row.actor || null })),
+        ...(targetId === null && { alerts: alerts({ from, to }) }),
       };
     },
+    alerts,
     verify() {
       let previous = genesis;
       let checked = 0;

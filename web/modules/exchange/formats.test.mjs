@@ -68,3 +68,41 @@ test('writes iCalendar events without names and an HL7 v2 ADT^A04 message', asyn
   assert.equal(fields[11], '^^Roma');
   assert.equal(fields[13], '^PRN^PH^^^^^^^^^555');
 });
+
+test('converts FHIR and HL7 patients into import rows and exports a safe CSV', async () => {
+  const { patientsFromFhir, patientsFromHl7, patientsCsv, hl7Adt, parseCsv } = await import('./formats.mjs');
+  const bundle = { resourceType: 'Bundle', entry: [
+    { resource: { resourceType: 'Patient', name: [{ family: 'Rossi', given: ['Ana', 'Maria'] }], birthDate: '1990-02-03',
+      telecom: [{ system: 'phone', value: '5550001' }, { system: 'email', value: 'ana@example.test' }],
+      address: [{ line: ['Via Demo 1'], city: 'Lisboa', postalCode: '1000-001', country: 'PT' }],
+      identifier: [{ system: 'urn:x/patient-reference', value: 'S-1' }] } },
+    { resource: { resourceType: 'Appointment' } },
+  ] };
+  assert.deepEqual(patientsFromFhir(bundle), [{ line: 1, values: { firstName: 'Ana Maria', lastName: 'Rossi', birthDate: '1990-02-03',
+    phone: '5550001', email: 'ana@example.test', address: 'Via Demo 1', city: 'Lisboa', postalCode: '1000-001', country: 'PT', reference: 'S-1' } }]);
+  assert.throws(() => patientsFromFhir({ resourceType: 'Bundle', entry: [] }), /non contiene/);
+  const message = hl7Adt({ id: 'p1', firstName: 'Lu|ca', lastName: 'Bianchi', birthDate: '1985-12-31', phone: '5550002',
+    address: 'Via 2', city: 'Roma', postalCode: '00100', country: 'IT', reference: 'S-2' }, { now: new Date(Date.UTC(2026, 0, 1)) });
+  assert.deepEqual(patientsFromHl7(message)[0].values, { firstName: 'Lu|ca', lastName: 'Bianchi', birthDate: '1985-12-31', phone: '5550002',
+    address: 'Via 2', city: 'Roma', postalCode: '00100', country: 'IT', reference: 'S-2' });
+  assert.throws(() => patientsFromHl7('PID|1'), /MSH/);
+  const csv = patientsCsv([{ firstName: '=cmd', lastName: 'Rossi; jr', birthDate: '', phone: '', email: '', address: '', city: '', postalCode: '', country: '', reference: '' }]);
+  const [row] = parseCsv(csv);
+  assert.deepEqual([row.values.firstName, row.values.lastName], ["'=cmd", 'Rossi; jr']);
+});
+
+test('builds an anonymous HL7 SIU batch with event types following the appointment status', async () => {
+  const { hl7Siu } = await import('./formats.mjs');
+  const batch = hl7Siu([
+    { id: 'a1', beginsAt: '2026-12-08T09:00:00.000Z', durationMinutes: 30, operatoryId: 'chair-a', status: 'scheduled', patientId: 'p1' },
+    { id: 'a2', beginsAt: '2026-12-08T10:00:00.000Z', durationMinutes: 20, operatoryId: 'chair-b', status: 'broken', patientId: null },
+  ], { now: new Date(Date.UTC(2026, 11, 8)) });
+  const messages = batch.split('MSH|').filter(Boolean);
+  assert.equal(messages.length, 2);
+  assert.match(messages[0], /SIU\^S12\^SIU_S12/);
+  assert.match(messages[0], /\^\^30\^20261208090000\^20261208093000/);
+  assert.match(messages[0], /PID\|1\|\|p1\^\^\^OPENDENTAL-WEB\^PI/);
+  assert.match(messages[1], /SIU\^S15/);
+  assert.doesNotMatch(messages[1], /PID/);
+  assert.match(messages[1], /Cancelled/);
+});

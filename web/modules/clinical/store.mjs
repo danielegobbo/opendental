@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { demoProcedure } from '../account/catalog.mjs';
+import { attachNoteTemplates } from './note-templates.mjs';
 
 const toothPattern = /^(?:[1-4][1-8]|[5-8][1-5])$/;
 const toothStatuses = new Set(['present', 'missing', 'observed', 'unrecorded']);
@@ -52,6 +53,14 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       actor_name TEXT NOT NULL,
       validated_at TEXT NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS clinical_tooth_events (
+      sequence INTEGER PRIMARY KEY,
+      patient_id TEXT NOT NULL REFERENCES patients(id),
+      tooth TEXT NOT NULL,
+      status TEXT NOT NULL,
+      recorded_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS clinical_tooth_events_tooth ON clinical_tooth_events (patient_id, tooth, sequence);
     CREATE TABLE IF NOT EXISTS clinical_teeth (
       patient_id TEXT NOT NULL REFERENCES patients(id),
       tooth TEXT NOT NULL,
@@ -122,6 +131,12 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     ON CONFLICT(patient_id, tooth) DO UPDATE SET status = excluded.status
   `);
   const clearTooth = db.prepare('DELETE FROM clinical_teeth WHERE patient_id = ? AND tooth = ?');
+  const insertToothEvent = db.prepare('INSERT INTO clinical_tooth_events (patient_id, tooth, status, recorded_at) VALUES (?, ?, ?, ?)');
+  const readToothEvents = db.prepare(`SELECT status, recorded_at AS recordedAt FROM clinical_tooth_events
+    WHERE patient_id = ? AND tooth = ? ORDER BY sequence DESC LIMIT 100`);
+  const readToothProcedures = db.prepare(`SELECT id, code, label, surfaces, date, note FROM clinical_procedures
+    WHERE patient_id = ? AND tooth = ? ORDER BY date DESC, created_at DESC LIMIT 100`);
+  const currentTooth = db.prepare('SELECT status FROM clinical_teeth WHERE patient_id = ? AND tooth = ?');
   const insertProcedure = db.prepare(`
     INSERT INTO clinical_procedures (id, patient_id, code, label, quantity, tooth, date, note, created_at, surfaces)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -171,11 +186,13 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
   function setTooth(patientId, { tooth, status }) {
     requireTooth(tooth);
     if (!toothStatuses.has(status)) throw new TypeError('Scegli uno stato del dente valido.');
+    const previous = currentTooth.get(patientId, tooth)?.status ?? 'unrecorded';
     if (status === 'unrecorded') {
       clearTooth.run(patientId, tooth);
     } else {
       upsertTooth.run(patientId, tooth, status);
     }
+    if (previous !== status) insertToothEvent.run(patientId, tooth, status, new Date().toISOString());
     return { tooth, status };
   }
 
@@ -198,8 +215,21 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     return entry;
   }
 
+  // Storia di un dente: cambi di stato registrati e prestazioni eseguite su quel dente.
+  function toothHistory(patientId, tooth) {
+    requireTooth(tooth);
+    return {
+      tooth,
+      status: currentTooth.get(patientId, tooth)?.status ?? 'unrecorded',
+      events: readToothEvents.all(patientId, tooth).map(row => ({ ...row })),
+      procedures: readToothProcedures.all(patientId, tooth).map(({ label, surfaces, ...row }) => ({
+        ...row, ...(label !== null && { label }), ...(surfaces && { surfaces }) })),
+    };
+  }
+
   return {
-    get, updateProfile, addNote, setTooth, recordProcedure,
+    get, updateProfile, addNote, setTooth, recordProcedure, toothHistory,
+    noteTemplates: attachNoteTemplates(db),
     validateNote(patientId, id, actor) {
       if (validateNote.run(actor?.sub ?? 'demo', actor?.name ?? 'Demo locale', new Date().toISOString(), id, patientId).changes) {
         return 'validated';

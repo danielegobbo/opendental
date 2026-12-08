@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { attachPatientStore } from '../patients/store.mjs';
@@ -14,7 +15,7 @@ function openDocuments(t) {
   const patients = attachPatientStore(db);
   const first = patients.create({ firstName: 'Ana', lastName: 'Demo' }).id;
   const second = patients.create({ firstName: 'Bia', lastName: 'Demo' }).id;
-  return { documents: attachDocumentStore(db), first, second };
+  return { documents: attachDocumentStore(db), db, first, second };
 }
 
 test('returns only metadata in list and add and scopes bytes by patient', t => {
@@ -126,4 +127,157 @@ test('records a signed consent with the exact text, its SHA-256 and the signatur
   }
   assert.equal(documents.consents(first).length, 1);
   assert.equal(documents.list(first).length, 1);
+});
+
+test('acquires mixed files together and preserves the acquisition metadata through edits', t => {
+  const { documents, first, second } = openDocuments(t);
+  const image = { name: 'Radiografia demo.png', category: 'image', mimeType: 'image/png', contentBase64: signaturePng,
+    folder: 'radiografie', acquiredOn: '2024-02-29', teeth: ['85', '12', '11'], description: 'Serie demo' };
+  const [firstFile, secondFile] = documents.addBatch(first, [pdf, image]);
+  assert.equal(firstFile.createdAt, secondFile.createdAt);
+  assert.deepEqual(documents.list(second, { editable: true }), []);
+  const listed = () => documents.list(first, { editable: true }).find(item => item.id === secondFile.id);
+  assert.equal(listed().acquiredOn, '2024-02-29');
+  assert.deepEqual(listed().teeth, ['11', '12', '85']);
+  assert.equal(listed().folder, 'radiografie');
+  assert.equal(documents.get(second, secondFile.id), null);
+  assert.equal(documents.edit(second, secondFile.id, { version: 1, teeth: ['48'] }), 'missing');
+  assert.equal(documents.edit(first, secondFile.id, { version: 1, teeth: ['48'] }), 'updated');
+  assert.equal(documents.edit(first, secondFile.id, { version: 1, teeth: ['27'] }), 'stale');
+  assert.equal(listed().acquiredOn, '2024-02-29');
+  assert.deepEqual(listed().teeth, ['48']);
+  assert.equal(documents.edit(first, secondFile.id, { version: 2, acquiredOn: '', teeth: [] }), 'updated');
+  assert.equal(listed().acquiredOn, undefined);
+  assert.equal(listed().teeth, undefined);
+});
+
+test('rolls back the full acquisition after storage errors and rejects invalid batches and quota overflow', t => {
+  const { documents, db, first, second } = openDocuments(t);
+  db.exec(`CREATE TRIGGER reject_test_file BEFORE INSERT ON patient_documents
+    WHEN NEW.name = 'Secondo documento.pdf'
+    BEGIN SELECT RAISE(ABORT, 'errore sintetico'); END`);
+  assert.throws(() => documents.addBatch(first, [pdf, { ...pdf, name: 'Secondo documento.pdf' }]), /errore sintetico/);
+  const atLimit = Buffer.alloc(5 * mib);
+  pdfBytes.copy(atLimit);
+  const large = { ...pdf, contentBase64: atLimit.toString('base64') };
+  assert.throws(() => documents.addBatch(first, [large, large, pdf]), /10 MiB/);
+  for (const files of [[], [pdf, { ...pdf, teeth: ['11', '11'] }], [pdf, { ...pdf, teeth: ['86'] }],
+    [pdf, { ...pdf, acquiredOn: '2023-02-29' }], [pdf, { ...pdf, acquiredOn: '9999-12-31' }], Array(11).fill(pdf)]) {
+    assert.throws(() => documents.addBatch(first, files), TypeError);
+  }
+  assert.deepEqual(documents.list(first), []);
+  assert.equal(documents.addBatch(first, [large, large]).length, 2);
+  for (let count = 0; count < 49; count++) documents.add(second, pdf);
+  assert.throws(() => documents.addBatch(second, [pdf, pdf]), /50 allegati/);
+  assert.equal(documents.list(second).length, 49);
+});
+
+test('accepts a complete acquisition through the patient documents API and leaves legacy metadata opt-in', async t => {
+  const { createAgendaServer } = await import('../agenda/server.mjs');
+  const { createAgendaStore } = await import('../agenda/store.mjs');
+  const store = createAgendaStore();
+  const patient = store.patients.create({ firstName: 'Ana', lastName: 'Demo' });
+  const server = createAgendaServer(store);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    store.close();
+  });
+  const url = `http://127.0.0.1:${server.address().port}/api/patients/${patient.id}/documents`;
+  const post = files => fetch(url + '?include=edit', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ files }),
+  });
+  const invalid = await post([pdf, { ...pdf, teeth: ['99'] }]);
+  assert.equal(invalid.status, 400);
+  assert.deepEqual((await (await fetch(url)).json()).documents, []);
+  const uploaded = await post([pdf, { ...pdf, name: 'Serie 02.pdf', teeth: ['11'], acquiredOn: '2024-04-15' }]);
+  assert.equal(uploaded.status, 201);
+  const { documents } = await uploaded.json();
+  assert.equal(documents.length, 2);
+  assert.deepEqual(documents.find(item => item.name === 'Serie 02.pdf').teeth, ['11']);
+  assert.equal((await (await fetch(url)).json()).documents.some(item => Object.hasOwn(item, 'teeth')), false);
+
+  const image = { name: 'Immagine fittizia.png', category: 'image', mimeType: 'image/png', contentBase64: signaturePng };
+  const response = await post([image]);
+  const imageId = (await response.json()).documents.find(file => file.name === image.name).id;
+  const target = `${url}/${imageId}`;
+  const annotationsUrl = target + '?include=annotations';
+  const patch = body => fetch(annotationsUrl, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const point = { kind: 'point', x: .2, y: .5 };
+  assert.deepEqual(await (await fetch(annotationsUrl)).json(), { version: 1, annotations: [] });
+  const written = await patch({ version: 1, annotations: [point] });
+  assert.equal(written.status, 200);
+  assert.deepEqual(await written.json(), { version: 2, annotations: [point] });
+  assert.equal((await patch({ version: 1, annotations: [] })).status, 409);
+  const pdfId = documents.find(file => file.name === pdf.name).id;
+  assert.equal((await fetch(`${url}/${pdfId}?include=annotations`)).status, 415);
+  assert.equal(Buffer.from(await (await fetch(target)).arrayBuffer()).toString('base64'), signaturePng);
+});
+
+test('stores normalized non-destructive image annotations and validates revisions and patient scope', t => {
+  const { documents, first, second } = openDocuments(t);
+  const image = documents.add(first, { name: 'Immagine fittizia.png', category: 'image', mimeType: 'image/png', contentBase64: signaturePng });
+  const read = () => documents.getAnnotations(first, image.id);
+  const write = (version, annotations) => documents.annotate(first, image.id, { version, annotations });
+  const bytes = documents.get(first, image.id).content;
+  const point = { kind: 'point', x: 0, y: 1 };
+  const line = { kind: 'line', x: 0, y: 0, endX: 1, endY: 1 };
+  const text = { kind: 'text', x: .75, y: .25, text: 'Nota fittizia' };
+  assert.deepEqual(read(), { status: 'ok', version: 1, annotations: [] });
+  assert.deepEqual(documents.getAnnotations(second, image.id), { status: 'missing' });
+  assert.deepEqual(documents.annotate(second, image.id, { version: 1, annotations: [line] }), { status: 'missing' });
+  assert.deepEqual(write(1, [point, line, { ...text, text: ' Nota fittizia ' }]),
+    { status: 'ok', version: 2, annotations: [point, line, text] });
+  assert.equal(documents.edit(first, image.id, { version: 1, description: 'Descrizione fittizia' }), 'stale');
+  assert.equal(documents.edit(first, image.id, { version: 2, description: 'Descrizione fittizia' }), 'updated');
+  assert.deepEqual(write(2, []), { status: 'stale' });
+  for (const invalid of [[{ ...point, x: -1 }], [{ ...point, x: Infinity }], [{ ...point, y: '0' }],
+    [{ ...line, endX: 0, endY: 0 }], [{ ...line, endX: 1.1 }], [{ ...text, text: ' ' }],
+    [{ ...text, text: 'a'.repeat(121) }], [{ ...text, text: 'test\u0000' }], Array(31).fill(point)]) {
+    assert.throws(() => write(3, invalid), TypeError);
+  }
+  assert.deepEqual(read(), { status: 'ok', version: 3, annotations: [point, line, text] });
+  assert.deepEqual(write(3, []), { status: 'ok', version: 4, annotations: [] });
+  assert.deepEqual(documents.get(first, image.id).content, bytes);
+  assert.equal(documents.list(first, { editable: true }).some(file => Object.hasOwn(file, 'annotations')), false);
+});
+
+test('renders letter templates and stores them as text PDFs through the patient letters API', async t => {
+  const { renderLetter, textPdf } = await import('./letters.mjs');
+  const patient = { firstName: 'Ana', lastName: 'Rossi', birthDate: '1990-02-03' };
+  assert.throws(() => renderLetter('referral', { patient, date: '2026-12-08', recipient: '', note: 'x', author: 'Dr. Demo' }), /Destinatario/);
+  assert.throws(() => renderLetter('unknown', { patient, date: '2026-12-08', author: 'Dr. Demo' }), TypeError);
+  const letter = renderLetter('attendance', { patient, date: '2026-12-08', recipient: '', note: '', author: 'Dr. Demo' });
+  assert.match(letter.paragraphs.join(' '), /Ana Rossi, nato\/a il 03\/02\/1990 .* 08\/12\/2026/);
+  const pdf = textPdf('Titolo (prova) €', Array.from({ length: 120 }, (_, index) => 'Riga ' + index));
+  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+  assert.match(pdf.toString('latin1'), /\/Count 3 /);
+  const slash = String.fromCharCode(92);
+  assert.ok(pdf.toString('latin1').includes('Titolo ' + slash + '(prova' + slash + ') ' + String.fromCharCode(0x80)));
+
+  const { once } = await import('node:events');
+  const { createAgendaServer } = await import('../agenda/server.mjs');
+  const { createAgendaStore } = await import('../agenda/store.mjs');
+  const store = createAgendaStore();
+  const server = createAgendaServer(store);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); store.close(); });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const created = await (await fetch(base + '/api/patients', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ firstName: 'Ana', lastName: 'Rossi', birthDate: '1990-02-03', phone: '5550001' }) })).json();
+  const id = created.patient.id;
+  const preview = await fetch(base + '/api/patients/' + id + '/letters?template=postop');
+  assert.equal(preview.status, 200);
+  assert.equal((await preview.json()).title, 'Istruzioni post-intervento');
+  const saved = await fetch(base + '/api/patients/' + id + '/letters', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ template: 'referral', recipient: 'Dr. Bianchi', note: 'Valutazione ortodontica' }) });
+  assert.equal(saved.status, 201);
+  const [document] = (await saved.json()).documents;
+  assert.deepEqual([document.mimeType, document.folder, document.description], ['application/pdf', 'referti', 'Destinatario: Dr. Bianchi']);
+  const file = Buffer.from(await (await fetch(base + '/api/patients/' + id + '/documents/' + document.id)).arrayBuffer());
+  assert.equal(file.subarray(0, 5).toString(), '%PDF-');
 });

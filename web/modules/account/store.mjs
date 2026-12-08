@@ -1,7 +1,10 @@
+import { attachInvoices } from './invoices.mjs';
 import { attachPaymentPlans } from './payment-plans.mjs';
 import { randomUUID } from 'node:crypto';
 import { demoProcedures } from './catalog.mjs';
 import { attachAllocations } from './allocations.mjs';
+import { readProcedureCsv } from './procedure-import.mjs';
+import { attachProcedureRevisions } from './procedure-revisions.mjs';
 
 const maxBalance = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -29,7 +32,19 @@ function procedureValues(body) {
   if (!Number.isSafeInteger(priceCents) || priceCents <= 0) {
     throw new TypeError('Inserisci un prezzo positivo in centesimi interi.');
   }
-  return { label, priceCents };
+  const { category } = body;
+  if (category !== undefined && (typeof category !== 'string' || category.trim().length > 60 || /\p{Cc}/u.test(category))) {
+    throw new TypeError('Inserisci una categoria di massimo 60 caratteri.');
+  }
+  return { label, priceCents, ...(category !== undefined && { category: category.trim().normalize('NFC') }) };
+}
+
+function requireProcedureCode(input) {
+  const code = typeof input === 'string' ? input.trim().toUpperCase() : '';
+  if (!/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(code)) {
+    throw new TypeError('Usa un codice da 1 a 64 caratteri con lettere, numeri, punti, trattini o underscore.');
+  }
+  return code;
 }
 
 function requireVersion(version) {
@@ -87,6 +102,7 @@ export function attachAccountStore(db) {
       label TEXT NOT NULL,
       price_cents INTEGER NOT NULL CHECK (price_cents BETWEEN 1 AND 9007199254740991),
       active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+      category TEXT NOT NULL DEFAULT '',
       version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)
     ) STRICT;
   `);
@@ -127,6 +143,9 @@ export function attachAccountStore(db) {
     if (!catalogColumns.some(column => column.name === 'version')) {
       db.exec('ALTER TABLE account_procedure_prices ADD COLUMN version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)');
     }
+    if (!catalogColumns.some(column => column.name === 'category')) {
+      db.exec("ALTER TABLE account_procedure_prices ADD COLUMN category TEXT NOT NULL DEFAULT ''");
+    }
     const seed = db.prepare(`
       INSERT INTO account_procedure_prices (code, label, price_cents) VALUES (?, ?, ?)
       ON CONFLICT (code) DO NOTHING
@@ -135,25 +154,30 @@ export function attachAccountStore(db) {
   });
 
   const readProcedures = db.prepare(`
-    SELECT code, label, price_cents AS priceCents, version
+    SELECT code, label, price_cents AS priceCents, version, category
     FROM account_procedure_prices WHERE active = 1 ORDER BY rowid
   `);
-  const allProcedures = db.prepare('SELECT code, label, price_cents AS priceCents, version, active FROM account_procedure_prices ORDER BY rowid');
+  const allProcedures = db.prepare('SELECT code, label, price_cents AS priceCents, version, active, category FROM account_procedure_prices ORDER BY rowid');
+  const catalogEntry = db.prepare('SELECT label, price_cents AS priceCents, version, active, category FROM account_procedure_prices WHERE code = ?');
   const readInactive = db.prepare('SELECT version FROM account_procedure_prices WHERE code = ? AND active = 0');
   const restore = db.prepare('UPDATE account_procedure_prices SET active = 1, version = version + 1 WHERE code = ?');
   const findProcedure = db.prepare(`
     SELECT label, price_cents AS priceCents, version FROM account_procedure_prices WHERE code = ? AND active = 1
   `);
   const insertProcedure = db.prepare(`
-    INSERT INTO account_procedure_prices (code, label, price_cents) VALUES (?, ?, ?)
+    INSERT INTO account_procedure_prices (code, label, price_cents, category) VALUES (?, ?, ?, ?)
     ON CONFLICT (code) DO NOTHING
   `);
   const updateProcedure = db.prepare(`
-    UPDATE account_procedure_prices SET label = ?, price_cents = ?, version = version + 1 WHERE code = ?
+    UPDATE account_procedure_prices SET label = ?, price_cents = ?, category = COALESCE(?, category), version = version + 1 WHERE code = ?
   `);
   const removeProcedure = db.prepare(`
     UPDATE account_procedure_prices SET active = 0, version = version + 1 WHERE code = ?
   `);
+  const restoreSnapshot = db.prepare(`
+    UPDATE account_procedure_prices SET label = ?, price_cents = ?, active = ?, category = ?, version = version + 1 WHERE code = ?
+  `);
+  const revisionLog = attachProcedureRevisions(db, write);
   const entryColumns = `id, kind, amount_cents AS amountCents, date, label, created_at AS createdAt,
       procedure_code AS procedureCode, subtype, method, receipt_number AS receiptNumber, reverses_id AS reversesId, note,
       (SELECT r.id FROM account_entries r WHERE r.reverses_id = account_entries.id) AS reversedBy`;
@@ -308,24 +332,101 @@ export function attachAccountStore(db) {
     }
   }
 
-  function listProcedures({ includeVersion = false, includeInactive = false } = {}) {
-    return (includeInactive ? allProcedures : readProcedures).all().map(({ version, active, ...row }) => ({
+  function listProcedures({ includeVersion = false, includeInactive = false, includeCategory = false } = {}) {
+    return (includeInactive ? allProcedures : readProcedures).all().map(({ version, active, category, ...row }) => ({
       ...row, ...(includeVersion && { version }), ...(includeInactive && { active: Boolean(active) }),
+      ...(includeCategory && category && { category }),
     }));
   }
 
-  function createProcedure(body) {
-    const code = typeof body?.code === 'string' ? body.code.trim().toUpperCase() : '';
-    if (!/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(code)) {
-      throw new TypeError('Usa un codice da 1 a 64 caratteri con lettere, numeri, punti, trattini o underscore.');
-    }
-    const { label, priceCents } = procedureValues(body);
-    if (!insertProcedure.run(code, label, priceCents).changes) {
-      throw new ProcedureCatalogError(409, 'Il codice è già stato utilizzato. Scegli un altro codice.');
+  function createProcedure(body, actor) {
+    const code = requireProcedureCode(body?.code);
+    const { label, priceCents, category = '' } = procedureValues(body);
+    write(() => {
+      if (!insertProcedure.run(code, label, priceCents, category).changes) {
+        throw new ProcedureCatalogError(409, 'Il codice è già stato utilizzato. Scegli un altro codice.');
+      }
+      revisionLog.record(code, 'created', { actor });
+    });
+  }
+
+  function procedureHistory(code, before = null) {
+    if (before !== null) requireVersion(before);
+    db.exec('SAVEPOINT read_procedure_history');
+    try {
+      const current = catalogEntry.get(code);
+      if (!current) throw new ProcedureCatalogError(404, 'Prestazione non trovata nel listino.');
+      return { version: current.version, ...revisionLog.list(code, before) };
+    } finally {
+      db.exec('RELEASE read_procedure_history');
     }
   }
 
-  function changeProcedure(code, version, operation) {
+  function restoreProcedureRevision(code, body, actor) {
+    requireVersion(body?.version);
+    requireVersion(body?.sourceVersion);
+    return write(() => {
+      const current = catalogEntry.get(code);
+      if (!current) throw new ProcedureCatalogError(404, 'Prestazione non trovata nel listino.');
+      if (current.version !== body.version) {
+        throw new ProcedureCatalogError(409, 'La prestazione è cambiata. Aggiorna il listino e riprova.');
+      }
+      const snapshot = revisionLog.get(code, body.sourceVersion);
+      if (!snapshot) throw new ProcedureCatalogError(404, 'Revisione del listino non trovata.');
+      if (snapshot.label !== current.label || snapshot.priceCents !== current.priceCents
+        || snapshot.active !== current.active || snapshot.category !== current.category) {
+        restoreSnapshot.run(snapshot.label, snapshot.priceCents, snapshot.active, snapshot.category, code);
+        revisionLog.record(code, 'restored', { sourceVersion: snapshot.version, actor });
+      }
+      return procedureHistory(code);
+    });
+  }
+
+  function importProcedures(body, { apply = false, exportLabels = () => [], actor } = {}) {
+    const imported = readProcedureCsv(body?.csv, { requireProcedureCode, procedureValues });
+    const operation = () => {
+      const expected = {};
+      const totals = { create: 0, update: 0, unchanged: 0, skipped: 0, invalid: 0 };
+      const items = imported.map(({ skip, label, ...item }) => {
+        const current = item.error || skip ? null : catalogEntry.get(item.code);
+        const catalogLabel = current && exportLabels(current.label).includes(label) ? current.label : label;
+        let action = 'unchanged';
+        if (item.error) action = 'invalid';
+        else if (skip || (current && !current.active)) action = 'skipped';
+        else if (!current) action = 'create';
+        else if (current.label !== catalogLabel || current.priceCents !== item.priceCents) action = 'update';
+        if (action !== 'invalid' && !skip) expected[item.code] = current?.version ?? null;
+        totals[action]++;
+        return { ...item, ...(label && { label: catalogLabel }), action,
+          oldLabel: current?.label ?? null, oldCents: current?.priceCents ?? null };
+      });
+      if (apply) {
+        if (totals.invalid) throw new TypeError('Correggi le righe non valide prima di applicare il CSV.');
+        const versions = body.expected;
+        if (!versions || typeof versions !== 'object' || Array.isArray(versions)
+          || Object.keys(versions).length !== Object.keys(expected).length
+          || Object.entries(expected).some(([code, version]) => !Object.hasOwn(versions, code) || versions[code] !== version)) {
+          throw new ProcedureCatalogError(409, 'Il listino è cambiato. Ripeti l’anteprima.');
+        }
+        for (const { code, label, priceCents, action } of items) {
+          if (action === 'create') insertProcedure.run(code, label, priceCents, '');
+          else if (action === 'update') updateProcedure.run(label, priceCents, null, code);
+          else continue;
+          revisionLog.record(code, 'imported', { actor });
+        }
+      }
+      return { items, totals, expected };
+    };
+    if (apply) return write(operation);
+    db.exec('SAVEPOINT read_procedure_import');
+    try {
+      return operation();
+    } finally {
+      db.exec('RELEASE read_procedure_import');
+    }
+  }
+
+  function changeProcedure(code, version, operation, action, actor) {
     requireVersion(version);
     write(() => {
       const current = findProcedure.get(code);
@@ -334,11 +435,12 @@ export function attachAccountStore(db) {
         throw new ProcedureCatalogError(409, 'La prestazione è cambiata. Aggiorna il listino e riprova.');
       }
       operation();
+      revisionLog.record(code, action, { actor });
     });
   }
 
   // Variazione percentuale del listino con arrotondamento. L'anteprima non scrive; l'applicazione verifica le versioni.
-  function adjustPrices(body, { apply = false } = {}) {
+  function adjustPrices(body, { apply = false, actor } = {}) {
     const { percentBps, roundCents = 1, codes } = body ?? {};
     if (!Number.isInteger(percentBps) || percentBps < -5000 || percentBps > 10000 || percentBps === 0) {
       throw new TypeError('Indica una variazione tra -50% e +100%, diversa da zero.');
@@ -359,12 +461,17 @@ export function attachAccountStore(db) {
         return { code, label, oldCents: priceCents, newCents: next, version };
       });
       if (apply) {
-        const expected = new Map((body.versions ?? []).map(item => [item?.code, item?.version]));
+        if (!Array.isArray(body.versions)) throw new TypeError('Versione della prestazione mancante o non valida.');
+        const expected = new Map(body.versions.map(item => [item?.code, item?.version]));
+        if (expected.size !== items.length) throw new ProcedureCatalogError(409, 'Il listino è cambiato. Ripeti l’anteprima.');
         for (const item of items) {
           if (expected.get(item.code) !== item.version) {
             throw new ProcedureCatalogError(409, 'Il listino è cambiato. Ripeti l’anteprima.');
           }
-          if (item.newCents !== item.oldCents) updateProcedure.run(item.label, item.newCents, item.code);
+          if (item.newCents !== item.oldCents) {
+            updateProcedure.run(item.label, item.newCents, null, item.code);
+            revisionLog.record(item.code, 'batch-price', { actor });
+          }
         }
       }
       return { items, changed: items.filter(item => item.newCents !== item.oldCents).length };
@@ -374,9 +481,11 @@ export function attachAccountStore(db) {
 
   const allocations = attachAllocations(db, write);
   const paymentPlans = attachPaymentPlans(db, write);
+  const invoices = attachInvoices(db, write);
   return {
-    get, add, reverse, statement, listProcedures, createProcedure, adjustPrices,
-    allocations, paymentPlans,
+    get, add, reverse, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
+    procedureHistory, restoreProcedureRevision,
+    allocations, paymentPlans, invoices,
     findActiveProcedure: code => typeof code === 'string' ? findProcedure.get(code) : undefined,
     // Called within the insurance claim write transaction.
     recordInsurancePayment(patientId, { amountCents, date, label }) {
@@ -389,20 +498,21 @@ export function attachAccountStore(db) {
       requireDate(date);
       return record(patientId, { kind: 'debit', label, date, procedureCode: code, amountCents: quantity * unitCents });
     },
-    updateProcedure(code, body) {
-      const { label, priceCents } = procedureValues(body);
-      changeProcedure(code, body.version, () => updateProcedure.run(label, priceCents, code));
+    updateProcedure(code, body, actor) {
+      const { label, priceCents, category = null } = procedureValues(body);
+      changeProcedure(code, body.version, () => updateProcedure.run(label, priceCents, category, code), 'edited', actor);
     },
-    removeProcedure(code, version) {
-      changeProcedure(code, version, () => removeProcedure.run(code));
+    removeProcedure(code, version, actor) {
+      changeProcedure(code, version, () => removeProcedure.run(code), 'deactivated', actor);
     },
-    restoreProcedure(code, version) {
+    restoreProcedure(code, version, actor) {
       requireVersion(version);
       write(() => {
         const inactive = readInactive.get(code);
         if (!inactive) throw new ProcedureCatalogError(404, 'Prestazione inattiva non trovata.');
         if (inactive.version !== version) throw new ProcedureCatalogError(409, 'La prestazione è cambiata. Aggiorna il listino e riprova.');
         restore.run(code);
+        revisionLog.record(code, 'reactivated', { actor });
       });
     },
   };

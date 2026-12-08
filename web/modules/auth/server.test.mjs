@@ -545,6 +545,26 @@ test('scopes document edits and visit links to the patient and detects stale edi
   assert.equal((await request(path + '?include=edit', { role: 'clinico' })).data.documents[0].appointmentId, null);
 });
 
+test('isolates clinical note template configuration by role and leaves patient notes untouched', async context => {
+  const store = createAgendaStore();
+  const request = await setup(context, { store });
+  const patient = store.patients.create({ firstName: 'Lia', lastName: 'Demo' }).id;
+  const path = '/api/clinical/note-templates';
+  const body = { name: 'Modello demo', text: 'Controllo: [[Riscontro]]' };
+  assert.equal((await request(path, { role: 'reception' })).status, 403);
+  assert.equal((await request(path, { role: 'admin', method: 'POST', body })).status, 403);
+  const created = await request(path, { role: 'clinico', method: 'POST', body });
+  assert.equal(created.status, 201);
+  const [template] = created.data.templates;
+  assert.deepEqual(template.prompts, ['Riscontro']);
+  const update = { ...body, active: false, version: 1 };
+  assert.equal((await request(`${path}/${template.id}`, { role: 'clinico', method: 'PUT', body: update })).status, 200);
+  assert.equal((await request(`${path}/${template.id}`, { role: 'clinico', method: 'PUT', body: update })).status, 409);
+  const list = await request(path, { role: 'clinico' });
+  assert.equal(list.data.templates[0].active, false);
+  assert.deepEqual(store.clinical.get(patient).notes, []);
+});
+
 test('filters and paginates ordered audit events without duplication', async context => {
   const store = createAgendaStore();
   const request = await setup(context, { store });
@@ -641,7 +661,9 @@ test('validates versioned exchange files locally and rejects repeated operationa
   const data = store.exchange.get(id);
   assert.deepEqual(readExchange(JSON.stringify(data)), { subjectId: id, appointments: 1, procedures: 0 });
   assert.throws(() => readExchange(JSON.stringify({ ...data, appointments: [...data.appointments, ...data.appointments] })), /duplicati/);
-  assert.throws(() => readExchange(JSON.stringify({ ...data, version: 2 })), /Formato/);
+  assert.deepEqual(readExchange(JSON.stringify(store.exchange.get(id, { version: 2 }))),
+    { subjectId: id, appointments: 1, procedures: 0 });
+  assert.throws(() => readExchange(JSON.stringify({ ...data, version: 3 })), /Formato/);
 });
 
 test('protects the app and every API, isolates roles and audits direct denials and reads', async context => {
@@ -947,6 +969,35 @@ test('chains audit hashes, detects tampering, filters by outcome, summarizes and
 
 });
 
+test('scopes audit events, CSV and period summaries to an existing patient or appointment reference', async context => {
+  const store = createAgendaStore();
+  const request = await setup(context, { store });
+  const patient = store.patients.create({ firstName: 'Lia', lastName: 'Demo' }).id;
+  const other = store.patients.create({ firstName: 'Mia', lastName: 'Demo' }).id;
+  const appointment = '1fad1234-0000-0000-0000-000000000001';
+  assert.equal((await request(`/api/patients/${patient}/clinical`, { role: 'clinico' })).status, 200);
+  assert.equal((await request(`/api/patients/${patient}/clinical`, { role: 'reception' })).status, 403);
+  assert.equal((await request(`/api/patients/${other}/clinical`, { role: 'reception' })).status, 403);
+  store.audit.add({ actor: 'demo', operation: 'agenda:write', targetId: appointment, status: 201 });
+  const admin = { role: 'admin' };
+  const query = '?targetId=' + patient.toUpperCase();
+  assert.equal((await request('/api/audit' + query, { role: 'reception' })).status, 403);
+  assert.equal((await request('/api/audit?targetId=' + patient.slice(0, 8), admin)).status, 400);
+  const { events, next } = (await request('/api/audit' + query, admin)).data;
+  assert.equal(next, null);
+  assert.deepEqual(events.map(event => [event.targetId, event.status]), [[patient, 403], [patient, 200]]);
+  assert.deepEqual((await request('/api/audit?targetId=' + appointment, admin)).data.events.map(event => event.status), [201]);
+  const { operations, deniedActors } = (await request('/api/audit/summary' + query, admin)).data;
+  assert.deepEqual(operations, [{ operation: 'clinical:read', total: 2, denied: 1, errors: 0 }]);
+  assert.deepEqual(deniedActors.map(({ actor, denied }) => [actor, denied]), [['reception-subject', 1]]);
+  const csv = await request('/api/audit.csv' + query + '&outcome=denied', admin);
+  assert.equal(csv.status, 200);
+  assert.equal(csv.text.split('\r\n').length, 3);
+  assert.ok(csv.text.includes(`,clinical:read,${patient},403\r\n`));
+  assert.ok(!csv.text.includes(other));
+  assert.equal((await request('/api/audit/verify', admin)).data.ok, true);
+});
+
 test('detects edited or deleted audit events in the hash chain', async () => {
   const { DatabaseSync } = await import('node:sqlite');
   const { attachAuditStore } = await import('./audit.mjs');
@@ -999,4 +1050,21 @@ test('manages recall rules from Tables for administrators only', async context =
   assert.equal((await request('/api/tables/recall-rules', { role: 'admin', method: 'PUT', body: { ...body, version: 5 } })).status, 409);
   const removed = await request('/api/tables/recall-rules/DEMO-IGIENE', { role: 'admin', method: 'DELETE', body: { version: 1 } });
   assert.deepEqual(removed.data.rules, []);
+});
+
+test('flags actors opening many records in one hour, off-hours activity and repeated denials', async () => {
+  const { attachAuditStore } = await import('./audit.mjs');
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  const audit = attachAuditStore(db);
+  for (let index = 0; index < 20; index++) audit.add({ actor: 'curioso', operation: 'patients:read', targetId: 'p' + index, status: 200 });
+  for (let index = 0; index < 5; index++) audit.add({ actor: 'intruso', operation: 'audit:read', status: 403 });
+  audit.add({ actor: 'notturno', operation: 'patients:read', targetId: 'p1', status: 200 });
+  db.prepare("UPDATE access_audit SET occurred_at = '2026-12-01T23:30:00.000Z' WHERE actor = 'notturno'").run();
+  const kinds = audit.alerts().map(alert => alert.kind + ':' + alert.actor);
+  assert.ok(kinds.includes('many-targets:curioso'));
+  assert.ok(kinds.includes('denied:intruso'));
+  assert.ok(kinds.includes('off-hours:notturno'));
+  assert.equal(audit.alerts({ from: '2026-12-02T00:00:00.000Z', to: '2026-12-02T01:00:00.000Z' }).length, 0);
+  db.close();
 });

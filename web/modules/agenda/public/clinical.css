@@ -16,6 +16,30 @@
 .clinical-state { margin: 0; padding: 1.1rem 1.4rem; color: var(--clinical-muted); }
 .clinical-retry { margin: 0 1.4rem 1.1rem; }
 
+#clinical-progress { width: min(45rem, calc(100% - 1.5rem)); }
+.clinical-note-templates { width: min(38rem, calc(100% - 1.5rem)); }
+.clinical-note-templates details { margin-top: .8rem; }
+.clinical-note-templates details > summary { cursor: pointer; font-weight: 650; }
+.clinical-note-templates input:not([type="checkbox"]), .clinical-note-templates select { display: block; width: 100%; margin-top: .2rem; }
+.clinical-note-templates textarea { margin-top: .2rem; }
+#clinical-progress .clinical-progress-report > h3 { display: none; }
+.clinical-progress-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem 1rem; margin: .75rem 0; }
+.clinical-progress-controls label { display: flex; gap: .35rem; align-items: center; }
+.clinical-progress-report { overflow-wrap: anywhere; }
+.clinical-progress-report p { margin: .3rem 0; white-space: pre-wrap; }
+.clinical-progress-report h4 { margin: .65rem 0 .25rem; }
+.clinical-progress-events { list-style: none; padding: 0; }
+.clinical-progress-events li { margin-top: .55rem; padding-top: .55rem; border-top: 1px solid #dce5df; }
+.clinical-print-sheet { display: none; }
+
+@media print {
+  body:has(> .clinical-print-sheet) > :not(.clinical-print-sheet) { display: none !important; }
+  body:has(> .clinical-print-sheet) { display: block; margin: 0; color: #000; background: #fff; }
+  body > .clinical-print-sheet { display: block; }
+  .clinical-print-sheet h3, .clinical-print-sheet h4 { break-after: avoid; }
+  .clinical-print-sheet li { break-inside: avoid; }
+}
+
 .clinical-content {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -299,3 +323,6 @@
 .problem-list li { display: flex; flex-wrap: wrap; gap: .3rem .8rem; align-items: center; padding: .35rem 0; border-bottom: 1px solid #e3e9e6; }
 .problem-list li button { margin-inline-start: auto; }
 .problem-resolved strong { text-decoration: line-through; color: #6b7a72; }
+
+.clinical-tooth-history { margin-top: .6rem; }
+.clinical-tooth-history h4 { margin: 0 0 .3rem; font-size: .95rem; }

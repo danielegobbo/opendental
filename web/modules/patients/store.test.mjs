@@ -56,3 +56,20 @@ test('limits and orders search results', t => {
   assert.equal(result[0].lastName, 'Demo00');
   assert.equal(result.at(-1).lastName, 'Demo24');
 });
+
+test('keeps up to ten active patient alerts ordered by severity and archives them by version', async t => {
+  const { createAgendaStore } = await import('../agenda/store.mjs');
+  const store = createAgendaStore();
+  t.after(() => store.close());
+  const patient = store.patients.create({ firstName: 'Ana', lastName: 'Demo' }).id;
+  store.patientAlerts.add(patient, { text: 'Preferisce appuntamenti al mattino' }, 'Demo');
+  const medical = store.patientAlerts.add(patient, { text: 'Anticoagulanti', severity: 'medical' }, 'Demo');
+  assert.throws(() => store.patientAlerts.add(patient, { text: ' ' }, 'Demo'), TypeError);
+  assert.throws(() => store.patientAlerts.add(patient, { text: 'x', severity: 'urgent' }, 'Demo'), TypeError);
+  assert.deepEqual(store.patientAlerts.list(patient).map(alert => alert.severity), ['medical', 'info']);
+  assert.equal(store.patientAlerts.archive(patient, medical, 2), 'stale');
+  assert.equal(store.patientAlerts.archive(patient, medical, 1), 'archived');
+  assert.equal(store.patientAlerts.list(patient).length, 1);
+  for (let index = 0; index < 9; index++) store.patientAlerts.add(patient, { text: 'Avviso ' + index }, 'Demo');
+  assert.throws(() => store.patientAlerts.add(patient, { text: 'Troppi' }, 'Demo'), /10 avvisi/);
+});

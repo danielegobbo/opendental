@@ -11,7 +11,9 @@ export class PatientError extends Error {
 const fold = value => value.normalize('NFKD').replace(/\p{M}/gu, '').toUpperCase().replace(/\s+/gu, ' ').trim();
 const digits = value => value.replace(/\D/g, '');
 const languageCodes = new Set(['', 'it-IT', 'pt-AO', 'pt-PT']);
-const extendedFields = ['email', 'address', 'city', 'postalCode', 'country', 'preferredLanguage', 'reference'];
+const contactChannels = new Set(['', 'phone', 'email', 'sms', 'in-person']);
+const extendedFields = ['email', 'address', 'city', 'postalCode', 'country', 'preferredLanguage', 'preferredContactChannel',
+  'preferredConfirmationChannel', 'preferredRecallChannel', 'reference'];
 const profileFields = ['firstName', 'lastName', 'birthDate', 'phone', ...extendedFields];
 
 function field(value, label, maximum) {
@@ -21,6 +23,12 @@ function field(value, label, maximum) {
   return value.trim();
 }
 
+function contactChannel(value = '') {
+  const channel = value ?? '';
+  if (!contactChannels.has(channel)) throw new TypeError('Seleziona un canale di contatto valido.');
+  return channel;
+}
+
 function extension(input) {
   const email = field(input.email ?? '', 'E-mail', 160);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) throw new TypeError('Inserisci un indirizzo e-mail valido.');
@@ -28,6 +36,9 @@ function extension(input) {
   if (!languageCodes.has(preferredLanguage)) throw new TypeError('Seleziona una lingua di contatto valida.');
   return {
     email, preferredLanguage,
+    preferredContactChannel: contactChannel(input.preferredContactChannel),
+    preferredConfirmationChannel: contactChannel(input.preferredConfirmationChannel),
+    preferredRecallChannel: contactChannel(input.preferredRecallChannel),
     address: field(input.address ?? '', 'Indirizzo', 140),
     city: field(input.city ?? '', 'Città', 80),
     postalCode: field(input.postalCode ?? '', 'Codice postale', 20),
@@ -50,6 +61,9 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       postal_code TEXT NOT NULL DEFAULT '',
       country TEXT NOT NULL DEFAULT '',
       preferred_language TEXT NOT NULL DEFAULT '',
+      preferred_contact_channel TEXT NOT NULL DEFAULT '' CHECK (preferred_contact_channel IN ('', 'phone', 'email', 'sms', 'in-person')),
+      preferred_confirmation_channel TEXT NOT NULL DEFAULT '' CHECK (preferred_confirmation_channel IN ('', 'phone', 'email', 'sms', 'in-person')),
+      preferred_recall_channel TEXT NOT NULL DEFAULT '' CHECK (preferred_recall_channel IN ('', 'phone', 'email', 'sms', 'in-person')),
       reference TEXT NOT NULL DEFAULT '',
       reference_key TEXT UNIQUE,
       archived_at TEXT,
@@ -69,6 +83,12 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     if (!columns.some(column => column.name === 'duplicate_of')) {
       db.exec('ALTER TABLE patient_registration ADD COLUMN duplicate_of TEXT REFERENCES patients(id)');
     }
+    for (const column of ['preferred_contact_channel', 'preferred_confirmation_channel', 'preferred_recall_channel']) {
+      if (!columns.some(item => item.name === column)) {
+        db.exec(`ALTER TABLE patient_registration ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''
+          CHECK (${column} IN ('', 'phone', 'email', 'sms', 'in-person'))`);
+      }
+    }
     db.exec('CREATE INDEX IF NOT EXISTS patient_registration_duplicate ON patient_registration(duplicate_of)');
   });
 
@@ -77,7 +97,10 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   const joined = 'FROM patients p LEFT JOIN patient_registration r ON r.patient_id = p.id';
   const profile = db.prepare(`SELECT ${summaryColumns}, COALESCE(r.version, 1) AS version, r.duplicate_of AS duplicateOf,
     COALESCE(r.address, '') AS address, COALESCE(r.city, '') AS city, COALESCE(r.postal_code, '') AS postalCode,
-    COALESCE(r.country, '') AS country, COALESCE(r.preferred_language, '') AS preferredLanguage ${joined} WHERE p.id = ?`);
+    COALESCE(r.country, '') AS country, COALESCE(r.preferred_language, '') AS preferredLanguage,
+    COALESCE(r.preferred_contact_channel, '') AS preferredContactChannel,
+    COALESCE(r.preferred_confirmation_channel, '') AS preferredConfirmationChannel,
+    COALESCE(r.preferred_recall_channel, '') AS preferredRecallChannel ${joined} WHERE p.id = ?`);
   const search = db.prepare(`SELECT ${summaryColumns} ${joined}
     WHERE ($status = 'all' OR ((r.archived_at IS NULL) = ($status = 'active')))
       AND (instr(registry_fold(p.first_name || ' ' || p.last_name), $term) > 0
@@ -100,10 +123,13 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   const incomingDuplicates = db.prepare('SELECT patient_id FROM patient_registration WHERE duplicate_of = ? LIMIT 1');
   const duplicateLink = db.prepare('UPDATE patient_registration SET duplicate_of = ? WHERE patient_id = ?');
   const put = db.prepare(`INSERT INTO patient_registration
-    (patient_id, version, email, address, city, postal_code, country, preferred_language, reference, reference_key, archived_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET
+    (patient_id, version, email, address, city, postal_code, country, preferred_language,
+      preferred_contact_channel, preferred_confirmation_channel, preferred_recall_channel, reference, reference_key, archived_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET
     version=excluded.version, email=excluded.email, address=excluded.address, city=excluded.city,
     postal_code=excluded.postal_code, country=excluded.country, preferred_language=excluded.preferred_language,
+    preferred_contact_channel=excluded.preferred_contact_channel,
+    preferred_confirmation_channel=excluded.preferred_confirmation_channel, preferred_recall_channel=excluded.preferred_recall_channel,
     reference=excluded.reference, reference_key=excluded.reference_key, archived_at=excluded.archived_at`);
   const record = db.prepare(`INSERT INTO patient_registration_events (patient_id, action, fields, actor, occurred_at)
     VALUES (?, ?, ?, ?, ?)`);
@@ -122,11 +148,13 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   }
 
   function saveExtension(patient, version, archivedAt) {
-    const { id, email, address, city, postalCode, country, preferredLanguage, reference } = patient;
+    const { id, email, address, city, postalCode, country, preferredLanguage, reference,
+      preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel } = patient;
     const key = reference ? fold(reference) : null;
     const owner = referenceOwner.get(key);
     if (owner && owner.patient_id !== id) throw new PatientError(409, 'Il numero scheda è già assegnato a un paziente.');
-    put.run(id, version, email, address, city, postalCode, country, preferredLanguage, reference, key, archivedAt);
+    put.run(id, version, email, address, city, postalCode, country, preferredLanguage,
+      preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, reference, key, archivedAt);
   }
 
   function possibleDuplicates(patient, reviewed = [], candidate = null) {
@@ -216,6 +244,11 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   }
 
   // Importazione di anagrafiche: valida ogni riga, salta i possibili duplicati e scrive tutto o niente.
+  const exportRows = db.prepare(`SELECT p.first_name AS firstName, p.last_name AS lastName, COALESCE(p.birth_date, '') AS birthDate,
+    COALESCE(p.phone, '') AS phone, COALESCE(r.email, '') AS email, COALESCE(r.address, '') AS address, COALESCE(r.city, '') AS city,
+    COALESCE(r.postal_code, '') AS postalCode, COALESCE(r.country, '') AS country, COALESCE(r.reference, '') AS reference
+    FROM patients p LEFT JOIN patient_registration r ON r.patient_id = p.id
+    WHERE r.archived_at IS NULL ORDER BY p.last_name, p.first_name LIMIT 10000`);
   function importPatients(rows, { apply = false, actor } = {}) {
     const run = () => {
       const seen = new Set();
@@ -270,5 +303,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       };
     },
     history: id => history.all(id).map(row => ({ ...row, fields: JSON.parse(row.fields) })),
+    // Anagrafiche attive per l'esportazione, con le colonne dell'importazione CSV.
+    exportActive: () => exportRows.all(),
   };
 }

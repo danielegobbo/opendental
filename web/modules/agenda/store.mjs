@@ -1,9 +1,12 @@
+import { attachCarriers } from '../insurance/carriers.mjs';
+import { attachPatientAlerts } from '../patients/alerts.mjs';
 import { attachProblemStore } from '../clinical/problems.mjs';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { attachAuditStore } from '../auth/audit.mjs';
 import { attachReportStore } from '../reports/store.mjs';
 import { attachExchangeStore } from '../exchange/store.mjs';
+import { attachHouseholdAccount } from '../account/household.mjs';
 import { attachInsuranceStore } from '../insurance/store.mjs';
 import { attachRecallStore } from '../recalls/store.mjs';
 import { attachDocumentStore } from '../documents/store.mjs';
@@ -78,7 +81,7 @@ export function createAgendaStore(filename = ':memory:') {
 
   const reports = attachReportStore(db);
   const documents = attachDocumentStore(db, { withAppointments: true });
-  const exchange = attachExchangeStore(db);
+  const exchange = attachExchangeStore(db, { availability });
   const audit = attachAuditStore(db);
 
   const columns = `id, patient_id AS patientId, patient_name AS patientName, operatory_id AS operatoryId,
@@ -133,6 +136,8 @@ export function createAgendaStore(filename = ':memory:') {
     },
   });
   const patientRelationships = attachPatientRelationships(db, { write, registry: patientRegistry });
+  const patientAlerts = attachPatientAlerts(db);
+  const carriers = attachCarriers(db);
   const patientHouseholds = attachPatientHouseholds(db, { write, registry: patientRegistry });
 
   // Acquire the write lock before reading versions or checking reservations.
@@ -280,7 +285,8 @@ export function createAgendaStore(filename = ':memory:') {
     });
   }
 
-  return { patients, patientRegistry, patientRelationships, patientHouseholds, clinical, perio, problems, prescriptions, treatment, account, workflow, confirmations, documents, recalls, insurance, reports, exchange,
+  const householdAccount = attachHouseholdAccount(db);
+  return { patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, clinical, perio, problems, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
     audit, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
     list, listByPatient: id => byPatient.all(id).map(publicAppointment), save, remove, close: () => db.close() };
 }

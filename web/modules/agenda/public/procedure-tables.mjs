@@ -1,8 +1,10 @@
 import { formatAmount, parseAmount, priceInputValue } from './account.mjs';
-import { t, translateMarkup } from './i18n.mjs';
+import { locale, t, translateMarkup } from './i18n.mjs';
 import { mountAgendaAvailability } from './agenda-availability.mjs';
 
 const endpoint = '/api/tables/procedures';
+const revisionDate = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
+const fold = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase(locale);
 
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -30,6 +32,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     </header>
     <div class="agenda-views">
       <label>Cerca prestazione <input id="tables-query" type="search" maxlength="120"></label>
+      <label>Categoria <select id="tables-category-filter"></select></label>
       <label><input id="tables-inactive" type="checkbox"> Mostra prestazioni inattive</label>
     </div>
     <p id="tables-feedback" class="feedback" role="status" hidden></p>
@@ -37,7 +40,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     <div id="tables-list" class="table-wrap" hidden>
       <table aria-labelledby="tables-title">
         <thead>
-          <tr><th scope="col">Codice</th><th scope="col">Descrizione</th><th scope="col">Prezzo (EUR)</th><th scope="col">Azioni</th></tr>
+          <tr><th scope="col">Codice</th><th scope="col">Descrizione</th><th scope="col">Categoria</th><th scope="col">Prezzo (EUR)</th><th scope="col">Azioni</th></tr>
         </thead>
         <tbody id="tables-rows"></tbody>
       </table>
@@ -61,6 +64,27 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       </div>
       <p id="price-tools-feedback" class="feedback" role="status" hidden></p>
     </details>
+    <details class="price-tools">
+      <summary>Importa listino CSV</summary>
+      <p class="muted" id="procedure-import-guide">Usa il formato del CSV scaricabile dal listino. Le prestazioni inattive vengono saltate.</p>
+      <form id="procedure-import-form" class="agenda-views">
+        <label>File CSV <input id="procedure-import-file" type="file" accept=".csv,text/csv" aria-describedby="procedure-import-guide" required></label>
+        <button type="submit">Verifica file</button>
+      </form>
+      <p id="procedure-import-feedback" class="feedback" role="status" hidden></p>
+      <div id="procedure-import-preview" hidden>
+        <div class="table-wrap"><table>
+          <caption>Anteprima importazione listino</caption>
+          <thead><tr>
+            <th scope="col">Riga</th><th scope="col">Codice</th><th scope="col">Descrizione attuale</th>
+            <th scope="col">Descrizione nel CSV</th><th scope="col">Prezzo attuale</th><th scope="col">Prezzo nel CSV</th>
+            <th scope="col">Esito</th>
+          </tr></thead>
+          <tbody id="procedure-import-rows"></tbody>
+        </table></div>
+        <button type="button" class="primary" id="procedure-import-apply">Applica importazione</button>
+      </div>
+    </details>
     <details class="price-tools" id="recall-rules">
       <summary>Regole di richiamo</summary>
       <p class="muted">Quando una prestazione viene registrata, il richiamo aperto con lo stesso titolo si sposta alla nuova scadenza oppure ne viene creato uno.</p>
@@ -72,6 +96,22 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       </form>
       <ul id="recall-rules-list" class="recall-rules-list" role="list"></ul>
       <p id="recall-rules-feedback" class="feedback" role="status" hidden></p>
+    </details>
+    <details class="price-tools" id="carriers">
+      <summary>Compagnie assicurative</summary>
+      <p class="muted">Le compagnie attive compaiono come suggerimenti nelle coperture; la percentuale predefinita compila la copertura. L’identificativo pagatore serve per un futuro invio elettronico.</p>
+      <form id="carriers-form" class="agenda-views">
+        <label>Codice <input id="carriers-code" maxlength="32" pattern="[A-Z0-9][A-Z0-9._-]*" required></label>
+        <label>Nome <input id="carriers-name" maxlength="120" required></label>
+        <label>Telefono <input id="carriers-phone" maxlength="40"></label>
+        <label>E-mail <input id="carriers-email" type="email" maxlength="160"></label>
+        <label>Indirizzo pratiche <input id="carriers-address" maxlength="200"></label>
+        <label>Identificativo pagatore <input id="carriers-payer" maxlength="40"></label>
+        <label>Copertura predefinita % <input id="carriers-bps" type="number" min="0" max="100" step="1"></label>
+        <button type="submit">Salva compagnia</button>
+      </form>
+      <ul id="carriers-list" class="recall-rules-list" role="list"></ul>
+      <p id="carriers-feedback" class="feedback" role="status" hidden></p>
     </details>
     <dialog id="tables-editor" aria-labelledby="tables-editor-title">
       <form class="procedure-table-form">
@@ -85,12 +125,35 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
         <label for="tables-price">Prezzo (EUR)
           <input id="tables-price" type="text" inputmode="decimal" maxlength="18" placeholder="0,00" required>
         </label>
+        <label for="tables-category">Categoria
+          <input id="tables-category" type="text" maxlength="60" list="tables-categories" autocomplete="off">
+          <datalist id="tables-categories"></datalist>
+        </label>
         <p id="tables-editor-feedback" class="feedback" role="status" hidden></p>
         <div class="dialog-actions">
           <button type="button" id="tables-cancel">Annulla</button>
           <button class="primary" type="submit">Salva</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="tables-history" aria-labelledby="tables-history-title">
+      <h2 id="tables-history-title"></h2>
+      <p class="muted">Il ripristino salva una nuova versione del listino. Gli addebiti già registrati conservano l’importo originale.</p>
+      <p id="tables-history-message" class="feedback" role="status" hidden></p>
+      <div class="table-wrap">
+        <table aria-labelledby="tables-history-title">
+          <thead><tr>
+            <th scope="col">Versione</th><th scope="col">Data e ora UTC</th><th scope="col">Descrizione</th>
+            <th scope="col">Categoria</th><th scope="col">Prezzo (EUR)</th><th scope="col">Stato</th><th scope="col">Modifica</th>
+            <th scope="col">Operatore</th><th scope="col">Azioni</th>
+          </tr></thead>
+          <tbody id="tables-history-rows"></tbody>
+        </table>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" id="tables-history-more" hidden>Carica altre revisioni</button>
+        <button type="button" id="tables-history-close">Chiudi</button>
+      </div>
     </dialog>
   `);
 
@@ -112,8 +175,23 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   const code = find('tables-code');
   const label = find('tables-label');
   const price = find('tables-price');
+  const category = find('tables-category');
+  const categoryFilter = find('tables-category-filter');
   const query = find('tables-query');
   const inactive = find('tables-inactive');
+  const historyDialog = find('tables-history');
+  const historyRows = find('tables-history-rows');
+  const historyMessage = find('tables-history-message');
+  const historyMore = find('tables-history-more');
+  const historyClose = find('tables-history-close');
+  const revisionActions = {
+    baseline: 'Versione iniziale acquisita', created: 'Creazione', edited: 'Modifica',
+    deactivated: 'Disattivazione', reactivated: 'Riattivazione', 'batch-price': 'Variazione percentuale',
+    imported: 'Importazione CSV',
+  };
+  let historyCode;
+  let historyData;
+  let historyBusy = false;
   let editing;
   let busy = false;
   let catalog = [];
@@ -161,6 +239,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     code.readOnly = Boolean(procedure);
     label.value = procedure?.label ?? '';
     price.value = procedure ? priceInputValue(procedure.priceCents) : '';
+    category.value = procedure?.category ?? '';
     find('tables-editor-title').textContent = procedure ? t('Modifica prestazione') : t('Nuova prestazione');
     showMessage(editorFeedback);
     editor.showModal();
@@ -177,9 +256,18 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   }
 
   function render() {
-    const term = query.value.trim().toLocaleLowerCase();
+    const categoryNames = new Map(catalog.filter(item => item.category).map(item => [fold(item.category), item.category]));
+    const options = [...categoryNames].sort((a, b) => a[1].localeCompare(b[1], locale));
+    const previousCategory = categoryFilter.value;
+    categoryFilter.replaceChildren(new Option(t('Tutte le categorie'), ''), new Option(t('Senza categoria'), 'none'),
+      ...options.map(([key, name]) => new Option(name, 'category:' + key)));
+    if ([...categoryFilter.options].some(option => option.value === previousCategory)) categoryFilter.value = previousCategory;
+    find('tables-categories').replaceChildren(...options.map(([, name]) => new Option(name)));
+    const term = fold(query.value.trim());
+    const selectedCategory = categoryFilter.value;
     const procedures = catalog.filter(procedure => (procedure.active || inactive.checked)
-      && (procedure.code + ' ' + t(procedure.label)).toLocaleLowerCase().includes(term));
+      && (!selectedCategory || selectedCategory === (procedure.category ? 'category:' + fold(procedure.category) : 'none'))
+      && fold([procedure.code, t(procedure.label), procedure.category ?? ''].join(' ')).includes(term));
     rows.replaceChildren(...procedures.map(procedure => {
       const row = document.createElement('tr');
       const rowCode = element('th', procedure.code);
@@ -194,10 +282,11 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       else controls.append(action(t('Riattiva'), t('Riattiva prestazione {0}', procedure.code),
         () => perform(() => requestCatalog(procedurePath(procedure), { method: 'PUT', body: { version: procedure.version } }),
           t('Prestazione riattivata.'))));
+      controls.append(action(t('Storico revisioni'), t('Revisioni di {0}', procedure.code), () => openHistory(procedure.code)));
       actions.append(controls);
       const amount = element('td', formatAmount(procedure.priceCents));
       amount.className = 'procedure-table-price';
-      row.append(rowCode, element('td', t(procedure.label)), amount, actions);
+      row.append(rowCode, element('td', t(procedure.label)), element('td', procedure.category ?? '—'), amount, actions);
       return row;
     }));
     find('tables-empty').hidden = procedures.length > 0;
@@ -205,7 +294,89 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   }
 
   const select = () => perform(() => requestCatalog(endpoint));
+  const historyPath = () => '/api/tables/procedure-history/' + encodeURIComponent(historyCode);
+  function renderHistory(data) {
+    historyData = data;
+    historyRows.replaceChildren(...data.revisions.map(revision => {
+      const row = document.createElement('tr');
+      const version = element('th', String(revision.version));
+      version.scope = 'row';
+      const controls = element('td');
+      if (revision.version === data.version) {
+        controls.textContent = t('Versione corrente');
+      } else {
+        controls.append(action(t('Ripristina'), t('Ripristina versione {0}', revision.version),
+          () => restoreRevision(revision.version)));
+      }
+      const operation = revision.operation === 'restored'
+        ? t('Ripristino dalla versione {0}', revision.sourceVersion) : t(revisionActions[revision.operation]);
+      row.append(version, element('td', revisionDate.format(new Date(revision.occurredAt))),
+        element('td', t(revision.label)), element('td', revision.category || '—'), element('td', formatAmount(revision.priceCents)),
+        element('td', t(revision.active ? 'Attiva' : 'Inattiva')), element('td', operation),
+        element('td', revision.actor ?? '—'), controls);
+      return row;
+    }));
+    historyMore.hidden = data.nextBefore === null;
+  }
+  async function historyOperation(operation) {
+    if (historyBusy) return;
+    historyBusy = true;
+    historyDialog.setAttribute('aria-busy', 'true');
+    const buttons = [historyClose, historyMore, ...historyRows.querySelectorAll('button')];
+    for (const button of buttons) button.disabled = true;
+    showMessage(historyMessage);
+    try {
+      await operation();
+    } catch (error) {
+      showMessage(historyMessage, error.message, true);
+    } finally {
+      historyBusy = false;
+      historyDialog.setAttribute('aria-busy', 'false');
+      for (const button of buttons) button.disabled = false;
+    }
+  }
+  function openHistory(procedureCode) {
+    if (busy) return;
+    historyCode = procedureCode;
+    historyData = null;
+    historyRows.replaceChildren();
+    historyMore.hidden = true;
+    find('tables-history-title').textContent = t('Revisioni di {0}', procedureCode);
+    historyDialog.showModal();
+    historyOperation(async () => renderHistory(await request(historyPath())));
+  }
+  function restoreRevision(sourceVersion) {
+    if (historyBusy || !window.confirm(t('Ripristinare la versione {0} del listino per {1}?', sourceVersion, historyCode))) return;
+    historyOperation(async () => {
+      const version = historyData.version;
+      let data;
+      try {
+        data = await request(historyPath(), { method: 'POST', body: { version, sourceVersion } });
+      } catch (error) {
+        if (error.status === 409) renderHistory(await request(historyPath()));
+        throw error;
+      }
+      renderHistory(data);
+      if (data.version !== version) {
+        onCatalogChange?.();
+        await select();
+        showMessage(historyMessage, t('Revisione del listino ripristinata.'));
+      } else {
+        showMessage(historyMessage, t('Il listino corrisponde già alla revisione selezionata.'));
+      }
+    });
+  }
+  historyMore.addEventListener('click', () => historyOperation(async () => {
+    const next = await request(historyPath() + '?before=' + historyData.nextBefore);
+    renderHistory(next.version === historyData.version
+      ? { ...next, revisions: [...historyData.revisions, ...next.revisions] }
+      : await request(historyPath()));
+  }));
+  historyClose.addEventListener('click', () => historyDialog.close());
+  historyDialog.addEventListener('cancel', event => { if (historyBusy) event.preventDefault(); });
+
   query.addEventListener('input', render);
+  categoryFilter.addEventListener('change', render);
   inactive.addEventListener('change', render);
   refresh.addEventListener('click', select);
   create.addEventListener('click', () => openEditor());
@@ -220,7 +391,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       price.focus();
       return;
     }
-    const body = { label: label.value, priceCents };
+    const body = { label: label.value, priceCents, category: category.value };
     if (editing) {
       body.version = editing.version;
       perform(() => requestCatalog(procedurePath(editing), { method: 'PATCH', body }), t('Prestazione aggiornata.'));
@@ -272,6 +443,81 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     }
   });
 
+  const importForm = find('procedure-import-form');
+  const importFile = find('procedure-import-file');
+  const importFeedback = find('procedure-import-feedback');
+  const importPreview = find('procedure-import-preview');
+  const importApply = find('procedure-import-apply');
+  const importSubmit = importForm.querySelector('button');
+  const importActions = {
+    create: 'Nuova prestazione', update: 'Da aggiornare', unchanged: 'Invariata', skipped: 'Saltata',
+  };
+  let importRequest = null;
+  let importBusy = false;
+  function setImportBusy(value) {
+    importBusy = value;
+    importFile.disabled = value;
+    importSubmit.disabled = value;
+    importApply.disabled = value || !importRequest;
+  }
+  function clearImportPreview() {
+    importRequest = null;
+    importApply.disabled = true;
+    importPreview.hidden = true;
+    showMessage(importFeedback);
+  }
+  function renderImportPreview({ items, totals, expected }, csv) {
+    find('procedure-import-rows').replaceChildren(...items.map(item => {
+      const row = document.createElement('tr');
+      const rowNumber = element('th', item.row);
+      rowNumber.scope = 'row';
+      row.append(rowNumber, element('td', item.code ?? '—'), element('td', t(item.oldLabel ?? '—')),
+        element('td', t(item.label ?? '—')), element('td', item.oldCents ? formatAmount(item.oldCents) : '—'),
+        element('td', item.priceCents ? formatAmount(item.priceCents) : '—'),
+        element('td', t(item.error ?? importActions[item.action])));
+      return row;
+    }));
+    importPreview.hidden = false;
+    if (!totals.invalid && totals.create + totals.update > 0) importRequest = { csv, expected };
+    showMessage(importFeedback, t('Nuove {0}, aggiornate {1}, invariate {2}, saltate {3}, non valide {4}.',
+      totals.create, totals.update, totals.unchanged, totals.skipped, totals.invalid), totals.invalid > 0);
+  }
+  importFile.addEventListener('change', clearImportPreview);
+  importForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (importBusy || !importFile.files[0]) return;
+    clearImportPreview();
+    setImportBusy(true);
+    try {
+      if (importFile.files[0].size > 48_000) throw new Error(t('Carica un CSV UTF-8 di massimo 48 kB.'));
+      const csv = await importFile.files[0].text();
+      const preview = await request('/api/tables/procedure-import/preview', { method: 'POST', body: { csv } });
+      renderImportPreview(preview, csv);
+    } catch (error) {
+      showMessage(importFeedback, error.message, true);
+    } finally {
+      setImportBusy(false);
+    }
+  });
+  importApply.addEventListener('click', async () => {
+    if (importBusy || !importRequest) return;
+    setImportBusy(true);
+    try {
+      const { totals } = await request('/api/tables/procedure-import/apply', { method: 'POST', body: importRequest });
+      clearImportPreview();
+      importForm.reset();
+      showMessage(importFeedback, t('Importazione completata. Nuove prestazioni {0}, aggiornate {1}.', totals.create, totals.update));
+      onCatalogChange?.();
+      await select();
+    } catch (error) {
+      clearImportPreview();
+      showMessage(importFeedback, error.message, true);
+    } finally {
+      setImportBusy(false);
+      importSubmit.focus();
+    }
+  });
+
   const rulesFeedback = find('recall-rules-feedback');
   let rules = [];
   function renderRules(list) {
@@ -311,6 +557,55 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       code, title: find('recall-rules-title').value, intervalMonths: Number(find('recall-rules-months').value),
       ...(existing && { version: existing.version }),
     } }, t('Regola salvata.'));
+  });
+
+  const carriersFeedback = find('carriers-feedback');
+  let carriers = [];
+  const carrierFields = ['code', 'name', 'phone', 'email', 'address', 'payer', 'bps'].map(name => find('carriers-' + name));
+  function renderCarriers(list) {
+    carriers = list;
+    find('carriers-list').replaceChildren(...list.map(carrier => {
+      const item = document.createElement('li');
+      const details = [carrier.code + ' · ' + carrier.name, carrier.phone, carrier.email, carrier.payerId && t('Pagatore {0}', carrier.payerId),
+        carrier.defaultCoverageBps !== undefined && carrier.defaultCoverageBps / 100 + '%', carrier.archived && t('Archiviata')].filter(Boolean).join(' · ');
+      item.append(element('span', details),
+        action(t('Modifica'), t('Modifica compagnia {0}', carrier.name), () => {
+          const [code, name, phone, email, address, payer, bps] = carrierFields;
+          code.value = carrier.code; name.value = carrier.name; phone.value = carrier.phone; email.value = carrier.email;
+          address.value = carrier.address; payer.value = carrier.payerId;
+          bps.value = carrier.defaultCoverageBps === undefined ? '' : String(carrier.defaultCoverageBps / 100);
+          name.focus();
+        }),
+        action(t(carrier.archived ? 'Ripristina' : 'Archivia'), t(carrier.archived ? 'Ripristina compagnia {0}' : 'Archivia compagnia {0}', carrier.name),
+          () => carriersRequest('/api/tables/carriers/' + encodeURIComponent(carrier.code),
+            { method: 'PATCH', body: { archived: !carrier.archived, version: carrier.version } }, t('Compagnia aggiornata.'))));
+      return item;
+    }));
+  }
+  async function carriersRequest(path, options, message) {
+    try {
+      const { carriers: list } = await request(path, options);
+      renderCarriers(list);
+      showMessage(carriersFeedback, message ?? '');
+      return true;
+    } catch (error) {
+      showMessage(carriersFeedback, error.message, true);
+      return false;
+    }
+  }
+  find('carriers').addEventListener('toggle', event => {
+    if (event.target.open) carriersRequest('/api/tables/carriers');
+  });
+  find('carriers-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const [code, name, phone, email, address, payer, bps] = carrierFields;
+    const existing = carriers.find(carrier => carrier.code === code.value.trim());
+    const saved = await carriersRequest('/api/tables/carriers', { method: 'PUT', body: {
+      code: code.value.trim(), name: name.value, phone: phone.value, email: email.value, address: address.value, payerId: payer.value,
+      defaultCoverageBps: bps.value === '' ? null : Math.round(Number(bps.value) * 100),
+      ...(existing && { version: existing.version }),
+    } }, t('Compagnia salvata.'));
+    if (saved) event.target.reset();
   });
 
   return { select, openAvailability };

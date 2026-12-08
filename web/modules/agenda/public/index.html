@@ -83,6 +83,15 @@
         <div class="patient-profile" id="patient-profile" aria-live="polite">
           <h3 id="patient-name">Nessun paziente selezionato</h3>
           <p id="patient-details" class="muted"></p>
+          <div id="patient-alerts" class="patient-alerts" hidden>
+            <ul aria-label="Avvisi del paziente" hidden></ul>
+            <form class="patient-alert-form">
+              <label>Nuovo avviso <input name="text" maxlength="200" required></label>
+              <label>Tipo <select name="severity"><option value="info">Informazione</option><option value="warning">Attenzione</option><option value="medical">Medico</option></select></label>
+              <button type="submit">Aggiungi avviso</button>
+            </form>
+            <p class="feedback" role="status" hidden></p>
+          </div>
           <div class="patient-actions" id="patient-context" hidden>
             <button type="button" id="patient-recall"></button>
             <button type="button" id="patient-insurance"></button>
@@ -229,9 +238,11 @@
         <label>Al <input name="to" type="date" min="2000-01-01" max="2099-12-31"></label>
         <label>Identificativo utente <input name="actor" maxlength="200"></label>
         <label>Operazione <input name="operation" maxlength="200"></label>
+        <label>Identificativo paziente o appuntamento <input name="targetId" maxlength="36" spellcheck="false" autocomplete="off"></label>
         <label>Esito <select name="outcome"><option value="">Tutti</option><option value="ok">Riuscite</option>
           <option value="denied">Accessi negati</option><option value="error">Errori</option></select></label>
         <button type="submit">Filtra registro</button>
+        <button id="audit-selected-patient" type="button" disabled>Paziente selezionato</button>
       </form>
       <p class="feedback" id="audit-state" role="status" hidden></p>
       <div class="table-wrap">
@@ -258,6 +269,9 @@
             <tbody id="audit-denied"></tbody>
           </table></div>
         </div>
+        <h3>Segnalazioni</h3>
+        <p class="muted">Schede diverse aperte dallo stesso utente in un’ora (almeno 20), attività tra le 22 e le 6 UTC e almeno 5 accessi negati nel periodo.</p>
+        <ul id="audit-alerts" class="audit-alerts"></ul>
       </section>
     </section>
     <p id="no-modules" role="status" hidden>Nessun modulo assegnato al tuo account.</p>
@@ -393,6 +407,36 @@
             </select>
           </label>
         </div>
+        <label>Canale di contatto preferito
+          <select name="preferredContactChannel" aria-describedby="patient-contact-preference-note">
+            <option value="">Nessuna preferenza</option>
+            <option value="phone">Telefono</option>
+            <option value="email">E-mail</option>
+            <option value="sms">SMS</option>
+            <option value="in-person">Di persona</option>
+          </select>
+        </label>
+        <div class="inline-fields">
+          <label>Canale preferito per le conferme
+            <select name="preferredConfirmationChannel" aria-describedby="patient-contact-preference-note">
+              <option value="">Come il canale generale</option>
+              <option value="phone">Telefono</option>
+              <option value="email">E-mail</option>
+              <option value="sms">SMS</option>
+              <option value="in-person">Di persona</option>
+            </select>
+          </label>
+          <label>Canale preferito per i richiami
+            <select name="preferredRecallChannel" aria-describedby="patient-contact-preference-note">
+              <option value="">Come il canale generale</option>
+              <option value="phone">Telefono</option>
+              <option value="email">E-mail</option>
+              <option value="sms">SMS</option>
+              <option value="in-person">Di persona</option>
+            </select>
+          </label>
+        </div>
+        <p id="patient-contact-preference-note" class="muted">Il consenso al contatto va verificato separatamente.</p>
       </div>
       <p id="patient-form-error" class="feedback error" role="alert" hidden></p>
       <div id="patient-duplicate-check" class="fields" hidden>

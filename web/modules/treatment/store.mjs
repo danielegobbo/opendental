@@ -1,8 +1,35 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { demoProcedure } from '../account/catalog.mjs';
 
 const priorities = new Set(['low', 'normal', 'high']);
+const acceptanceChannels = new Set(['in_person', 'phone', 'written']);
 const fdi = /^(?:[1-4][1-8]|[5-8][1-5])$/;
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+
+function readSignature(value, channel) {
+  if (value === undefined) return null;
+  const signer = typeof value?.signer === 'string' ? value.signer.trim() : '';
+  const { strokes } = value ?? {};
+  if (channel !== 'in_person' || !signer || signer.length > 120 || /[\u0000-\u001f\u007f]/.test(signer)) {
+    throw new TypeError('La firma dimostrativa richiede un nome e l’accettazione di persona.');
+  }
+  if (!Array.isArray(strokes) || !strokes.length || strokes.length > 32) throw new TypeError('Disegna una firma valida.');
+  let count = 0;
+  let drawn = false;
+  for (const stroke of strokes) {
+    if (!Array.isArray(stroke) || stroke.length === 0) throw new TypeError('Disegna una firma valida.');
+    count += stroke.length;
+    if (count > 1600) throw new TypeError('Disegna una firma valida.');
+    for (const point of stroke) {
+      if (!Array.isArray(point) || point.length !== 2 || point.some(value => !Number.isInteger(value) || value < 0 || value > 1000)) {
+        throw new TypeError('Disegna una firma valida.');
+      }
+      if (Math.hypot(point[0] - stroke[0][0], point[1] - stroke[0][1]) >= 10) drawn = true;
+    }
+  }
+  if (!drawn) throw new TypeError('Disegna una firma valida.');
+  return { signer, strokes };
+}
 
 function readTitle(value) {
   const title = typeof value === 'string' ? value.trim() : '';
@@ -59,6 +86,21 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
       unit_cents INTEGER NOT NULL CHECK (unit_cents BETWEEN 1 AND 100000000),
       PRIMARY KEY (plan_id, position)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS treatment_plan_revisions (
+      plan_id TEXT NOT NULL REFERENCES treatment_plans(id),
+      revision INTEGER NOT NULL,
+      saved_at TEXT NOT NULL,
+      saved_by TEXT NOT NULL,
+      snapshot TEXT NOT NULL,
+      PRIMARY KEY (plan_id, revision)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS treatment_plan_signatures (
+      plan_id TEXT PRIMARY KEY NOT NULL REFERENCES treatment_plans(id),
+      signer TEXT NOT NULL,
+      strokes TEXT NOT NULL,
+      quote_hash TEXT NOT NULL,
+      quoted_revision INTEGER NOT NULL
+    ) STRICT;
   `);
   write(() => {
     const lineColumns = db.prepare('PRAGMA table_info(treatment_plan_lines)').all().map(column => column.name);
@@ -68,11 +110,21 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
     // Il rifiuto lascia lo stato SQL "proposed" (vincolo storico) e si riconosce da declined_at.
     if (!planColumns.includes('declined_at')) db.exec('ALTER TABLE treatment_plans ADD COLUMN declined_at TEXT');
     if (!planColumns.includes('decline_reason')) db.exec('ALTER TABLE treatment_plans ADD COLUMN decline_reason TEXT');
+    if (!planColumns.includes('revision')) {
+      db.exec('ALTER TABLE treatment_plans ADD COLUMN revision INTEGER NOT NULL DEFAULT 1; UPDATE treatment_plans SET revision = version');
+    }
+    if (!planColumns.includes('accepted_by')) db.exec('ALTER TABLE treatment_plans ADD COLUMN accepted_by TEXT');
+    if (!planColumns.includes('acceptance_channel')) db.exec('ALTER TABLE treatment_plans ADD COLUMN acceptance_channel TEXT');
+    if (!planColumns.includes('alternative_for')) db.exec('ALTER TABLE treatment_plans ADD COLUMN alternative_for TEXT REFERENCES treatment_plans(id)');
+    db.exec('CREATE INDEX IF NOT EXISTS treatment_plans_alternative ON treatment_plans (alternative_for)');
   });
 
   const readRows = db.prepare(`
     SELECT
-      plan.id, plan.patient_id AS patientId, plan.title, plan.status, plan.version,
+      plan.id, plan.patient_id AS patientId, plan.title, plan.status, plan.revision AS version,
+      plan.accepted_by AS acceptedBy, plan.acceptance_channel AS acceptanceChannel,
+      plan.alternative_for AS alternativeFor,
+      EXISTS (SELECT 1 FROM treatment_plan_signatures s WHERE s.plan_id = plan.id) AS hasSignature,
       plan.created_at AS createdAt, plan.accepted_at AS acceptedAt, plan.declined_at AS declinedAt, plan.decline_reason AS declineReason,
       line.position, line.code, line.label, line.tooth, line.priority, line.quantity, line.unit_cents AS unitCents, line.phase
     FROM treatment_plans AS plan
@@ -81,20 +133,48 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
     ORDER BY plan.created_at DESC, plan.rowid DESC, line.position
   `);
   const insertPlan = db.prepare(`
-    INSERT INTO treatment_plans (id, patient_id, title, status, version, created_at) VALUES (?, ?, ?, 'proposed', 1, ?)
+    INSERT INTO treatment_plans (id, patient_id, title, status, version, created_at, alternative_for)
+    VALUES (?, ?, ?, 'proposed', 1, ?, ?)
   `);
   const insertLine = db.prepare(`
     INSERT INTO treatment_plan_lines (plan_id, position, code, label, tooth, priority, quantity, unit_cents, phase)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const exists = db.prepare('SELECT 1 FROM treatment_plans WHERE patient_id = ? AND id = ?');
+  const planGroup = db.prepare(`
+    SELECT COALESCE(alternative_for, id) AS source
+    FROM treatment_plans WHERE patient_id = ? AND id = ?
+  `);
+  const acceptedInGroup = db.prepare(`
+    SELECT id FROM treatment_plans WHERE patient_id = ? AND (id = ? OR alternative_for = ?) AND status = 'accepted'
+  `);
+  const insertSignature = db.prepare('INSERT INTO treatment_plan_signatures VALUES (?, ?, ?, ?, ?)');
+  const readSignatureRecord = db.prepare(`
+    SELECT s.signer, s.strokes, s.quote_hash AS quoteHash, s.quoted_revision AS quotedRevision,
+      p.accepted_by AS acceptedBy, p.accepted_at AS acceptedAt
+    FROM treatment_plan_signatures AS s JOIN treatment_plans AS p ON p.id = s.plan_id
+    WHERE p.patient_id = ? AND p.id = ?
+  `);
   const acceptProposed = db.prepare(`
-    UPDATE treatment_plans SET status = 'accepted', version = version + 1, accepted_at = ?
-    WHERE patient_id = ? AND id = ? AND version = ? AND status = 'proposed' AND declined_at IS NULL
+    UPDATE treatment_plans SET status = 'accepted', version = 2, revision = revision + 1,
+      accepted_at = ?, accepted_by = ?, acceptance_channel = ?
+    WHERE patient_id = ? AND id = ? AND revision = ? AND status = 'proposed' AND declined_at IS NULL
   `);
   const declineProposed = db.prepare(`
-    UPDATE treatment_plans SET version = version + 1, declined_at = ?, decline_reason = ?
-    WHERE patient_id = ? AND id = ? AND version = ? AND status = 'proposed' AND declined_at IS NULL
+    UPDATE treatment_plans SET version = 2, revision = revision + 1, declined_at = ?, decline_reason = ?
+    WHERE patient_id = ? AND id = ? AND revision = ? AND status = 'proposed' AND declined_at IS NULL
+  `);
+  const reviseProposed = db.prepare(`
+    UPDATE treatment_plans SET title = ?, revision = revision + 1
+    WHERE patient_id = ? AND id = ? AND revision = ? AND status = 'proposed' AND declined_at IS NULL
+  `);
+  const deleteLines = db.prepare('DELETE FROM treatment_plan_lines WHERE plan_id = ?');
+  const archiveRevision = db.prepare('INSERT INTO treatment_plan_revisions VALUES (?, ?, ?, ?, ?)');
+  const previousRevisions = db.prepare(`
+    SELECT r.revision, r.saved_at AS savedAt, r.saved_by AS savedBy, r.snapshot
+    FROM treatment_plan_revisions AS r JOIN treatment_plans AS p ON p.id = r.plan_id
+    WHERE p.patient_id = ? AND p.id = ?
+    ORDER BY r.revision DESC
   `);
   // Avanzamento dalle prestazioni completate in Agenda, se il flusso appuntamenti è collegato.
   let completedLines;
@@ -121,10 +201,12 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
   function list(patientId) {
     const plans = new Map();
     const done = completedFor(patientId);
-    for (const { position, code, label, tooth, priority, quantity, unitCents, phase, declinedAt, declineReason, ...row } of readRows.all(patientId)) {
+    for (const { position, code, label, tooth, priority, quantity, unitCents, phase, declinedAt, declineReason, acceptedBy, acceptanceChannel, alternativeFor, hasSignature, ...row } of readRows.all(patientId)) {
       if (!plans.has(row.id)) {
         plans.set(row.id, {
-          ...row, ...(declinedAt !== null && { status: 'declined', declinedAt, declineReason }), lines: [], totalCents: 0,
+          ...row, ...(declinedAt !== null && { status: 'declined', declinedAt, declineReason }),
+          ...(acceptedBy !== null && { acceptedBy, acceptanceChannel }),
+          ...(alternativeFor !== null && { alternativeFor }), ...(hasSignature && { hasSignature: true }), lines: [], totalCents: 0,
         });
       }
       const plan = plans.get(row.id);
@@ -138,43 +220,106 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
     return [...plans.values()];
   }
 
-  function create(patientId, body) {
+  function readProposal(body) {
     const title = readTitle(body?.title);
     if (!Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > 30) {
       throw new TypeError('Aggiungi da 1 a 30 prestazioni al piano.');
     }
-    const id = randomUUID();
-    const createdAt = new Date().toISOString();
-    return write(() => {
-      const lines = Array.from(body.lines, (line, index) => readLine(line, index, findProcedure));
-      const totalCents = lines.reduce((total, line) => total + line.totalCents, 0);
-      insertPlan.run(id, patientId, title, createdAt);
-      lines.forEach(({ code, label, tooth, priority, quantity, unitCents, phase = null }, index) => {
-        insertLine.run(id, index, code, label, tooth, priority, quantity, unitCents, phase);
-      });
-      return { id, patientId, title, status: 'proposed', version: 1, createdAt, acceptedAt: null, lines, totalCents };
+    const lines = Array.from(body.lines, (line, index) => readLine(line, index, findProcedure));
+    const totalCents = lines.reduce((total, line) => total + line.totalCents, 0);
+    return { title, lines, totalCents };
+  }
+
+  function saveLines(planId, lines) {
+    lines.forEach(({ code, label, tooth, priority, quantity, unitCents, phase = null }, index) => {
+      insertLine.run(planId, index, code, label, tooth, priority, quantity, unitCents, phase);
     });
   }
 
-  function accept(patientId, body) {
+  function readReference(body) {
     const { planId, version } = body ?? {};
-    if (typeof planId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(planId)
-      || !Number.isSafeInteger(version) || version < 1) {
+    if (typeof planId !== 'string' || !uuid.test(planId) || !Number.isSafeInteger(version) || version < 1) {
       throw new TypeError('Identificativo o versione del piano non validi.');
     }
+    return { planId, version };
+  }
+
+  function create(patientId, body) {
+    const id = randomUUID();
+    const createdAt = new Date().toISOString();
     return write(() => {
-      const result = acceptProposed.run(new Date().toISOString(), patientId, planId, version);
-      if (result.changes === 1) return 'accepted';
+      const { title, lines, totalCents } = readProposal(body);
+      let alternativeFor = null;
+      if (body.alternativeFor !== undefined) {
+        const group = typeof body.alternativeFor === 'string' && planGroup.get(patientId, body.alternativeFor);
+        if (!group) throw new TypeError('Scegli un piano di riferimento dello stesso paziente.');
+        alternativeFor = group.source;
+      }
+      insertPlan.run(id, patientId, title, createdAt, alternativeFor);
+      saveLines(id, lines);
+      return { id, patientId, title, status: 'proposed', version: 1, createdAt, acceptedAt: null,
+        ...(alternativeFor !== null && { alternativeFor }), lines, totalCents };
+    });
+  }
+
+  function revise(patientId, body, actor = 'Demo locale') {
+    const { planId, version } = readReference(body);
+    return write(() => {
+      const previous = list(patientId).find(plan => plan.id === planId);
+      if (!previous) return 'missing';
+      if (previous.status !== 'proposed' || previous.version !== version) return 'stale';
+      const { title, lines } = readProposal(body);
+      reviseProposed.run(title, patientId, planId, version);
+      archiveRevision.run(planId, version, new Date().toISOString(), actor, JSON.stringify({
+        title: previous.title, lines: previous.lines, totalCents: previous.totalCents,
+      }));
+      deleteLines.run(planId);
+      saveLines(planId, lines);
+      return 'revised';
+    });
+  }
+
+  function history(patientId, planId) {
+    if (!exists.get(patientId, planId)) return null;
+    return previousRevisions.all(patientId, planId).map(({ snapshot, ...metadata }) => ({
+      ...metadata, ...JSON.parse(snapshot),
+    }));
+  }
+
+  function signature(patientId, planId) {
+    const record = readSignatureRecord.get(patientId, planId);
+    return record ? { ...record, strokes: JSON.parse(record.strokes) } : null;
+  }
+
+  function accept(patientId, body, actor = 'Demo locale') {
+    const { planId, version } = readReference(body);
+    const channel = body.channel ?? null;
+    if (channel !== null && !acceptanceChannels.has(channel)) {
+      throw new TypeError('Scegli una modalità di accettazione valida.');
+    }
+    const signed = readSignature(body.signature, channel);
+    return write(() => {
+      const source = planGroup.get(patientId, planId)?.source;
+      if (!source) return 'missing';
+      const accepted = acceptedInGroup.get(patientId, source, source);
+      if (accepted && accepted.id !== planId) return 'alternative-accepted';
+      const current = signed && list(patientId).find(plan => plan.id === planId);
+      const result = acceptProposed.run(new Date().toISOString(), channel ? actor : null, channel, patientId, planId, version);
+      if (result.changes === 1) {
+        if (signed) {
+          const { id, title, lines, totalCents } = current;
+          const digest = createHash('sha256').update(JSON.stringify({ id, patientId, version, title, lines, totalCents })).digest('hex');
+          insertSignature.run(id, signed.signer, JSON.stringify(signed.strokes), digest, version);
+        }
+        return 'accepted';
+      }
       return exists.get(patientId, planId) ? 'stale' : 'missing';
     });
   }
 
   function decline(patientId, body) {
-    const { planId, version } = body ?? {};
+    const { planId, version } = readReference(body);
     const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
-    if (typeof planId !== 'string' || !Number.isSafeInteger(version) || version < 1) {
-      throw new TypeError('Identificativo o versione del piano non validi.');
-    }
     if (!reason || reason.length > 300 || /[\u0000-\u001f\u007f]/.test(reason)) {
       throw new TypeError('Indica il motivo del rifiuto, massimo 300 caratteri.');
     }
@@ -185,5 +330,5 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
     });
   }
 
-  return { list, create, accept, decline };
+  return { list, create, revise, history, signature, accept, decline };
 }

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { attachAccountStore } from '../account/store.mjs';
+import { createAgendaServer } from '../agenda/server.mjs';
+import { createAgendaStore } from '../agenda/store.mjs';
 import { attachPatientStore } from '../patients/store.mjs';
 import { coordinate, coverageShare } from './benefits.mjs';
 import { ClaimError, attachInsuranceStore } from './store.mjs';
@@ -196,4 +199,118 @@ test('records the denial reason and resubmits a denied claim once as a new draft
   assert.equal(claims.find(claim => claim.id === created).status, 'draft');
   assert.equal(claims.find(claim => claim.id === claimId).resubmittedAs, created);
   assert.throws(() => insurance.resubmitClaim(patient, claimId, { version: 4 }), /una sola volta/);
+});
+
+test('tracks a patient-scoped followup, enforces claim versions and retains its outcome', t => {
+  const { db, insurance, patient, other, charge } = open(t);
+  const coverage = insurance.add(patient, { insurer: 'Demo', coverageBps: 8000, validFrom: '2026-01-01' });
+  const claim = insurance.createClaim(patient, { coverageId: coverage.id, entryIds: [charge(4000).id] });
+  const dueDate = new Date().toISOString().slice(0, 10);
+  const schedule = { action: 'schedule-followup', version: 2, dueDate, note: 'Verificare lo stato della pratica demo' };
+  assert.throws(() => insurance.changeClaimStatus(patient, claim, { ...schedule, version: 1 }), { status: 409 });
+  insurance.changeClaimStatus(patient, claim, { action: 'send', version: 1 });
+  assert.throws(() => insurance.changeClaimStatus(other, claim, schedule), { status: 404 });
+  assert.throws(() => insurance.changeClaimStatus(patient, claim, { ...schedule, dueDate: '2000-01-01' }), TypeError);
+  assert.throws(() => insurance.changeClaimStatus(patient, claim, { ...schedule, note: ' ' }), TypeError);
+  insurance.changeClaimStatus(patient, claim, schedule);
+  assert.throws(() => insurance.changeClaimStatus(patient, claim, schedule), { status: 409 });
+  assert.throws(() => insurance.changeClaimStatus(patient, claim, { ...schedule, version: 3 }), { status: 409 });
+  assert.equal(insurance.worklist({ status: 'sent', followup: 'due' })[0].followupDueDate, dueDate);
+  assert.deepEqual(insurance.worklist({ status: 'sent', followup: 'scheduled' }), []);
+  assert.deepEqual(insurance.worklist({ status: 'sent', followup: 'due', minAgeDays: '1' }), []);
+  const old = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  db.prepare('UPDATE insurance_claims SET sent_at = ? WHERE id = ?').run(old, claim);
+  assert.equal(insurance.worklist({ status: 'sent', followup: 'due', minAgeDays: '2' })[0].id, claim);
+  assert.throws(() => insurance.worklist({ minAgeDays: '0x1' }), TypeError);
+  assert.throws(() => insurance.worklist({ followup: 'unexpected' }), TypeError);
+  const complete = { action: 'complete-followup', version: 3, note: 'Risposta sintetica ricevuta' };
+  assert.throws(() => insurance.changeClaimStatus(other, claim, complete), { status: 404 });
+  assert.throws(() => insurance.changeClaimStatus(patient, claim, { ...complete, version: 2 }), { status: 409 });
+  insurance.changeClaimStatus(patient, claim, complete);
+  const [closed] = insurance.listClaims(patient)[0].followups;
+  assert.equal(closed.note, schedule.note);
+  assert.equal(closed.outcome, complete.note);
+  assert.ok(closed.closedAt);
+  assert.equal(insurance.worklist({ status: 'sent', followup: 'none' })[0].id, claim);
+  assert.deepEqual(insurance.listClaims(other), []);
+});
+
+test('automatically closes open followups when claims are denied or paid in a remittance', t => {
+  const { insurance, patient, charge } = open(t);
+  const coverage = insurance.add(patient, { insurer: 'Demo', coverageBps: 8000, validFrom: '2026-01-01' });
+  const payable = insurance.createClaim(patient, { coverageId: coverage.id, entryIds: [charge(4000).id] });
+  const denied = insurance.createClaim(patient, { coverageId: coverage.id, entryIds: [charge(4000).id] });
+  const dueDate = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+  for (const id of [payable, denied]) {
+    insurance.changeClaimStatus(patient, id, { action: 'send', version: 1 });
+    insurance.changeClaimStatus(patient, id, { action: 'schedule-followup', version: 2, dueDate, note: 'Controllo demo' });
+  }
+  assert.equal(insurance.worklist({ followup: 'scheduled' }).length, 2);
+  assert.throws(() => insurance.remit({ payments: [{ patientId: patient, claimId: payable, paidCents: 3200,
+    version: 2, date: '2026-04-01' }] }), { status: 409 });
+  assert.equal(insurance.worklist({ followup: 'scheduled' }).length, 2);
+  insurance.remit({ payments: [{ patientId: patient, claimId: payable, paidCents: 3200, version: 3, date: '2026-04-01' }] });
+  insurance.changeClaimStatus(patient, denied, { action: 'deny', version: 3 });
+  assert.equal(insurance.worklist({ status: 'all', followup: 'scheduled' }).length, 0);
+  for (const claim of insurance.listClaims(patient)) {
+    assert.equal(claim.followups[0].closedAt, claim.closedAt);
+    assert.equal(claim.followups[0].outcome, null);
+    assert.equal(claim.version, 4);
+  }
+});
+
+test('exposes worklist filters and followup mutations through the insurance HTTP API', async t => {
+  const store = createAgendaStore();
+  const { patients, insurance, account } = store;
+  const patient = patients.create({ firstName: 'Ana', lastName: 'Demo' }).id;
+  const other = patients.create({ firstName: 'Bia', lastName: 'Demo' }).id;
+  const coverage = insurance.add(patient, { insurer: 'Demo', coverageBps: 8000, validFrom: '2026-01-01' });
+  const charge = account.add(patient, { kind: 'debit', date: '2026-03-10', amountCents: 4000, procedureCode: 'DEMO-VISITA' });
+  const claim = insurance.createClaim(patient, { coverageId: coverage.id, entryIds: [charge.id] });
+  insurance.changeClaimStatus(patient, claim, { action: 'send', version: 1 });
+  const server = createAgendaServer(store, {
+    localAuth: { session: () => ({ sub: 'synthetic-user', roles: ['contabilita'] }) },
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    store.close();
+  });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const request = (path, body) => fetch(base + path, {
+    method: body ? 'PATCH' : 'GET',
+    headers: { Origin: base, ...(body && { 'Content-Type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  });
+  const claimPath = id => '/api/patients/' + id + '/insurance/claims/' + claim;
+  const due = '/api/insurance/claims?status=sent&followup=due&minAgeDays=0';
+  const followup = { action: 'schedule-followup', version: 2, dueDate: new Date().toISOString().slice(0, 10), note: 'Demo' };
+  assert.deepEqual((await (await request(due)).json()).claims, []);
+  assert.equal((await request(claimPath(other), followup)).status, 404);
+  const response = await request(claimPath(patient), followup);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).claims[0].followups[0].note, followup.note);
+  assert.equal((await request(claimPath(patient), followup)).status, 409);
+  const list = await (await request(due)).json();
+  assert.deepEqual(list.claims.map(row => [row.id, row.followupDueDate]), [[claim, followup.dueDate]]);
+  assert.equal((await request(due + 'x')).status, 400);
+});
+
+test('maintains a carrier directory with versioned edits, unique active names and archiving', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { attachCarriers } = await import('./carriers.mjs');
+  const db = new DatabaseSync(':memory:');
+  const carriers = attachCarriers(db);
+  assert.equal(carriers.save({ code: 'MUT1', name: 'Mutua Demo', phone: '+351 210 000 000', payerId: 'PAY-1', defaultCoverageBps: 8000 }), 'saved');
+  assert.throws(() => carriers.save({ code: 'mut2', name: 'Altra' }), /Codice/);
+  assert.throws(() => carriers.save({ code: 'MUT2', name: 'mutua demo' }), /già una compagnia/);
+  assert.equal(carriers.save({ code: 'MUT1', name: 'Mutua Demo', version: 9 }), 'stale');
+  assert.equal(carriers.save({ code: 'MUT3', name: 'Nuova', version: 1 }), 'missing');
+  assert.equal(carriers.save({ code: 'MUT1', name: 'Mutua Demo Plus', version: 1, defaultCoverageBps: 7000 }), 'saved');
+  assert.deepEqual(carriers.list().map(item => [item.code, item.name, item.defaultCoverageBps, item.version]), [['MUT1', 'Mutua Demo Plus', 7000, 2]]);
+  assert.equal(carriers.setArchived('MUT1', true, 2), 'saved');
+  assert.equal(carriers.list().length, 0);
+  assert.equal(carriers.list({ archived: true })[0].archived, true);
+  db.close();
 });

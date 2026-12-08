@@ -42,6 +42,46 @@ test('closes only pending patient recalls with a matching version and retains th
   ]);
 });
 
+test('defers contact without moving the clinical due date and restores the recall to the worklist', t => {
+  const { store, first, second } = openRecalls(t);
+  const recall = store.addRecall(first.id, { dueDate: '2024-02-29', title: 'Controllo' });
+  const next = new Date();
+  next.setUTCDate(next.getUTCDate() + 2);
+  const contactAfter = next.toISOString().slice(0, 10);
+  const change = { version: 1, contactAfter, reason: 'Disponibile dalla prossima settimana' };
+  assert.throws(() => store.transitionRecall(first.id, recall.id, { ...change, reason: '' }), /motivo/);
+  assert.equal(store.transitionRecall(second.id, recall.id, change), 'missing');
+  assert.equal(store.transitionRecall(first.id, recall.id, change), 'updated');
+  assert.equal(store.transitionRecall(first.id, recall.id, change), 'stale');
+  assert.deepEqual(store.queue(contactAfter), []);
+  const [deferred] = store.queue(contactAfter, { includeDeferred: true });
+  assert.deepEqual([deferred.dueDate, deferred.contactAfter, deferred.deferralReason], [recall.dueDate, contactAfter, change.reason]);
+  assert.equal(store.transitionRecall(first.id, recall.id, { version: 2, contactAfter: null }), 'updated');
+  assert.equal(store.queue(contactAfter)[0].id, recall.id);
+  assert.equal(store.get(first.id).recalls[0].contactAfter, undefined);
+});
+
+test('filters the recall queue by latest contact outcome and upcoming appointment', async t => {
+  const { createAgendaStore } = await import('../agenda/store.mjs');
+  const store = createAgendaStore();
+  t.after(() => store.close());
+  const first = store.patients.create({ firstName: 'Ada', lastName: 'Demo' });
+  const second = store.patients.create({ firstName: 'Bia', lastName: 'Demo' });
+  const date = '2024-01-02';
+  const firstRecall = store.recalls.addRecall(first.id, { dueDate: date, title: 'Prima scadenza' });
+  const secondRecall = store.recalls.addRecall(second.id, { dueDate: date, title: 'Seconda scadenza' });
+  store.recalls.addCommunication(first.id, { recallId: firstRecall.id, channel: 'phone', outcome: 'no-response' });
+  const next = new Date();
+  next.setUTCDate(next.getUTCDate() + 1);
+  next.setUTCHours(9, 0, 0, 0);
+  const minute = next.getTime() / 60_000;
+  assert.ok(store.save({ patientId: first.id, operatoryId: 'chair-a', startMinute: minute, pattern: 'XXXX', status: 'scheduled' }).appointment);
+  assert.deepEqual(store.recalls.queue(date, { contact: 'no-response', appointment: 'scheduled' }).map(row => row.id), [firstRecall.id]);
+  assert.deepEqual(store.recalls.queue(date, { contact: 'uncontacted', appointment: 'missing' }).map(row => row.id), [secondRecall.id]);
+  assert.deepEqual(store.recalls.queue(date, { contact: 'no-response', appointment: 'missing' }), []);
+  assert.throws(() => store.recalls.queue(date, { appointment: 'invalid' }), /filtro/);
+});
+
 test('records communication outcomes with optional links only within the same patient', t => {
   const { store, first, second } = openRecalls(t);
   const recall = store.addRecall(first.id, { dueDate: '2024-03-01', title: 'Richiamo' });
@@ -137,4 +177,24 @@ test('recall rules create or move the pending recall when a procedure is recorde
   const [rule] = store.recalls.rules.list();
   assert.equal(store.recalls.rules.save({ ...rule, intervalMonths: 12, version: 9 }), 'stale');
   assert.equal(store.recalls.rules.remove('DEMO-IGIENE', rule.version), 'removed');
+});
+
+test('plans a recall campaign by preferred channel and skips recent, manual and unreachable contacts', async () => {
+  const { planCampaign } = await import('./campaign.mjs');
+  const entry = (id, patientId, extra = {}) => ({ id, patientId, firstName: 'P' + patientId, lastName: 'Demo', title: 'Igiene', dueDate: '2026-12-01', ...extra });
+  const patients = {
+    a: { firstName: 'Ana', phone: '5550001' },
+    b: { firstName: 'Bea', email: 'bea@example.test', preferredRecallChannel: 'email' },
+    c: { firstName: 'Ciro', phone: '5550003', preferredContactChannel: 'phone' },
+    d: { firstName: 'Dino' },
+    e: { firstName: 'Elio', phone: '5550005' },
+  };
+  const plan = planCampaign([entry('1', 'a'), entry('2', 'a'), entry('3', 'b'), entry('4', 'c'), entry('5', 'd'),
+    entry('6', 'e', { lastContactAt: '2026-12-05T10:00:00.000Z' })], id => patients[id],
+  { today: '2026-12-08', message: (patient, item) => patient.firstName + ' ' + item.title });
+  assert.deepEqual(plan.send.map(item => [item.recallId, item.channel, item.address, item.message]),
+    [['1', 'sms', '5550001', 'Ana Igiene'], ['3', 'email', 'bea@example.test', 'Bea Igiene']]);
+  assert.deepEqual(plan.skipped.map(item => [item.recallId, item.reason]),
+    [['2', 'same-patient'], ['4', 'preferred-manual'], ['5', 'missing-phone'], ['6', 'recent-contact']]);
+  assert.throws(() => planCampaign([], () => null, { today: '2026-12-08', channel: 'phone', message: () => '' }), TypeError);
 });

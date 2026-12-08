@@ -3,6 +3,7 @@ import { priceInputValue } from './account.mjs';
 
 const procedureLabels = { 'DEMO-VISITA': t('Visita'), 'DEMO-IGIENE': t('Igiene'), 'DEMO-RESTAURO': t('Restauro') };
 const priorityLabels = { low: t('Bassa'), normal: t('Normale'), high: 'Alta' };
+const acceptanceLabels = { in_person: 'Di persona', phone: 'Per telefono', written: 'Conferma scritta' };
 const currency = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const dates = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const limit = 30;
@@ -56,7 +57,7 @@ export function mountTreatment({ request, container, onBook }) {
     <div id="treatment-workspace" class="treatment-workspace" hidden>
       <form id="treatment-form" class="treatment-editor" hidden>
         <fieldset id="treatment-fields">
-          <legend>Nuova proposta</legend>
+          <legend id="treatment-editor-title">Nuova proposta</legend>
           <label for="treatment-name">Titolo del piano</label>
           <input id="treatment-name" required maxlength="120">
           <div id="treatment-draft-lines"></div>
@@ -77,6 +78,16 @@ export function mountTreatment({ request, container, onBook }) {
     <dialog id="treatment-confirm" aria-labelledby="treatment-confirm-title">
       <h2 id="treatment-confirm-title">Accetta piano di cura</h2>
       <p id="treatment-confirm-context" class="muted"></p>
+      <label for="treatment-channel">Modalità di accettazione</label>
+      <select id="treatment-channel" required></select>
+      <details id="treatment-signature-details">
+        <summary>Aggiungi firma dimostrativa</summary>
+        <label for="treatment-signer">Nome del firmatario</label>
+        <input id="treatment-signer" maxlength="120">
+        <canvas id="treatment-signature-pad" class="treatment-signature" width="520" height="160" aria-label="Riquadro per la firma"></canvas>
+        <button id="treatment-signature-clear" type="button">Cancella firma</button>
+      </details>
+      <p id="treatment-confirm-feedback" class="feedback" role="status" hidden></p>
       <div class="dialog-actions">
         <button id="treatment-cancel-accept" type="button">Chiudi</button>
         <button id="treatment-accept" class="primary" type="button">Conferma accettazione</button>
@@ -89,7 +100,7 @@ export function mountTreatment({ request, container, onBook }) {
           <label>Prestazione<select name="code" required></select></label>
           <label>Dente FDI<select name="tooth"></select></label>
           <label>Priorità<select name="priority" required></select></label>
-          <label>Fase<select name="phase"><option value="">—</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+          <label>Fase<select name="phase"><option value="">—</option></select></label>
           <label>Quantità<input name="quantity" type="number" min="1" max="1000" step="1" required value="1"></label>
           <label>Prezzo unitario (EUR)<input name="price" type="text" inputmode="decimal" required maxlength="10"></label>
         </div>
@@ -106,6 +117,7 @@ export function mountTreatment({ request, container, onBook }) {
   const workspace = $('#treatment-workspace');
   const editor = $('#treatment-form');
   const editorFields = $('#treatment-fields');
+  const editorTitle = $('#treatment-editor-title');
   const formFeedback = $('#treatment-form-feedback');
   const title = $('#treatment-name');
   const draft = $('#treatment-draft-lines');
@@ -116,10 +128,22 @@ export function mountTreatment({ request, container, onBook }) {
   const confirm = $('#treatment-confirm');
   const acceptButton = $('#treatment-accept');
   const cancelAcceptance = $('#treatment-cancel-accept');
+  const channel = $('#treatment-channel');
+  channel.append(...Object.entries(acceptanceLabels).map(([value, label]) => new Option(t(label), value)));
+  const signatureDetails = $('#treatment-signature-details');
+  const signer = $('#treatment-signer');
+  const signaturePad = $('#treatment-signature-pad');
+  const confirmFeedback = $('#treatment-confirm-feedback');
+  let strokes = [];
+  let pointCount = 0;
+  let activeStroke = null;
+  let drawingPointer = null;
   let current = null;
   let generation = 0;
   let busy = false;
   let pendingPlan = null;
+  let editingPlan = null;
+  let alternativeSource = null;
   let visiblePlans = [];
   let catalog = new Map();
   let bookablePlans = new Set();
@@ -134,6 +158,9 @@ export function mountTreatment({ request, container, onBook }) {
     newPlan.disabled = busy || workspace.hidden || catalog.size === 0;
     acceptButton.disabled = busy;
     cancelAcceptance.disabled = busy;
+    channel.disabled = busy;
+    signer.disabled = busy;
+    $('#treatment-signature-clear').disabled = busy;
     allPlans.querySelectorAll('button').forEach(button => { button.disabled = busy; });
   }
 
@@ -148,6 +175,8 @@ export function mountTreatment({ request, container, onBook }) {
       const declined = plan.status === 'declined';
       const identity = node('div');
       identity.append(node('h3', plan.title), node('p', t('Proposta del ') + dates.format(new Date(plan.createdAt)), 'muted'));
+      const source = plans.find(item => item.id === plan.alternativeFor);
+      if (source) identity.append(node('p', t('Alternativa a {0}', source.title), 'muted'));
       const status = node('p', accepted ? t('Accettato') : declined ? t('Rifiutato') : t('Proposto'), 'treatment-plan-status');
       status.dataset.accepted = String(accepted);
       if (declined) status.dataset.declined = 'true';
@@ -181,6 +210,10 @@ export function mountTreatment({ request, container, onBook }) {
         footer.append(node('p', t('Rifiutato il {0}: {1}', dates.format(new Date(plan.declinedAt)), plan.declineReason), 'muted'));
       } else if (accepted) {
         footer.append(node('p', t('Accettato il ') + dates.format(new Date(plan.acceptedAt)), 'muted'));
+        if (plan.acceptanceChannel && plan.acceptedBy) {
+          footer.append(node('p', t('Accettazione registrata da {0} · {1}', plan.acceptedBy,
+            t(acceptanceLabels[plan.acceptanceChannel])), 'muted'));
+        }
         if (onBook && bookablePlans.has(plan.id)) {
           const book = node('button', t('Prenota appuntamento'));
           book.type = 'button';
@@ -200,16 +233,29 @@ export function mountTreatment({ request, container, onBook }) {
           footer.append(book);
         }
       } else {
+        const edit = node('button', t('Modifica proposta'));
+        edit.type = 'button';
+        edit.addEventListener('click', () => openProposal(plan, { revise: true }));
+        footer.append(edit);
         const accept = node('button', t('Accetta piano'));
         accept.type = 'button';
         accept.setAttribute('aria-label', t('Accetta piano ') + plan.title);
         accept.addEventListener('click', () => {
           pendingPlan = plan;
+          channel.value = 'in_person';
+          signatureDetails.hidden = false;
+          signatureDetails.open = false;
+          signer.value = '';
+          clearSignature();
+          notify(confirmFeedback);
           $('#treatment-confirm-context').textContent = plan.title + ' · ' + currency.format(plan.totalCents / 100);
           confirm.showModal();
           cancelAcceptance.focus();
         });
-        footer.append(accept);
+        const selectedOption = plans.find(item => item.status === 'accepted'
+          && (item.alternativeFor ?? item.id) === (plan.alternativeFor ?? plan.id));
+        if (selectedOption) footer.append(node('p', t('Opzione accettata: {0}', selectedOption.title), 'muted'));
+        else footer.append(accept);
         const decline = node('button', t('Rifiuta'));
         decline.type = 'button';
         decline.setAttribute('aria-label', t('Rifiuta piano ') + plan.title);
@@ -232,12 +278,152 @@ export function mountTreatment({ request, container, onBook }) {
       footer.append(print);
       const copy = node('button', t('Copia come proposta'));
       copy.type = 'button';
-      copy.addEventListener('click', () => copyProposal(plan));
+      copy.addEventListener('click', () => openProposal(plan));
       footer.append(copy);
+      if (!plan.alternativeFor && plan.status === 'proposed') {
+        const alternative = node('button', t('Crea alternativa'));
+        alternative.type = 'button';
+        alternative.addEventListener('click', () => openProposal(plan, { alternative: true }));
+        footer.append(alternative);
+      }
       card.append(header, lines, footer);
+      if (!plan.alternativeFor) {
+        const alternatives = plans.filter(item => item.alternativeFor === plan.id);
+        if (alternatives.length) card.append(compareOptions([plan, ...alternatives]));
+      }
+      if (plan.version > (accepted || declined ? 2 : 1)) card.append(revisionHistory(plan));
+      if (plan.hasSignature) card.append(viewSignature(plan));
       allPlans.append(card);
     }
     setBusy(busy);
+  }
+
+  function compareOptions(plans) {
+    const details = node('details');
+    const list = node('ul');
+    for (const plan of plans) {
+      const option = node('li');
+      option.append(node('strong', plan.title + ' · ' + currency.format(plan.totalCents / 100)));
+      const procedures = plan.lines.map(line => {
+        const label = line.label ? t(line.label) : line.code;
+        const location = line.tooth ? ' · ' + t('Dente') + ' ' + line.tooth : '';
+        return line.quantity + ' × ' + label + location;
+      });
+      option.append(node('p', procedures.join(' / '), 'muted'));
+      list.append(option);
+    }
+    details.append(node('summary', t('Confronta le opzioni del piano')), list);
+    return details;
+  }
+
+  function drawSignature(canvas, paths) {
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = '#162d26';
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const stroke of paths) {
+      ctx.beginPath();
+      stroke.forEach(([x, y], position) => {
+        const coordinates = [x * canvas.width / 1000, y * canvas.height / 1000];
+        if (position === 0) ctx.moveTo(...coordinates);
+        else ctx.lineTo(...coordinates);
+      });
+      ctx.stroke();
+    }
+  }
+
+  function clearSignature() {
+    strokes = [];
+    activeStroke = null;
+    drawingPointer = null;
+    pointCount = 0;
+    drawSignature(signaturePad, strokes);
+  }
+
+  function recordPoint(event) {
+    if (!activeStroke || event.pointerId !== drawingPointer || busy || pointCount >= 1600) return;
+    const rect = signaturePad.getBoundingClientRect();
+    const normalized = value => Math.round(Math.max(0, Math.min(1, value)) * 1000);
+    const point = [normalized((event.clientX - rect.x) / rect.width), normalized((event.clientY - rect.y) / rect.height)];
+    const previous = activeStroke.at(-1);
+    if (previous && point[0] === previous[0] && point[1] === previous[1]) return;
+    activeStroke.push(point);
+    pointCount++;
+    drawSignature(signaturePad, strokes);
+  }
+
+  function viewSignature(plan) {
+    const details = node('details');
+    const feedback = node('p', '', 'muted');
+    const report = node('div');
+    details.append(node('summary', t('Firma del piano')), feedback, report);
+    let loading = false;
+    details.addEventListener('toggle', async () => {
+      if (!details.open || loading || report.childElementCount) return;
+      loading = true;
+      notify(feedback, t('Caricamento firma…'));
+      try {
+        const { signature } = await request(endpoint() + '?signature=' + encodeURIComponent(plan.id));
+        if (!details.isConnected) return;
+        const canvas = node('canvas', undefined, 'treatment-signature');
+        canvas.width = signaturePad.width;
+        canvas.height = signaturePad.height;
+        canvas.setAttribute('aria-label', t('Firma del piano'));
+        drawSignature(canvas, signature.strokes);
+        report.append(node('p', signature.signer), canvas,
+          node('p', t('Impronta SHA-256 del preventivo, revisione {0}', signature.quotedRevision), 'muted'),
+          node('code', signature.quoteHash));
+        notify(feedback);
+      } catch (error) {
+        notify(feedback, error.message, true);
+      } finally {
+        loading = false;
+      }
+    });
+    return details;
+  }
+
+  function revisionHistory(plan) {
+    const details = node('details');
+    const status = node('p', '', 'muted');
+    status.setAttribute('role', 'status');
+    details.append(node('summary', t('Storico revisioni')), status);
+    let loading = false;
+    let loaded = false;
+    details.addEventListener('toggle', async () => {
+      if (!details.open || loading || loaded) return;
+      loading = true;
+      status.textContent = t('Caricamento delle revisioni…');
+      try {
+        const { revisions } = await request(endpoint() + '?history=' + encodeURIComponent(plan.id));
+        if (!details.isConnected) return;
+        const entries = node('ol');
+        for (const revision of revisions) {
+          const entry = node('li');
+          entry.append(node('strong', t('Revisione {0} · {1}', revision.revision, revision.title)));
+          entry.append(node('p', t('Sostituita il {0} da {1}', dates.format(new Date(revision.savedAt)), revision.savedBy), 'muted'));
+          const list = node('ul');
+          for (const line of revision.lines) {
+            const fields = [line.label ? t(line.label) : line.code, line.tooth ? t('Dente') + ' ' + line.tooth : '',
+              line.phase ? t('Fase {0}', line.phase) : '', t('Priorità ') + priorityLabels[line.priority].toLowerCase(),
+              line.quantity + ' × ' + currency.format(line.unitCents / 100)];
+            list.append(node('li', fields.filter(Boolean).join(' · ')));
+          }
+          entry.append(list, node('p', t('Totale ') + currency.format(revision.totalCents / 100)));
+          entries.append(entry);
+        }
+        details.append(entries);
+        status.hidden = true;
+        loaded = true;
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        loading = false;
+      }
+    });
+    return details;
   }
 
   function collect() {
@@ -280,6 +466,8 @@ export function mountTreatment({ request, container, onBook }) {
     };
     code.addEventListener('change', applyCatalogPrice);
     line.querySelector('[name="tooth"]').append(...buildTeeth());
+    const phase = line.querySelector('[name="phase"]');
+    for (let value = 1; value <= 9; value++) phase.append(new Option(value, value));
     const priority = line.querySelector('[name="priority"]');
     priority.append(...Object.entries(priorityLabels).map(([value, name]) => new Option(name, value)));
     priority.value = 'normal';
@@ -294,21 +482,24 @@ export function mountTreatment({ request, container, onBook }) {
       code.value = catalog.has(values.code) ? values.code : '';
       line.querySelector('[name="tooth"]').value = values.tooth;
       priority.value = values.priority;
-      line.querySelector('[name="phase"]').value = values.phase ? String(values.phase) : '';
+      phase.value = values.phase ? String(values.phase) : '';
       line.querySelector('[name="quantity"]').value = values.quantity;
       price.value = code.value ? priceInputValue(values.unitCents) : '';
     }
     if (focus) code.focus();
   }
 
-  function copyProposal(plan) {
+  function openProposal(plan, { revise = false, alternative = false } = {}) {
     if (busy) return;
     if (!editor.hidden) {
-      notify(formFeedback, t('Completa o chiudi la proposta aperta prima di copiarne un’altra.'), true);
+      notify(formFeedback, t('Completa o chiudi la proposta aperta.'), true);
       title.focus();
       return;
     }
     editor.hidden = false;
+    editingPlan = revise ? plan : null;
+    alternativeSource = alternative ? plan : null;
+    editorTitle.textContent = alternative ? t('Crea alternativa') : revise ? t('Modifica proposta') : t('Nuova proposta');
     title.value = plan.title;
     for (const values of plan.lines) addLine({ values });
     updateDraft();
@@ -319,6 +510,9 @@ export function mountTreatment({ request, container, onBook }) {
   }
 
   function clearDraft() {
+    editingPlan = null;
+    alternativeSource = null;
+    editorTitle.textContent = t('Nuova proposta');
     editor.reset();
     draft.replaceChildren();
     editor.hidden = true;
@@ -387,6 +581,8 @@ export function mountTreatment({ request, container, onBook }) {
     if (busy) return;
     const token = generation;
     const body = { title: title.value, lines: collect() };
+    if (alternativeSource) body.alternativeFor = alternativeSource.id;
+    const source = editingPlan;
     const invalid = body.lines.findIndex(line => line.unitCents === null);
     if (invalid >= 0) {
       notify(formFeedback, t('Inserisci un prezzo da 0,01 a 1.000.000,00 EUR nella voce ') + (invalid + 1) + '.', true);
@@ -396,11 +592,15 @@ export function mountTreatment({ request, container, onBook }) {
     setBusy(true);
     notify(formFeedback);
     try {
-      const { plan } = await request(endpoint(), { method: 'POST', body });
+      const { plan, plans, bookablePlanIds } = source
+        ? await request(endpoint() + '?include=booking', { method: 'PATCH',
+          body: { ...body, action: 'revise', planId: source.id, version: source.version } })
+        : await request(endpoint(), { method: 'POST', body });
       if (token !== generation) return;
       clearDraft();
-      notify(feedback, t('Proposta salvata.'));
-      render([plan, ...visiblePlans]);
+      notify(feedback, source ? t('Revisione salvata.') : t('Proposta salvata.'));
+      if (bookablePlanIds) bookablePlans = new Set(bookablePlanIds);
+      render(plans ?? [plan, ...visiblePlans]);
       setBusy(false);
       newPlan.focus();
     } catch (error) {
@@ -480,16 +680,40 @@ export function mountTreatment({ request, container, onBook }) {
   }
 
   cancelAcceptance.addEventListener('click', () => confirm.close());
+  $('#treatment-signature-clear').addEventListener('click', clearSignature);
+  channel.addEventListener('change', () => { signatureDetails.hidden = channel.value !== 'in_person'; });
+  signaturePad.addEventListener('pointerdown', event => {
+    if (busy || !event.isPrimary || event.button !== 0 || strokes.length >= 32 || pointCount >= 1600) return;
+    drawingPointer = event.pointerId;
+    signaturePad.setPointerCapture(event.pointerId);
+    activeStroke = [];
+    strokes.push(activeStroke);
+    recordPoint(event);
+  });
+  signaturePad.addEventListener('pointermove', recordPoint);
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    signaturePad.addEventListener(type, event => {
+      if (event.pointerId === drawingPointer) {
+        activeStroke = null;
+        drawingPointer = null;
+      }
+    });
+  }
   confirm.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   acceptButton.addEventListener('click', async () => {
     if (busy || !pendingPlan) return;
     const token = generation;
     const { id: planId, version } = pendingPlan;
+    const body = { planId, version, channel: channel.value };
+    if (channel.value === 'in_person' && signatureDetails.open && (strokes.length || signer.value.trim())) {
+      body.signature = { signer: signer.value, strokes };
+    }
     setBusy(true);
     notify(feedback);
+    notify(confirmFeedback);
     try {
       const { plans, bookablePlanIds = [] } = await request(endpoint() + '?include=booking', {
-        method: 'PATCH', body: { planId, version },
+        method: 'PATCH', body,
       });
       if (token !== generation) return;
       confirm.close();
@@ -498,6 +722,10 @@ export function mountTreatment({ request, container, onBook }) {
       notify(feedback, t('Piano accettato.'));
     } catch (error) {
       if (token !== generation) return;
+      if (error.status === 400 && body.signature) {
+        notify(confirmFeedback, error.message, true);
+        return;
+      }
       confirm.close();
       notify(feedback, error.message, true);
       if (error.status === 409) {
@@ -510,7 +738,7 @@ export function mountTreatment({ request, container, onBook }) {
     } finally {
       if (token === generation) {
         setBusy(false);
-        newPlan.focus();
+        if (!confirm.open) newPlan.focus();
       }
     }
   });

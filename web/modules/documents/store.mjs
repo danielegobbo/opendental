@@ -5,6 +5,9 @@ const maxFileBytes = 5 * bytesPerMiB;
 const maxEncodedLength = Math.ceil(maxFileBytes / 3) * 4;
 const maxPatientBytes = 25 * bytesPerMiB;
 const maxPatientDocuments = 50;
+const documentBatchBytes = 10 * bytesPerMiB;
+const maxBatchDocuments = 10;
+const toothPattern = /^(?:[1-4][1-8]|[5-8][1-5])$/;
 
 const formats = new Map([
   ['application/pdf', { category: 'document', extension: /\.pdf$/i, signature: Buffer.from('%PDF-') }],
@@ -44,6 +47,43 @@ function readDescription(value) {
     throw new TypeError('Inserisci una descrizione di massimo 500 caratteri.');
   }
   return value.trim();
+}
+
+function readAcquiredOn(value) {
+  if (value === '') return value;
+  const validFormat = typeof value === 'string' && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value);
+  const timestamp = validFormat ? Date.parse(value + 'T00:00:00Z') : NaN;
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== value
+    || value > new Date().toISOString().slice(0, 10)) {
+    throw new TypeError('Inserisci una data di acquisizione valida e non futura.');
+  }
+  return value;
+}
+
+function readTeeth(value) {
+  if (!Array.isArray(value) || value.length > 52 || value.some(tooth => typeof tooth !== 'string' || !toothPattern.test(tooth))
+    || new Set(value).size !== value.length) {
+    throw new TypeError('Inserisci denti FDI validi e senza duplicati.');
+  }
+  return [...value].sort();
+}
+
+function readAnnotations(value) {
+  if (!Array.isArray(value) || value.length > 30) throw new TypeError('Sono consentite al massimo 30 annotazioni per immagine.');
+  const coordinate = number => typeof number === 'number' && Number.isFinite(number) && number >= 0 && number <= 1;
+  return value.map(annotation => {
+    const { kind, x, y, endX, endY, text } = annotation ?? {};
+    if (!coordinate(x) || !coordinate(y)) throw new TypeError('Coordinate dell’annotazione non valide.');
+    if (kind === 'point') return { kind, x, y };
+    if (kind === 'line' && coordinate(endX) && coordinate(endY) && (x !== endX || y !== endY)) {
+      return { kind, x, y, endX, endY };
+    }
+    if (kind === 'text' && typeof text === 'string' && text.trim() && text.trim().length <= 120
+      && text.isWellFormed() && !/[\p{Cc}\p{Bidi_Control}]/u.test(text)) {
+      return { kind, x, y, text: text.trim() };
+    }
+    throw new TypeError('Annotazione non valida. Inserisci un punto, una linea o un testo di massimo 120 caratteri.');
+  });
 }
 
 function readSigner(value) {
@@ -91,7 +131,9 @@ function readDocumentInput(body) {
   }
   const folder = body.folder === undefined ? 'altro' : readFolder(body.folder);
   const description = body.description === undefined ? '' : readDescription(body.description);
-  return { name, category, mimeType, content, folder, description };
+  const acquiredOn = body.acquiredOn === undefined ? '' : readAcquiredOn(body.acquiredOn);
+  const teeth = body.teeth === undefined ? [] : readTeeth(body.teeth);
+  return { name, category, mimeType, content, folder, description, acquiredOn, teeth };
 }
 
 export function attachDocumentStore(db, { withAppointments = false } = {}) {
@@ -119,6 +161,9 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     if (!existing.includes('folder')) db.exec("ALTER TABLE patient_documents ADD COLUMN folder TEXT NOT NULL DEFAULT 'altro'");
     if (!existing.includes('description')) db.exec("ALTER TABLE patient_documents ADD COLUMN description TEXT NOT NULL DEFAULT ''");
     if (!existing.includes('archived_at')) db.exec('ALTER TABLE patient_documents ADD COLUMN archived_at TEXT');
+    if (!existing.includes('acquired_on')) db.exec("ALTER TABLE patient_documents ADD COLUMN acquired_on TEXT NOT NULL DEFAULT ''");
+    if (!existing.includes('teeth')) db.exec("ALTER TABLE patient_documents ADD COLUMN teeth TEXT NOT NULL DEFAULT '[]'");
+    if (!existing.includes('annotations')) db.exec("ALTER TABLE patient_documents ADD COLUMN annotations TEXT NOT NULL DEFAULT '[]'");
     db.exec(`
       CREATE TABLE IF NOT EXISTS patient_consents (
         id TEXT PRIMARY KEY NOT NULL,
@@ -160,13 +205,14 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     ORDER BY created_at DESC, rowid DESC
   `);
   const editableByPatient = db.prepare(`SELECT ${columns}, version ${appointmentColumn},
-      folder, description, archived_at AS archivedAt
+      folder, description, archived_at AS archivedAt, acquired_on AS acquiredOn, teeth
     FROM patient_documents WHERE patient_id = ? AND (archived_at IS NULL OR ?)
     ORDER BY created_at DESC, rowid DESC`);
-  const editable = db.prepare(`SELECT name, version, mime_type AS mimeType, folder, description, archived_at AS archivedAt
+  const editable = db.prepare(`SELECT name, version, mime_type AS mimeType, folder, description, archived_at AS archivedAt,
+      acquired_on AS acquiredOn, teeth
     FROM patient_documents WHERE patient_id = ? AND id = ?`);
   const update = db.prepare(`UPDATE patient_documents SET name = ?, folder = ?, description = ?, archived_at = ?,
-    version = version + 1 WHERE patient_id = ? AND id = ?`);
+    acquired_on = ?, teeth = ?, version = version + 1 WHERE patient_id = ? AND id = ?`);
   const insertConsent = db.prepare(`
     INSERT INTO patient_consents (id, patient_id, template, title, text, text_sha256, signer, signed_at, recorded_by, document_id)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -179,41 +225,63 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
   const byDocument = db.prepare(`
     SELECT ${columns}, content FROM patient_documents WHERE patient_id = ? AND id = ?
   `);
+  const annotationsFor = db.prepare(`SELECT version, category, annotations FROM patient_documents WHERE patient_id = ? AND id = ?`);
+  const updateAnnotations = db.prepare(`UPDATE patient_documents SET annotations = ?, version = version + 1
+    WHERE patient_id = ? AND id = ? AND version = ? AND category = 'image' RETURNING version`);
   const usage = db.prepare(`
     SELECT COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes
     FROM patient_documents WHERE patient_id = ?
   `);
   const insert = db.prepare(`
-    INSERT INTO patient_documents (id, patient_id, name, category, mime_type, size_bytes, created_at, content, folder, description)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO patient_documents (id, patient_id, name, category, mime_type, size_bytes, created_at, content, folder, description,
+      acquired_on, teeth)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   function list(patientId, { editable = false, includeArchived = false } = {}) {
     if (!editable) return byPatient.all(patientId).map(row => ({ ...row }));
-    return editableByPatient.all(patientId, includeArchived ? 1 : 0).map(({ archivedAt, ...row }) =>
-      ({ ...row, ...(archivedAt !== null && { archivedAt }) }));
+    return editableByPatient.all(patientId, includeArchived ? 1 : 0).map(({ archivedAt, acquiredOn, teeth, ...row }) =>
+      ({ ...row, ...(archivedAt !== null && { archivedAt }), ...(acquiredOn && { acquiredOn }),
+        ...(teeth !== '[]' && { teeth: JSON.parse(teeth) }) }));
   }
 
   function add(patientId, body) {
-    const { name, category, mimeType, content, folder, description } = readDocumentInput(body);
-    return store(patientId, { name, category, mimeType, content, folder, description });
+    return store(patientId, [readDocumentInput(body)])[0];
   }
 
-  function store(patientId, { name, category, mimeType, content, folder, description }, beforeCommit) {
-    const metadata = {
-      id: randomUUID(), name, category, mimeType, sizeBytes: content.length, createdAt: new Date().toISOString(),
-    };
+  function addBatch(patientId, files) {
+    if (!Array.isArray(files) || files.length < 1 || files.length > maxBatchDocuments) {
+      throw new TypeError('Seleziona da 1 a 10 allegati per acquisizione.');
+    }
+    const entries = [];
+    let bytes = 0;
+    for (const file of files) {
+      const entry = readDocumentInput(file);
+      bytes += entry.content.length;
+      if (bytes > documentBatchBytes) throw new TypeError('L’acquisizione supera il limite complessivo di 10 MiB.');
+      entries.push(entry);
+    }
+    return store(patientId, entries);
+  }
 
+  function store(patientId, entries, beforeCommit) {
+    const totalBytes = entries.reduce((sum, entry) => sum + entry.content.length, 0);
+    const createdAt = new Date().toISOString();
     db.exec('BEGIN IMMEDIATE');
     try {
       const { count, bytes } = usage.get(patientId);
-      if (count >= maxPatientDocuments || bytes + metadata.sizeBytes > maxPatientBytes) {
+      if (count + entries.length > maxPatientDocuments || bytes + totalBytes > maxPatientBytes) {
         throw new TypeError('Hai raggiunto il limite per paziente di 50 allegati o 25 MiB complessivi.');
       }
-      insert.run(metadata.id, patientId, name, category, mimeType, metadata.sizeBytes, metadata.createdAt, content, folder, description);
-      beforeCommit?.(metadata);
+      const added = entries.map(({ name, category, mimeType, content, folder, description, acquiredOn, teeth }) => {
+        const metadata = { id: randomUUID(), name, category, mimeType, sizeBytes: content.length, createdAt };
+        insert.run(metadata.id, patientId, name, category, mimeType, metadata.sizeBytes, createdAt, content, folder, description,
+          acquiredOn, JSON.stringify(teeth));
+        return metadata;
+      });
+      beforeCommit?.(added[0]);
       db.exec('COMMIT');
-      return metadata;
+      return added;
     } catch (error) {
       db.exec('ROLLBACK');
       throw error;
@@ -227,6 +295,21 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     return { metadata, content };
   }
 
+  function getAnnotations(patientId, documentId) {
+    const row = annotationsFor.get(patientId, documentId);
+    if (!row) return { status: 'missing' };
+    if (row.category !== 'image') return { status: 'unsupported' };
+    return { status: 'ok', version: row.version, annotations: JSON.parse(row.annotations) };
+  }
+
+  function annotate(patientId, documentId, { version, annotations }) {
+    const entries = readAnnotations(annotations);
+    const updated = updateAnnotations.get(JSON.stringify(entries), patientId, documentId, version);
+    if (updated) return { status: 'ok', version: updated.version, annotations: entries };
+    const current = getAnnotations(patientId, documentId);
+    return current.status === 'ok' ? { status: 'stale' } : current;
+  }
+
   function edit(patientId, documentId, body) {
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -238,6 +321,8 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
       const name = Object.hasOwn(body, 'name') ? readName(body.name, formats.get(current.mimeType)) : current.name;
       const folder = Object.hasOwn(body, 'folder') ? readFolder(body.folder) : current.folder;
       const description = Object.hasOwn(body, 'description') ? readDescription(body.description) : current.description;
+      const acquiredOn = Object.hasOwn(body, 'acquiredOn') ? readAcquiredOn(body.acquiredOn) : current.acquiredOn;
+      const teeth = Object.hasOwn(body, 'teeth') ? JSON.stringify(readTeeth(body.teeth)) : current.teeth;
       if (Object.hasOwn(body, 'archived') && typeof body.archived !== 'boolean') throw new TypeError('Indica se archiviare l’allegato.');
       const archivedAt = Object.hasOwn(body, 'archived')
         ? (body.archived ? current.archivedAt ?? new Date().toISOString() : null)
@@ -251,7 +336,7 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
         if (appointmentId === null) unlink.run(documentId);
         else link.run(documentId, appointmentId);
       }
-      update.run(name, folder, description, archivedAt, patientId, documentId);
+      update.run(name, folder, description, archivedAt, acquiredOn, teeth, patientId, documentId);
       db.exec('COMMIT');
       return 'updated';
     } catch (error) {
@@ -282,7 +367,7 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
       textSha256: createHash('sha256').update(text, 'utf8').digest('hex'), signer, signedAt, recordedBy: actor,
     };
     const name = (template.title.slice(0, 120) + ' ' + signedAt.slice(0, 10) + '.png').replace(/[’'<>:"/\\|?*]/g, ' ');
-    store(patientId, { ...signature, name, description: 'Firma di ' + signer + ' · SHA-256 ' + consent.textSha256.slice(0, 16) }, metadata => {
+    store(patientId, [{ ...signature, name, description: 'Firma di ' + signer + ' · SHA-256 ' + consent.textSha256.slice(0, 16) }], metadata => {
       consent.documentId = metadata.id;
       insertConsent.run(consent.id, patientId, consent.template, consent.title, text, consent.textSha256, signer, signedAt,
         actor, metadata.id);
@@ -294,5 +379,5 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     return readConsents.all(patientId).map(row => ({ ...row }));
   }
 
-  return { list, add, get, edit, templates, sign, consents };
+  return { list, add, addBatch, get, edit, getAnnotations, annotate, templates, sign, consents };
 }

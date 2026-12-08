@@ -86,6 +86,9 @@ export function attachRecallStore(db) {
     }
     if (!existing.includes('closed_at')) db.exec('ALTER TABLE patient_recalls ADD COLUMN closed_at TEXT');
     if (!existing.includes('next_recall_id')) db.exec('ALTER TABLE patient_recalls ADD COLUMN next_recall_id TEXT');
+    if (!existing.includes('contact_after')) {
+      db.exec('ALTER TABLE patient_recalls ADD COLUMN contact_after TEXT; ALTER TABLE patient_recalls ADD COLUMN deferral_reason TEXT');
+    }
     db.exec(`CREATE TABLE IF NOT EXISTS recall_rules (
       code TEXT PRIMARY KEY NOT NULL,
       title TEXT NOT NULL,
@@ -122,12 +125,14 @@ export function attachRecallStore(db) {
 
   const recallColumns = `recall.id, recall.patient_id AS patientId, recall.title, recall.due_date AS dueDate,
     recall.status, recall.version, recall.created_at AS createdAt, recall.interval_months AS intervalMonths,
-    recall.closed_at AS closedAt, recall.next_recall_id AS nextRecallId`;
+    recall.closed_at AS closedAt, recall.next_recall_id AS nextRecallId,
+    recall.contact_after AS contactAfter, recall.deferral_reason AS deferralReason`;
   // La data di chiusura resta nel database per i report, fuori dalla risposta per compatibilità.
-  const optional = ({ intervalMonths, closedAt: _closedAt, nextRecallId, ...row }) => ({
+  const optional = ({ intervalMonths, closedAt: _closedAt, nextRecallId, contactAfter, deferralReason, ...row }) => ({
     ...row,
     ...(intervalMonths !== null && { intervalMonths }),
     ...(nextRecallId !== null && { nextRecallId }),
+    ...(contactAfter !== null && { contactAfter, deferralReason }),
   });
   const readRecalls = db.prepare(`
     SELECT ${recallColumns} FROM patient_recalls AS recall WHERE recall.patient_id = ?
@@ -135,12 +140,7 @@ export function attachRecallStore(db) {
   `);
   const nextPending = db.prepare(`SELECT due_date AS dueDate FROM patient_recalls
     WHERE patient_id = ? AND status = 'pending' ORDER BY due_date, id LIMIT 1`);
-  const readQueue = db.prepare(`
-    SELECT ${recallColumns}, patient.first_name AS firstName, patient.last_name AS lastName
-    FROM patient_recalls AS recall JOIN patients AS patient ON patient.id = recall.patient_id
-    WHERE recall.status = 'pending' AND recall.due_date <= ?
-    ORDER BY recall.due_date, recall.created_at, recall.id
-  `);
+  let readQueue;
   const readCommunications = db.prepare(`
     SELECT id, patient_id AS patientId, recall_id AS recallId, channel, outcome, note, created_at AS createdAt
     FROM patient_communications WHERE patient_id = ? ORDER BY created_at DESC, rowid DESC
@@ -161,7 +161,7 @@ export function attachRecallStore(db) {
   function details(patientId, recallId) {
     queueDetails ??= {
       contact: db.prepare(`SELECT created_at AS at, outcome, COUNT(*) OVER () AS total FROM patient_communications
-        WHERE patient_id = ? AND (recall_id = ? OR recall_id IS NULL) ORDER BY created_at DESC LIMIT 1`),
+        WHERE patient_id = ? AND (recall_id = ? OR recall_id IS NULL) ORDER BY created_at DESC, rowid DESC LIMIT 1`),
       visit: db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'appointments'").get()
         ? db.prepare(`SELECT MIN(start_minute) AS start FROM appointments WHERE patient_id = ? AND status = 'scheduled'
           AND completed_at IS NULL AND start_minute >= ?`)
@@ -176,6 +176,10 @@ export function attachRecallStore(db) {
   }
   const rescheduleRecall = db.prepare(`
     UPDATE patient_recalls SET due_date = ?, version = version + 1
+    WHERE patient_id = ? AND id = ? AND status = 'pending' AND version = ?
+  `);
+  const deferContact = db.prepare(`
+    UPDATE patient_recalls SET contact_after = ?, deferral_reason = ?, version = version + 1
     WHERE patient_id = ? AND id = ? AND status = 'pending' AND version = ?
   `);
   const insertCommunication = db.prepare(`
@@ -195,12 +199,37 @@ export function attachRecallStore(db) {
     }
   }
 
-  function queue(throughDate, { withDetails = false } = {}) {
+  function queue(throughDate, { withDetails = false, includeDeferred = false, contact = 'any', appointment = 'any' } = {}) {
     requireDate(throughDate);
-    return readQueue.all(throughDate).map(row => {
+    if (contact !== 'any' && contact !== 'uncontacted' && !outcomes.has(contact)) throw new TypeError('Scegli un filtro contatto valido.');
+    if (!['any', 'scheduled', 'missing'].includes(appointment)) throw new TypeError('Scegli un filtro appuntamento valido.');
+    const today = new Date().toISOString().slice(0, 10);
+    if (!readQueue) {
+      const withRegistry = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'patient_registration'").get();
+      readQueue = db.prepare(`
+        SELECT ${recallColumns}, patient.first_name AS firstName, patient.last_name AS lastName
+          ${withRegistry ? ', registration.preferred_language AS preferredLanguage, registration.preferred_contact_channel AS preferredContactChannel' : ''}
+        FROM patient_recalls AS recall JOIN patients AS patient ON patient.id = recall.patient_id
+        ${withRegistry ? 'LEFT JOIN patient_registration AS registration ON registration.patient_id = patient.id' : ''}
+        WHERE recall.status = 'pending' AND recall.due_date <= ?
+          AND (? = 1 OR recall.contact_after IS NULL OR recall.contact_after <= ?)
+          ${withRegistry ? 'AND registration.archived_at IS NULL' : ''}
+        ORDER BY recall.due_date, recall.created_at, recall.id
+      `);
+    }
+    const result = [];
+    for (const { preferredLanguage, preferredContactChannel, ...row } of readQueue.iterate(throughDate, Number(includeDeferred), today)) {
+      const summary = withDetails || contact !== 'any' || appointment !== 'any' ? details(row.patientId, row.id) : {};
+      if (contact !== 'any' && (summary.lastOutcome ?? 'uncontacted') !== contact) continue;
+      if (appointment !== 'any' && (summary.nextAppointmentAt ? 'scheduled' : 'missing') !== appointment) continue;
       const entry = optional(row);
-      return withDetails ? { ...entry, ...details(row.patientId, row.id) } : entry;
-    });
+      result.push(withDetails ? {
+        ...entry, ...summary,
+        ...(preferredLanguage && { preferredLanguage }),
+        ...(preferredContactChannel && { preferredContactChannel }),
+      } : entry);
+    }
+    return result;
   }
 
   function addRecall(patientId, body) {
@@ -219,11 +248,26 @@ export function attachRecallStore(db) {
 
   function transitionRecall(patientId, recallId, body) {
     requireBody(body);
-    const { status, version, dueDate } = body;
-    if (dueDate !== undefined && status === undefined) requireDate(dueDate);
-    else if (!terminalStatuses.has(status) || dueDate !== undefined) throw new TypeError('Scegli una chiusura del richiamo valida.');
+    const { status, version, dueDate, contactAfter } = body;
     if (!Number.isSafeInteger(version) || version < 1) {
       throw new TypeError('Ricarica il richiamo. La versione non è valida.');
+    }
+    if (contactAfter !== undefined && status === undefined && dueDate === undefined) {
+      let reason = null;
+      if (contactAfter !== null) {
+        requireDate(contactAfter);
+        if (contactAfter <= new Date().toISOString().slice(0, 10)) throw new TypeError('Scegli una data di contatto futura.');
+        reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+        if (!reason || reason.length > 300 || /[\u0000-\u001f\u007f]/.test(reason)) {
+          throw new TypeError('Indica un motivo per la sospensione, massimo 300 caratteri.');
+        }
+      }
+      if (deferContact.run(contactAfter, reason, patientId, recallId, version).changes === 1) return 'updated';
+      return findRecall.get(patientId, recallId) ? 'stale' : 'missing';
+    }
+    if (dueDate !== undefined && status === undefined && contactAfter === undefined) requireDate(dueDate);
+    else if (!terminalStatuses.has(status) || dueDate !== undefined || contactAfter !== undefined) {
+      throw new TypeError('Scegli una chiusura del richiamo valida.');
     }
     if (dueDate !== undefined) {
       if (rescheduleRecall.run(dueDate, patientId, recallId, version).changes === 1) return 'updated';
@@ -282,7 +326,7 @@ export function attachRecallStore(db) {
     try {
       const saved = body.entries.map(entry => {
         if (!entry || typeof entry.patientId !== 'string') throw new TypeError('Richiamo selezionato non valido.');
-        return addCommunication(entry.patientId, { channel: body.channel, outcome: body.outcome, note: body.note, recallId: entry.recallId });
+        return addCommunication(entry.patientId, { channel: entry.channel ?? body.channel, outcome: body.outcome, note: body.note, recallId: entry.recallId });
       });
       db.exec('COMMIT');
       return saved.length;

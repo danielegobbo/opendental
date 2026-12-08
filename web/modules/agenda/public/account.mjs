@@ -8,8 +8,9 @@ const methods = { cash: t('Contanti'), card: t('Carta'), transfer: t('Bonifico')
 const entryKind = entry => kinds[entry.subtype ?? entry.kind];
 
 export function formatAmount(amountCents) {
-  const absolute = BigInt(Math.abs(amountCents));
-  const decimal = (amountCents < 0 ? '-' : '') + absolute / 100n
+  const cents = BigInt(amountCents);
+  const absolute = cents < 0n ? -cents : cents;
+  const decimal = (cents < 0n ? '-' : '') + absolute / 100n
     + '.' + String(absolute % 100n).padStart(2, '0');
   return euro.format(decimal);
 }
@@ -33,7 +34,7 @@ function cell(tag, text, className) {
   return element;
 }
 
-export function mountAccount({ request, container }) {
+export function mountAccount({ request, container, onPatient }) {
   container.classList.add('account-panel');
   container.setAttribute('aria-labelledby', 'account-title');
   container.innerHTML = translateMarkup(`
@@ -101,6 +102,17 @@ export function mountAccount({ request, container }) {
           </form>
         </section>
       </div>
+      <details id="account-household" class="account-ledger">
+        <summary>Riepilogo contabile del nucleo</summary>
+        <p id="account-household-state" class="account-meta" role="status"></p>
+        <div id="account-household-balances"></div>
+        <form id="account-household-statement" class="account-form-grid" hidden>
+          <label>Dal <input name="from" type="date" required></label>
+          <label>Al <input name="to" type="date" required></label>
+          <button type="submit">Stampa estratto del nucleo</button>
+        </form>
+        <p id="account-household-feedback" class="feedback" role="status" hidden></p>
+      </details>
       <section id="account-pending-section" class="account-ledger" aria-labelledby="account-pending-title" hidden>
         <h3 id="account-pending-title">Prestazioni da addebitare</h3>
         <ul id="account-pending" class="account-pending"></ul>
@@ -124,6 +136,22 @@ export function mountAccount({ request, container }) {
           <button type="submit">Stampa estratto conto</button>
         </form>
         <p id="account-statement-feedback" class="feedback" role="status" hidden></p>
+      </section>
+      <section class="account-ledger" aria-labelledby="account-invoices-title">
+        <h3 id="account-invoices-title">Fatture</h3>
+        <p class="muted">Seleziona gli addebiti non ancora fatturati. La numerazione è progressiva per anno; un addebito compare in una sola fattura valida. Documento dimostrativo senza valore fiscale.</p>
+        <form id="account-invoice-form">
+          <ul id="account-invoiceable" class="account-invoiceable" role="list"></ul>
+          <div class="account-form-grid">
+            <label for="account-invoice-date">Data fattura<input id="account-invoice-date" type="date" required></label>
+            <label for="account-invoice-holder">Intestatario<input id="account-invoice-holder" maxlength="120" placeholder="Paziente"></label>
+            <label for="account-invoice-tax">Codice fiscale<input id="account-invoice-tax" maxlength="20"></label>
+            <label for="account-invoice-note">Nota<input id="account-invoice-note" maxlength="300"></label>
+            <button type="submit">Emetti fattura</button>
+          </div>
+        </form>
+        <p id="account-invoice-feedback" class="feedback" role="status" hidden></p>
+        <ul id="account-invoices" class="account-invoices" role="list"></ul>
       </section>
       <section class="account-ledger" aria-labelledby="account-plans-title">
         <h3 id="account-plans-title">Piani di rateizzazione</h3>
@@ -201,6 +229,55 @@ export function mountAccount({ request, container }) {
     return '/api/patients/' + encodeURIComponent(patient.id) + '/account';
   }
 
+  const householdDetails = find('account-household');
+  const householdState = find('account-household-state');
+  const householdBalances = find('account-household-balances');
+  const householdForm = find('account-household-statement');
+  const householdFeedback = find('account-household-feedback');
+  householdForm.elements.from.value = today().slice(0, 7) + '-01';
+  householdForm.elements.to.value = today();
+  for (const field of ['from', 'to']) {
+    householdForm.elements[field].min = '2000-01-01';
+    householdForm.elements[field].max = today();
+  }
+  let householdRequest = 0;
+  async function loadHousehold() {
+    if (!selectedPatient || !householdDetails.open) return;
+    const token = ++householdRequest;
+    const patient = selectedPatient;
+    householdBalances.replaceChildren();
+    householdForm.hidden = true;
+    householdState.textContent = t('Caricamento dei saldi del nucleo…');
+    try {
+      const { household } = await request(path(patient) + '?view=household');
+      if (token !== householdRequest || patient !== selectedPatient) return;
+      householdState.textContent = household
+        ? t('Addebiti residui {0} · Crediti {1} · Saldo netto {2}', formatAmount(household.debitCents),
+          formatAmount(household.creditCents), formatAmount(household.netCents))
+        : t('Il paziente non appartiene a un nucleo familiare.');
+      if (!household) return;
+      householdForm.hidden = false;
+      const list = document.createElement('ul');
+      for (const member of household.members) {
+        const label = [member.firstName + ' ' + member.lastName, member.isContact ? t('Referente') : '',
+          member.archived ? t('Archiviato') : '', formatAmount(member.balanceCents)].filter(Boolean).join(' · ');
+        const row = cell('li', label);
+        if (member.id !== patient.id && onPatient) {
+          const open = cell('button', t('Apri conto'));
+          open.type = 'button';
+          open.setAttribute('aria-label', t('Apri conto di {0}', member.firstName + ' ' + member.lastName));
+          open.addEventListener('click', () => onPatient(member.id));
+          row.append(' ', open);
+        }
+        list.append(row);
+      }
+      householdBalances.append(list);
+    } catch (error) {
+      if (token === householdRequest && patient === selectedPatient) householdState.textContent = error.message;
+    }
+  }
+  householdDetails.addEventListener('toggle', loadHousehold);
+
   function updateFeedback(message = '', error = false) {
     feedback.textContent = message;
     feedback.classList.toggle('error', error);
@@ -249,6 +326,7 @@ export function mountAccount({ request, container }) {
   }
 
   function render(account) {
+    void loadHousehold();
     applied = account.allocations ?? [];
     const assigned = new Map();
     for (const { paymentId, debitId, amountCents } of applied) {
@@ -267,6 +345,8 @@ export function mountAccount({ request, container }) {
     find('account-plan-total').value = account.balanceCents > 0 ? priceInputValue(account.balanceCents) : '';
     if (!find('account-plan-first').value) find('account-plan-first').value = today();
     planRequest();
+    if (!find('account-invoice-date').value) find('account-invoice-date').value = today();
+    invoiceRequest();
     find('account-balance-context').textContent = account.balanceCents < 0 ? t('Credito del paziente')
       : account.balanceCents > 0 ? t('Addebiti residui') : t('Saldo in pari');
     const rows = document.createDocumentFragment();
@@ -395,6 +475,100 @@ export function mountAccount({ request, container }) {
       firstDue: find('account-plan-first').value, note: find('account-plan-note').value } }, t('Piano di rateizzazione creato.'));
   });
 
+  const invoiceFeedback = find('account-invoice-feedback');
+  function showInvoiceMessage(message = '', error = false) {
+    invoiceFeedback.textContent = message;
+    invoiceFeedback.classList.toggle('error', error);
+    invoiceFeedback.hidden = !message;
+  }
+  function printInvoice(invoice) {
+    const page = printWindow(t('Fattura {0}', invoice.number));
+    if (!page) return;
+    page.add('h1', t('Fattura {0}', invoice.number) + (invoice.voidedAt ? ' · ' + t('ANNULLATA') : ''));
+    page.add('p', t('Data: {0}', day.format(new Date(invoice.date + 'T00:00:00Z'))));
+    page.add('p', t('Intestatario: {0}', invoice.holderName) + (invoice.holderTaxCode ? ' · ' + t('Codice fiscale: {0}', invoice.holderTaxCode) : ''));
+    if (invoice.holderAddress) page.add('p', invoice.holderAddress);
+    const table = page.add('table');
+    table.style.width = '100%';
+    table.style.borderCollapse = 'collapse';
+    for (const line of invoice.lines) {
+      const row = page.add('tr', undefined, table);
+      page.add('td', day.format(new Date(line.date + 'T00:00:00Z')), row);
+      page.add('td', line.label, row);
+      page.add('td', formatAmount(line.amountCents), row).style.textAlign = 'right';
+    }
+    const total = page.add('tr', undefined, table);
+    page.add('th', '', total);
+    page.add('th', t('Totale'), total).style.textAlign = 'left';
+    page.add('th', formatAmount(invoice.totalCents), total).style.textAlign = 'right';
+    page.add('p', t('Prestazioni sanitarie: operazione esente IVA (testo dimostrativo).'));
+    if (invoice.note) page.add('p', invoice.note);
+    if (invoice.voidedAt) page.add('p', t('Annullata: {0}', invoice.voidReason));
+    page.add('p', t('Documento dimostrativo con dati fittizi, senza valore fiscale.'));
+    page.view.print();
+  }
+  function renderInvoices({ invoices, invoiceable }) {
+    find('account-invoiceable').replaceChildren(...invoiceable.map(entry => {
+      const item = document.createElement('li');
+      const label = document.createElement('label');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.value = entry.id;
+      label.append(box, ' ' + day.format(new Date(entry.date + 'T00:00:00Z')) + ' · ' + entry.label + ' · ' + formatAmount(entry.amountCents));
+      item.append(label);
+      return item;
+    }));
+    find('account-invoice-form').hidden = invoiceable.length === 0;
+    find('account-invoices').replaceChildren(...invoices.map(invoice => {
+      const item = document.createElement('li');
+      if (invoice.voidedAt) item.classList.add('account-invoice-void');
+      item.append(cell('span', invoice.number + ' · ' + day.format(new Date(invoice.date + 'T00:00:00Z')) + ' · ' + invoice.holderName
+        + ' · ' + formatAmount(invoice.totalCents) + (invoice.voidedAt ? ' · ' + t('Annullata: {0}', invoice.voidReason) : '')));
+      const print = cell('button', t('Stampa'));
+      print.type = 'button';
+      print.addEventListener('click', () => printInvoice(invoice));
+      item.append(print);
+      if (!invoice.voidedAt) {
+        const reason = cell('input');
+        reason.maxLength = 300;
+        reason.placeholder = t('Motivo dell’annullamento');
+        reason.setAttribute('aria-label', t('Motivo dell’annullamento'));
+        const cancel = cell('button', t('Annulla fattura'));
+        cancel.type = 'button';
+        cancel.addEventListener('click', () => invoiceRequest('/' + invoice.id, { method: 'PATCH', body: { version: invoice.version, reason: reason.value } },
+          t('Fattura annullata.')));
+        item.append(reason, cancel);
+      }
+      return item;
+    }));
+  }
+  async function invoiceRequest(suffix = '', options, message) {
+    const patient = selectedPatient;
+    if (!patient) return false;
+    try {
+      const data = await request(path(patient) + '/invoices' + suffix, options);
+      if (patient !== selectedPatient) return false;
+      renderInvoices(data);
+      showInvoiceMessage(message ?? '');
+      return true;
+    } catch (error) {
+      showInvoiceMessage(error.message, true);
+      return false;
+    }
+  }
+  find('account-invoice-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const entryIds = [...find('account-invoiceable').querySelectorAll('input:checked')].map(box => box.value);
+    if (!entryIds.length) {
+      showInvoiceMessage(t('Seleziona almeno un addebito da fatturare.'), true);
+      return;
+    }
+    const done = await invoiceRequest('', { method: 'POST', body: { entryIds, date: find('account-invoice-date').value,
+      holderName: find('account-invoice-holder').value, holderTaxCode: find('account-invoice-tax').value, note: find('account-invoice-note').value } },
+    t('Fattura emessa.'));
+    if (done) ['account-invoice-holder', 'account-invoice-tax', 'account-invoice-note'].forEach(name => { find(name).value = ''; });
+  });
+
   function printWindow(title) {
     const view = window.open('', '_blank', 'width=760,height=680');
     if (!view) return null;
@@ -423,6 +597,49 @@ export function mountAccount({ request, container }) {
     page.add('p', t('Documento dimostrativo con dati fittizi, senza valore fiscale.'));
     page.view.print();
   }
+
+  householdForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const patient = selectedPatient;
+    if (!patient) return;
+    const { from, to } = Object.fromEntries(new FormData(householdForm));
+    const title = t('Estratto conto del nucleo');
+    const page = printWindow(title);
+    if (!page) return;
+    householdFeedback.hidden = true;
+    try {
+      const { household } = await request(path(patient) + '?' + new URLSearchParams({ view: 'household', from, to }));
+      if (!household || selectedPatient !== patient) {
+        page.view.close();
+        return;
+      }
+      const range = [from, to].map(date => day.format(new Date(date + 'T00:00:00Z'))).join(' – ');
+      page.add('h1', title);
+      page.add('p', t('Periodo: {0}', range));
+      const table = page.add('table');
+      table.style.width = '100%';
+      const heading = page.add('tr', undefined, page.add('thead', undefined, table));
+      for (const field of ['Paziente', 'Saldo iniziale', 'Addebiti', 'Accrediti', 'Saldo finale']) page.add('th', t(field), heading);
+      const body = page.add('tbody', undefined, table);
+      for (const member of household.members) {
+        const row = page.add('tr', undefined, body);
+        page.add('th', member.firstName + ' ' + member.lastName, row).scope = 'row';
+        for (const field of ['openingCents', 'debitsCents', 'creditsCents', 'balanceCents']) {
+          page.add('td', formatAmount(member[field]), row);
+        }
+      }
+      page.add('p', t('Addebiti {0} · Accrediti {1} · Saldo finale {2}', formatAmount(household.debitsCents),
+        formatAmount(household.creditsCents), formatAmount(household.netCents)));
+      page.add('p', t('Documento dimostrativo con dati fittizi, senza valore fiscale.'));
+      page.view.print();
+    } catch (error) {
+      page.view.close();
+      if (selectedPatient !== patient) return;
+      householdFeedback.textContent = error.message;
+      householdFeedback.classList.add('error');
+      householdFeedback.hidden = false;
+    }
+  });
 
   statementForm.addEventListener('submit', async event => {
     event.preventDefault();
@@ -522,6 +739,11 @@ export function mountAccount({ request, container }) {
     if (!force && patient?.id === selectedPatient?.id) return;
     const token = ++generation;
     selectedPatient = patient;
+    householdRequest++;
+    householdDetails.open = false;
+    householdBalances.replaceChildren();
+    householdState.textContent = '';
+    householdFeedback.hidden = true;
     blockedByUncertainSave = false;
     content.hidden = true;
     state.hidden = false;

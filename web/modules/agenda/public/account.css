@@ -123,3 +123,9 @@
 .account-plan table { width: 100%; margin: .3rem 0; }
 .account-plan tr[data-status="overdue"] td { color: #9b2c2c; font-weight: 600; }
 .account-plan tr[data-status="paid"] td { color: #1f7a4d; }
+
+.account-invoiceable { list-style: none; padding: 0; margin: .4rem 0; display: grid; gap: .25rem; }
+.account-invoices { list-style: none; padding: 0; margin: .6rem 0 0; display: grid; gap: .35rem; }
+.account-invoices li { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .35rem 0; border-bottom: 1px solid #e3e9e6; }
+.account-invoices li > span { flex: 1 1 20rem; }
+.account-invoice-void > span { color: #6b7a72; text-decoration: line-through; }

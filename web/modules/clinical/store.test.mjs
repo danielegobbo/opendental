@@ -3,6 +3,22 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { attachPatientStore } from '../patients/store.mjs';
 import { attachClinicalStore } from './store.mjs';
+import { clinicalProgressEntries } from '../agenda/public/clinical.mjs';
+import { fillNoteTemplate } from '../agenda/public/clinical-note-templates.mjs';
+
+test('clinical print history uses saved dates, inclusive filters and stable reverse order', () => {
+  const notes = [{ id: 'previous', createdAt: '2024-01-03T20:01:00Z' },
+    { id: 'today', createdAt: '2024-01-04T18:35:00Z', validatedAt: '2024-01-05T00:00:00Z' }];
+  const procedures = [{ id: 'backdated', date: '2024-01-02', createdAt: '2024-01-05T18:00:00Z' },
+    { id: 'visit', date: '2024-01-04', createdAt: '2024-01-04T10:00:00Z', tooth: '26', surfaces: 'MOD' }];
+  const chart = { notes, procedures };
+  assert.deepEqual(clinicalProgressEntries(chart).map(({ entry }) => entry.id), ['today', 'visit', 'previous', 'backdated']);
+  assert.deepEqual(clinicalProgressEntries(chart, { from: '2024-01-04', to: '2024-01-04' }), [
+    { kind: 'note', date: '2024-01-04', entry: notes[1] }, { kind: 'procedure', date: '2024-01-04', entry: procedures[1] },
+  ]);
+  assert.deepEqual(clinicalProgressEntries(chart, { from: '2024-01-05' }), []);
+  assert.deepEqual(clinicalProgressEntries(chart, { to: '2024-01-02' }).map(({ entry }) => entry.id), ['backdated']);
+});
 
 function openChart(t) {
   const db = new DatabaseSync(':memory:');
@@ -12,6 +28,30 @@ function openChart(t) {
   const second = patients.create({ firstName: 'Bia', lastName: 'Demo' }).id;
   return { chart: attachClinicalStore(db), first, second };
 }
+
+test('stores versioned, archivable note templates and fills the draft only after every prompt has a response', t => {
+  const { chart, first, second } = openChart(t);
+  const { noteTemplates } = chart;
+  const body = { name: 'Visita fittizia', text: 'Osservazione: [[Osservazione]]\nVerifica: [[Verifica]]\nRipresa: [[Osservazione]]' };
+  for (const text of ['nessun campo', 'manca [[Verifica]', '[[<tag>]]', '[[ ]]', '[[Campo]]\u0000']) {
+    assert.throws(() => noteTemplates.create({ ...body, text }), TypeError);
+  }
+  noteTemplates.create(body);
+  const [template] = noteTemplates.list();
+  assert.deepEqual(template, { ...body, id: template.id, active: true, version: 1, prompts: ['Osservazione', 'Verifica'] });
+  assert.equal(fillNoteTemplate(template, new Map([['Osservazione', 'Fittizia']])), null);
+  assert.equal(fillNoteTemplate(template, new Map([['Osservazione', ' '], ['Verifica', 'Sì']])), null);
+  const draft = fillNoteTemplate(template, new Map([['Osservazione', ' $& fittizia '], ['Verifica', ' Sì ']]));
+  assert.equal(draft, 'Osservazione: $& fittizia\nVerifica: Sì\nRipresa: $& fittizia');
+  assert.deepEqual(chart.get(first).notes, []);
+  assert.deepEqual(chart.get(second).notes, []);
+  assert.equal(noteTemplates.update(template.id, { ...body, active: false, version: 1 }), 'updated');
+  assert.equal(noteTemplates.update(template.id, { ...body, version: 1 }), 'stale');
+  assert.equal(noteTemplates.update('unknown', { ...body, version: 1 }), 'missing');
+  assert.equal(noteTemplates.list()[0].active, false);
+  assert.equal(noteTemplates.update(template.id, { ...body, active: true, version: 2 }), 'updated');
+  assert.equal(noteTemplates.list()[0].version, 3);
+});
 
 test('creates a profile once, updates matching versions and leaves other patients untouched', t => {
   const { chart, first, second } = openChart(t);
@@ -71,4 +111,19 @@ test('stores dated demo procedures with optional detail and validates codes, dat
     assert.throws(() => chart.addProcedure(first, { ...valid, ...invalid }), TypeError);
   }
   assert.deepEqual(chart.get(first).procedures, [restoration, checkup]);
+});
+
+test('records tooth status changes and returns a per-tooth history with procedures', async t => {
+  const { createAgendaStore } = await import('../agenda/store.mjs');
+  const store = createAgendaStore();
+  t.after(() => store.close());
+  const patient = store.patients.create({ firstName: 'Ana', lastName: 'Demo' }).id;
+  store.clinical.setTooth(patient, { tooth: '16', status: 'observed' });
+  store.clinical.setTooth(patient, { tooth: '16', status: 'observed' });
+  store.clinical.setTooth(patient, { tooth: '16', status: 'missing' });
+  store.clinical.setTooth(patient, { tooth: '21', status: 'present' });
+  const history = store.clinical.toothHistory(patient, '16');
+  assert.deepEqual([history.status, history.events.map(event => event.status)], ['missing', ['missing', 'observed']]);
+  assert.deepEqual(history.procedures, []);
+  assert.throws(() => store.clinical.toothHistory(patient, '99'), TypeError);
 });

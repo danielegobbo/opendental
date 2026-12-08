@@ -9,6 +9,8 @@
 .treatment-state { padding: .8rem 1.2rem; color: #526760; }
 #treatment-retry { margin: 0 1.2rem 1rem; }
 #treatment-feedback { margin: .8rem 1.1rem 0; }
+.treatment-signature { display: block; width: min(100%, 520px); height: auto; margin: .4rem 0; touch-action: none; background: white; border: 1px solid #aebfb4; border-radius: .35rem; }
+.treatment-plan code { overflow-wrap: anywhere; }
 
 .treatment-workspace {
   display: grid;

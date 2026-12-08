@@ -28,6 +28,9 @@
 .price-tools { margin: .75rem 0; padding: .6rem .8rem; border: 1px solid #d6e0da; border-radius: .6rem; }
 .price-tools summary { cursor: pointer; font-weight: 700; }
 .price-tools .table-wrap { margin: .5rem 0; }
+.price-tools caption { text-align: left; font-weight: 700; padding: .3rem .5rem; }
+#tables-history { width: min(94vw, 68rem); }
+#tables-history .table-wrap { margin-block: .65rem; }
 
 .recall-rules-list { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .35rem; }
 .recall-rules-list li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }

@@ -1,6 +1,8 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
 
 const maxBytes = 5 * 1024 * 1024;
+const maxBatchBytes = 2 * maxBytes;
+const maxBatchFiles = 10;
 const fileTypes = new Map([
   ['application/pdf', { category: 'document', label: 'Documento PDF' }],
   ['image/png', { category: 'image', label: t('Immagine PNG') }],
@@ -16,6 +18,16 @@ const folderLabels = new Map([
 const folderOptions = [...folderLabels].map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
 const sizes = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
 const dates = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
+const toothNumbers = value => value.trim().split(/[\s,]+/).filter(Boolean);
+const annotationLabels = { point: 'Punto', line: 'Linea', text: 'Testo' };
+const svgNs = 'http://www.w3.org/2000/svg';
+const clampCoordinate = value => Math.round(Math.max(0, Math.min(1, value)) * 10000) / 10000;
+
+function svgElement(tag, attributes = {}) {
+  const node = document.createElementNS(svgNs, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+}
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -70,21 +82,17 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     <button id="documents-retry" type="button" hidden>Riprova</button>
     <div id="documents-workspace" class="documents-workspace" hidden>
       <form id="documents-form" class="documents-upload">
-        <h3>Carica un allegato</h3>
-        <p id="documents-upload-hint" class="muted">Usa solo file dimostrativi con dati fittizi. PDF, PNG o JPEG, massimo 5 MiB.</p>
-        <div class="documents-controls">
-          <label for="documents-file">File dimostrativo
-            <input id="documents-file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
-              aria-describedby="documents-upload-hint" required>
-          </label>
-          <label for="documents-folder">Cartella
-            <select id="documents-folder">${folderOptions}</select>
-          </label>
-          <label for="documents-description">Descrizione
-            <input id="documents-description" maxlength="500">
-          </label>
-          <button class="primary" type="submit" disabled>Carica file</button>
-        </div>
+        <h3>Acquisisci allegati</h3>
+        <p id="documents-upload-hint" class="muted">Usa file dimostrativi PDF, PNG o JPEG. Fino a 10 file, 5 MiB per file e 10 MiB complessivi.</p>
+        <label for="documents-file">File dimostrativi
+          <input id="documents-file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+            aria-describedby="documents-upload-hint" multiple>
+        </label>
+        <fieldset id="documents-queue" hidden>
+          <legend>Allegati da acquisire</legend>
+          <div id="documents-queue-entries"></div>
+        </fieldset>
+        <button class="primary" type="submit" disabled>Acquisisci file</button>
         <p id="documents-upload-feedback" class="feedback" role="status" hidden></p>
       </form>
       <section class="documents-library" aria-labelledby="documents-list-title">
@@ -97,6 +105,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
           <label>Cartella
             <select name="folder"><option value="">Tutte</option>${folderOptions}</select>
           </label>
+          <label>Dente FDI <input name="tooth" inputmode="numeric" maxlength="2"></label>
           <label>Dal <input name="from" type="date"></label>
           <label>Al <input name="to" type="date"></label>
           <label class="documents-check"><input name="archived" type="checkbox"> Mostra archiviati</label>
@@ -107,6 +116,29 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
         </p>
         <p id="documents-empty" class="muted">Nessun allegato caricato.</p>
         <ul id="documents-list" class="documents-list" hidden></ul>
+      </section>
+      <section class="documents-consents" aria-labelledby="documents-letters-title">
+        <h3 id="documents-letters-title">Lettere da modello</h3>
+        <p class="muted">Compila una lettera con i dati del paziente, controlla l’anteprima e salvala come PDF negli allegati.</p>
+        <form id="documents-letter-form">
+          <div class="documents-controls">
+            <label>Modello
+              <select id="documents-letter-template">
+                <option value="referral">Lettera di invio a specialista</option>
+                <option value="attendance">Certificato di presenza</option>
+                <option value="postop">Istruzioni post-intervento</option>
+              </select>
+            </label>
+            <label>Destinatario <input id="documents-letter-recipient" maxlength="120"></label>
+            <label>Testo aggiuntivo <input id="documents-letter-note" maxlength="1500"></label>
+          </div>
+          <div class="documents-actions">
+            <button type="submit">Anteprima lettera</button>
+            <button type="button" id="documents-letter-save" class="primary" disabled>Salva PDF negli allegati</button>
+          </div>
+        </form>
+        <p id="documents-letter-feedback" class="feedback" role="status" hidden></p>
+        <pre id="documents-letter-preview" class="documents-letter-preview" hidden></pre>
       </section>
       <section class="documents-consents" aria-labelledby="documents-consents-title">
         <h3 id="documents-consents-title">Consensi firmati</h3>
@@ -147,6 +179,21 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
         <button type="button" data-tool="reset">Ripristina vista</button>
       </div>
       <div id="documents-preview-content" class="documents-preview-content"></div>
+      <section id="documents-annotations" aria-labelledby="documents-annotations-title" hidden>
+        <h3 id="documents-annotations-title">Annotazioni immagine</h3>
+        <div class="documents-viewer-tools" id="documents-annotation-controls" hidden>
+          <label>Strumento annotazione <select id="documents-annotation-kind">
+            <option value="">Seleziona</option><option value="point">Punto</option>
+            <option value="line">Linea</option><option value="text">Testo</option>
+          </select></label>
+          <label id="documents-annotation-text-label" hidden>Testo <input id="documents-annotation-text" maxlength="120"></label>
+          <button type="button" class="primary" id="documents-annotations-save" disabled>Salva annotazioni</button>
+        </div>
+        <p id="documents-annotation-hint" class="muted" hidden>Seleziona un punto sull’immagine. Per una linea seleziona due punti. Puoi usare le frecce e Invio sull’immagine.</p>
+        <p id="documents-annotation-state" class="feedback" role="status" hidden></p>
+        <button type="button" id="documents-annotations-reload" hidden>Ricarica annotazioni</button>
+        <ol id="documents-annotation-list"></ol>
+      </section>
       <div class="dialog-actions">
         <button id="documents-preview-close" type="button">Chiudi anteprima</button>
       </div>
@@ -160,6 +207,8 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
         <label>Nome file <input name="name" maxlength="160" required></label>
         <label>Cartella <select name="folder">${folderOptions}</select></label>
         <label>Descrizione <textarea name="description" maxlength="500" rows="3"></textarea></label>
+        <label>Data di acquisizione <input name="acquiredOn" type="date"></label>
+        <label>Denti FDI (separati da virgola o spazio) <input name="teeth" maxlength="207"></label>
         <label data-visit>Appuntamento <select name="appointmentId"></select></label>
       </div>
       <p class="feedback" role="status" hidden></p>
@@ -178,6 +227,8 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   const form = $('#documents-form');
   const input = $('#documents-file');
   const upload = form.querySelector('button[type="submit"]');
+  const queue = $('#documents-queue');
+  const entries = $('#documents-queue-entries');
   const uploadFeedback = $('#documents-upload-feedback');
   const list = $('#documents-list');
   const empty = $('#documents-empty');
@@ -192,10 +243,17 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   const visitLabel = editor.querySelector('[data-visit]');
   const visit = editForm.elements.appointmentId;
   const editClose = editor.querySelector('[data-close]');
-  const uploadFolder = $('#documents-folder');
-  const uploadDescription = $('#documents-description');
   const showArchived = filters.querySelector('[name="archived"]');
   const viewerTools = container.querySelector('.documents-viewer-tools');
+  const annotationsPanel = $('#documents-annotations');
+  const annotationControls = $('#documents-annotation-controls');
+  const annotationKind = $('#documents-annotation-kind');
+  const annotationText = $('#documents-annotation-text');
+  const annotationList = $('#documents-annotation-list');
+  const annotationState = $('#documents-annotation-state');
+  const annotationHint = $('#documents-annotation-hint');
+  const annotationSave = $('#documents-annotations-save');
+  const annotationReload = $('#documents-annotations-reload');
   const consentForm = $('#documents-consent-form');
   const consentTemplate = $('#documents-consent-template');
   const consentSigner = $('#documents-consent-signer');
@@ -211,31 +269,182 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   let generation = 0;
   let saving = false;
   let attachments = [];
+  const pending = new Map();
   let editing;
   let editSaving = false;
+  let annotationView = null;
 
   function endpoint() {
     return '/api/patients/' + encodeURIComponent(selected.id) + '/documents';
+  }
+
+  function renderAnnotations(context) {
+    const editable = canEdit && context.version !== null && context.ready;
+    const working = editable && !context.busy && !context.conflict;
+    const placing = working && Boolean(annotationKind.value);
+    annotationControls.hidden = !editable;
+    annotationHint.hidden = !placing;
+    annotationKind.disabled = !working;
+    annotationText.disabled = !working;
+    $('#documents-annotation-text-label').hidden = annotationKind.value !== 'text';
+    annotationSave.disabled = !working || !context.dirty;
+    annotationReload.hidden = !context.conflict && context.version !== null || context.busy;
+    context.overlay.classList.toggle('is-placing', placing);
+    context.overlay.tabIndex = placing ? 0 : -1;
+    context.overlay.setAttribute('aria-hidden', String(!placing));
+    context.overlay.replaceChildren();
+    annotationList.replaceChildren();
+    for (const [index, annotation] of context.entries.entries()) {
+      const { x, y, endX, endY, kind, text } = annotation;
+      if (kind === 'line') context.overlay.append(svgElement('line', { x1: x * 1000, y1: y * 1000, x2: endX * 1000, y2: endY * 1000 }));
+      context.overlay.append(svgElement('circle', { cx: x * 1000, cy: y * 1000, r: 12 }));
+      const number = svgElement('text', { x: Math.min(966, x * 1000 + 14), y: Math.max(32, y * 1000 - 14) });
+      number.textContent = String(index + 1);
+      context.overlay.append(number);
+      const item = element('li', text ?? t(annotationLabels[kind]));
+      if (editable) {
+        const remove = element('button', t('Rimuovi'));
+        remove.type = 'button';
+        remove.disabled = !working;
+        remove.setAttribute('aria-label', t('Rimuovi annotazione {0}', index + 1));
+        remove.addEventListener('click', () => {
+          context.entries.splice(index, 1);
+          context.dirty = true;
+          renderAnnotations(context);
+          annotationSave.focus();
+        });
+        item.append(' ', remove);
+      }
+      annotationList.append(item);
+    }
+    if (placing) {
+      const { x, y } = context.keyboardPoint;
+      context.overlay.append(svgElement('circle', { cx: x * 1000, cy: y * 1000, r: 20, class: 'documents-annotation-cursor' }));
+    }
+    if (context.firstPoint) {
+      const { x, y } = context.firstPoint;
+      context.overlay.append(svgElement('circle', { cx: x * 1000, cy: y * 1000, r: 12 }));
+    }
+  }
+
+  function placeAnnotation(context, position) {
+    if (annotationView !== context || context.overlay.tabIndex < 0) return;
+    if (context.entries.length >= 30) return feedback(annotationState, t('Sono consentite al massimo 30 annotazioni per immagine.'), true);
+    const kind = annotationKind.value;
+    const text = annotationText.value.trim();
+    if (kind === 'text' && !text) {
+      annotationText.focus();
+      return feedback(annotationState, t('Scrivi il testo dell’annotazione.'), true);
+    }
+    if (kind === 'line' && !context.firstPoint) {
+      context.firstPoint = position;
+      renderAnnotations(context);
+      return feedback(annotationState, t('Seleziona il secondo punto della linea.'));
+    }
+    if (kind === 'line' && context.firstPoint.x === position.x && context.firstPoint.y === position.y) {
+      return feedback(annotationState, t('Scegli un secondo punto diverso dal primo.'), true);
+    }
+    const entry = kind === 'line' ? { kind, ...context.firstPoint, endX: position.x, endY: position.y } : { kind, ...position };
+    if (kind === 'text') entry.text = text;
+    context.entries.push(entry);
+    context.firstPoint = null;
+    context.dirty = true;
+    feedback(annotationState);
+    renderAnnotations(context);
+  }
+
+  async function loadAnnotations(context) {
+    context.busy = true;
+    feedback(annotationState, t('Caricamento delle annotazioni…'));
+    renderAnnotations(context);
+    try {
+      const data = await request(context.url);
+      if (annotationView !== context || !dialog.open) return;
+      Object.assign(context, { version: data.version, entries: data.annotations, conflict: false, dirty: false, firstPoint: null });
+      context.attachment.version = data.version;
+      feedback(annotationState);
+    } catch (error) {
+      if (annotationView === context && dialog.open) feedback(annotationState, error.message, true);
+    } finally {
+      context.busy = false;
+      if (annotationView === context && dialog.open) renderAnnotations(context);
+    }
+  }
+
+  async function saveAnnotations() {
+    const context = annotationView;
+    if (!context || annotationSave.disabled) return;
+    context.busy = true;
+    renderAnnotations(context);
+    try {
+      const { version, annotations } = await request(context.url, {
+        method: 'PATCH', body: { version: context.version, annotations: context.entries },
+      });
+      if (annotationView !== context || !dialog.open) return;
+      Object.assign(context, { version, entries: annotations, dirty: false, firstPoint: null });
+      context.attachment.version = version;
+      feedback(annotationState, t('Annotazioni salvate.'));
+    } catch (error) {
+      if (annotationView !== context || !dialog.open) return;
+      context.conflict = error.status === 409;
+      feedback(annotationState, error.message, true);
+    } finally {
+      context.busy = false;
+      if (annotationView === context && dialog.open) renderAnnotations(context);
+    }
   }
 
   function showPreview(attachment, url) {
     previewName.textContent = attachment.name;
     const image = element('img');
     image.alt = t('Anteprima di ') + attachment.name;
-    image.hidden = true;
+    const stage = element('div', undefined, 'documents-image-stage');
+    stage.hidden = true;
+    const overlay = svgElement('svg', { viewBox: '0 0 1000 1000', preserveAspectRatio: 'none',
+      class: 'documents-image-overlay', role: 'button', 'aria-label': t('Posiziona annotazione'), tabindex: '-1' });
+    stage.append(image, overlay);
+    const context = { attachment, url: url + '?include=annotations', overlay, version: null, entries: [],
+      busy: false, conflict: false, dirty: false, ready: false, firstPoint: null, keyboardPoint: { x: .5, y: .5 } };
+    annotationView = context;
+    annotationKind.value = '';
+    annotationText.value = '';
+    annotationsPanel.hidden = false;
+    renderAnnotations(context);
     const status = element('p', t('Caricamento anteprima…'), 'muted');
     status.setAttribute('role', 'status');
     image.addEventListener('load', () => {
-      image.hidden = false;
+      stage.hidden = false;
       status.hidden = true;
+      context.ready = true;
+      if (annotationView === context) renderAnnotations(context);
     }, { once: true });
     image.addEventListener('error', () => {
       status.textContent = t('Anteprima non disponibile.');
     }, { once: true });
-    previewContent.replaceChildren(status, image);
+    overlay.addEventListener('click', event => {
+      const matrix = overlay.getScreenCTM();
+      if (!matrix) return;
+      const position = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+      placeAnnotation(context, { x: clampCoordinate(position.x / 1000), y: clampCoordinate(position.y / 1000) });
+    });
+    overlay.addEventListener('keydown', event => {
+      if (overlay.tabIndex < 0) return;
+      const offsets = { ArrowLeft: [-.02, 0], ArrowRight: [.02, 0], ArrowUp: [0, -.02], ArrowDown: [0, .02] };
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        placeAnnotation(context, context.keyboardPoint);
+      } else if (Object.hasOwn(offsets, event.key)) {
+        event.preventDefault();
+        const [dx, dy] = offsets[event.key];
+        context.keyboardPoint = { x: clampCoordinate(context.keyboardPoint.x + dx), y: clampCoordinate(context.keyboardPoint.y + dy) };
+        renderAnnotations(context);
+      }
+    });
+    previewContent.replaceChildren(status, stage);
     resetView();
     image.src = url + '?preview=1';
     dialog.showModal();
+    loadAnnotations(context);
   }
 
   const compareIds = new Set();
@@ -248,6 +457,8 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   compareButton.addEventListener('click', () => {
     const chosen = attachments.filter(item => compareIds.has(item.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     if (chosen.length !== 2) return;
+    annotationView = null;
+    annotationsPanel.hidden = true;
     previewName.textContent = chosen.map(item => item.name).join(' ↔ ');
     const grid = element('div', undefined, 'documents-compare-grid');
     for (const item of chosen) {
@@ -266,7 +477,8 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   function applyView() {
     // Gli strumenti agiscono su tutte le immagini mostrate, anche nel confronto affiancato.
     for (const image of previewContent.querySelectorAll('img')) {
-      image.style.transform = `rotate(${view.rotation}deg) scale(${view.zoom})`;
+      const surface = image.closest('.documents-image-stage') ?? image;
+      surface.style.transform = `rotate(${view.rotation}deg) scale(${view.zoom})`;
       image.style.filter = `brightness(${view.brightness}%) contrast(${view.contrast}%)` + (view.invert ? ' invert(1)' : '');
     }
   }
@@ -286,11 +498,12 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     const folder = filter('folder');
     const from = filter('from');
     const to = filter('to');
+    const tooth = filter('tooth').trim();
     const documents = attachments.filter(attachment => {
-      const date = attachment.createdAt.slice(0, 10);
+      const date = attachment.acquiredOn || attachment.createdAt.slice(0, 10);
       return (!name || attachment.name.normalize('NFC').toLocaleLowerCase(locale).includes(name))
         && (!category || category === attachment.category) && (!folder || folder === attachment.folder)
-        && (!from || date >= from) && (!to || date <= to);
+        && (!from || date >= from) && (!to || date <= to) && (!tooth || attachment.teeth?.includes(tooth));
     });
     const rows = documents.map(attachment => {
       const row = element('li');
@@ -302,6 +515,11 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
         attachment.archivedAt && t('Archiviato'),
       ].filter(Boolean).join(' · ');
       information.append(element('strong', attachment.name), element('p', description, 'muted'));
+      const acquisition = [
+        attachment.acquiredOn && t('Acquisito il {0}', dates.format(new Date(attachment.acquiredOn + 'T00:00:00Z'))),
+        attachment.teeth?.length && t('Denti FDI {0}', attachment.teeth.join(', ')),
+      ].filter(Boolean).join(' · ');
+      if (acquisition) information.append(element('p', acquisition, 'muted'));
       if (attachment.description) information.append(element('p', attachment.description, 'documents-note'));
       if (attachment.archivedAt) row.classList.add('documents-archived');
       const actions = element('div', undefined, 'documents-actions');
@@ -419,6 +637,9 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     editForm.elements.name.value = attachment.name;
     editForm.elements.folder.value = attachment.folder ?? 'altro';
     editForm.elements.description.value = attachment.description ?? '';
+    editForm.elements.acquiredOn.max = new Date().toISOString().slice(0, 10);
+    editForm.elements.acquiredOn.value = attachment.acquiredOn ?? '';
+    editForm.elements.teeth.value = attachment.teeth?.join(', ') ?? '';
     visit.replaceChildren(new Option(t('Nessun appuntamento collegato'), ''));
     visit.disabled = true;
     visitLabel.hidden = !canLink;
@@ -442,6 +663,39 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     }
   }
 
+  function updateQueue() {
+    queue.hidden = pending.size === 0;
+    queue.disabled = saving;
+    input.disabled = saving;
+    upload.disabled = saving || pending.size === 0;
+  }
+
+  function stageFile(file, details) {
+    const row = element('div', undefined, 'documents-queue-entry');
+    row.innerHTML = translateMarkup(`
+      <div class="documents-queue-head"><strong></strong><button type="button">Rimuovi</button></div>
+      <div class="documents-controls">
+        <label>Cartella <select name="folder">${folderOptions}</select></label>
+        <label>Descrizione <input name="description" maxlength="500"></label>
+        <label>Data di acquisizione <input type="date" name="acquiredOn"></label>
+        <label>Denti FDI (separati da virgola o spazio) <input name="teeth" maxlength="207"></label>
+      </div>`);
+    row.querySelector('strong').textContent = file.name + ' · ' + formatSize(file.size);
+    row.querySelector('[name="folder"]').value = 'altro';
+    row.querySelector('[name="acquiredOn"]').max = new Date().toISOString().slice(0, 10);
+    const remove = row.querySelector('button');
+    remove.setAttribute('aria-label', t('Rimuovi {0}', file.name));
+    remove.addEventListener('click', () => {
+      pending.delete(row);
+      row.remove();
+      feedback(uploadFeedback);
+      updateQueue();
+      input.focus();
+    });
+    pending.set(row, { file, details });
+    entries.append(row);
+  }
+
   async function select(patient, { force = false } = {}) {
     if (!force && patient?.id === selected?.id) return;
     const token = ++generation;
@@ -450,6 +704,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     editSaving = false;
     if (editor.open) editor.close();
     attachments = [];
+    annotationView = null;
     if (dialog.open) dialog.close();
     previewName.textContent = '';
     previewContent.replaceChildren();
@@ -458,12 +713,13 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     retry.hidden = true;
     subject.textContent = patient ? patient.firstName + ' ' + patient.lastName : '';
     form.reset();
+    pending.clear();
+    entries.replaceChildren();
     consentForm.reset();
     clearSignature();
     consentList.replaceChildren();
     feedback(consentFeedback);
-    input.disabled = false;
-    upload.disabled = true;
+    updateQueue();
     feedback(uploadFeedback);
     state.hidden = false;
     state.textContent = patient ? t('Caricamento degli allegati…') : t('Seleziona un paziente per consultare i file.');
@@ -484,52 +740,83 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   }
 
   retry.addEventListener('click', () => select(selected, { force: true }));
-  closePreview.addEventListener('click', () => dialog.close());
+  const mayDiscardAnnotations = () => !annotationView?.dirty || window.confirm(t('Scartare le modifiche alle annotazioni?'));
+  closePreview.addEventListener('click', () => { if (mayDiscardAnnotations()) dialog.close(); });
+  dialog.addEventListener('cancel', event => { if (!mayDiscardAnnotations()) event.preventDefault(); });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
+    annotationView = null;
+    annotationsPanel.hidden = true;
     previewContent.replaceChildren();
     previewName.textContent = '';
   });
+  annotationSave.addEventListener('click', saveAnnotations);
+  annotationReload.addEventListener('click', () => {
+    if (annotationView && mayDiscardAnnotations()) loadAnnotations(annotationView);
+  });
+  annotationKind.addEventListener('change', () => {
+    if (!annotationView) return;
+    annotationView.firstPoint = null;
+    renderAnnotations(annotationView);
+    feedback(annotationState);
+  });
   input.addEventListener('change', () => {
-    upload.disabled = true;
     feedback(uploadFeedback);
-    const file = input.files[0];
-    if (!file) return;
+    const files = [...input.files];
+    input.value = '';
+    if (!files.length) return;
     try {
-      detailsFor(file);
-      upload.disabled = false;
+      if (pending.size + files.length > maxBatchFiles) throw new Error(t('Seleziona da 1 a 10 allegati per acquisizione.'));
+      const currentBytes = [...pending.values()].reduce((sum, { file }) => sum + file.size, 0);
+      if (files.reduce((sum, file) => sum + file.size, currentBytes) > maxBatchBytes) {
+        throw new Error(t('L’acquisizione supera il limite complessivo di 10 MiB.'));
+      }
+      const batch = files.map(file => {
+        try {
+          return { file, details: detailsFor(file) };
+        } catch (error) {
+          throw new Error(file.name + ': ' + error.message);
+        }
+      });
+      for (const { file, details } of batch) stageFile(file, details);
+      updateQueue();
     } catch (error) {
       feedback(uploadFeedback, error.message, true);
     }
   });
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    const file = input.files[0];
-    if (saving || !selected || !file) return;
+    if (!canEdit || saving || !selected || !pending.size) return;
     const token = generation;
     const url = endpoint();
     saving = true;
-    input.disabled = true;
-    upload.disabled = true;
-    feedback(uploadFeedback, t('Caricamento del file…'));
+    updateQueue();
+    feedback(uploadFeedback, t('Acquisizione degli allegati…'));
     try {
-      const details = detailsFor(file);
-      const contentBase64 = await readBase64(file);
+      const files = await Promise.all([...pending].map(async ([row, { file, details }]) => {
+        const value = name => row.querySelector('[name="' + name + '"]').value;
+        const folder = value('folder');
+        const description = value('description');
+        const acquiredOn = value('acquiredOn');
+        const teeth = toothNumbers(value('teeth'));
+        return { ...details, folder, description, acquiredOn, teeth, contentBase64: await readBase64(file) };
+      }));
       if (token !== generation) return;
       const { documents } = await request(url + '?include=edit' + (showArchived.checked ? '&archived=1' : ''), {
-        method: 'POST', body: { ...details, contentBase64, folder: uploadFolder.value, description: uploadDescription.value },
+        method: 'POST', body: { files },
       });
       if (token !== generation) return;
       render(documents);
       form.reset();
-      feedback(uploadFeedback, t('File caricato.'));
+      pending.clear();
+      entries.replaceChildren();
+      feedback(uploadFeedback, files.length === 1 ? t('File caricato.') : t('Allegati acquisiti: {0}.', files.length));
     } catch (error) {
       if (token === generation) feedback(uploadFeedback, error.message, true);
     } finally {
       if (token === generation) {
         saving = false;
-        input.disabled = false;
-        upload.disabled = !input.files.length;
+        updateQueue();
       }
     }
   });
@@ -617,6 +904,48 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     }
   });
   consentForm.hidden = !canEdit;
+  const letterFeedback = $('#documents-letter-feedback');
+  const letterPreview = $('#documents-letter-preview');
+  const letterSave = $('#documents-letter-save');
+  const letterBody = () => ({ template: $('#documents-letter-template').value,
+    recipient: $('#documents-letter-recipient').value, note: $('#documents-letter-note').value });
+  const resetLetter = () => {
+    letterPreview.hidden = true;
+    letterSave.disabled = true;
+    feedback(letterFeedback);
+  };
+  $('#documents-letter-form').addEventListener('input', resetLetter);
+  $('#documents-letter-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!selected) return;
+    const token = generation;
+    try {
+      const letter = await request('/api/patients/' + encodeURIComponent(selected.id) + '/letters?' + new URLSearchParams(letterBody()));
+      if (token !== generation) return;
+      letterPreview.textContent = [letter.title, '', ...letter.paragraphs].join('\n');
+      letterPreview.hidden = false;
+      letterSave.disabled = !canEdit;
+      feedback(letterFeedback);
+    } catch (error) {
+      if (token === generation) feedback(letterFeedback, error.message, true);
+    }
+  });
+  letterSave.addEventListener('click', async () => {
+    if (!selected || letterSave.disabled) return;
+    const token = generation;
+    letterSave.disabled = true;
+    try {
+      const { documents } = await request('/api/patients/' + encodeURIComponent(selected.id) + '/letters', { method: 'POST', body: letterBody() });
+      if (token !== generation) return;
+      render(documents);
+      feedback(letterFeedback, t('Lettera salvata negli allegati.'));
+    } catch (error) {
+      if (token === generation) {
+        feedback(letterFeedback, error.message, true);
+        letterSave.disabled = false;
+      }
+    }
+  });
   form.hidden = !canEdit;
   editClose.addEventListener('click', () => editor.close());
   editor.addEventListener('cancel', event => { if (editSaving) event.preventDefault(); });
@@ -627,6 +956,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     const body = {
       name: editForm.elements.name.value, version: editing.version,
       folder: editForm.elements.folder.value, description: editForm.elements.description.value,
+      acquiredOn: editForm.elements.acquiredOn.value, teeth: toothNumbers(editForm.elements.teeth.value),
     };
     if (canLink && !visit.disabled) body.appointmentId = visit.value || null;
     editSaving = true;

@@ -1,4 +1,4 @@
-import { locale, t, translateMarkup } from './i18n.mjs';
+import { locale, t, translate, translateMarkup } from './i18n.mjs';
 
 const statuses = { pending: t('Da fare'), completed: t('Completato'), cancelled: t('Annullato') };
 const channels = { phone: t('Telefono'), email: 'E-mail', sms: 'SMS', 'in-person': t('Di persona'), other: t('Altro') };
@@ -41,6 +41,18 @@ export function mountRecalls({ request, container, onPatient }) {
           <form id="recall-filter" class="recalls-filter">
             <label for="recall-through">Scadenza fino al</label>
             <input id="recall-through" type="date" min="2000-01-01" max="2099-12-31" required>
+            <label><input id="recall-show-deferred" type="checkbox"> Mostra contatti sospesi</label>
+            <label for="recall-contact-filter">Ultimo esito</label>
+            <select id="recall-contact-filter">
+              <option value="any">Tutti</option>
+              <option value="uncontacted">Mai contattato</option>
+            </select>
+            <label for="recall-appointment-filter">Prossimo appuntamento</label>
+            <select id="recall-appointment-filter">
+              <option value="any">Tutti</option>
+              <option value="scheduled">Con appuntamento</option>
+              <option value="missing">Senza appuntamento</option>
+            </select>
             <button type="submit">Filtra richiami</button>
           </form>
         </div>
@@ -56,6 +68,17 @@ export function mountRecalls({ request, container, onPatient }) {
           </fieldset>
           <p id="recall-bulk-feedback" class="feedback" role="status" hidden></p>
         </form>
+        <details class="recall-campaign">
+          <summary>Campagna automatica</summary>
+          <p class="muted">Prepara un messaggio per ogni paziente con richiami fino alla data scelta, sul canale preferito (SMS o e-mail). Esclude i contatti degli ultimi 14 giorni e chi preferisce telefono o visita. La demo registra l’invio nello storico senza inviare messaggi reali.</p>
+          <form id="recall-campaign-form" class="recalls-filter">
+            <label>Canale predefinito <select id="recall-campaign-channel"><option value="sms">SMS</option><option value="email">E-mail</option></select></label>
+            <button type="submit">Anteprima campagna</button>
+            <button type="button" id="recall-campaign-send" class="primary" disabled>Registra invii</button>
+          </form>
+          <p id="recall-campaign-feedback" class="feedback" role="status" hidden></p>
+          <ul id="recall-campaign-list" class="recall-campaign-list"></ul>
+        </details>
       </section>
       <section aria-labelledby="recall-patient-title">
         <header class="recalls-patient-head">
@@ -122,6 +145,10 @@ export function mountRecalls({ request, container, onPatient }) {
   const $ = (selector) => container.querySelector(selector);
   const formFilter = $('#recall-filter');
   const through = $('#recall-through');
+  const showDeferred = $('#recall-show-deferred');
+  const contactFilter = $('#recall-contact-filter');
+  const appointmentFilter = $('#recall-appointment-filter');
+  contactFilter.append(...Object.entries(outcomes).map(([value, name]) => new Option(name, value)));
   const queueState = $('#recall-queue-state');
   const queue = $('#recall-queue');
   const patientName = $('#recall-patient-name');
@@ -168,6 +195,51 @@ export function mountRecalls({ request, container, onPatient }) {
     return '/api/patients/' + encodeURIComponent(patient.id);
   }
 
+  const campaignFeedback = $('#recall-campaign-feedback');
+  const campaignSend = $('#recall-campaign-send');
+  const skipReasons = {
+    'recent-contact': 'contattato negli ultimi 14 giorni', 'preferred-manual': 'preferisce telefono o visita',
+    'missing-phone': 'telefono mancante', 'missing-email': 'e-mail mancante', 'same-patient': 'incluso nel messaggio precedente',
+  };
+  function campaignMessage(text = '', error = false) {
+    campaignFeedback.textContent = text;
+    campaignFeedback.classList.toggle('error', error);
+    campaignFeedback.hidden = !text;
+  }
+  function renderCampaign({ send, skipped }) {
+    $('#recall-campaign-list').replaceChildren(
+      ...send.map(item => {
+        const row = element('li');
+        row.append(element('strong', item.name + ' · ' + item.channel.toUpperCase() + ' ' + item.address), element('p', item.message, 'muted'));
+        return row;
+      }),
+      ...skipped.map(item => element('li', item.name + ' · ' + item.title + ' — ' + t('escluso: {0}', t(skipReasons[item.reason] ?? item.reason)), 'muted')));
+    campaignSend.disabled = send.length === 0;
+  }
+  async function campaign(method) {
+    const channel = $('#recall-campaign-channel').value;
+    try {
+      const plan = method === 'POST'
+        ? await request('/api/recalls/campaign', { method, body: { through: queueThrough, channel } })
+        : await request('/api/recalls/campaign?' + new URLSearchParams({ through: queueThrough, channel }));
+      if (method === 'POST') {
+        campaignMessage(t('Invii registrati: {0}.', plan.send.length));
+        campaignSend.disabled = true;
+        loadQueue();
+      } else {
+        renderCampaign(plan);
+        campaignMessage(t('{0} messaggi pronti, {1} esclusi.', plan.send.length, plan.skipped.length));
+      }
+    } catch (error) {
+      campaignMessage(error.message, true);
+    }
+  }
+  $('#recall-campaign-form').addEventListener('submit', event => {
+    event.preventDefault();
+    campaign('GET');
+  });
+  campaignSend.addEventListener('click', () => campaign('POST'));
+
   async function loadQueue(until = queueThrough) {
     queueStarted = true;
     queueThrough = until;
@@ -176,7 +248,10 @@ export function mountRecalls({ request, container, onPatient }) {
     queueState.textContent = t('Caricamento dei richiami…');
     queue.hidden = true;
     try {
-      const result = await request('/api/recalls?' + new URLSearchParams({ through: until, details: '1' }));
+      const result = await request('/api/recalls?' + new URLSearchParams({
+        through: until, details: '1', contact: contactFilter.value, appointment: appointmentFilter.value,
+        ...(showDeferred.checked && { deferred: '1' }),
+      }));
       if (token !== queueGeneration) return;
       const today = todayUtc();
       const rows = result.recalls.map(recall => {
@@ -184,9 +259,11 @@ export function mountRecalls({ request, container, onPatient }) {
         const info = element('div', undefined, 'recall-info');
         const name = recall.firstName + ' ' + recall.lastName;
         const due = t('Scadenza ') + formatDate(recall.dueDate);
+        const deferred = recall.contactAfter > today;
         const pick = element('input');
         pick.type = 'checkbox';
         pick.className = 'recall-pick';
+        pick.disabled = deferred;
         pick.value = recall.id;
         pick.dataset.patient = recall.patientId;
         pick.setAttribute('aria-label', t('Seleziona il richiamo di ') + name);
@@ -194,6 +271,10 @@ export function mountRecalls({ request, container, onPatient }) {
         const title = element('strong', recall.title);
         if (recall.dueDate < today) title.append(' ', element('span', t('Scaduto'), 'recall-overdue'));
         const lines = [name + ' · ' + due];
+        if (recall.preferredContactChannel && channels[recall.preferredContactChannel]) {
+          lines.push(t('Canale di contatto preferito: {0}', channels[recall.preferredContactChannel]));
+        }
+        if (deferred) lines.push(t('Contatto sospeso fino al {0} · {1}', formatDate(recall.contactAfter), recall.deferralReason));
         if (recall.lastContactAt) {
           lines.push(t('Ultimo contatto ') + formatDate(recall.lastContactAt.slice(0, 10)) + ' · '
             + (outcomes[recall.lastOutcome] ?? recall.lastOutcome) + ' (' + recall.contacts + ')');
@@ -201,8 +282,11 @@ export function mountRecalls({ request, container, onPatient }) {
         if (recall.nextAppointmentAt) lines.push(t('Appuntamento il ') + formatDate(recall.nextAppointmentAt.slice(0, 10)));
         info.append(title, ...lines.map(line => element('p', line, 'muted')));
         const message = action(t('Copia messaggio'), t('Copia il messaggio per ') + name, async () => {
-          const text = t('Gentile {0}, le ricordiamo che è il momento del richiamo «{1}» (scadenza {2}). Ci contatti per fissare l’appuntamento.',
-            recall.firstName, recall.title, formatDate(recall.dueDate));
+          const language = recall.preferredLanguage || locale;
+          const messageDate = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeZone: 'UTC' })
+            .format(new Date(recall.dueDate + 'T00:00:00Z'));
+          const text = translate(language, 'Gentile {0}, le ricordiamo che è il momento del richiamo «{1}» (scadenza {2}). Ci contatti per fissare l’appuntamento.',
+            recall.firstName, translate(language, recall.title), messageDate);
           try {
             await navigator.clipboard.writeText(text);
             notify(bulkFeedback, t('Messaggio copiato negli appunti.'));
@@ -211,7 +295,8 @@ export function mountRecalls({ request, container, onPatient }) {
           }
         });
         const buttons = element('div', undefined, 'recall-actions');
-        buttons.append(message, action(t('Apri paziente'), t('Apri scheda di ') + name, () => onPatient(recall.patientId)));
+        if (!deferred) buttons.append(message);
+        buttons.append(action(t('Apri paziente'), t('Apri scheda di ') + name, () => onPatient(recall.patientId)));
         row.append(pick, info, buttons);
         return row;
       });
@@ -225,6 +310,51 @@ export function mountRecalls({ request, container, onPatient }) {
     } catch (error) {
       if (token === queueGeneration) queueState.textContent = error.message;
     }
+  }
+
+  function appendContactDeferral(recall, info, actions) {
+    const active = recall.contactAfter > todayUtc();
+    if (active) {
+      info.append(element('p', t('Contatto sospeso fino al {0} · {1}', formatDate(recall.contactAfter), recall.deferralReason), 'muted'));
+      actions.append(action(t('Riattiva contatto'), t('Riattiva contatto') + ' · ' + recall.title,
+        () => setContactDeferral(recall, null)));
+      return;
+    }
+    const form = element('form', undefined, 'recall-actions');
+    form.hidden = true;
+    const dateLabel = element('label', t('Sospendi contatto fino al'));
+    const date = element('input');
+    date.type = 'date';
+    const tomorrow = new Date();
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    date.min = tomorrow.toISOString().slice(0, 10);
+    date.max = '2099-12-31';
+    date.value = date.min;
+    date.required = true;
+    dateLabel.append(date);
+    const reasonLabel = element('label', t('Motivo della sospensione'));
+    const reason = element('input');
+    reason.required = true;
+    reason.maxLength = 300;
+    reasonLabel.append(reason);
+    const save = element('button', t('Salva'));
+    save.type = 'submit';
+    form.append(dateLabel, reasonLabel, save);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      setContactDeferral(recall, date.value, reason.value);
+    });
+    actions.append(action(t('Sospendi contatto'), t('Sospendi contatto') + ' · ' + recall.title, () => {
+      form.hidden = !form.hidden;
+      if (!form.hidden) date.focus();
+    }));
+    info.append(form);
+  }
+
+  function setContactDeferral(recall, contactAfter, reason) {
+    mutate({ suffix: '/recalls/' + encodeURIComponent(recall.id), method: 'PATCH',
+      body: { contactAfter, reason, version: recall.version }, feedback: recallFeedback,
+      message: contactAfter ? t('Contatto sospeso.') : t('Contatto riattivato.'), changeQueue: true });
   }
 
   function renderPatient({ recalls, communications: entries }) {
@@ -244,6 +374,7 @@ export function mountRecalls({ request, container, onPatient }) {
       status.dataset.status = recall.status;
       actions.append(status);
       if (recall.status === 'pending') {
+        appendContactDeferral(recall, info, actions);
         const postpone = element('form', undefined, 'recall-actions');
         postpone.hidden = true;
         const label = element('label', t('Nuova scadenza'));

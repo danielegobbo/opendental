@@ -138,3 +138,8 @@
 .recall-bulk legend { font-weight: 700; margin-bottom: .35rem; }
 .recall-overdue { font-size: .75rem; color: #9b2c2c; background: #fde8e8; border-radius: 999px; padding: .05rem .45rem; font-weight: 600; }
 .recall-bulk { margin-top: .75rem; }
+
+.recall-campaign { margin-top: .8rem; border-top: 1px solid #e3e9e6; padding-top: .6rem; }
+.recall-campaign summary { font-weight: 600; cursor: pointer; }
+.recall-campaign-list { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .35rem; max-height: 18rem; overflow: auto; }
+.recall-campaign-list p { margin: .1rem 0 0; }

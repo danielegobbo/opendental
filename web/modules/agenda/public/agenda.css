@@ -275,3 +275,10 @@ dialog .feedback { margin-top: .8rem; }
 .patient-relationship-list { list-style: none; padding: 0; }
 .patient-relationship-list li { padding-block: .3rem; overflow-wrap: anywhere; }
 .patient-registration-line { overflow-wrap: anywhere; white-space: pre-line; }
+
+.patient-alerts ul { list-style: none; padding: 0; margin: .4rem 0; display: grid; gap: .3rem; }
+.patient-alerts li { display: flex; align-items: center; gap: .5rem; padding: .35rem .6rem; border-radius: .4rem; border-left: 4px solid #6b7a72; background: #f4f7f5; }
+.patient-alerts li[data-severity="warning"] { border-left-color: #b7791f; background: #fdf6e7; }
+.patient-alerts li[data-severity="medical"] { border-left-color: #9b2c2c; background: #fbeeee; }
+.patient-alerts li button { margin-inline-start: auto; }
+.patient-alert-form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin-top: .3rem; }

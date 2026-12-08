@@ -1,5 +1,6 @@
 import { locale, t } from './i18n.mjs';
 import { mountPatientHouseholds, mountPatientRelationships } from './patient-relationships.mjs';
+import { mountPatientAlerts } from './patient-alerts.mjs';
 
 const dateTime = new Intl.DateTimeFormat(locale, {
   dateStyle: 'short',
@@ -16,9 +17,16 @@ function fullName(patient) {
 const fieldLabels = {
   firstName: 'Nome', lastName: 'Cognome', birthDate: 'Data di nascita', phone: 'Telefono', email: 'E-mail',
   reference: 'Numero scheda', address: 'Indirizzo', city: 'Città', postalCode: 'Codice postale',
-  country: 'Paese', preferredLanguage: 'Lingua di contatto',
+  country: 'Paese', preferredLanguage: 'Lingua di contatto', preferredContactChannel: 'Canale di contatto preferito',
+  preferredConfirmationChannel: 'Canale preferito per le conferme', preferredRecallChannel: 'Canale preferito per i richiami',
 };
 const languages = { 'it-IT': 'Italiano', 'pt-AO': 'Português (Angola)', 'pt-PT': 'Português (Portugal)' };
+const contactChannels = { phone: 'Telefono', email: 'E-mail', sms: 'SMS', 'in-person': 'Di persona' };
+
+function contactPreference(channel, general, label) {
+  if (channel) return t(label, t(contactChannels[channel]));
+  return general ? t(label, t('{0} (canale generale)', t(contactChannels[general]))) : '';
+}
 const changeLabels = {
   created: 'Anagrafica creata', 'created-after-duplicate-check': 'Anagrafica creata dopo verifica duplicati',
   updated: 'Anagrafica aggiornata', 'updated-after-duplicate-check': 'Anagrafica aggiornata dopo verifica duplicati',
@@ -87,6 +95,7 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
   const households = mountPatientHouseholds({
     request, canWrite, onSelect: select, refresh: id => selectedId === id ? select(id) : undefined,
   });
+  const alerts = mountPatientAlerts({ request, canWrite });
   let selectedId;
   let selectedPatient;
   let editing;
@@ -169,6 +178,7 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
       changes.hidden = true;
       relationships.render(null);
       households.render(null);
+      alerts.select(id ?? null);
     }
     for (const button of results.querySelectorAll('button[data-patient]')) {
       button.setAttribute('aria-pressed', String(button.dataset.patient === id));
@@ -188,6 +198,9 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
         patient.email && t('E-mail: {0}', patient.email),
         address,
         patient.preferredLanguage && t('Lingua di contatto: {0}', languages[patient.preferredLanguage]),
+        patient.preferredContactChannel && t('Canale di contatto preferito: {0}', t(contactChannels[patient.preferredContactChannel])),
+        contactPreference(patient.preferredConfirmationChannel, patient.preferredContactChannel, 'Canale preferito per le conferme: {0}'),
+        contactPreference(patient.preferredRecallChannel, patient.preferredContactChannel, 'Canale preferito per i richiami: {0}'),
       ].filter(Boolean).join('\n');
       details.classList.add('patient-registration-line');
       recall.hidden = !Object.hasOwn(profile, 'nextRecall');

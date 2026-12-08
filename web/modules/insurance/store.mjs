@@ -161,6 +161,18 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
       PRIMARY KEY (claim_id, entry_id)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS insurance_claim_lines_entry ON insurance_claim_lines (entry_id);
+    CREATE TABLE IF NOT EXISTS insurance_claim_followups (
+      id TEXT PRIMARY KEY NOT NULL,
+      claim_id TEXT NOT NULL REFERENCES insurance_claims(id),
+      due_date TEXT NOT NULL,
+      note TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      closed_at TEXT,
+      outcome TEXT
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS insurance_claim_followups_history ON insurance_claim_followups (claim_id, created_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS insurance_claim_followups_open ON insurance_claim_followups (claim_id)
+      WHERE closed_at IS NULL;
   `);
 
   function write(operation) {
@@ -271,6 +283,18 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
       deductible_cents AS deductibleCents
     FROM insurance_claim_lines WHERE claim_id = ? ORDER BY position
   `);
+  const readFollowups = db.prepare(`
+    SELECT id, due_date AS dueDate, note, created_at AS createdAt, closed_at AS closedAt, outcome
+    FROM insurance_claim_followups WHERE claim_id = ? ORDER BY created_at DESC, rowid DESC
+  `);
+  const pendingFollowup = db.prepare('SELECT id FROM insurance_claim_followups WHERE claim_id = ? AND closed_at IS NULL');
+  const addFollowup = db.prepare(`
+    INSERT INTO insurance_claim_followups (id, claim_id, due_date, note, created_at) VALUES (?, ?, ?, ?, ?)
+  `);
+  const closeFollowup = db.prepare(`
+    UPDATE insurance_claim_followups SET closed_at = ?, outcome = ? WHERE claim_id = ? AND closed_at IS NULL
+  `);
+  const advanceClaimVersion = db.prepare('UPDATE insurance_claims SET version = version + 1 WHERE id = ?');
   const changeClaim = db.prepare(`
     UPDATE insurance_claims SET status = ?, sent_at = COALESCE(?, sent_at), closed_at = COALESCE(?, closed_at),
       paid_cents = COALESCE(?, paid_cents), payment_entry_id = COALESCE(?, payment_entry_id), version = version + 1
@@ -403,17 +427,21 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
   }
 
   function listClaims(patientId) {
-    return readClaims.all(patientId).map(({ paidCents, paymentEntryId, sentAt, closedAt, policy, denialReason, resubmittedAs, ...claim }) => ({
-      ...claim,
-      ...(policy && { policy }),
-      ...(denialReason !== null && { denialReason }),
-      ...(resubmittedAs !== null && { resubmittedAs }),
-      ...(sentAt !== null && { sentAt }),
-      ...(closedAt !== null && { closedAt }),
-      ...(paidCents !== null && { paidCents }),
-      ...(paymentEntryId !== null && { paymentEntryId }),
-      lines: readClaimLines.all(claim.id).map(({ code, ...line }) => ({ ...line, ...(code !== null && { code }) })),
-    }));
+    return readClaims.all(patientId).map(({ paidCents, paymentEntryId, sentAt, closedAt, policy, denialReason, resubmittedAs, ...claim }) => {
+      const followups = readFollowups.all(claim.id);
+      return {
+        ...claim,
+        ...(policy && { policy }),
+        ...(denialReason !== null && { denialReason }),
+        ...(resubmittedAs !== null && { resubmittedAs }),
+        ...(sentAt !== null && { sentAt }),
+        ...(closedAt !== null && { closedAt }),
+        ...(paidCents !== null && { paidCents }),
+        ...(paymentEntryId !== null && { paymentEntryId }),
+        ...(followups.length > 0 && { followups }),
+        lines: readClaimLines.all(claim.id).map(({ code, ...line }) => ({ ...line, ...(code !== null && { code }) })),
+      };
+    });
   }
 
   function createClaim(patientId, body, { nested = false } = {}) {
@@ -464,9 +492,10 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
 
   function changeClaimStatus(patientId, claimId, body) {
     requireBody(body);
+    requireVersion(body.version);
+    if (body.action === 'schedule-followup' || body.action === 'complete-followup') return changeFollowup(patientId, claimId, body);
     const transition = claimTransitions.get(body.action);
     if (!transition) throw new TypeError('Operazione sulla pratica non valida.');
-    requireVersion(body.version);
     if (body.reason !== undefined && (typeof body.reason !== 'string' || body.reason.length > 300)) {
       throw new TypeError('Indica un motivo di massimo 300 caratteri.');
     }
@@ -478,6 +507,30 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
       paidCents = body.paidCents;
     }
     return write(() => transition_(patientId, claimId, body, from, to, paidCents));
+  }
+
+  function changeFollowup(patientId, claimId, body) {
+    const now = new Date().toISOString();
+    const scheduling = body.action === 'schedule-followup';
+    const note = insuranceText(body.note, scheduling ? 'Nota del sollecito' : 'Esito del sollecito', 300, true);
+    if (scheduling) {
+      requireDate(body.dueDate);
+      if (body.dueDate < now.slice(0, 10)) throw new TypeError('La scadenza del sollecito deve essere oggi o successiva.');
+    }
+    return write(() => {
+      const claim = readClaim.get(patientId, claimId);
+      if (!claim) throw new ClaimError(404, 'Pratica non trovata per questo paziente.');
+      if (claim.version !== body.version) throw new ClaimError(409, 'La pratica è cambiata. Aggiorna l’elenco e riprova.');
+      if (claim.status !== 'sent') throw new ClaimError(409, 'Il sollecito richiede una pratica inviata.');
+      if (scheduling) {
+        if (pendingFollowup.get(claimId)) throw new ClaimError(409, 'La pratica ha già un sollecito aperto.');
+        addFollowup.run(randomUUID(), claimId, body.dueDate, note, now);
+      } else if (!closeFollowup.run(now, note, claimId).changes) {
+        throw new ClaimError(409, 'Nessun sollecito aperto per questa pratica.');
+      }
+      advanceClaimVersion.run(claimId);
+      return claim.status;
+    });
   }
 
   // Applica il passaggio di stato nella transazione del chiamante.
@@ -503,6 +556,7 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
       if (body.action === 'deny' && typeof body.reason === 'string' && body.reason.trim()) {
         setDenial.run(body.reason.trim().slice(0, 300), claimId);
       }
+      if (to === 'paid' || to === 'denied') closeFollowup.run(now, null, claimId);
       return to;
     }
   }
@@ -532,21 +586,32 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     });
   }
 
-  // Elenco di lavoro: pratiche aperte di tutti i pazienti, dalla più vecchia.
+  // Elenco di lavoro: filtri applicati prima del limite e ordinamento dalla pratica più vecchia.
   let worklistQuery;
-  function worklist({ status = 'open' } = {}) {
-    const statuses = status === 'open' ? ['draft', 'sent'] : [status];
+  function worklist({ status = 'open', followup = 'any', minAgeDays = '0' } = {}) {
+    const statuses = status === 'all' ? claimStatuses : status === 'open' ? ['draft', 'sent'] : [status];
     if (!statuses.every(item => claimStatuses.includes(item))) throw new TypeError('Stato della pratica non valido.');
+    if (!['any', 'due', 'scheduled', 'none'].includes(followup)) throw new TypeError('Filtro dei solleciti non valido.');
+    if (!/^\d{1,5}$/.test(String(minAgeDays)) || Number(minAgeDays) > 36_500) throw new TypeError('Indica da 0 a 36500 giorni.');
     worklistQuery ??= db.prepare(`
       SELECT c.id, c.patient_id AS patientId, p.first_name AS firstName, p.last_name AS lastName, i.insurer, i.ordinal,
         c.status, c.service_date AS serviceDate, c.fee_cents AS feeCents, c.estimate_cents AS estimateCents,
-        c.created_at AS createdAt, c.sent_at AS sentAt, c.version
+        c.created_at AS createdAt, c.sent_at AS sentAt, c.version, f.due_date AS followupDueDate
       FROM insurance_claims c JOIN patients p ON p.id = c.patient_id JOIN patient_insurance i ON i.id = c.coverage_id
-      WHERE c.status IN (SELECT value FROM json_each(?)) ORDER BY COALESCE(c.sent_at, c.created_at), c.id LIMIT 500
+      LEFT JOIN insurance_claim_followups f ON f.claim_id = c.id AND f.closed_at IS NULL
+      WHERE c.status IN (SELECT value FROM json_each(:statuses))
+        AND (:oldest IS NULL OR COALESCE(c.sent_at, c.created_at) <= :oldest)
+        AND (:followup = 'any' OR (:followup = 'none' AND f.due_date IS NULL)
+          OR (:followup = 'due' AND f.due_date <= :today)
+          OR (:followup = 'scheduled' AND f.due_date > :today))
+      ORDER BY COALESCE(c.sent_at, c.created_at), c.id LIMIT 500
     `);
     const now = Date.now();
-    return worklistQuery.all(JSON.stringify(statuses)).map(({ sentAt, ...row }) => ({
+    const oldest = Number(minAgeDays) ? new Date(now - Number(minAgeDays) * 86_400_000).toISOString() : null;
+    const today = new Date(now).toISOString().slice(0, 10);
+    return worklistQuery.all({ statuses: JSON.stringify(statuses), oldest, today, followup }).map(({ sentAt, followupDueDate, ...row }) => ({
       ...row, ...(sentAt !== null && { sentAt }),
+      ...(followupDueDate !== null && { followupDueDate }),
       ageDays: Math.floor((now - Date.parse(sentAt ?? row.createdAt)) / 86_400_000),
     }));
   }

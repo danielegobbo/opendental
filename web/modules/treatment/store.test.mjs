@@ -87,3 +87,77 @@ test('stores phases and declines a proposal once with a reason', t => {
   assert.equal(store.accept(patient.id, { planId: plan.id, version: 2 }), 'stale');
   assert.equal(store.decline(patient.id, { planId: plan.id, version: 2, reason: 'Di nuovo' }), 'stale');
 });
+
+test('preserves proposal snapshots and records who accepted the latest revision', t => {
+  const { patient, other, store } = setup(t);
+  const initial = store.create(patient.id, { title: 'Prima proposta', lines: [line] });
+  const edit = { planId: initial.id, version: 1, title: 'Proposta corretta', lines: [{ ...line, quantity: 2, phase: 9 }] };
+  assert.equal(store.revise(other.id, edit, 'Operatore'), 'missing');
+  assert.equal(store.revise(patient.id, edit, 'Operatore'), 'revised');
+  assert.equal(store.revise(patient.id, edit, 'Operatore'), 'stale');
+  assert.equal(store.accept(patient.id, edit), 'stale');
+  assert.equal(store.history(other.id, initial.id), null);
+  const [{ savedAt, ...revision }] = store.history(patient.id, initial.id);
+  assert.ok(savedAt);
+  assert.deepEqual(revision, { revision: 1, savedBy: 'Operatore', title: initial.title, lines: initial.lines, totalCents: initial.totalCents });
+  assert.throws(() => store.accept(patient.id, { ...edit, version: 2, channel: 'invalid' }), /modalità/);
+  assert.equal(store.accept(patient.id, { ...edit, version: 2, channel: 'written' }, 'Secondo operatore'), 'accepted');
+  const [accepted] = store.list(patient.id);
+  assert.deepEqual([accepted.title, accepted.version, accepted.totalCents, accepted.lines[0].phase], [edit.title, 3, 3998, 9]);
+  assert.deepEqual([accepted.acceptedBy, accepted.acceptanceChannel], ['Secondo operatore', 'written']);
+  assert.equal(store.revise(patient.id, { ...edit, version: 3 }), 'stale');
+});
+
+test('rolls back the snapshot and current version if replacement lines fail to save', t => {
+  const { db, patient, store } = setup(t);
+  const initial = store.create(patient.id, { title: 'Originale', lines: [line] });
+  db.exec(`
+    CREATE TRIGGER reject_extra_treatment_line
+    BEFORE INSERT ON treatment_plan_lines WHEN NEW.position = 1
+    BEGIN SELECT RAISE(ABORT, 'test rejection'); END;
+  `);
+  assert.throws(() => store.revise(patient.id, { planId: initial.id, version: 1, title: 'Modificato', lines: [line, line] }));
+  assert.deepEqual(store.list(patient.id), [initial]);
+  assert.deepEqual(store.history(patient.id, initial.id), []);
+});
+
+test('links alternatives to a plan for the same patient and accepts one option per group', t => {
+  const { patient, other, store } = setup(t);
+  const first = store.create(patient.id, { title: 'Prima opzione', lines: [line] });
+  const body = { title: 'Altra opzione', lines: [line], alternativeFor: first.id };
+  assert.throws(() => store.create(other.id, body), /stesso paziente/);
+  const second = store.create(patient.id, body);
+  const third = store.create(patient.id, { ...body, alternativeFor: second.id });
+  assert.equal(third.alternativeFor, first.id);
+  assert.equal(store.accept(patient.id, { planId: second.id, version: 1 }), 'accepted');
+  for (const remaining of [first, third]) {
+    assert.equal(store.accept(patient.id, { planId: remaining.id, version: 1 }), 'alternative-accepted');
+  }
+  const separate = store.create(patient.id, { title: 'Piano indipendente', lines: [line] });
+  assert.equal(store.accept(patient.id, { planId: separate.id, version: 1 }), 'accepted');
+});
+
+test('links a demonstration signature to the accepted quote and rolls back a failed signature write', t => {
+  const { db, patient, other, store } = setup(t);
+  const plan = store.create(patient.id, { title: 'Preventivo', lines: [line] });
+  const acceptance = { planId: plan.id, version: 1, channel: 'in_person', signature: {
+    signer: 'Paziente sintetico', strokes: [[[30, 40], [130, 170], [220, 100]]],
+  } };
+  assert.throws(() => store.accept(patient.id, { ...acceptance, channel: 'phone' }), /di persona/);
+  assert.throws(() => store.accept(patient.id, { ...acceptance, signature: { ...acceptance.signature, strokes: [[[0, 0]]] } }), /firma valida/);
+  db.exec(`CREATE TRIGGER reject_test_signature BEFORE INSERT ON treatment_plan_signatures
+    BEGIN SELECT RAISE(ABORT, 'signature rejected'); END;`);
+  assert.throws(() => store.accept(patient.id, acceptance), /signature rejected/);
+  assert.equal(store.list(patient.id)[0].status, 'proposed');
+  db.exec('DROP TRIGGER reject_test_signature');
+  assert.equal(store.accept(patient.id, acceptance, 'Operatore'), 'accepted');
+  const accepted = store.list(patient.id)[0];
+  assert.equal(accepted.hasSignature, true);
+  assert.equal(accepted.signer, undefined);
+  assert.equal(store.signature(other.id, plan.id), null);
+  const signature = store.signature(patient.id, plan.id);
+  assert.deepEqual(signature.strokes, acceptance.signature.strokes);
+  assert.equal(signature.quotedRevision, 1);
+  assert.equal(signature.acceptedBy, 'Operatore');
+  assert.match(signature.quoteHash, /^[a-f0-9]{64}$/);
+});

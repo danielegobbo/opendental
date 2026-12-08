@@ -131,3 +131,28 @@ test('builds payment plan schedules and tracks installments with later payments'
   assert.equal(store.account.paymentPlans.close(patient, plan.id, 1), 'closed');
   assert.equal(store.account.paymentPlans.list(patient)[0].status, 'closed');
 });
+
+test('numbers invoices per year, bills each debit once and frees debits after a void', async t => {
+  const { createAgendaStore } = await import('../agenda/store.mjs');
+  const store = createAgendaStore();
+  t.after(() => store.close());
+  const patient = store.patients.create({ firstName: 'Ana', lastName: 'Demo' }).id;
+  const other = store.patients.create({ firstName: 'Bia', lastName: 'Demo' }).id;
+  const debit = (amountCents, date) => store.account.add(patient, { kind: 'debit', amountCents, date, label: 'Visita' });
+  debit(4000, '2026-03-01');
+  debit(6000, '2026-03-02');
+  const [first, second] = store.account.invoices.list(patient).invoiceable;
+  assert.throws(() => store.account.invoices.create(patient, { entryIds: [first.id], date: '2026-02-01' }), /precedere/);
+  assert.throws(() => store.account.invoices.create(other, { entryIds: [first.id], date: '2026-03-05' }), /già fatturato/);
+  assert.equal(store.account.invoices.create(patient, { entryIds: [first.id, second.id], date: '2026-03-05', holderTaxCode: 'dmoana90a01h501x' }), 'F-2026-00001');
+  let { invoices, invoiceable } = store.account.invoices.list(patient);
+  assert.deepEqual([invoices[0].totalCents, invoices[0].holderName, invoices[0].holderTaxCode, invoices[0].lines.length, invoiceable.length],
+    [10000, 'Ana Demo', 'DMOANA90A01H501X', 2, 0]);
+  assert.throws(() => store.account.invoices.create(patient, { entryIds: [first.id], date: '2026-03-06' }), /già fatturato/);
+  assert.throws(() => store.account.invoices.void(patient, invoices[0].id, { version: 1 }), /motivo/);
+  assert.equal(store.account.invoices.void(patient, invoices[0].id, { version: 1, reason: 'Intestatario errato' }), 'voided');
+  assert.equal(store.account.invoices.create(patient, { entryIds: [first.id], date: '2026-03-06' }), 'F-2026-00002');
+  ({ invoices, invoiceable } = store.account.invoices.list(patient));
+  assert.deepEqual([invoices.length, invoices.find(item => item.number === 'F-2026-00001').voidReason, invoiceable.map(item => item.amountCents)],
+    [2, 'Intestatario errato', [6000]]);
+});

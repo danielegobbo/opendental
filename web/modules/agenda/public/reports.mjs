@@ -4,6 +4,16 @@ const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UT
 const integer = new Intl.NumberFormat(locale);
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const formatDate = value => day.format(new Date(value + 'T00:00:00Z'));
+const dayMs = 86_400_000;
+
+export function precedingPeriod({ from, to }) {
+  const start = Date.parse(from + 'T00:00:00Z');
+  const end = Date.parse(to + 'T00:00:00Z');
+  const length = end - start + dayMs;
+  if (!Number.isSafeInteger(length) || length < dayMs || length > 366 * dayMs || start - length < Date.UTC(2000, 0, 1)) return null;
+  const date = value => new Date(value).toISOString().slice(0, 10);
+  return { from: date(start - length), to: date(start - dayMs) };
+}
 
 function formatCents(value) {
   const cents = BigInt(value);
@@ -23,9 +33,34 @@ const columns = [
   ['outstandingCents', t('Residuo addebiti'), formatCents],
 ];
 
-function element(tag, text) {
+export function comparisonRows(report, previous) {
+  return columns.map(([field, label, format]) => {
+    const current = BigInt(report.totals[field]);
+    const prior = BigInt(previous.totals[field]);
+    const delta = current - prior;
+    return { field, label, current, prior, delta, format };
+  });
+}
+
+export function comparisonCsv(report, previous) {
+  const spreadsheetAmount = (value, currency) => currency
+    ? (value / 100n).toString().replace(/^0$/, value < 0n ? '-0' : '0') + ',' + String((value < 0n ? -value : value) % 100n).padStart(2, '0')
+    : value.toString();
+  const rows = [
+    [t('Indicatore'), t('Periodo corrente'), t('Periodo precedente'), t('Differenza'), t('Dal'), t('Al'), t('Dal (precedente)'), t('Al (precedente)')],
+    ...comparisonRows(report, previous).map(({ field, label, current, prior, delta }) => [
+      label, ...[current, prior, delta].map(value => spreadsheetAmount(value, field.endsWith('Cents'))),
+      report.from, report.to, previous.from, previous.to,
+    ]),
+  ];
+  return '\uFEFF' + rows.map(row => row.map(value =>
+    /[;"\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value).join(';')).join('\r\n') + '\r\n';
+}
+
+function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
   return node;
 }
 
@@ -51,6 +86,8 @@ export function mountReports({ request, container }) {
             <option value="recalls">Richiami per mese</option>
             <option value="patients">Nuovi pazienti</option>
             <option value="claims">Pratiche assicurative</option>
+            <option value="treatment">Accettazione piani di cura</option>
+            <option value="payments">Incassi per metodo</option>
           </select>
         </label>
         <label for="reports-from" id="reports-from-label">Dal
@@ -59,6 +96,16 @@ export function mountReports({ request, container }) {
         <label for="reports-to"><span id="reports-to-text">Al</span>
           <input id="reports-to" type="date" min="2000-01-01" max="2099-12-31" required>
         </label>
+        <label id="reports-procedure-label" for="reports-procedure" hidden>Codice o descrizione prestazione
+          <input id="reports-procedure" type="search" maxlength="100">
+        </label>
+        <label id="reports-provider-label" for="reports-provider" hidden>Operatore
+          <select id="reports-provider">
+            <option value="">Tutti gli operatori</option>
+            <option value="unassigned">Senza operatore assegnato</option>
+          </select>
+        </label>
+        <label id="reports-compare-label" class="reports-check"><input id="reports-compare" type="checkbox"> Confronta con il periodo precedente</label>
         <button type="submit" class="primary">Aggiorna report</button>
       </form>
       <p class="feedback" id="reports-feedback" role="status" hidden></p>
@@ -66,6 +113,19 @@ export function mountReports({ request, container }) {
         <h3 id="reports-period" class="reports-heading"></h3>
         <dl id="reports-summary" class="reports-summary" aria-label="Totali del periodo"></dl>
         <p class="muted">Il residuo mostra la parte degli addebiti del periodo ancora priva di pagamenti imputati.</p>
+        <section id="reports-comparison" class="reports-breakdown reports-comparison" aria-labelledby="reports-comparison-title" hidden>
+          <div class="reports-comparison-heading">
+            <h3 id="reports-comparison-title" class="reports-heading">Confronto dei periodi</h3>
+            <button type="button" id="reports-compare-download">Scarica confronto CSV</button>
+          </div>
+          <p id="reports-comparison-period" class="muted"></p>
+          <div class="reports-table-wrap" role="region" aria-labelledby="reports-comparison-title" tabindex="0">
+            <table aria-labelledby="reports-comparison-title">
+              <thead><tr><th scope="col">Indicatore</th><th scope="col">Periodo corrente</th><th scope="col">Periodo precedente</th><th scope="col">Differenza</th></tr></thead>
+              <tbody id="reports-comparison-rows"></tbody>
+            </table>
+          </div>
+        </section>
         <section class="reports-breakdown" aria-labelledby="reports-days-title">
           <h3 id="reports-days-title" class="reports-heading">Dati giornalieri</h3>
           <p id="reports-empty" class="muted" hidden>Nessun dato nel periodo selezionato.</p>
@@ -89,6 +149,10 @@ export function mountReports({ request, container }) {
         <h3 id="reports-analytic-title" class="reports-heading"></h3>
         <p id="reports-analytic-note" class="muted"></p>
         <p id="reports-analytic-empty" class="muted" hidden>Nessun dato nel periodo selezionato.</p>
+        <figure id="reports-analytic-chart" class="reports-bars" hidden>
+          <figcaption class="muted"></figcaption>
+          <div class="reports-bars-list" role="img"></div>
+        </figure>
         <div class="reports-table-wrap" role="region" aria-labelledby="reports-analytic-title" tabindex="0">
           <table aria-labelledby="reports-analytic-title">
             <thead><tr id="reports-analytic-columns"></tr></thead>
@@ -115,6 +179,9 @@ export function mountReports({ request, container }) {
   const fromLabel = $('#reports-from-label');
   const toText = $('#reports-to-text');
   const analytic = $('#reports-analytic');
+  const providerFilter = $('#reports-provider');
+  const compare = $('#reports-compare');
+  const comparison = $('#reports-comparison');
   const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const notes = {
     production: 'Prestazioni registrate in cartella e addebiti in contabilità per codice. Gli addebiti senza codice sono raggruppati.',
@@ -123,11 +190,14 @@ export function mountReports({ request, container }) {
     recalls: 'Richiami con scadenza nel periodo, raggruppati per mese. Il completamento esclude i richiami annullati.',
     patients: 'Anagrafiche create per giorno UTC.',
     claims: 'Pratiche assicurative con data delle prestazioni nel periodo, per stato.',
+    treatment: 'Piani di cura per mese di proposta: accettati, rifiutati e in attesa, con valori e percentuale di accettazione sui piani decisi.',
+    payments: 'Incassi del periodo per metodo di pagamento; i rimborsi riducono il netto, rettifiche e movimenti stornati sono esclusi.',
   };
   const formatValue = (kind, value) => value === null || value === undefined ? '—'
     : kind === 'cents' ? formatCents(value) : kind === 'count' ? integer.format(value)
       : kind === 'percent' ? decimal.format(value) + '%' : t(String(value));
   let currentRange = { from: today.slice(0, 8) + '01', to: today };
+  let comparedReports;
   let generation = 0;
   from.value = currentRange.from;
   to.value = currentRange.to;
@@ -169,11 +239,57 @@ export function mountReports({ request, container }) {
     content.hidden = false;
   }
 
+  function showComparison(report, previous) {
+    $('#reports-comparison-period').textContent = t('Periodo precedente dal {0} al {1}', formatDate(previous.from), formatDate(previous.to));
+    $('#reports-comparison-rows').replaceChildren(...comparisonRows(report, previous).map(({ label, current, prior, delta, format }) => {
+      const row = element('tr');
+      const heading = element('th', label);
+      heading.scope = 'row';
+      row.append(heading, element('td', format(current)), element('td', format(prior)),
+        element('td', (delta > 0n ? '+' : '') + format(delta)));
+      return row;
+    }));
+    comparedReports = [report, previous];
+    comparison.hidden = false;
+  }
+
+  // Barre orizzontali sulla misura principale (importi, altrimenti conteggi), nell'ordine naturale delle righe.
+  function renderBars(report) {
+    const figure = $('#reports-analytic-chart');
+    const label = report.columns.find(column => column.kind === 'text');
+    const measure = report.columns.find(column => column.kind === 'cents') ?? report.columns.find(column => column.kind === 'count');
+    const rows = report.rows.slice(0, 25);
+    const max = Math.max(0, ...rows.map(row => Number(row[measure?.key]) || 0));
+    figure.hidden = !label || !measure || max <= 0 || rows.length < 2;
+    if (figure.hidden) return;
+    figure.querySelector('figcaption').textContent = t(measure.label) + (report.rows.length > rows.length ? ' · ' + t('prime {0} righe', rows.length) : '');
+    const list = figure.querySelector('.reports-bars-list');
+    list.setAttribute('aria-label', t('Grafico a barre: {0}', t(measure.label)));
+    list.replaceChildren(...rows.map(row => {
+      const value = Number(row[measure.key]) || 0;
+      const line = element('div', undefined, 'reports-bar-row');
+      const bar = element('span', undefined, 'reports-bar');
+      bar.style.width = (Math.max(0, value) / max * 100).toFixed(2) + '%';
+      line.title = row[label.key] + ': ' + formatValue(measure.kind, value);
+      line.append(element('span', String(row[label.key]), 'reports-bar-label'),
+        Object.assign(element('span', undefined, 'reports-bar-track'), { ariaHidden: 'true' }),
+        element('span', formatValue(measure.kind, value), 'reports-bar-value'));
+      line.children[1].append(bar);
+      return line;
+    }));
+  }
+
   function showAnalytic(report, params) {
     const option = type.selectedOptions[0].textContent;
     $('#reports-analytic-title').textContent = option + ' · ' + (report.asOf
       ? t('al {0}', formatDate(report.asOf)) : t('Dal ') + formatDate(report.from) + t(' al ') + formatDate(report.to));
-    $('#reports-analytic-note').textContent = t(notes[report.type]);
+    let note = notes[report.type];
+    if (report.type === 'production' && params.provider) {
+      note = params.provider === 'untracked'
+        ? 'Quantità registrate in cartella al di fuori del completamento di una visita.'
+        : 'Quantità delle prestazioni collegate a visite concluse. Addebiti e incassi sono consultabili nei report complessivi.';
+    }
+    $('#reports-analytic-note').textContent = t(note);
     $('#reports-analytic-columns').replaceChildren(...report.columns.map(column => {
       const cell = element('th', t(column.label));
       cell.scope = 'col';
@@ -194,7 +310,12 @@ export function mountReports({ request, container }) {
       if (column.kind !== 'text') cell.className = 'numeric';
       return cell;
     }));
-    $('#reports-analytic-empty').hidden = report.rows.length > 0;
+    renderBars(report);
+    const emptyResult = $('#reports-analytic-empty');
+    const emptyMessage = report.type === 'production' && (params.procedure || params.provider) ? 'Nessuna prestazione corrisponde al filtro.'
+      : params.provider ? 'Nessun appuntamento corrisponde al filtro.' : 'Nessun dato nel periodo selezionato.';
+    emptyResult.textContent = t(emptyMessage);
+    emptyResult.hidden = report.rows.length > 0;
     download.href = '/api/reports.csv?' + new URLSearchParams({ ...params, type: report.type, format: 'spreadsheet' });
     download.hidden = false;
     content.hidden = true;
@@ -203,12 +324,35 @@ export function mountReports({ request, container }) {
 
   async function loadAnalytic(range) {
     const token = ++generation;
-    const params = type.value === 'aging' ? { asOf: range.to } : range;
+    const params = type.value === 'aging' ? { asOf: range.to } : { ...range };
+    if (type.value === 'production') {
+      const procedure = $('#reports-procedure').value.trim();
+      if (procedure) params.procedure = procedure;
+    }
+    if (type.value === 'operatories' || type.value === 'production') {
+      if (providerFilter.value) params.provider = providerFilter.value;
+      params.include = 'providers';
+    }
     notify(t('Caricamento del report…'));
     try {
       const report = await request('/api/reports?' + new URLSearchParams({ ...params, type: type.value }));
       if (token !== generation) return;
       currentRange = range;
+      if (report.providers) {
+        const production = report.type === 'production';
+        const choices = [
+          ['', t(production ? 'Tutta la produzione' : 'Tutti gli operatori')],
+          ['unassigned', t('Senza operatore assegnato')],
+          ...(production ? [['untracked', t('Senza collegamento alla visita')]] : []),
+          ...report.providers.map(({ id, name }) => [id, name]),
+        ];
+        providerFilter.replaceChildren(...choices.map(([value, name]) => {
+          const option = element('option', name);
+          option.value = value;
+          return option;
+        }));
+        providerFilter.value = params.provider ?? '';
+      }
       showAnalytic(report, params);
       notify(t('Report aggiornato.'));
     } catch (error) {
@@ -279,6 +423,8 @@ export function mountReports({ request, container }) {
   }
 
   async function load(range) {
+    comparison.hidden = true;
+    comparedReports = undefined;
     if (type.value !== 'daily') return loadAnalytic(range);
     analytic.hidden = true;
     const token = ++generation;
@@ -295,6 +441,19 @@ export function mountReports({ request, container }) {
       if (token !== generation) return;
       showReport(report);
       notify(t('Report aggiornato.'));
+      if (compare.checked) {
+        const period = precedingPeriod(range);
+        if (!period) {
+          notify(t('Il periodo precedente deve iniziare dal 1 gennaio 2000.'), true);
+          return;
+        }
+        try {
+          const previous = await request('/api/reports?' + new URLSearchParams({ ...period, include: 'outstanding' }));
+          if (token === generation) showComparison(report, previous);
+        } catch (error) {
+          if (token === generation) notify(t('Confronto non disponibile: {0}', error.message), true);
+        }
+      }
     } catch (error) {
       if (token === generation) notify(error.message, true);
     } finally {
@@ -304,6 +463,10 @@ export function mountReports({ request, container }) {
 
   type.addEventListener('change', () => {
     const aging = type.value === 'aging';
+    $('#reports-compare-label').hidden = type.value !== 'daily';
+    $('#reports-procedure-label').hidden = type.value !== 'production';
+    $('#reports-provider-label').hidden = type.value !== 'operatories' && type.value !== 'production';
+    if (type.value !== 'production' && providerFilter.value === 'untracked') providerFilter.value = '';
     fromLabel.hidden = aging;
     from.required = !aging;
     toText.textContent = t(aging ? 'Alla data' : 'Al');
@@ -313,6 +476,16 @@ export function mountReports({ request, container }) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     load({ from: from.value, to: to.value });
+  });
+  compare.addEventListener('change', () => load({ from: from.value, to: to.value }));
+  $('#reports-compare-download').addEventListener('click', () => {
+    if (!comparedReports) return;
+    const url = URL.createObjectURL(new Blob([comparisonCsv(...comparedReports)], { type: 'text/csv;charset=utf-8' }));
+    const link = element('a');
+    link.href = url;
+    link.download = 'report-confronto.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
   return { select: () => load(currentRange) };

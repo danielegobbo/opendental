@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import test from 'node:test';
+import { createAgendaServer } from '../agenda/server.mjs';
 import { createAgendaStore } from '../agenda/store.mjs';
 import { analyticsCsv } from './analytics.mjs';
 
@@ -25,6 +27,84 @@ test('aggregates production by procedure code including manual charges', t => {
     [['DEMO-RESTAURO', 0, 2, 12000], ['—', 0, 1, 1234], ['DEMO-VISITA', 1, 0, 0]]);
   assert.deepEqual(report.totals, { procedures: 1, charges: 3, billedCents: 13234 });
   assert.equal(report.rows[1].label, 'Addebiti manuali');
+  const filtered = store.reports.run('production', { ...range, procedure: ' RéStAuRo ' });
+  assert.deepEqual(filtered.rows.map(row => row.code), ['DEMO-RESTAURO']);
+  assert.deepEqual(filtered.totals, { procedures: 0, charges: 2, billedCents: 12000 });
+  assert.match(analyticsCsv(filtered, { spreadsheet: true }), /Totale;;0;2;120,00/);
+  assert.doesNotMatch(analyticsCsv(filtered), /DEMO-VISITA|Addebiti manuali/);
+  const none = store.reports.run('production', { ...range, procedure: 'sconosciuto' });
+  assert.deepEqual(none.totals, { procedures: 0, charges: 0, billedCents: 0 });
+  assert.throws(() => store.reports.run('production', { ...range, procedure: 'x'.repeat(101) }), TypeError);
+});
+
+test('returns filtered production rows and corresponding totals through JSON and CSV', async t => {
+  const { store, patient } = open(t);
+  store.account.add(patient, { kind: 'debit', amountCents: 6000, date: '2026-03-01', procedureCode: 'DEMO-RESTAURO' });
+  store.clinical.addProcedure(patient, { code: 'DEMO-VISITA', date: '2026-03-01' });
+  const server = createAgendaServer(store);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = 'http://127.0.0.1:' + server.address().port + '/api/reports';
+  const query = '?' + new URLSearchParams({ ...range, type: 'production', procedure: 'resTAUro', format: 'spreadsheet' });
+  const response = await fetch(url + query);
+  assert.equal(response.status, 200);
+  const report = await response.json();
+  assert.deepEqual(report.rows.map(item => item.code), ['DEMO-RESTAURO']);
+  assert.deepEqual(report.totals, { procedures: 0, charges: 1, billedCents: 6000 });
+  const downloaded = await fetch(url + '.csv' + query);
+  assert.equal(downloaded.status, 200);
+  const csv = await downloaded.text();
+  assert.match(csv, /DEMO-RESTAURO;[^\r\n]+;60,00/);
+  assert.doesNotMatch(csv, /DEMO-VISITA/);
+});
+
+test('filters chair utilization by operator ID and unassigned visits with matching JSON and CSV totals', async t => {
+  const { store, patient } = open(t);
+  const start = Date.parse('2026-03-02T09:00:00Z') / 60_000;
+  const ana = store.availability.addProvider('Operatrice Ana');
+  const bia = store.availability.addProvider('Operatrice Bia');
+  const unused = store.availability.addProvider('Operatrice senza visite');
+  for (const { id } of [ana, bia]) {
+    store.availability.addWindow({
+      kind: 'shift', operatoryId: null, providerId: id, startMinute: start, endMinute: start + 300,
+      reason: '', blocking: 1,
+    });
+  }
+  const visit = { patientId: patient, patientName: 'Ana Demo', status: 'scheduled' };
+  store.save({ ...visit, providerId: ana.id, operatoryId: 'chair-a', startMinute: start, pattern: 'XXXX' });
+  store.save({ ...visit, providerId: ana.id, operatoryId: 'chair-b', startMinute: start + 30, pattern: 'XXXXXX' });
+  store.save({ ...visit, providerId: ana.id, operatoryId: 'chair-b', startMinute: start + 60, status: 'broken', pattern: 'XXX' });
+  store.save({ ...visit, providerId: bia.id, operatoryId: 'chair-a', startMinute: start + 30, pattern: 'XX' });
+  store.save({ ...visit, operatoryId: 'chair-a', startMinute: start + 70, pattern: 'XXX' });
+  store.save({ ...visit, operatoryId: 'chair-a', startMinute: start + 1440, pattern: 'XXXX' });
+
+  const server = createAgendaServer(store);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = 'http://127.0.0.1:' + server.address().port + '/api/reports';
+  const query = provider => '?' + new URLSearchParams({
+    from: '2026-03-02', to: '2026-03-02', type: 'operatories', include: 'providers', provider, format: 'spreadsheet',
+  });
+  const read = async provider => {
+    const response = await fetch(url + query(provider));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const filtered = await read(ana.id);
+  assert.deepEqual(filtered.providers, [ana, bia, unused]);
+  assert.deepEqual(filtered.rows.map(row => [row.operatoryId, row.provider, row.minutes, row.brokenPercent]),
+    [['chair-a', ana.name, 20, 0], ['chair-b', ana.name, 30, 50]]);
+  assert.deepEqual(filtered.totals, { scheduled: 2, completed: 0, broken: 1, minutes: 50, brokenPercent: 33.3 });
+  assert.deepEqual((await read('unassigned')).totals, { scheduled: 1, completed: 0, broken: 0, minutes: 15, brokenPercent: 0 });
+  assert.deepEqual((await read(unused.id)).rows, []);
+  assert.deepEqual((await read('')).totals, { scheduled: 4, completed: 0, broken: 1, minutes: 75, brokenPercent: 20 });
+
+  const csv = await (await fetch(url + '.csv' + query(ana.id))).text();
+  assert.match(csv, /Totale;;2;0;1;33,3;50/);
+  assert.doesNotMatch(csv, /Operatrice Bia|;—;/);
+  assert.equal((await fetch(url + query('00000000-0000-4000-8000-000000000001'))).status, 400);
 });
 
 test('splits receivables by age, applies unallocated credit to the oldest debit and hides names', t => {
@@ -89,4 +169,30 @@ test('writes CSV for integrations and spreadsheets with totals', () => {
   assert.equal(analyticsCsv(report), 'code,billedCents,rate\r\nA;B,1234,12.5\r\nTotale,1234,\r\n');
   assert.equal(analyticsCsv(report, { spreadsheet: true }),
     '﻿Codice;Addebitato (EUR);Quota\r\n"A;B";12,34;12,5\r\nTotale;12,34;\r\n');
+});
+
+test('reports treatment acceptance by month and net payments by method excluding reversals', t => {
+  const { store, patient } = open(t);
+  const line = { code: 'DEMO-IGIENE', tooth: '11', priority: 'normal', quantity: 2, unitCents: 5000 };
+  const accepted = store.treatment.create(patient, { title: 'A', lines: [line] });
+  store.treatment.accept(patient, { planId: accepted.id, version: 1 });
+  const declined = store.treatment.create(patient, { title: 'B', lines: [{ ...line, quantity: 1 }] });
+  store.treatment.decline(patient, { planId: declined.id, version: 1, reason: 'Costo' });
+  store.treatment.create(patient, { title: 'C', lines: [line] });
+  const today = new Date().toISOString().slice(0, 10);
+  const plans = store.reports.run('treatment', { from: today, to: today });
+  assert.deepEqual([plans.totals.proposed, plans.totals.accepted, plans.totals.declined, plans.totals.open], [3, 1, 1, 1]);
+  assert.deepEqual([plans.totals.proposedCents, plans.totals.acceptedCents, plans.totals.acceptedPercent], [25000, 10000, 50]);
+
+  store.account.add(patient, { kind: 'payment', amountCents: 3000, date: '2026-05-01', method: 'card', label: 'Incasso' });
+  store.account.add(patient, { kind: 'payment', amountCents: 2000, date: '2026-05-02', method: 'cash', label: 'Incasso' });
+  const reversed = store.account.add(patient, { kind: 'payment', amountCents: 999, date: '2026-05-02', method: 'cash', label: 'Incasso' });
+  const entryId = (reversed.entries ?? store.account.get(patient).entries).find(entry => entry.amountCents === 999).id;
+  store.account.reverse(patient, entryId, { note: 'Errore', date: '2026-05-03' });
+  store.account.add(patient, { kind: 'refund', amountCents: 500, date: '2026-05-04', method: 'card', label: 'Rimborso', note: 'Rimborso' });
+  const payments = store.reports.run('payments', range);
+  const byMethod = Object.fromEntries(payments.rows.map(row => [row.method, [row.payments, row.receivedCents, row.refundedCents, row.netCents]]));
+  assert.deepEqual(byMethod.Carta, [1, 3000, 500, 2500]);
+  assert.deepEqual(byMethod.Contanti, [1, 2000, 0, 2000]);
+  assert.equal(payments.totals.netCents, 4500);
 });

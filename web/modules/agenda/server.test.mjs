@@ -188,6 +188,58 @@ test('creates and accepts treatment proposals with exact totals and patient isol
   assert.deepEqual((await request('/api/patients/' + patient.id + '/account')).data, { entries: [], balanceCents: 0 });
 });
 
+test('revises the proposal through the patient endpoint and scopes revision history', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const other = await registerPatient(request, { firstName: 'Bea', lastName: 'Esempio' });
+  const path = '/api/patients/' + patient.id + '/treatment';
+  const lines = [{ code: 'DEMO-VISITA', priority: 'normal', quantity: 1, unitCents: 3341 }];
+  const { data: { plan } } = await request(path, { method: 'POST', body: { title: 'Prima proposta', lines } });
+  const reference = { planId: plan.id, version: 1 };
+  const revised = await request(path, { method: 'PATCH', body: { ...reference, action: 'revise', title: 'Seconda proposta', lines } });
+  assert.equal(revised.status, 200);
+  assert.equal(revised.data.plans[0].version, 2);
+  assert.equal((await request(path, { method: 'PATCH', body: reference })).status, 409);
+  const { data: { revisions } } = await request(path + '?history=' + plan.id);
+  assert.equal(revisions[0].title, plan.title);
+  assert.equal((await request('/api/patients/' + other.id + '/treatment?history=' + plan.id)).status, 404);
+  const accepted = await request(path, { method: 'PATCH', body: { ...reference, version: 2, channel: 'written' } });
+  assert.equal(accepted.data.plans[0].acceptanceChannel, 'written');
+});
+
+test('returns the household balance with separate debts and credits through the account endpoint', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const other = await registerPatient(request, { firstName: 'Bea', lastName: 'Esempio' });
+  const outsider = await registerPatient(request, { firstName: 'Ciro', lastName: 'Esempio' });
+  const patientPath = '/api/patients/' + patient.id;
+  const otherAccount = '/api/patients/' + other.id + '/account';
+  const outsiderAccount = '/api/patients/' + outsider.id + '/account';
+  const created = await request(patientPath + '/household', { method: 'POST' });
+  assert.equal(created.status, 201);
+  const added = await request(patientPath + '/household', {
+    method: 'PATCH', body: { action: 'add', memberId: other.id, version: created.data.household.version },
+  });
+  assert.equal(added.status, 200);
+  const entry = { amountCents: 3341, date: '2024-01-15', label: 'Movimento fittizio' };
+  assert.equal((await request(patientPath + '/account', { method: 'POST', body: { ...entry, kind: 'debit' } })).status, 201);
+  assert.equal((await request(otherAccount, { method: 'POST', body: { ...entry, amountCents: 221, kind: 'payment' } })).status, 201);
+  assert.equal((await request(outsiderAccount, { method: 'POST', body: { ...entry, kind: 'debit' } })).status, 201);
+  const { status, data: { household } } = await request(otherAccount + '?view=household');
+  assert.equal(status, 200);
+  assert.deepEqual(household.members.map(member => [member.id, member.isContact, member.balanceCents]),
+    [[patient.id, true, '3341'], [other.id, false, '-221']]);
+  assert.deepEqual([household.debitCents, household.creditCents, household.netCents], ['3341', '221', '3120']);
+  assert.deepEqual((await request(outsiderAccount + '?view=household')).data, { household: null });
+  const { data: { household: statement } } = await request(otherAccount + '?view=household&from=2024-01-15&to=2024-01-15');
+  assert.deepEqual([statement.openingCents, statement.debitsCents, statement.creditsCents, statement.netCents],
+    ['0', '3341', '221', '3120']);
+  const { data: { household: nextDay } } = await request(otherAccount + '?view=household&from=2024-01-16&to=2024-01-16');
+  assert.deepEqual([nextDay.openingCents, nextDay.debitsCents, nextDay.creditsCents, nextDay.netCents],
+    ['3120', '0', '0', '3120']);
+  assert.equal((await request(otherAccount + '?view=household&from=2024-01-16&to=2024-01-15')).status, 400);
+});
+
 test('records independent synthetic debits and payments in cents', async context => {
   const request = await setup(context);
   const patient = await registerPatient(request);
@@ -652,4 +704,22 @@ test('exports the agenda as iCalendar and a patient as HL7 v2', async context =>
   const hl7 = await request('/api/patients/' + patient.id + '/exchange.hl7');
   assert.equal(hl7.status, 200);
   assert.match(hl7.data.toString('utf8'), /^MSH[|]/);
+});
+
+test('previews and records a simulated recall campaign once, then reports nothing left to send', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const created = await request('/api/patients/' + patient.id + '/recalls', { method: 'POST', body: { title: 'Igiene', dueDate: '2026-01-10' } });
+  assert.equal(created.status, 201);
+  const preview = await request('/api/recalls/campaign?through=2026-12-31&channel=sms');
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.data.send.map(item => [item.channel, item.address]), [['sms', '12345']]);
+  assert.match(preview.data.send[0].message, /Álvaro.*Igiene/);
+  assert.equal((await request('/api/recalls/campaign?through=2026-12-31&channel=phone')).status, 400);
+  const sent = await request('/api/recalls/campaign', { method: 'POST', body: { through: '2026-12-31', channel: 'sms' } });
+  assert.equal(sent.status, 201);
+  const { communications } = (await request('/api/patients/' + patient.id + '/recalls')).data;
+  assert.deepEqual(communications.map(item => [item.channel, item.outcome]), [['sms', 'message-left']]);
+  const again = await request('/api/recalls/campaign', { method: 'POST', body: { through: '2026-12-31', channel: 'sms' } });
+  assert.equal(again.status, 409);
 });

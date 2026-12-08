@@ -29,6 +29,9 @@
 }
 
 .reports-filter input { min-width: 7.85rem; }
+.reports-filter .reports-check { display: inline-flex; align-items: center; min-height: 2.4rem; }
+.reports-filter .reports-check input { min-width: auto; }
+.reports-filter label[hidden] { display: none; }
 .reports-download {
   display: inline-flex;
   align-items: center;
@@ -76,6 +79,8 @@
   background: #fff;
 }
 .reports-breakdown .muted { margin-top: .35rem; }
+.reports-comparison { margin-bottom: .75rem; }
+.reports-comparison-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .55rem; }
 .reports-table-wrap { max-width: 100%; margin-top: .55rem; overflow-x: auto; }
 .reports-table-wrap:focus-visible { outline-offset: -2px; }
 .reports-table-wrap table { display: table; min-width: 33rem; }
@@ -110,3 +115,12 @@
 .reports-tooltip { font-size: .85rem; color: #23384e; background: #fff; border: 1px solid #dce5ee; border-radius: .4rem; padding: .25rem .5rem; display: inline-block; margin-top: .3rem; }
 .reports-legend .swatch-billed { background: #257de0; }
 .reports-legend .swatch-received { background: #f47230; }
+
+.reports-bars { margin: .6rem 0 .9rem; }
+.reports-bars figcaption { font-size: .85rem; margin-bottom: .3rem; }
+.reports-bars-list { display: grid; gap: .3rem; }
+.reports-bar-row { display: grid; grid-template-columns: minmax(6rem, 14rem) 1fr minmax(5rem, auto); gap: .6rem; align-items: center; font-size: .85rem; }
+.reports-bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #23384e; }
+.reports-bar-track { height: .9rem; background: #f1f4f2; border-radius: 4px; overflow: hidden; }
+.reports-bar { display: block; height: 100%; background: #257de0; border-radius: 0 4px 4px 0; }
+.reports-bar-value { text-align: right; color: #3d4f47; font-variant-numeric: tabular-nums; }

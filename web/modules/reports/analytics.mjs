@@ -1,7 +1,7 @@
 // Report analitici con forma comune: colonne tipizzate, righe e totali. Nessun nominativo dei pazienti.
 const dayMs = 86_400_000;
 
-export const reportTypes = ['production', 'operatories', 'aging', 'recalls', 'patients', 'claims'];
+export const reportTypes = ['production', 'operatories', 'aging', 'recalls', 'patients', 'claims', 'treatment', 'payments'];
 
 function utcDay(date) {
   if (typeof date !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(date)) {
@@ -24,6 +24,7 @@ function readRange({ from, to }) {
 
 const shortId = id => id.slice(0, 8);
 const percent = (part, whole) => whole ? Math.round(part * 1000 / whole) / 10 : null;
+const searchText = value => String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 export function attachAnalytics(db) {
   // Preparate al primo uso: alcune tabelle appartengono a moduli collegati dopo i report.
@@ -39,6 +40,14 @@ export function attachAnalytics(db) {
     FROM clinical_procedures p LEFT JOIN account_procedure_prices c ON c.code = p.code
     WHERE p.date BETWEEN ? AND ? GROUP BY p.code
   `);
+  const completedProcedureCounts = lazy(`
+    SELECT done.code, MAX(done.label) AS label, SUM(done.quantity) AS count
+    FROM completed_appointment_procedures done JOIN appointments visit ON visit.id = done.appointment_id
+    WHERE done.date BETWEEN $from AND $to AND visit.completed_at IS NOT NULL
+      AND ($providerId IS NULL OR visit.provider_id = $providerId)
+      AND ($withoutProvider = 0 OR visit.provider_id IS NULL)
+    GROUP BY done.code
+  `);
   const billedByCode = lazy(`
     SELECT COALESCE(e.procedure_code, '') AS code, MAX(e.label) AS label, COUNT(*) AS entries, SUM(e.amount_cents) AS cents
     FROM account_entries e WHERE e.kind = 'debit' AND e.subtype IS NULL AND e.date BETWEEN ? AND ? GROUP BY COALESCE(e.procedure_code, '')
@@ -50,9 +59,13 @@ export function attachAnalytics(db) {
       SUM(CASE WHEN a.status = 'broken' THEN 1 ELSE 0 END) AS broken,
       SUM(CASE WHEN a.status = 'scheduled' THEN length(a.pattern) * 5 ELSE 0 END) AS minutes
     FROM appointments a LEFT JOIN agenda_providers p ON p.id = a.provider_id
-    WHERE a.start_minute >= ? AND a.start_minute < ?
-    GROUP BY a.operatory_id, provider ORDER BY a.operatory_id, provider
+    WHERE a.start_minute >= $start AND a.start_minute < $end
+      AND ($providerId IS NULL OR a.provider_id = $providerId)
+      AND ($withoutProvider = 0 OR a.provider_id IS NULL)
+    GROUP BY a.operatory_id, a.provider_id ORDER BY a.operatory_id, provider
   `);
+  const reportProviders = lazy('SELECT id, name FROM agenda_providers ORDER BY name COLLATE NOCASE, id');
+  const reportProvider = lazy('SELECT id FROM agenda_providers WHERE id = ?');
   const debitsUntil = lazy(`
     SELECT e.id, e.patient_id AS patientId, e.date, e.amount_cents - COALESCE((
       SELECT SUM(a.amount_cents) FROM account_allocations a JOIN account_entries pay ON pay.id = a.payment_id
@@ -75,39 +88,82 @@ export function attachAnalytics(db) {
   const hasClaims = () => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'insurance_claims'").get();
   let claimRows;
 
+  function selectedProvider(provider, { allowUntracked = false } = {}) {
+    if (provider === '' || provider === 'unassigned' || (allowUntracked && provider === 'untracked')) return provider;
+    if (typeof provider !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(provider) || !reportProvider.get(provider)) {
+      throw new TypeError('Operatore non disponibile.');
+    }
+    return provider;
+  }
+
+  function productionCounts(from, to, provider) {
+    if (!provider) return procedureCounts.all(from, to);
+    const tracked = completedProcedureCounts.all({
+      $from: from, $to: to, $providerId: provider === 'unassigned' || provider === 'untracked' ? null : provider,
+      $withoutProvider: Number(provider === 'unassigned'),
+    });
+    if (provider !== 'untracked') return tracked;
+    // Il completamento salva la stessa quantità nei due registri, nella stessa transazione.
+    // Il residuo aggregato non identifica le singole prestazioni né attribuisce loro un operatore.
+    const assignedCounts = new Map(tracked.map(({ code, count }) => [code, count]));
+    return procedureCounts.all(from, to).map(row => ({ ...row, count: row.count - (assignedCounts.get(row.code) ?? 0) }))
+      .filter(row => row.count > 0);
+  }
+
   function production(range) {
     const { from, to } = readRange(range);
+    const { procedure = '', includeProviders = false } = range;
+    const provider = selectedProvider(range.provider ?? '', { allowUntracked: true });
+    if (typeof procedure !== 'string' || procedure.length > 100) {
+      throw new TypeError('Usa al massimo 100 caratteri per filtrare le prestazioni.');
+    }
+    const query = searchText(procedure.trim());
     const rows = new Map();
-    for (const { code, label, count } of procedureCounts.all(from, to)) {
-      rows.set(code, { code, label, procedures: count, charges: 0, billedCents: 0 });
+    for (const { code, label, count } of productionCounts(from, to, provider)) {
+      rows.set(code, { code, label, procedures: count, ...(!provider && { charges: 0, billedCents: 0 }) });
     }
-    for (const { code, label, entries, cents } of billedByCode.all(from, to)) {
-      const key = code || '—';
-      const row = rows.get(key) ?? { code: key, label: code ? label : 'Addebiti manuali', procedures: 0, charges: 0, billedCents: 0 };
-      row.charges += entries;
-      row.billedCents += cents;
-      rows.set(key, row);
+    if (!provider) {
+      for (const { code, label, entries, cents } of billedByCode.all(from, to)) {
+        const key = code || '—';
+        const row = rows.get(key) ?? { code: key, label: code ? label : 'Addebiti manuali', procedures: 0, charges: 0, billedCents: 0 };
+        row.charges += entries;
+        row.billedCents += cents;
+        rows.set(key, row);
+      }
     }
-    const list = [...rows.values()].sort((a, b) => b.billedCents - a.billedCents || a.code.localeCompare(b.code));
+    const list = [...rows.values()].filter(row => !query || searchText(row.code).includes(query) || searchText(row.label).includes(query))
+      .sort((a, b) => (provider ? b.procedures - a.procedures : b.billedCents - a.billedCents) || a.code.localeCompare(b.code));
     return {
       type: 'production', from, to,
       columns: [
         { key: 'code', label: 'Codice', kind: 'text' }, { key: 'label', label: 'Prestazione', kind: 'text' },
-        { key: 'procedures', label: 'Prestazioni registrate', kind: 'count' }, { key: 'charges', label: 'Addebiti', kind: 'count' },
-        { key: 'billedCents', label: 'Addebitato', kind: 'cents' },
+        { key: 'procedures', label: 'Prestazioni registrate', kind: 'count' },
+        ...(!provider ? [
+          { key: 'charges', label: 'Addebiti', kind: 'count' }, { key: 'billedCents', label: 'Addebitato', kind: 'cents' },
+        ] : []),
       ],
       rows: list,
       totals: {
         procedures: list.reduce((sum, row) => sum + row.procedures, 0),
-        charges: list.reduce((sum, row) => sum + row.charges, 0),
-        billedCents: list.reduce((sum, row) => sum + row.billedCents, 0),
+        ...(!provider && {
+          charges: list.reduce((sum, row) => sum + row.charges, 0),
+          billedCents: list.reduce((sum, row) => sum + row.billedCents, 0),
+        }),
       },
+      ...(includeProviders && { providers: reportProviders.all() }),
     };
   }
 
   function operatories(range) {
     const { from, to, first, last } = readRange(range);
-    const rows = operatoryRows.all(first / 60_000, (last + dayMs) / 60_000).map(row => ({
+    const { includeProviders = false } = range;
+    const provider = selectedProvider(range.provider ?? '');
+    const withoutProvider = provider === 'unassigned';
+    const providerId = provider === '' || withoutProvider ? null : provider;
+    const rows = operatoryRows.all({
+      $start: first / 60_000, $end: (last + dayMs) / 60_000,
+      $providerId: providerId, $withoutProvider: Number(withoutProvider),
+    }).map(row => ({
       ...row, provider: row.provider || '—', brokenPercent: percent(row.broken, row.scheduled + row.completed + row.broken),
     }));
     const totals = { scheduled: 0, completed: 0, broken: 0, minutes: 0 };
@@ -121,7 +177,7 @@ export function attachAnalytics(db) {
         { key: 'broken', label: 'Disdetti', kind: 'count' }, { key: 'brokenPercent', label: 'Disdette %', kind: 'percent' },
         { key: 'minutes', label: 'Minuti prenotati', kind: 'count' },
       ],
-      rows, totals,
+      rows, totals, ...(includeProviders && { providers: reportProviders.all() }),
     };
   }
 
@@ -239,6 +295,74 @@ export function attachAnalytics(db) {
     };
   }
 
+  // Accettazione dei piani di cura per mese di proposta (le alternative contano come piani distinti).
+  const treatmentRows = lazy(`
+    SELECT substr(plan.created_at, 1, 7) AS month, plan.status, plan.declined_at AS declinedAt,
+      COALESCE(SUM(line.quantity * line.unit_cents), 0) AS cents
+    FROM treatment_plans plan LEFT JOIN treatment_plan_lines line ON line.plan_id = plan.id
+    WHERE substr(plan.created_at, 1, 10) BETWEEN ? AND ? GROUP BY plan.id`);
+  function treatment(range) {
+    const { from, to } = readRange(range);
+    const months = new Map();
+    for (const plan of treatmentRows.all(from, to)) {
+      if (!months.has(plan.month)) months.set(plan.month, { month: plan.month, proposed: 0, accepted: 0, declined: 0, open: 0, proposedCents: 0, acceptedCents: 0 });
+      const row = months.get(plan.month);
+      row.proposed++;
+      row.proposedCents += plan.cents;
+      if (plan.status === 'accepted') { row.accepted++; row.acceptedCents += plan.cents; }
+      else if (plan.declinedAt) row.declined++;
+      else row.open++;
+    }
+    const rows = [...months.values()].sort((a, b) => a.month.localeCompare(b.month))
+      .map(row => ({ ...row, acceptedPercent: percent(row.accepted, row.accepted + row.declined) }));
+    const totals = { proposed: 0, accepted: 0, declined: 0, open: 0, proposedCents: 0, acceptedCents: 0 };
+    for (const row of rows) for (const key of Object.keys(totals)) totals[key] += row[key];
+    totals.acceptedPercent = percent(totals.accepted, totals.accepted + totals.declined);
+    return {
+      type: 'treatment', from, to,
+      columns: [
+        { key: 'month', label: 'Mese della proposta', kind: 'text' }, { key: 'proposed', label: 'Proposti', kind: 'count' },
+        { key: 'accepted', label: 'Accettati', kind: 'count' }, { key: 'declined', label: 'Rifiutati', kind: 'count' },
+        { key: 'open', label: 'In attesa', kind: 'count' }, { key: 'proposedCents', label: 'Valore proposto', kind: 'cents' },
+        { key: 'acceptedCents', label: 'Valore accettato', kind: 'cents' }, { key: 'acceptedPercent', label: 'Accettazione %', kind: 'percent' },
+      ],
+      rows, totals,
+    };
+  }
+
+  // Incassi per metodo di pagamento; i rimborsi riducono il netto. Rettifiche e storni restano esclusi.
+  const paymentRows = lazy(`
+    SELECT COALESCE(method, 'other') AS method,
+      SUM(CASE WHEN kind = 'payment' AND subtype IS NULL THEN 1 ELSE 0 END) AS payments,
+      SUM(CASE WHEN kind = 'payment' AND subtype IS NULL THEN amount_cents ELSE 0 END) AS receivedCents,
+      SUM(CASE WHEN subtype = 'refund' THEN 1 ELSE 0 END) AS refunds,
+      SUM(CASE WHEN subtype = 'refund' THEN amount_cents ELSE 0 END) AS refundedCents
+    FROM account_entries WHERE date BETWEEN ? AND ? AND reverses_id IS NULL
+      AND id NOT IN (SELECT reverses_id FROM account_entries WHERE reverses_id IS NOT NULL)
+      AND ((kind = 'payment' AND subtype IS NULL) OR subtype = 'refund')
+    GROUP BY COALESCE(method, 'other')`);
+  function payments(range) {
+    const { from, to } = readRange(range);
+    const labels = { cash: 'Contanti', card: 'Carta', transfer: 'Bonifico', check: 'Assegno', other: 'Altro' };
+    const found = new Map(paymentRows.all(from, to).map(row => [row.method, row]));
+    const rows = Object.keys(labels).map(method => {
+      const row = found.get(method) ?? { payments: 0, receivedCents: 0, refunds: 0, refundedCents: 0 };
+      return { method: labels[method], payments: row.payments, receivedCents: row.receivedCents, refunds: row.refunds,
+        refundedCents: row.refundedCents, netCents: row.receivedCents - row.refundedCents };
+    });
+    const totals = { payments: 0, receivedCents: 0, refunds: 0, refundedCents: 0, netCents: 0 };
+    for (const row of rows) for (const key of Object.keys(totals)) totals[key] += row[key];
+    return {
+      type: 'payments', from, to,
+      columns: [
+        { key: 'method', label: 'Metodo', kind: 'text' }, { key: 'payments', label: 'Incassi', kind: 'count' },
+        { key: 'receivedCents', label: 'Incassato', kind: 'cents' }, { key: 'refunds', label: 'Rimborsi', kind: 'count' },
+        { key: 'refundedCents', label: 'Rimborsato', kind: 'cents' }, { key: 'netCents', label: 'Netto', kind: 'cents' },
+      ],
+      rows, totals,
+    };
+  }
+
   return {
     run(type, params) {
       db.exec('SAVEPOINT read_analytics');
@@ -250,6 +374,8 @@ export function attachAnalytics(db) {
           case 'recalls': return recalls(params);
           case 'patients': return patients(params);
           case 'claims': return claims(params);
+          case 'treatment': return treatment(params);
+          case 'payments': return payments(params);
           default: throw new TypeError('Tipo di report non valido.');
         }
       } finally {
