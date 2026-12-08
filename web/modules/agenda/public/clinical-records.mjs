@@ -26,7 +26,7 @@ function signed(value, format = String) {
   return (value > 0 ? '+' : '') + format(value);
 }
 
-export function mountClinicalRecords({ request, container }) {
+export function mountClinicalRecords({ request, container, onProblemsChange }) {
   container.innerHTML = translateMarkup(`
     <section class="clinical-card clinical-problems" aria-labelledby="clinical-problems-title">
       <h3 id="clinical-problems-title">Problemi e diagnosi</h3>
@@ -350,7 +350,8 @@ export function mountClinicalRecords({ request, container }) {
   }
 
   const problemFeedback = $('#problem-feedback');
-  function renderProblems(problems, suggestions) {
+  function renderProblems(problems, suggestions, changed = true) {
+    if (changed && !suggestions) onProblemsChange?.();
     if (suggestions) $('#problem-suggestions').replaceChildren(...suggestions.map(item => new Option(t(item))));
     $('#problem-empty').hidden = problems.length > 0;
     $('#problem-list').replaceChildren(...problems.map(problem => {

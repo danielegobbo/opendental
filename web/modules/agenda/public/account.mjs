@@ -139,7 +139,7 @@ export function mountAccount({ request, container, onPatient }) {
       </section>
       <section class="account-ledger" aria-labelledby="account-invoices-title">
         <h3 id="account-invoices-title">Fatture</h3>
-        <p class="muted">Seleziona gli addebiti non ancora fatturati. La numerazione è progressiva per anno; un addebito compare in una sola fattura valida. Documento dimostrativo senza valore fiscale.</p>
+        <p class="muted">Seleziona gli addebiti non ancora fatturati. La numerazione è progressiva per anno; un addebito compare in una sola fattura valida. Per l’XML FatturaPA servono codice fiscale e indirizzo completo del destinatario; i dati dello studio si configurano sul server.</p>
         <form id="account-invoice-form">
           <ul id="account-invoiceable" class="account-invoiceable" role="list"></ul>
           <div class="account-form-grid">
@@ -507,6 +507,29 @@ export function mountAccount({ request, container, onPatient }) {
     page.add('p', t('Documento dimostrativo con dati fittizi, senza valore fiscale.'));
     page.view.print();
   }
+  // Scarica l'XML FatturaPA (o la nota di credito di una fattura annullata) mostrando gli eventuali dati mancanti.
+  async function downloadFatturaPa(invoice) {
+    const patient = selectedPatient;
+    if (!patient) return;
+    const url = path(patient) + '/invoices/' + encodeURIComponent(invoice.id)
+      + '/fatturapa.xml' + (invoice.voidedAt ? '?nota=credito' : '');
+    try {
+      const response = await fetch(url, { credentials: 'same-origin' });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error ?? t('Download non riuscito.'));
+      }
+      const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'fattura.xml';
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      showInvoiceMessage(t('File {0} scaricato.', name));
+    } catch (error) {
+      showInvoiceMessage(error.message, true);
+    }
+  }
   function renderInvoices({ invoices, invoiceable }) {
     find('account-invoiceable').replaceChildren(...invoiceable.map(entry => {
       const item = document.createElement('li');
@@ -527,7 +550,10 @@ export function mountAccount({ request, container, onPatient }) {
       const print = cell('button', t('Stampa'));
       print.type = 'button';
       print.addEventListener('click', () => printInvoice(invoice));
-      item.append(print);
+      const xml = cell('button', invoice.voidedAt ? t('Nota di credito XML') : t('FatturaPA XML'));
+      xml.type = 'button';
+      xml.addEventListener('click', () => downloadFatturaPa(invoice));
+      item.append(print, xml);
       if (!invoice.voidedAt) {
         const reason = cell('input');
         reason.maxLength = 300;

@@ -8,6 +8,7 @@ const dentitions = {
   primary: [['55', '54', '53', '52', '51'], ['61', '62', '63', '64', '65'],
     ['85', '84', '83', '82', '81'], ['71', '72', '73', '74', '75']],
 };
+const svgNs = 'http://www.w3.org/2000/svg';
 const toothLabels = { unrecorded: t('Non registrato'), present: 'Presente', missing: t('Assente'), observed: t('Da osservare') };
 const procedureLabels = { 'DEMO-VISITA': t('Visita'), 'DEMO-IGIENE': t('Igiene'), 'DEMO-RESTAURO': t('Restauro') };
 const dayFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -102,6 +103,8 @@ export function mountClinical({ request, container, canWrite = true }) {
         <ul class="clinical-legend" aria-label="Legenda odontogramma">
           <li data-status="unrecorded">Non registrato</li><li data-status="present">Presente</li>
           <li data-status="missing">Assente</li><li data-status="observed">Da osservare</li>
+          <li data-mark="treated">Superficie trattata</li><li data-mark="plan">Prestazione pianificata</li>
+          <li data-mark="problem">Problema aperto</li>
         </ul>
         <form id="clinical-tooth-form" class="clinical-tooth-form">
           <p id="clinical-selected-tooth" class="clinical-meta" aria-live="polite">Seleziona un dente.</p>
@@ -206,7 +209,7 @@ export function mountClinical({ request, container, canWrite = true }) {
   const procedureTooth = $('#clinical-procedure-tooth');
   const procedureNote = $('#clinical-procedure-note');
   const procedureSurfaces = $('#clinical-procedure-surfaces');
-  const records = mountClinicalRecords({ request, container: $('#clinical-records') });
+  const records = mountClinicalRecords({ request, container: $('#clinical-records'), onProblemsChange: refreshOdontogram });
   const progressOpen = $('#clinical-progress-open');
   const progressDialog = $('#clinical-progress');
   const progressReport = progressDialog.querySelector('article');
@@ -282,16 +285,77 @@ export function mountClinical({ request, container, canWrite = true }) {
 
   function updateTeeth({ syncSelection = true } = {}) {
     const statuses = new Map((chart?.teeth ?? []).map(mark => [mark.tooth, mark.status]));
+    const overlay = new Map((chart?.odontogram ?? []).map(entry => [entry.tooth, entry]));
     for (const button of toothButtons) {
       const number = button.dataset.tooth;
       const status = statuses.get(number) ?? 'unrecorded';
+      const marks = overlay.get(number) ?? {};
       button.dataset.status = status;
-      button.setAttribute('aria-label', 'Dente ' + number + ', ' + toothLabels[status].toLowerCase());
+      button.querySelectorAll('.tooth-surface').forEach(face =>
+        face.classList.toggle('treated', (marks.surfaces ?? '').includes(face.dataset.surface)));
+      button.classList.toggle('has-plan', Boolean(marks.planned));
+      button.classList.toggle('has-problem', Boolean(marks.problems));
+      button.classList.toggle('has-treatment', Boolean(marks.treated) && !marks.surfaces);
+      const details = [t('Dente {0}', number), t(toothLabels[status]).toLowerCase()];
+      if (marks.surfaces) details.push(t('superfici trattate {0}', marks.surfaces));
+      else if (marks.treated) details.push(t('prestazioni registrate: {0}', marks.treated));
+      if (marks.planned) details.push(t('pianificato: {0}', marks.planned.join(', ')));
+      if (marks.problems) details.push(t('problemi aperti: {0}', marks.problems.join(', ')));
+      button.setAttribute('aria-label', details.join(', '));
+      button.title = details.join(' · ');
       button.setAttribute('aria-pressed', String(number === tooth));
     }
     selectedLabel.textContent = tooth ? t('Dente selezionato · ') + tooth : t('Seleziona un dente.');
     if (syncSelection) toothStatus.value = statuses.get(tooth) ?? 'unrecorded';
     updateControls();
+  }
+
+  // Facce del dente nell'SVG: vestibolare verso l'esterno dell'arcata, mesiale verso la linea mediana.
+  function toothGraphic(number) {
+    const quadrant = Number(number[0]);
+    const upper = [1, 2, 5, 6].includes(quadrant);
+    const mesialRight = [1, 4, 5, 8].includes(quadrant);
+    const shapes = {
+      top: '2,2 22,2 16,8 8,8', bottom: '2,22 22,22 16,16 8,16',
+      left: '2,2 8,8 8,16 2,22', right: '22,2 16,8 16,16 22,22', center: '8,8 16,8 16,16 8,16',
+    };
+    const faces = { O: 'center', B: upper ? 'top' : 'bottom', L: upper ? 'bottom' : 'top',
+      M: mesialRight ? 'right' : 'left', D: mesialRight ? 'left' : 'right' };
+    const svg = document.createElementNS(svgNs, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'clinical-tooth-shape');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const [surface, side] of Object.entries(faces)) {
+      const polygon = document.createElementNS(svgNs, 'polygon');
+      polygon.setAttribute('points', shapes[side]);
+      polygon.setAttribute('class', 'tooth-surface');
+      polygon.dataset.surface = surface;
+      svg.append(polygon);
+    }
+    const marker = (tag, attributes) => {
+      const node = document.createElementNS(svgNs, tag);
+      for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+      svg.append(node);
+    };
+    marker('rect', { x: '0.75', y: '0.75', width: '22.5', height: '22.5', rx: '3', class: 'tooth-plan' });
+    marker('path', { d: 'M3 3 21 21 M21 3 3 21', class: 'tooth-missing' });
+    marker('circle', { cx: '20', cy: '4', r: '3.4', class: 'tooth-problem' });
+    marker('circle', { cx: '4', cy: '20', r: '2.6', class: 'tooth-treated' });
+    return svg;
+  }
+
+  async function refreshOdontogram() {
+    const patient = selectedPatient;
+    if (!patient || !chart) return;
+    try {
+      const next = await request(path(patient));
+      if (patient === selectedPatient && chart) {
+        chart = { ...chart, odontogram: next.odontogram };
+        updateTeeth({ syncSelection: false });
+      }
+    } catch {
+      // L'odontogramma si riallinea alla prossima apertura della cartella.
+    }
   }
 
   function renderDentition() {
@@ -308,9 +372,7 @@ export function mountClinical({ request, container, canWrite = true }) {
           const button = create('button', undefined, 'clinical-tooth');
           button.type = 'button';
           button.dataset.tooth = number;
-          const icon = create('span', undefined, 'clinical-tooth-shape');
-          icon.setAttribute('aria-hidden', 'true');
-          button.append(icon, create('span', number));
+          button.append(toothGraphic(number), create('span', number));
           button.addEventListener('click', () => {
             tooth = number;
             setFeedback(toothForm.querySelector('.feedback'));

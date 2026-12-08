@@ -723,3 +723,33 @@ test('previews and records a simulated recall campaign once, then reports nothin
   const again = await request('/api/recalls/campaign', { method: 'POST', body: { through: '2026-12-31', channel: 'sms' } });
   assert.equal(again.status, 409);
 });
+
+test('adds the odontogram overlay to the chart and downloads FatturaPA XML for complete invoices', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request, { ...patientDetails, address: 'Via Roma 1', postalCode: '20100', city: 'Milano', country: 'IT' });
+  const base = '/api/patients/' + patient.id;
+  await request(base + '/clinical/procedures', { method: 'POST', body: { code: 'DEMO-RESTAURO', tooth: '16', surfaces: 'MOV', date: '2026-01-04' } });
+  await request(base + '/treatment', { method: 'POST', body: { title: 'Piano', lines: [{ code: 'DEMO-RESTAURO', tooth: '26', priority: 'normal', quantity: 1, unitCents: 9000 }] } });
+  await request(base + '/clinical/problems', { method: 'POST', body: { description: 'Carie', tooth: '26', onset: '2026-01-02' } });
+  const chart = await request(base + '/clinical');
+  assert.deepEqual(chart.data.odontogram.map(({ tooth, surfaces, planned, problems }) => [tooth, surfaces, planned?.length, problems]),
+    [['16', 'MOB', undefined, undefined], ['26', undefined, 1, ['Carie']]]);
+
+  await request(base + '/account', { method: 'POST', body: { kind: 'debit', amountCents: 9000, date: '2026-01-04', label: 'Otturazione' } });
+  const invoices = base + '/account/invoices';
+  const [entry] = (await request(invoices)).data.invoiceable;
+  await request(invoices, { method: 'POST', body: { entryIds: [entry.id], date: '2026-01-05' } });
+  let [invoice] = (await request(invoices)).data.invoices;
+  const missingTaxCode = await request(invoices + '/' + invoice.id + '/fatturapa.xml');
+  assert.equal(missingTaxCode.status, 409);
+  assert.match(missingTaxCode.data.error, /codice fiscale/);
+  await request(invoices + '/' + invoice.id, { method: 'PATCH', body: { version: invoice.version, reason: 'Manca il codice fiscale' } });
+  await request(invoices, { method: 'POST', body: { entryIds: [entry.id], date: '2026-01-06', holderTaxCode: 'DMOLVR00B29F205X' } });
+  [invoice] = (await request(invoices)).data.invoices;
+  const xml = await request(invoices + '/' + invoice.id + '/fatturapa.xml');
+  assert.equal(xml.status, 200);
+  assert.match(xml.headers.get('content-type'), /^application\/xml/);
+  assert.match(xml.headers.get('content-disposition'), /filename="IT01234567890_F6002[.]xml"/);
+  assert.match(xml.data.toString('utf8'), /<CAP>20100<\/CAP>.*<Numero>F-2026-00002<\/Numero>/s);
+  assert.equal((await request(invoices + '/' + invoice.id + '/fatturapa.xml?nota=credito')).status, 409);
+});

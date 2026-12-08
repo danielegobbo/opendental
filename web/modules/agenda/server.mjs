@@ -9,6 +9,7 @@ import { AllocationError } from '../account/allocations.mjs';
 import { AccountEntryError } from '../account/store.mjs';
 import { PaymentPlanError } from '../account/payment-plans.mjs';
 import { InvoiceError } from '../account/invoices.mjs';
+import { FatturaPaError, fatturaPaFilename, fatturaPaXml, studioFromEnv, transmissionSequence } from '../account/fatturapa.mjs';
 import { createLocalAuth } from '../auth/local.mjs';
 import { createOidcAuth } from '../auth/oidc.mjs';
 import { AuthHttpError } from '../auth/session.mjs';
@@ -27,6 +28,7 @@ import { renderLetter, textPdf } from '../documents/letters.mjs';
 import { fhirBundle, hl7Adt, hl7Siu, icalendar, parseCsv, patientsCsv, patientsFromFhir, patientsFromHl7 } from '../exchange/formats.mjs';
 import { analyticsCsv } from '../reports/analytics.mjs';
 import { TreatmentWorkflowError } from './treatment-workflow.mjs';
+import { odontogramOverlay } from '../clinical/odontogram.mjs';
 
 const bindAddress = '127.0.0.1';
 const operatoryIds = ['chair-a', 'chair-b', 'chair-c'];
@@ -115,6 +117,7 @@ const completedChargePath = new RegExp('^/api/patients/(' + uuid + ')/account/ch
 const accountAllocationsPath = new RegExp('^/api/patients/(' + uuid + ')/account/allocations$');
 const accountReversePath = new RegExp('^/api/patients/(' + uuid + ')/account/entries/(' + uuid + ')/reverse$');
 const accountStatementPath = new RegExp('^/api/patients/(' + uuid + ')/account/statement$');
+const fatturaPaPath = new RegExp('^/api/patients/(' + uuid + ')/account/invoices/(' + uuid + ')/fatturapa[.]xml$');
 const invoicesPath = new RegExp('^/api/patients/(' + uuid + ')/account/invoices(?:/(' + uuid + '))?$');
 const paymentPlansPath = new RegExp('^/api/patients/(' + uuid + ')/account/payment-plans(?:/(' + uuid + '))?$');
 const recordId = new RegExp('^' + uuid + '$');
@@ -702,6 +705,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           }
         }
         const chart = store.clinical.get(id);
+        const odontogram = odontogramOverlay({ procedures: chart.procedures, plans: store.treatment.list(id), problems: store.problems.list(id) });
+        if (odontogram.length) chart.odontogram = odontogram;
         if (method === 'GET' && url.searchParams.get('include') === 'catalog') {
           chart.catalog = store.account.listProcedures();
         }
@@ -729,6 +734,31 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const body = await parseBody(request);
         const entry = applyInput(() => store.account.reverse(id, entryId, body));
         json(response, 201, { entry, account: store.account.get(id, { includeAllocations: true }) });
+        return;
+      }
+
+      const fatturaPa = fatturaPaPath.exec(url.pathname);
+      if (fatturaPa) {
+        const [, id, invoiceId] = fatturaPa;
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        const invoice = store.account.invoices.get(id, invoiceId);
+        if (!invoice) throw new HttpError(404, 'Fattura non trovata.');
+        const credit = url.searchParams.get('nota') === 'credito';
+        const studio = studioFromEnv(process.env);
+        let xml;
+        try {
+          xml = fatturaPaXml(invoice, studio, { credit });
+        } catch (error) {
+          if (error instanceof FatturaPaError) throw new HttpError(409, error.message);
+          throw error;
+        }
+        response.writeHead(200, {
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="' + fatturaPaFilename(studio, transmissionSequence(invoice.number, credit)) + '"',
+          'Cache-Control': 'no-store',
+        });
+        response.end(xml);
         return;
       }
 

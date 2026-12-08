@@ -52,6 +52,10 @@ export function attachInvoices(db, write) {
     CREATE INDEX IF NOT EXISTS account_invoices_patient ON account_invoices (patient_id, date);
     CREATE INDEX IF NOT EXISTS account_invoice_lines_entry ON account_invoice_lines (entry_id);
   `);
+  const invoiceColumns = new Set(db.prepare('PRAGMA table_info(account_invoices)').all().map(column => column.name));
+  for (const column of ['holder_street', 'holder_postal_code', 'holder_city', 'holder_country']) {
+    if (!invoiceColumns.has(column)) db.exec(`ALTER TABLE account_invoices ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+  }
   const invoiceable = db.prepare(`
     SELECT e.id, e.date, e.label, e.amount_cents AS amountCents FROM account_entries e
     WHERE e.patient_id = ? AND e.kind = 'debit' AND e.subtype IS NULL AND e.reverses_id IS NULL
@@ -60,17 +64,21 @@ export function attachInvoices(db, write) {
         WHERE l.entry_id = e.id AND i.voided_at IS NULL)
     ORDER BY e.date, e.rowid`);
   const readInvoices = db.prepare(`SELECT id, number, date, total_cents AS totalCents, holder_name AS holderName,
-    holder_tax_code AS holderTaxCode, holder_address AS holderAddress, note, created_at AS createdAt, voided_at AS voidedAt,
+    holder_tax_code AS holderTaxCode, holder_address AS holderAddress, holder_street AS holderStreet,
+    holder_postal_code AS holderPostalCode, holder_city AS holderCity, holder_country AS holderCountry, note, created_at AS createdAt, voided_at AS voidedAt,
     void_reason AS voidReason, version FROM account_invoices WHERE patient_id = ? ORDER BY date DESC, number DESC`);
   const readLines = db.prepare(`SELECT entry_id AS entryId, date, label, amount_cents AS amountCents
     FROM account_invoice_lines WHERE invoice_id = ? ORDER BY position`);
   const lastNumber = db.prepare('SELECT number FROM account_invoices WHERE number LIKE ? ORDER BY number DESC LIMIT 1');
   let holder;
   const holderSql = `SELECT p.first_name || ' ' || p.last_name AS name,
-    TRIM(COALESCE(r.address, '') || ' ' || COALESCE(r.postal_code, '') || ' ' || COALESCE(r.city, '')) AS address
+    TRIM(COALESCE(r.address, '') || ' ' || COALESCE(r.postal_code, '') || ' ' || COALESCE(r.city, '')) AS address,
+    COALESCE(r.address, '') AS street, COALESCE(r.postal_code, '') AS postalCode, COALESCE(r.city, '') AS city,
+    COALESCE(r.country, '') AS country
     FROM patients p LEFT JOIN patient_registration r ON r.patient_id = p.id WHERE p.id = ?`;
   const insert = db.prepare(`INSERT INTO account_invoices (id, patient_id, number, date, total_cents, holder_name, holder_tax_code,
-    holder_address, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    holder_address, note, created_at, holder_street, holder_postal_code, holder_city, holder_country)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const insertLine = db.prepare('INSERT INTO account_invoice_lines (invoice_id, position, entry_id, date, label, amount_cents) VALUES (?, ?, ?, ?, ?, ?)');
   const voidOne = db.prepare(`UPDATE account_invoices SET voided_at = ?, void_reason = ?, version = version + 1
     WHERE patient_id = ? AND id = ? AND version = ? AND voided_at IS NULL`);
@@ -111,7 +119,8 @@ export function attachInvoices(db, write) {
       const owner = holder.get(patientId);
       const id = randomUUID();
       insert.run(id, patientId, number, date, lines.reduce((sum, line) => sum + line.amountCents, 0),
-        text(body.holderName, 'Intestatario', 120) || owner.name, taxCode, owner.address, note, new Date().toISOString());
+        text(body.holderName, 'Intestatario', 120) || owner.name, taxCode, owner.address, note, new Date().toISOString(),
+        owner.street, owner.postalCode, owner.city, owner.country);
       lines.forEach((line, index) => insertLine.run(id, index, line.id, line.date, line.label, line.amountCents));
       return number;
     });
@@ -125,5 +134,9 @@ export function attachInvoices(db, write) {
     return exists.get(patientId, invoiceId) ? 'stale' : 'missing';
   }
 
-  return { list, create, void: voidInvoice };
+  function get(patientId, invoiceId) {
+    return list(patientId).invoices.find(invoice => invoice.id === invoiceId) ?? null;
+  }
+
+  return { list, get, create, void: voidInvoice };
 }

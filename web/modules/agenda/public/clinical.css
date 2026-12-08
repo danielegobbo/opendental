@@ -144,41 +144,22 @@
   font-variant-numeric: tabular-nums;
 }
 
-.clinical-tooth-shape {
-  position: relative;
-  width: 1.05rem;
-  height: 1.13rem;
-  border: 1.5px solid #83978c;
-  border-radius: 35% 35% 48% 48% / 31% 31% 55% 55%;
-  background: #f1f5f2;
-}
-
-.clinical-arch + .clinical-arch .clinical-tooth-shape { transform: rotate(180deg); }
+.clinical-tooth-shape { width: 1.55rem; height: 1.55rem; overflow: visible; }
 .clinical-tooth[aria-pressed="true"] { border-color: #23755b; box-shadow: inset 0 0 0 1px #23755b; color: #174535; }
-.clinical-tooth[data-status="present"] .clinical-tooth-shape { border-color: #267758; background: #ccebd9; }
-.clinical-tooth[data-status="observed"] .clinical-tooth-shape { border-color: #98591f; background: #f8ddb9; }
-.clinical-tooth[data-status="missing"] .clinical-tooth-shape { border-color: #8e665c; border-style: dashed; background: #fff; }
-
-.clinical-tooth[data-status="missing"] .clinical-tooth-shape::after,
-.clinical-tooth[data-status="observed"] .clinical-tooth-shape::after {
-  content: '';
-  position: absolute;
-  inset: auto;
-  top: 50%;
-  left: 50%;
-  width: .32rem;
-  height: .32rem;
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
-  background: #98591f;
-}
-
-.clinical-tooth[data-status="missing"] .clinical-tooth-shape::after {
-  width: .72rem;
-  height: 1px;
-  transform: translate(-50%, -50%) rotate(-40deg);
-  background: #8e665c;
-}
+.tooth-surface { fill: #f1f5f2; stroke: #83978c; stroke-width: 1; stroke-linejoin: round; }
+.clinical-tooth[data-status="present"] .tooth-surface { fill: #ccebd9; stroke: #267758; }
+.clinical-tooth[data-status="observed"] .tooth-surface { fill: #f8ddb9; stroke: #98591f; }
+.clinical-tooth[data-status="missing"] .tooth-surface { fill: #fff; stroke: #8e665c; stroke-dasharray: 2 1.5; }
+.clinical-tooth .tooth-surface.treated { fill: #257de0; stroke: #1b5fae; }
+.tooth-plan, .tooth-missing, .tooth-problem, .tooth-treated { display: none; }
+.tooth-plan { fill: none; stroke: #c4362c; stroke-width: 1.6; }
+.tooth-missing { stroke: #8e665c; stroke-width: 1.6; stroke-linecap: round; }
+.tooth-problem { fill: #e08a1e; stroke: #fff; stroke-width: 1.2; }
+.tooth-treated { fill: #257de0; stroke: #fff; stroke-width: 1.2; }
+.clinical-tooth.has-plan .tooth-plan,
+.clinical-tooth.has-problem .tooth-problem,
+.clinical-tooth.has-treatment .tooth-treated,
+.clinical-tooth[data-status="missing"] .tooth-missing { display: inline; }
 
 .clinical-legend {
   display: flex;
@@ -205,6 +186,9 @@
 .clinical-legend [data-status="present"]::before { border-color: #267758; background: #ccebd9; }
 .clinical-legend [data-status="missing"]::before { border-color: #8e665c; border-style: dashed; background: #fff; }
 .clinical-legend [data-status="observed"]::before { border-color: #98591f; background: #f8ddb9; }
+.clinical-legend [data-mark="treated"]::before { border-color: #1b5fae; background: #257de0; }
+.clinical-legend [data-mark="plan"]::before { border: 2px solid #c4362c; background: #fff; }
+.clinical-legend [data-mark="problem"]::before { border-color: #e08a1e; border-radius: 50%; background: #e08a1e; }
 
 .clinical-tooth-form {
   margin-top: .85rem;

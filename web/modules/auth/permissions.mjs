@@ -36,7 +36,7 @@ const resourceRules = [
   [new RegExp(patient + '/clinical/notes/' + id + '/validation$'), 'clinical'],
   [new RegExp(patient + '/clinical/(?:perio|prescriptions|problems)(?:/' + id + ')?$'), 'clinical'],
   [new RegExp(patient + '/treatment$'), 'treatment'],
-  [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|invoices(?:/' + id + ')?|entries/' + id + '/reverse))?$'), 'account'],
+  [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|invoices(?:/' + id + '(?:/fatturapa[.]xml)?)?|entries/' + id + '/reverse))?$'), 'account'],
   [new RegExp(patient + '/documents(?:/' + id + '|/consents)?$'), 'documents'],
   [new RegExp(patient + '/letters$'), 'documents'],
   [new RegExp('^/api/recalls(?:/communications|/campaign)?$|' + patient + '/(?:recalls(?:/' + id + ')?|communications)$'), 'recalls'],
