@@ -157,6 +157,7 @@
         <button id="confirmations-open" type="button">Lista conferme</button>
         <button id="openings-open" type="button">Cerca primo posto libero</button>
         <button id="waitlist-open" type="button">Lista d’attesa</button>
+        <button id="unscheduled-open" type="button" hidden>Da riprogrammare</button>
         <button id="arrivals-open" type="button">Sala d’attesa</button>
         <button id="availability-open" type="button" hidden>Disponibilità agenda</button>
       </div>
@@ -358,6 +359,14 @@
       <button id="confirmation-close" type="button">Chiudi</button>
     </div>
   </dialog>
+  <dialog id="unscheduled-dialog" aria-labelledby="unscheduled-title">
+    <h2 id="unscheduled-title">Visite disdette da riprogrammare</h2>
+    <p class="muted">Le visite disdette restano qui finché non le riprogrammi o le togli dall’elenco. La disdetta resta nello storico.</p>
+    <p id="unscheduled-feedback" class="feedback" role="status" hidden></p>
+    <ul id="unscheduled-list" class="unscheduled-list"></ul>
+    <p id="unscheduled-empty" class="muted" hidden>Nessuna visita da riprogrammare.</p>
+    <div class="dialog-actions"><button id="unscheduled-close" type="button">Chiudi</button></div>
+  </dialog>
   <dialog id="visit-treatment-dialog" aria-labelledby="visit-treatment-title">
     <h2 id="visit-treatment-title">Prestazioni dell’appuntamento</h2>
     <p id="visit-treatment-patient" class="muted"></p>
@@ -366,6 +375,16 @@
         <select id="visit-treatment-plan"></select>
       </label>
       <fieldset id="visit-treatment-lines" class="visit-treatment-lines" aria-label="Prestazioni eseguite"></fieldset>
+      <fieldset id="visit-treatment-extras" class="visit-treatment-extras">
+        <legend>Altre prestazioni eseguite</legend>
+        <div class="visit-treatment-extra-fields">
+          <label for="visit-treatment-code">Prestazione <select id="visit-treatment-code"></select></label>
+          <label for="visit-treatment-tooth">Dente <input id="visit-treatment-tooth" maxlength="2" inputmode="numeric" pattern="[1-8][1-8]"></label>
+          <label for="visit-treatment-surfaces">Superfici <input id="visit-treatment-surfaces" maxlength="5" autocapitalize="characters" placeholder="M O D B L V P"></label>
+          <button id="visit-treatment-add" type="button">Aggiungi prestazione</button>
+        </div>
+        <ul id="visit-treatment-extra-list" class="visit-treatment-extra-list"></ul>
+      </fieldset>
     </div>
     <p id="visit-treatment-feedback" class="feedback" role="status" hidden></p>
     <div class="dialog-actions visit-treatment-actions">

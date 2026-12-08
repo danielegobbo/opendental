@@ -38,7 +38,7 @@ export function attachAnalytics(db) {
   const procedureCounts = lazy(`
     SELECT p.code, COALESCE(MAX(p.label), MAX(c.label), p.code) AS label, SUM(p.quantity) AS count
     FROM clinical_procedures p LEFT JOIN account_procedure_prices c ON c.code = p.code
-    WHERE p.date BETWEEN ? AND ? GROUP BY p.code
+    WHERE p.date BETWEEN ? AND ? AND p.voided_at IS NULL GROUP BY p.code
   `);
   const completedProcedureCounts = lazy(`
     SELECT done.code, MAX(done.label) AS label, SUM(done.quantity) AS count
@@ -50,7 +50,9 @@ export function attachAnalytics(db) {
   `);
   const billedByCode = lazy(`
     SELECT COALESCE(e.procedure_code, '') AS code, MAX(e.label) AS label, COUNT(*) AS entries, SUM(e.amount_cents) AS cents
-    FROM account_entries e WHERE e.kind = 'debit' AND e.subtype IS NULL AND e.date BETWEEN ? AND ? GROUP BY COALESCE(e.procedure_code, '')
+    FROM account_entries e WHERE e.kind = 'debit' AND e.subtype IS NULL AND e.reverses_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id)
+      AND e.date BETWEEN ? AND ? GROUP BY COALESCE(e.procedure_code, '')
   `);
   const operatoryRows = lazy(`
     SELECT a.operatory_id AS operatoryId, COALESCE(p.name, '') AS provider,
@@ -401,14 +403,16 @@ export function analyticsCsv(report, { spreadsheet = false, translate = text => 
     if (value === null || value === undefined) return '';
     if (column.kind === 'cents') return spreadsheet ? euro(value) : value;
     if (column.kind === 'percent') return spreadsheet ? String(value).replace('.', ',') : value;
-    return value;
+    // Un testo che inizia come una formula resta testo nel foglio di calcolo.
+    return /^[=+\-@\t\r]/.test(String(value)) ? "'" + value : value;
   };
   const heading = report.columns.map(column => spreadsheet
     ? translate(column.label) + (column.kind === 'cents' ? ' (EUR)' : '')
     : column.key);
   const lines = [heading.map(quote).join(separator)];
+  const text = value => /^[=+\-@\t\r]/.test(String(value)) ? "'" + value : value;
   for (const row of report.rows) lines.push(report.columns.map(column => quote(format(column, row[column.key]))).join(separator));
-  const totals = report.columns.map((column, index) => index === 0 ? translate('Totale') : format(column, report.totals[column.key]));
+  const totals = report.columns.map((column, index) => index === 0 ? text(translate('Totale')) : format(column, report.totals[column.key]));
   lines.push(totals.map(quote).join(separator));
   return (spreadsheet ? '﻿' : '') + lines.join('\r\n') + '\r\n';
 }

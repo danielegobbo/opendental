@@ -127,3 +127,45 @@ test('records tooth status changes and returns a per-tooth history with procedur
   assert.deepEqual(history.procedures, []);
   assert.throws(() => store.clinical.toothHistory(patient, '99'), TypeError);
 });
+
+test('clinical notes keep their author', async t => {
+  const { createAgendaStore } = await import('../agenda/store.mjs');
+  const store = createAgendaStore();
+  t.after(() => store.close());
+  const patient = store.patients.create({ firstName: 'Ana', lastName: 'Demo' }).id;
+  store.clinical.addNote(patient, { text: 'Controllo' }, { sub: 'local:dr-demo', name: 'Dr. Demo' });
+  store.clinical.addNote(patient, { text: 'Senza accesso' });
+  assert.deepEqual(store.clinical.get(patient).notes.map(note => [note.text, note.author]),
+    [['Senza accesso', 'Demo locale'], ['Controllo', 'Dr. Demo']]);
+});
+
+test('chart procedures become pending charges at list price, can be voided before charging and never twice', async t => {
+  const { createAgendaStore } = await import('../agenda/store.mjs');
+  const store = createAgendaStore();
+  t.after(() => store.close());
+  const patient = store.patients.create({ firstName: 'Ana', lastName: 'Demo' }).id;
+  const price = store.account.findActiveProcedure('DEMO-RESTAURO').priceCents;
+  const kept = store.clinical.addProcedure(patient, { code: 'DEMO-RESTAURO', tooth: '16', surfaces: 'MO', date: '2026-03-01' });
+  const wrong = store.clinical.addProcedure(patient, { code: 'DEMO-RESTAURO', tooth: '17', date: '2026-03-01' });
+  store.clinical.recordProcedure(patient, { code: 'DEMO-VISITA', date: '2026-03-01' });
+  assert.deepEqual(store.workflow.pendingCharges(patient).map(item => [item.id, item.unitCents, item.quantity]),
+    [[kept.id, price, 1], [wrong.id, price, 1]]);
+
+  assert.throws(() => store.clinical.voidProcedure(patient, wrong.id, { reason: '' }), /motivo/);
+  assert.equal(store.clinical.voidProcedure(patient, wrong.id, { reason: 'Dente sbagliato' }, { name: 'Dr. Demo' }), 'voided');
+  assert.equal(store.clinical.voidProcedure(patient, wrong.id, { reason: 'Di nuovo' }), 'voided-already');
+  store.workflow.charge(patient, kept.id);
+  store.workflow.charge(patient, kept.id);
+  assert.equal(store.clinical.voidProcedure(patient, kept.id, { reason: 'Tardi' }), 'charged');
+  const visitProcedure = store.clinical.get(patient).procedures.find(item => item.code === 'DEMO-VISITA');
+  assert.equal(store.clinical.voidProcedure(patient, visitProcedure.id, { reason: 'No' }), 'not-editable');
+  assert.equal(store.clinical.voidProcedure(patient, '00000000-0000-4000-8000-000000000000', { reason: 'No' }), 'missing');
+
+  assert.deepEqual(store.workflow.pendingCharges(patient), []);
+  const debits = store.account.get(patient).entries.filter(entry => entry.kind === 'debit');
+  assert.deepEqual(debits.map(entry => [entry.amountCents, entry.procedureCode]), [[price, 'DEMO-RESTAURO']]);
+  const byId = new Map(store.clinical.get(patient).procedures.map(item => [item.id, item]));
+  assert.equal(byId.get(kept.id).charged, true);
+  assert.deepEqual([byId.get(wrong.id).voidReason, byId.get(wrong.id).voidedBy, byId.get(wrong.id).pendingCharge], ['Dente sbagliato', 'Dr. Demo', undefined]);
+  assert.equal(store.reports.get({ from: '2026-03-01', to: '2026-03-01' }).totals.procedures, 2, 'voided procedures are not counted');
+});

@@ -61,7 +61,7 @@ export function fatturaPaFilename(studio, sequence) {
 
 // Progressivo di invio alfanumerico di 5 caratteri ricavato dal numero del documento.
 export function transmissionSequence(number, credit = false) {
-  const [, year, progressive] = /^F-(\d{4})-(\d{5})$/.exec(number) ?? [];
+  const [, year, progressive] = /^F-(\d{4})-(\d{5,})$/.exec(number) ?? [];
   if (!year) throw new FatturaPaError('Numero di fattura non valido.');
   return (credit ? 'N' : 'F') + year.slice(3) + Number(progressive).toString(36).toUpperCase().padStart(3, '0');
 }

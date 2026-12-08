@@ -22,7 +22,7 @@ Il progetto ha moduli distinti per regole di collocamento, mappa dei permessi, a
 
 Per il container locale e il profilo HTTPS, consulta [OpenDental Web su Docker Desktop](../../README.Docker.md).
 
-La demo usa tre poltrone fittizie, appuntamenti di durata da 5 a 540 minuti e disdetta semplificata. Il database storico MariaDB, i ruoli effettivi, i blocchi di agenda configurabili, la ricerca per operatore e le notifiche automatiche richiedono altre tappe prima dell’uso clinico.
+La demo usa tre poltrone fittizie, appuntamenti di durata da 5 a 540 minuti e disdette con elenco da riprogrammare. Il database storico MariaDB, i ruoli effettivi, i blocchi di agenda configurabili, la ricerca per operatore e le notifiche automatiche richiedono altre tappe prima dell’uso clinico.
 
 In **Agenda → Lista conferme**, filtra gli appuntamenti in programma per intervallo, poltrona e stato. La reception può registrare **Da confermare**, **Confermato** oppure **Nessuna risposta**. Lo storico mostra chi ha registrato ogni cambio e a che ora. Se cambia la data o l’orario, lo stato torna **Da confermare**.
 
@@ -51,6 +51,8 @@ Negli addebiti, **Descrizione** mostra le prestazioni e i prezzi in EUR della ta
 Con il ruolo `amministratore`, **Tabelle** permette di aggiungere prestazioni con codice univoco, modificare descrizione e prezzo, eliminare voci dal listino e aggiornare l’elenco. La rimozione disattiva la voce per i nuovi addebiti e conserva i movimenti registrati. **Strumenti del listino** applica una variazione percentuale con arrotondamento dopo un’anteprima; se nel frattempo il listino cambia, l’applicazione viene rifiutata. **Scarica listino CSV** esporta codici, descrizioni, prezzi e stato.
 
 Il catalogo di **Tabelle** alimenta anche Cartella clinica e Piani di cura. Nei nuovi piani il prezzo parte dal listino e il salvataggio conserva descrizione e importo concordati. Da **Agenda → Prestazioni appuntamento**, un clinico collega un piano accettato dello stesso paziente, seleziona le voci eseguite e completa l’appuntamento. Le voci completate entrano nella cartella e compaiono in **Contabilità → Prestazioni da addebitare**. L’addebito usa la quantità e il prezzo del piano, una sola volta per voce. Le voci non eseguite possono essere collegate a un appuntamento successivo.
+
+**Prestazioni appuntamento** completa la visita con le voci del piano collegato oppure, senza piano, con **Altre prestazioni eseguite** scelte dal listino con dente e superfici; le visite con data futura non si completano. Le prestazioni inserite in Cartella restano da addebitare in Contabilità al prezzo di listino e, finché non sono addebitate, si annullano con un motivo. **Da riprogrammare** elenca le visite disdette: **Riprogramma** crea il nuovo appuntamento e chiude la disdetta in un’unica operazione, **Togli dall’elenco** la chiude senza nuova visita.
 
 Dal piano accettato, **Prenota appuntamento** apre il modulo dell’Agenda con il paziente e il piano già selezionati. La prenotazione e il collegamento al piano vengono salvati insieme. Il comando richiede i permessi di prenotazione e di gestione delle prestazioni. Un piano con una visita ancora aperta torna prenotabile dopo la disdetta, oppure dopo il completamento se restano voci da eseguire.
 

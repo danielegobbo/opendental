@@ -68,6 +68,7 @@ const formModes = {
   move: { title: t('Modifica appuntamento'), button: t('Salva modifica'), success: t('Appuntamento aggiornato.') },
   cancel: { title: t('Annulla appuntamento'), button: t('Annulla appuntamento'), success: t('Appuntamento annullato.') },
   delete: { title: t('Elimina appuntamento'), button: t('Elimina definitivamente'), success: t('Appuntamento eliminato.') },
+  reschedule: { title: t('Riprogramma visita disdetta'), button: t('Riprogramma'), success: t('Visita riprogrammata.') },
 };
 
 let allowed = new Set();
@@ -138,6 +139,7 @@ function addRowAction(container, label, mode, appointment) {
 function appointmentActions(appointment) {
   const actions = [];
   if (appointment.status === 'completed') return actions;
+  if (appointment.unscheduled && allowed.has('agenda:write')) actions.push([t('Riprogramma'), 'reschedule']);
   if (appointment.status === 'scheduled') {
     actions.push([t('Conferma'), 'confirmation']);
     if (appointment.patientId && allowed.has('workflow:write')) actions.push([t('Prestazioni appuntamento'), 'treatment']);
@@ -317,7 +319,7 @@ function openDialog(mode, appointment, slot, plan) {
   }
   edit = { appointment, mode, patient: selectedPatient, plan, waitlistId: slot?.waitlistId };
   const labels = formModes[mode];
-  const editing = mode === 'create' || mode === 'move';
+  const editing = mode === 'create' || mode === 'move' || mode === 'reschedule';
   form.reset();
   fields.hidden = !editing;
   for (const control of fields.querySelectorAll('input, select')) control.disabled = !editing;
@@ -345,8 +347,55 @@ function openDialog(mode, appointment, slot, plan) {
     else if (appointment?.pattern) duration.value = appointment.pattern.length * 5;
   }
   dialog.showModal();
+  if (mode === 'reschedule') appointmentDate.value = date.value > appointmentDate.value ? date.value : appointmentDate.value;
   if (editing) (mode === 'create' ? operatory : appointmentDate).focus();
   else close.focus();
+}
+
+// Elenco delle visite disdette da riprogrammare: riprogramma con il dialogo dell'appuntamento o togli dall'elenco.
+async function openUnscheduled() {
+  const unscheduledDialog = document.querySelector('#unscheduled-dialog');
+  const list = document.querySelector('#unscheduled-list');
+  const message = document.querySelector('#unscheduled-feedback');
+  const render = appointments => {
+    list.replaceChildren(...appointments.map(appointment => {
+      const item = document.createElement('li');
+      const start = appointment.startMinute * minuteMs;
+      const text = document.createElement('span');
+      text.textContent = appointment.patientName + ' · ' + dayFormat.format(start) + ' ' + timeFormat.format(start) + ' UTC · '
+        + t('{0} min', appointment.pattern.length * 5);
+      const again = document.createElement('button');
+      again.type = 'button';
+      again.textContent = t('Riprogramma');
+      again.addEventListener('click', () => {
+        unscheduledDialog.close();
+        openDialog('reschedule', appointment);
+      });
+      const drop = document.createElement('button');
+      drop.type = 'button';
+      drop.textContent = t('Togli dall’elenco');
+      drop.addEventListener('click', async () => {
+        try {
+          render((await request('/api/agenda/' + encodeURIComponent(appointment.id) + '/unscheduled-close', {
+            method: 'POST', body: { version: appointment.version } })).appointments);
+          showMessage(message, t('Visita tolta dall’elenco.'));
+        } catch (error) {
+          showMessage(message, error.message, true);
+        }
+      });
+      item.append(text, again, drop);
+      return item;
+    }));
+    document.querySelector('#unscheduled-empty').hidden = appointments.length > 0;
+  };
+  showMessage(message, '');
+  list.replaceChildren();
+  unscheduledDialog.showModal();
+  try {
+    render((await request('/api/agenda/unscheduled')).appointments);
+  } catch (error) {
+    showMessage(message, error.message, true);
+  }
 }
 
 async function bookFromPlan(plan) {
@@ -365,7 +414,7 @@ async function saveAppointment(event) {
   const { mode, appointment, patient, plan, waitlistId } = edit;
   const labels = formModes[mode];
   const path = '/api/agenda' + (appointment ? '/' + encodeURIComponent(appointment.id) : '');
-  const targetDate = mode === 'create' || mode === 'move' ? appointmentDate.value : lastDate;
+  const targetDate = ['create', 'move', 'reschedule'].includes(mode) ? appointmentDate.value : lastDate;
   const slot = {
     operatoryId: operatory.value, providerId: providerSelect.value || null,
     startMinute: Date.parse(appointmentDate.value + 'T' + appointmentTime.value + ':00Z') / minuteMs,
@@ -394,6 +443,11 @@ async function saveAppointment(event) {
         break;
       case 'cancel':
         await request(path, { method: 'PATCH', body: { status: 'broken', version: appointment.version } });
+        break;
+      case 'reschedule':
+        await request(path + '/reschedule', { method: 'POST', body: {
+          ...slot, version: appointment.version, pattern: 'X'.repeat(duration.valueAsNumber / 5),
+        } });
         break;
       case 'delete':
         await request(path, { method: 'DELETE', body: { version: appointment.version } });
@@ -496,7 +550,7 @@ const visitTreatment = mountAppointmentTreatment({
 const modules = {
   agenda: { button: document.querySelector('#agenda-module'), section: document.querySelector('#agenda-section') },
   clinical: { button: document.querySelector('#clinical-module'), section: document.querySelector('#clinical-section'),
-    mount: options => mountClinical({ ...options, canWrite: allowed.has('clinical:write') }) },
+    mount: options => mountClinical({ ...options, canWrite: allowed.has('clinical:write'), onBillingChange: () => stalePatientModules.add('account') }) },
   treatment: {
     button: document.querySelector('#treatment-module'), section: document.querySelector('#treatment-section'),
     mount: options => mountTreatment({ ...options, onBook: allowed.has('agenda:write') && allowed.has('workflow:write')
@@ -728,6 +782,10 @@ function startAgenda(session) {
   document.querySelector('#arrivals-open').addEventListener('click',
     () => planning.openArrivals(lastDate, allowed.has('agenda:write')));
   availability.addEventListener('click', () => modules.tables.panel.openAvailability());
+  const unscheduledOpen = document.querySelector('#unscheduled-open');
+  unscheduledOpen.hidden = !allowed.has('agenda:write');
+  unscheduledOpen.addEventListener('click', openUnscheduled);
+  document.querySelector('#unscheduled-close').addEventListener('click', () => document.querySelector('#unscheduled-dialog').close());
 
   form.addEventListener('submit', saveAppointment);
   dialog.addEventListener('cancel', (event) => {

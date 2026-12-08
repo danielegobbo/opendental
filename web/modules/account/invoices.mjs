@@ -69,7 +69,7 @@ export function attachInvoices(db, write) {
     void_reason AS voidReason, version FROM account_invoices WHERE patient_id = ? ORDER BY date DESC, number DESC`);
   const readLines = db.prepare(`SELECT entry_id AS entryId, date, label, amount_cents AS amountCents
     FROM account_invoice_lines WHERE invoice_id = ? ORDER BY position`);
-  const lastNumber = db.prepare('SELECT number FROM account_invoices WHERE number LIKE ? ORDER BY number DESC LIMIT 1');
+  const lastNumber = db.prepare('SELECT number FROM account_invoices WHERE number LIKE ? ORDER BY LENGTH(number) DESC, number DESC LIMIT 1');
   let holder;
   const holderSql = `SELECT p.first_name || ' ' || p.last_name AS name,
     TRIM(COALESCE(r.address, '') || ' ' || COALESCE(r.postal_code, '') || ' ' || COALESCE(r.city, '')) AS address,

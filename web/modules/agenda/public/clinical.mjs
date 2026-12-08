@@ -55,6 +55,7 @@ export function clinicalProgressEntries({ notes, procedures }, { from = '', to =
 function describeNote(entry) {
   return {
     metadata: timestampFormat.format(new Date(entry.createdAt)) + ' UTC'
+      + (entry.author ? ' · ' + t('Autore: {0}', entry.author) : '')
       + (entry.validatedAt ? ' · ' + t('Validata da {0} il {1}', entry.validatedBy,
         timestampFormat.format(new Date(entry.validatedAt)) + ' UTC') : ''),
     detail: entry.text,
@@ -66,12 +67,14 @@ function describeProcedure(entry) {
     heading: (entry.label ? t(entry.label) : procedureLabels[entry.code] ?? entry.code)
       + (entry.quantity ? ' × ' + entry.quantity : ''),
     metadata: dayFormat.format(new Date(entry.date + 'T00:00:00Z')) + (entry.tooth ? t(' · Dente ') + entry.tooth : '')
-      + (entry.surfaces ? ' ' + entry.surfaces : ''),
+      + (entry.surfaces ? ' ' + entry.surfaces : '')
+      + (entry.voidedAt ? ' · ' + t('Annullata da {0}: {1}', entry.voidedBy, entry.voidReason)
+        : entry.charged ? ' · ' + t('Addebitata') : entry.pendingCharge ? ' · ' + t('Da addebitare in Contabilità') : ''),
     detail: entry.note,
   };
 }
 
-export function mountClinical({ request, container, canWrite = true }) {
+export function mountClinical({ request, container, canWrite = true, onBillingChange }) {
   container.classList.add('clinical-chart');
   container.setAttribute('aria-labelledby', 'clinical-title');
   container.innerHTML = translateMarkup(`
@@ -408,7 +411,23 @@ export function mountClinical({ request, container, canWrite = true }) {
       }));
       return button;
     });
-    appendHistory($('#clinical-procedure-log'), chart.procedures, describeProcedure);
+    appendHistory($('#clinical-procedure-log'), chart.procedures, describeProcedure, entry => {
+      if (!canWrite || !entry.pendingCharge) return;
+      // Annullamento motivato di una prestazione inserita per errore e non ancora addebitata.
+      const box = create('span', undefined, 'clinical-void');
+      const reason = create('input');
+      reason.maxLength = 300;
+      reason.placeholder = t('Motivo dell’annullamento');
+      reason.setAttribute('aria-label', t('Motivo dell’annullamento'));
+      const button = create('button', t('Annulla prestazione'));
+      button.type = 'button';
+      button.addEventListener('click', () => mutate(procedureForm, {
+        suffix: '/procedures/' + entry.id, method: 'PATCH', body: { reason: reason.value }, message: t('Prestazione annullata.'),
+        accept: () => onBillingChange?.(),
+      }));
+      box.append(reason, button);
+      return box;
+    });
     if (progressDialog.open) renderProgress();
   }
 
@@ -611,7 +630,10 @@ export function mountClinical({ request, container, canWrite = true }) {
     };
     mutate(procedureForm, {
       suffix: '/procedures', body, message: t('Prestazione registrata.'),
-      accept() { if (procedureNote.value === body.note) procedureNote.value = ''; },
+      accept() {
+        if (procedureNote.value === body.note) procedureNote.value = '';
+        onBillingChange?.();
+      },
     });
   });
   return { select };

@@ -965,7 +965,7 @@ test('chains audit hashes, detects tampering, filters by outcome, summarizes and
 
   const csv = await request('/api/audit.csv?operation=test%3Aerror', { role: 'admin' });
   assert.equal(csv.status, 200);
-  assert.match(csv.text, /^sequence,occurredAt,actor,operation,targetId,status\r\n\d+,[^,]+,"=cmd",test:error,,500\r\n$/);
+  assert.match(csv.text, /^sequence,occurredAt,actor,operation,targetId,status\r\n\d+,[^,]+,'=cmd,test:error,,500\r\n$/);
 
 });
 

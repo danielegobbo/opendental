@@ -753,3 +753,47 @@ test('adds the odontogram overlay to the chart and downloads FatturaPA XML for c
   assert.match(xml.data.toString('utf8'), /<CAP>20100<\/CAP>.*<Numero>F-2026-00002<\/Numero>/s);
   assert.equal((await request(invoices + '/' + invoice.id + '/fatturapa.xml?nota=credito')).status, 409);
 });
+
+test('broken visits stay in the unscheduled list until rescheduled or closed, and completion works without a plan', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const other = await registerPatient(request, { ...patientDetails, firstName: 'Bea', phone: '67890' });
+  const book = async (patientId, startMinute) => (await request(agenda, { method: 'POST', body: { ...visit, patientId, startMinute } })).data.appointment;
+  const first = await book(patient.id, baseMinute);
+  const second = await book(other.id, baseMinute + 60);
+  for (const item of [first, second]) {
+    assert.equal((await request('/api/agenda/' + item.id, { method: 'PATCH', body: { status: 'broken', version: item.version } })).status, 200);
+  }
+  let list = (await request('/api/agenda/unscheduled')).data.appointments;
+  assert.deepEqual(list.map(item => item.patientName).sort(), ['Bea Demo', 'Álvaro Demo']);
+  const agendaDay = (await request(agenda + '?date=' + day)).data.appointments;
+  assert.ok(agendaDay.every(item => item.unscheduled === true));
+
+  const brokenFirst = list.find(item => item.id === first.id);
+  assert.equal((await request('/api/agenda/' + first.id + '/reschedule', { method: 'POST', body: { version: 1, operatoryId: 'chair-a', startMinute: baseMinute + 1440 } })).status, 409);
+  const moved = await request('/api/agenda/' + first.id + '/reschedule', { method: 'POST', body: {
+    version: brokenFirst.version, operatoryId: 'chair-b', startMinute: baseMinute + 1440 } });
+  assert.equal(moved.status, 201);
+  assert.deepEqual([moved.data.appointment.patientId, moved.data.appointment.status, moved.data.appointment.pattern], [patient.id, 'scheduled', 'XXXX']);
+  assert.equal((await request('/api/agenda/' + first.id + '/reschedule', { method: 'POST', body: {
+    version: brokenFirst.version + 1, operatoryId: 'chair-c', startMinute: baseMinute + 1440 } })).status, 409);
+  const brokenSecond = (await request('/api/agenda/unscheduled')).data.appointments.find(item => item.id === second.id);
+  const closed = await request('/api/agenda/' + second.id + '/unscheduled-close', { method: 'POST', body: { version: brokenSecond.version } });
+  assert.deepEqual(closed.data.appointments, []);
+
+  const past = await book(patient.id, Math.floor(Date.parse('2026-01-05T10:00:00Z') / 60_000));
+  const treatment = '/api/agenda/' + past.id + '/treatment';
+  const detail = (await request(treatment)).data;
+  assert.ok(detail.catalog.some(item => item.code === 'DEMO-RESTAURO'));
+  assert.equal((await request(treatment + '/complete', { method: 'POST', body: { version: detail.version } })).status, 400);
+  const done = await request(treatment + '/complete', { method: 'POST', body: { version: detail.version, procedures: [{ code: 'DEMO-RESTAURO', tooth: '16', surfaces: 'O' }] } });
+  assert.equal(done.status, 200);
+  assert.equal(done.data.status, 'completed');
+  const account = await request('/api/patients/' + patient.id + '/account');
+  assert.deepEqual(account.data.pendingCharges?.map(item => item.code) ?? (await request('/api/patients/' + patient.id + '/clinical')).data.procedures.filter(item => item.pendingCharge).map(item => item.code), ['DEMO-RESTAURO']);
+  const future = await book(patient.id, baseMinute + 2880);
+  const futureDetail = (await request('/api/agenda/' + future.id + '/treatment')).data;
+  const refused = await request('/api/agenda/' + future.id + '/treatment/complete', { method: 'POST', body: { version: futureDetail.version, procedures: [{ code: 'DEMO-VISITA' }] } });
+  assert.equal(refused.status, 409);
+  assert.match(refused.data.error, /data futura/);
+});

@@ -28,8 +28,8 @@ import { attachReminders } from './reminders.mjs';
 import { attachArrivals } from './arrivals.mjs';
 import { attachSavedViews } from './saved-views.mjs';
 
-function publicAppointment({ providerId, ...appointment }) {
-  return providerId ? { ...appointment, providerId } : appointment;
+function publicAppointment({ providerId, unscheduled, ...appointment }) {
+  return { ...appointment, ...(providerId && { providerId }), ...(unscheduled && { unscheduled: true }) };
 }
 
 export function createAgendaStore(filename = ':memory:') {
@@ -71,6 +71,11 @@ export function createAgendaStore(filename = ':memory:') {
       db.exec('ALTER TABLE appointments ADD COLUMN patient_id TEXT REFERENCES patients(id)');
     }
     if (!columns.some(column => column.name === 'completed_at')) db.exec('ALTER TABLE appointments ADD COLUMN completed_at TEXT');
+    // Visite disdette: collegamento al nuovo appuntamento oppure chiusura dall'elenco da riprogrammare.
+    if (!columns.some(column => column.name === 'rescheduled_to')) {
+      db.exec('ALTER TABLE appointments ADD COLUMN rescheduled_to TEXT');
+      db.exec('ALTER TABLE appointments ADD COLUMN unscheduled_closed_at TEXT');
+    }
     if (!columns.some(column => column.name === 'provider_id')) db.exec('ALTER TABLE appointments ADD COLUMN provider_id TEXT REFERENCES agenda_providers(id)');
     db.exec('CREATE INDEX IF NOT EXISTS appointments_patient ON appointments(patient_id, start_minute)');
     db.exec('CREATE INDEX IF NOT EXISTS appointments_provider ON appointments(provider_id, status, start_minute)');
@@ -86,7 +91,9 @@ export function createAgendaStore(filename = ':memory:') {
 
   const columns = `id, patient_id AS patientId, patient_name AS patientName, operatory_id AS operatoryId,
     start_minute AS startMinute, pattern, CASE WHEN completed_at IS NOT NULL THEN 'completed' ELSE status END AS status, version,
-    provider_id AS providerId`;
+    provider_id AS providerId,
+    status = 'broken' AND completed_at IS NULL AND rescheduled_to IS NULL AND unscheduled_closed_at IS NULL
+      AND patient_id IS NOT NULL AS unscheduled`;
   const byId = db.prepare(`SELECT ${columns} FROM appointments WHERE id = ?`);
   const byInterval = db.prepare(`
     SELECT ${columns} FROM appointments
@@ -221,9 +228,14 @@ export function createAgendaStore(filename = ':memory:') {
     return matches;
   }
 
-  function save(candidate, { allowOverlap = false, planId, actor, waitlistId } = {}) {
+  function save(candidate, options = {}) {
+    return write(() => saveWithin(candidate, options));
+  }
+
+  // The caller holds the write transaction.
+  function saveWithin(candidate, { allowOverlap = false, planId, actor, waitlistId } = {}) {
     const { id, version } = candidate;
-    return write(() => {
+    {
       let proposed = candidate;
       let existing;
       if (id !== undefined) {
@@ -271,7 +283,44 @@ export function createAgendaStore(filename = ':memory:') {
           version: id === undefined ? 1 : version + 1, providerId,
         }),
       };
+    }
+  }
+
+  const unscheduledRows = db.prepare(`
+    SELECT a.id, a.patient_id AS patientId, a.patient_name AS patientName, a.operatory_id AS operatoryId,
+      a.start_minute AS startMinute, a.pattern, a.provider_id AS providerId, a.version
+    FROM appointments a LEFT JOIN patient_registration r ON r.patient_id = a.patient_id
+    WHERE a.status = 'broken' AND a.completed_at IS NULL AND a.rescheduled_to IS NULL AND a.unscheduled_closed_at IS NULL
+      AND a.patient_id IS NOT NULL AND r.archived_at IS NULL
+    ORDER BY a.start_minute DESC LIMIT 200`);
+  const markRescheduled = db.prepare('UPDATE appointments SET rescheduled_to = ?, version = version + 1 WHERE id = ? AND version = ?');
+  const closeUnscheduled = db.prepare(`UPDATE appointments SET unscheduled_closed_at = ?, version = version + 1
+    WHERE id = ? AND version = ? AND status = 'broken' AND rescheduled_to IS NULL AND unscheduled_closed_at IS NULL`);
+  const brokenState = db.prepare('SELECT status, version, rescheduled_to AS rescheduledTo, unscheduled_closed_at AS closedAt, patient_id AS patientId, pattern, provider_id AS providerId FROM appointments WHERE id = ?');
+
+  // Elenco delle visite disdette ancora da riprogrammare (come l'Unscheduled List di Open Dental).
+  function unscheduled() {
+    return unscheduledRows.all().map(publicAppointment);
+  }
+
+  // Crea il nuovo appuntamento e collega la visita disdetta nella stessa transazione.
+  function reschedule(id, version, { operatoryId, startMinute, providerId = null, pattern }, { actor } = {}) {
+    return write(() => {
+      const broken = brokenState.get(id);
+      if (!broken) return { missing: true };
+      if (broken.version !== version) return { stale: true };
+      if (broken.status !== 'broken' || broken.rescheduledTo || broken.closedAt || !broken.patientId) return { notUnscheduled: true };
+      const result = saveWithin({ patientId: broken.patientId, operatoryId, startMinute, providerId,
+        pattern: pattern ?? broken.pattern, status: 'scheduled' }, { actor });
+      if (result.appointment) markRescheduled.run(result.appointment.id, id, version);
+      return result;
     });
+  }
+
+  function closeUnscheduledVisit(id, version) {
+    if (closeUnscheduled.run(new Date().toISOString(), id, version).changes) return 'closed';
+    const broken = brokenState.get(id);
+    return !broken ? 'missing' : broken.version !== version ? 'stale' : 'not-unscheduled';
   }
 
   function remove(id, version) {
@@ -288,5 +337,5 @@ export function createAgendaStore(filename = ':memory:') {
   const householdAccount = attachHouseholdAccount(db);
   return { patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, clinical, perio, problems, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
     audit, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
-    list, listByPatient: id => byPatient.all(id).map(publicAppointment), save, remove, close: () => db.close() };
+    list, listByPatient: id => byPatient.all(id).map(publicAppointment), save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

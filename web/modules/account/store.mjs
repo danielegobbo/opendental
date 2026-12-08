@@ -190,7 +190,7 @@ export function attachAccountStore(db) {
     ORDER BY date, created_at, rowid`);
   const readBefore = db.prepare('SELECT kind, amount_cents AS amountCents FROM account_entries WHERE patient_id = ? AND date < ?');
   const lastReceipt = db.prepare(`SELECT receipt_number AS number FROM account_entries WHERE receipt_number LIKE ?
-    ORDER BY receipt_number DESC LIMIT 1`);
+    ORDER BY LENGTH(receipt_number) DESC, receipt_number DESC LIMIT 1`);
   const setExtras = db.prepare('UPDATE account_entries SET subtype = ?, method = ?, receipt_number = ?, reverses_id = ?, note = ? WHERE id = ?');
   // Campi facoltativi solo quando valorizzati, per lasciare invariato il formato dei movimenti esistenti.
   const publicEntry = row => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null));

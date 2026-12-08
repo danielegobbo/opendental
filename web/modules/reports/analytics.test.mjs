@@ -196,3 +196,33 @@ test('reports treatment acceptance by month and net payments by method excluding
   assert.deepEqual(byMethod.Contanti, [1, 2000, 0, 2000]);
   assert.equal(payments.totals.netCents, 4500);
 });
+
+test('reversed charges and payments count nowhere: daily summary, outstanding, production and payments', t => {
+  const { store, patient } = open(t);
+  const add = body => store.account.add(patient, body);
+  add({ kind: 'debit', amountCents: 10000, date: '2026-06-01', label: 'Visita' });
+  add({ kind: 'payment', amountCents: 5000, date: '2026-06-01', method: 'card', label: 'Incasso' });
+  add({ kind: 'debit', amountCents: 3000, date: '2026-06-02', label: 'Controllo' });
+  add({ kind: 'refund', amountCents: 700, date: '2026-06-02', method: 'card', label: 'Rimborso', note: 'Anticipo restituito' });
+  const entries = store.account.get(patient).entries;
+  for (const amountCents of [10000, 5000]) {
+    store.account.reverse(patient, entries.find(entry => entry.amountCents === amountCents).id, { note: 'Errore', date: '2026-06-03' });
+  }
+  assert.equal(store.account.get(patient).balanceCents, 3700);
+  const summary = store.reports.get({ from: '2026-06-01', to: '2026-06-03' }, { includeOutstanding: true });
+  assert.deepEqual([summary.totals.billedCents, summary.totals.receivedCents, summary.totals.outstandingCents], ['3000', '0', '3000']);
+  assert.deepEqual(summary.days.map(day => [day.billedCents, day.receivedCents]), [['0', '0'], ['3000', '0'], ['0', '0']]);
+  const production = store.reports.run('production', { from: '2026-06-01', to: '2026-06-03' });
+  assert.equal(production.totals.billedCents ?? production.totals.chargedCents ?? production.totals.amountCents, 3000);
+  assert.equal(store.reports.run('payments', { from: '2026-06-01', to: '2026-06-03' }).totals.netCents, -700);
+});
+
+test('CSV keeps formula-like text as text but leaves negative amounts untouched', () => {
+  const report = {
+    columns: [{ key: 'label', label: 'Voce', kind: 'text' }, { key: 'cents', label: 'Importo', kind: 'cents' }],
+    rows: [{ label: '=HYPERLINK("x")', cents: -700 }, { label: '@SUM(A1)', cents: 100 }, { label: 'Visita', cents: 0 }],
+    totals: { cents: -600 },
+  };
+  const lines = analyticsCsv(report, { spreadsheet: true }).replace(/^﻿/, '').trim().split('\r\n');
+  assert.deepEqual(lines, ['Voce;Importo (EUR)', '"\'=HYPERLINK(""x"")";-7,00', "'@SUM(A1);1,00", 'Visita;0,00', 'Totale;-6,00']);
+});

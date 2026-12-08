@@ -8,6 +8,13 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
   const complete = dialog.querySelector('#visit-treatment-complete');
   const close = dialog.querySelector('#visit-treatment-close');
   const feedback = dialog.querySelector('#visit-treatment-feedback');
+  const extrasBox = dialog.querySelector('#visit-treatment-extras');
+  const code = dialog.querySelector('#visit-treatment-code');
+  const toothInput = dialog.querySelector('#visit-treatment-tooth');
+  const surfacesInput = dialog.querySelector('#visit-treatment-surfaces');
+  const add = dialog.querySelector('#visit-treatment-add');
+  const extraList = dialog.querySelector('#visit-treatment-extra-list');
+  let extras = [];
   let endpoint;
   let detail;
   let busy = false;
@@ -28,7 +35,10 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
     plan.disabled = busy || !open || !detail?.plans.length;
     lines.disabled = busy || !open || !linked;
     save.disabled = busy || !open || (plan.value || null) === detail?.planId;
-    complete.disabled = busy || !open || !linked || selectedPositions().length === 0;
+    const planned = linked ? selectedPositions().length : 0;
+    complete.disabled = busy || !open || planned + extras.length === 0;
+    extrasBox.disabled = busy || !open || !detail?.catalog?.length;
+    add.disabled = extrasBox.disabled || !code.value;
     close.disabled = busy;
   }
 
@@ -48,14 +58,36 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
     updateControls();
   }
 
+  // Prestazioni aggiunte dal listino: compaiono in Cartella da addebitare, come quelle inserite direttamente.
+  function renderExtras() {
+    const labels = new Map((detail?.catalog ?? []).map(item => [item.code, item.label]));
+    extraList.replaceChildren(...extras.map((item, index) => {
+      const row = document.createElement('li');
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = t('Rimuovi');
+      remove.addEventListener('click', () => {
+        extras.splice(index, 1);
+        renderExtras();
+      });
+      row.append(t(labels.get(item.code) ?? item.code) + (item.tooth ? t(' · Dente ') + item.tooth : '')
+        + (item.surfaces ? ' ' + item.surfaces : '') + ' ', remove);
+      return row;
+    }));
+    updateControls();
+  }
+
   function render(data) {
     detail = data;
+    if (data.catalog && code.options.length !== data.catalog.length) {
+      code.replaceChildren(...data.catalog.map(item => new Option(t(item.label) + ' · ' + item.code, item.code)));
+    }
     plan.replaceChildren(new Option(t('Nessun piano collegato'), ''),
       ...data.plans.map(item => new Option(item.title, item.id)));
     plan.value = data.planId ?? '';
     renderLines();
     showMessage(data.status === 'scheduled' && !data.plans.length
-      ? t('Nessun piano accettato disponibile per questo appuntamento.') : '');
+      ? t('Nessun piano accettato: aggiungi le prestazioni eseguite dal listino.') : '');
   }
 
   async function perform(operation) {
@@ -79,6 +111,10 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
     plan.replaceChildren();
     lines.replaceChildren();
     lines.hidden = true;
+    extras = [];
+    extraList.replaceChildren();
+    toothInput.value = '';
+    surfacesInput.value = '';
     patient.textContent = appointment.patientName;
     dialog.showModal();
     showMessage(t('Caricamento dei piani…'));
@@ -86,6 +122,21 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
   }
 
   plan.addEventListener('change', renderLines);
+  code.addEventListener('change', updateControls);
+  add.addEventListener('click', () => {
+    const tooth = toothInput.value.trim();
+    const surfaces = [...new Set(surfacesInput.value.toUpperCase().replace(/[^MODBLVP]/g, ''))].join('');
+    if ((tooth && !/^[1-8][1-8]$/.test(tooth)) || (surfaces && !tooth)) {
+      showMessage(t('Indica un dente FDI valido; le superfici richiedono il dente.'), true);
+      toothInput.focus();
+      return;
+    }
+    extras.push({ code: code.value, ...(tooth && { tooth }), ...(surfaces && { surfaces }) });
+    toothInput.value = '';
+    surfacesInput.value = '';
+    showMessage('');
+    renderExtras();
+  });
   lines.addEventListener('change', updateControls);
   close.addEventListener('click', () => dialog.close());
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
@@ -96,8 +147,11 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
     onChanged(false);
   }));
   complete.addEventListener('click', () => perform(async () => {
-    const body = { version: detail.version, positions: selectedPositions() };
+    const linked = Boolean(plan.value) && plan.value === detail.planId;
+    const body = { version: detail.version, positions: linked ? selectedPositions() : [], procedures: extras };
     render(await request(endpoint + '/complete', { method: 'POST', body }));
+    extras = [];
+    renderExtras();
     showMessage(t('Appuntamento completato. Le prestazioni sono in cartella e pronte per l’addebito.'));
     onChanged(true);
   }));

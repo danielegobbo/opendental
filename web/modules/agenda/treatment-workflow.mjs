@@ -55,6 +55,13 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const chargeFields = 'done.id, done.code, done.label, done.date, done.quantity, done.unit_cents AS unitCents, done.charge_id AS chargeId';
+  const chartFields = `id, code, COALESCE(label, code) AS label, date, quantity, unit_cents AS unitCents, charge_id AS chargeId`;
+  const pendingChart = db.prepare(`SELECT ${chartFields} FROM clinical_procedures
+    WHERE patient_id = ? AND source = 'chart' AND charge_id IS NULL AND voided_at IS NULL AND unit_cents IS NOT NULL
+    ORDER BY date, rowid`);
+  const chartProcedure = db.prepare(`SELECT ${chartFields} FROM clinical_procedures
+    WHERE patient_id = ? AND id = ? AND source = 'chart' AND voided_at IS NULL AND unit_cents IS NOT NULL`);
+  const setChartCharge = db.prepare('UPDATE clinical_procedures SET charge_id = ? WHERE id = ? AND charge_id IS NULL');
   const pendingForPatient = db.prepare(`
     SELECT ${chargeFields} FROM completed_appointment_procedures AS done
     JOIN appointments AS visit ON visit.id = done.appointment_id
@@ -106,6 +113,8 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
     return {
       version: visit.version, status: visit.status, planId: linked.get(id)?.planId ?? null,
       plans: visit.status === 'scheduled' ? availablePlans(visit) : [],
+      ...(visit.status === 'scheduled' && !visit.completedAt && {
+        catalog: account.listProcedures().map(({ code, label, priceCents }) => ({ code, label, priceCents })) }),
     };
   }
 
@@ -122,13 +131,25 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
     return detail(id);
   }
 
-  function complete(id, version, positions) {
-    if (!Array.isArray(positions) || positions.length < 1 || positions.length > 30
+  // Completa la visita con le voci eseguite del piano collegato e/o con prestazioni aggiunte dal listino,
+  // che restano in Cartella da addebitare come quelle inserite direttamente.
+  function complete(id, version, positions = [], extras = []) {
+    if (!Array.isArray(positions) || positions.length > 30
       || positions.some(position => !Number.isInteger(position) || position < 0)) {
       throw new TreatmentWorkflowError(400, 'Seleziona le prestazioni eseguite del piano collegato.');
     }
+    if (!Array.isArray(extras) || extras.length > 20 || extras.some(item => !item || typeof item !== 'object')) {
+      throw new TreatmentWorkflowError(400, 'Indica al massimo 20 prestazioni aggiuntive valide.');
+    }
+    if (positions.length + extras.length === 0) {
+      throw new TreatmentWorkflowError(400, 'Seleziona almeno una prestazione eseguita.');
+    }
     return write(() => {
       const visit = requireOpenVisit(id, version);
+      const date = new Date(visit.startMinute * 60_000).toISOString().slice(0, 10);
+      if (date > new Date().toISOString().slice(0, 10)) {
+        throw new TreatmentWorkflowError(409, 'Non puoi completare un appuntamento con data futura.');
+      }
       const planId = linked.get(id)?.planId;
       const plan = availablePlans(visit).find(item => item.id === planId);
       const selected = new Set(positions);
@@ -136,7 +157,9 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
       if (lines.length !== positions.length) {
         throw new TreatmentWorkflowError(400, 'Seleziona le prestazioni eseguite del piano collegato.');
       }
-      const date = new Date(visit.startMinute * 60_000).toISOString().slice(0, 10);
+      for (const { code, tooth = '', surfaces = '' } of extras) {
+        clinical.addProcedure(visit.patientId, { code, tooth, surfaces, date, note: '' });
+      }
       for (const { position, code, tooth, quantity, unitCents, label } of lines) {
         const description = label ?? account.findActiveProcedure(code)?.label ?? code;
         clinical.recordProcedure(visit.patientId, { code, label: description, tooth, quantity, date });
@@ -149,6 +172,13 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
 
   function charge(patientId, id) {
     return write(() => {
+      const chart = chartProcedure.get(patientId, id);
+      if (chart) {
+        if (chart.chargeId) return;
+        const entry = account.recordCompletedCharge(patientId, chart);
+        setChartCharge.run(entry.id, id);
+        return;
+      }
       const completed = chargeForPatient.get(patientId, id);
       if (!completed) throw new TreatmentWorkflowError(404, 'Prestazione eseguita non trovata.');
       if (completed.chargeId) return;
@@ -160,6 +190,8 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
   return {
     detail, assign, complete, charge, linkBookablePlan,
     bookablePlanIds: (patientId, plans) => availablePlans({ patientId }, plans).map(plan => plan.id),
-    pendingCharges: patientId => pendingForPatient.all(patientId),
+    // Prestazioni da addebitare: quelle delle visite completate e quelle inserite in Cartella, non annullate.
+    pendingCharges: patientId => [...pendingForPatient.all(patientId), ...pendingChart.all(patientId)]
+      .sort((a, b) => a.date.localeCompare(b.date)),
   };
 }

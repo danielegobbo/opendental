@@ -107,7 +107,7 @@ test('records payment methods, receipts, adjustments, refunds, reversals and sta
 
   const daily = store.reports.get({ from: '2026-03-01', to: '2026-03-06' });
   assert.equal(String(daily.totals.receivedCents), '5000', 'adjustments are not receipts');
-  assert.equal(String(daily.totals.billedCents), '10000', 'refunds are not production');
+  assert.equal(String(daily.totals.billedCents), '0', 'refunds and reversed charges are not production');
 });
 
 test('builds payment plan schedules and tracks installments with later payments', async t => {
@@ -155,4 +155,17 @@ test('numbers invoices per year, bills each debit once and frees debits after a 
   ({ invoices, invoiceable } = store.account.invoices.list(patient));
   assert.deepEqual([invoices.length, invoices.find(item => item.number === 'F-2026-00001').voidReason, invoiceable.map(item => item.amountCents)],
     [2, 'Intestatario errato', [6000]]);
+});
+
+test('receipt numbers keep counting after 99999 in the same year', t => {
+  const { accounts, first, db } = openAccounts(t);
+  const payment = { kind: 'payment', amountCents: 100, date: '2026-04-01', label: 'Incasso', method: 'cash' };
+  const added = accounts.add(first, payment);
+  db.prepare('UPDATE account_entries SET receipt_number = ? WHERE id = ?').run('R-2026-99999', added.id ?? added.entries?.at(-1)?.id);
+  const next = accounts.add(first, payment);
+  const numbers = accounts.get(first).entries.map(entry => entry.receiptNumber).filter(Boolean).sort();
+  assert.deepEqual(numbers, ['R-2026-100000', 'R-2026-99999']);
+  accounts.add(first, payment);
+  assert.ok(accounts.get(first).entries.some(entry => entry.receiptNumber === 'R-2026-100001'));
+  assert.ok(next);
 });

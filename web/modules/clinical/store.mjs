@@ -90,6 +90,21 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     if (!columns.some(column => column.name === 'quantity')) {
       db.exec('ALTER TABLE clinical_procedures ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity BETWEEN 1 AND 1000)');
     }
+    // Origine della prestazione: 'chart' inserita in Cartella (addebitabile), 'visit' da visita completata
+    // (addebitata dal flusso dell'agenda), 'legacy' per le righe precedenti o importate.
+    if (!columns.some(column => column.name === 'source')) {
+      db.exec("ALTER TABLE clinical_procedures ADD COLUMN source TEXT NOT NULL DEFAULT 'legacy' CHECK (source IN ('chart', 'visit', 'legacy'))");
+      db.exec('ALTER TABLE clinical_procedures ADD COLUMN unit_cents INTEGER CHECK (unit_cents >= 0)');
+      db.exec('ALTER TABLE clinical_procedures ADD COLUMN charge_id TEXT');
+      db.exec('ALTER TABLE clinical_procedures ADD COLUMN voided_at TEXT');
+      db.exec('ALTER TABLE clinical_procedures ADD COLUMN void_reason TEXT');
+      db.exec('ALTER TABLE clinical_procedures ADD COLUMN voided_by TEXT');
+    }
+    const noteColumns = db.prepare('PRAGMA table_info(clinical_notes)').all();
+    if (!noteColumns.some(column => column.name === 'author')) {
+      db.exec("ALTER TABLE clinical_notes ADD COLUMN author TEXT NOT NULL DEFAULT ''");
+      db.exec("ALTER TABLE clinical_notes ADD COLUMN author_name TEXT NOT NULL DEFAULT ''");
+    }
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -101,7 +116,7 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     FROM clinical_profiles WHERE patient_id = ?
   `);
   const readNotes = db.prepare(`
-    SELECT n.id, n.text, n.created_at AS createdAt, v.actor_name AS validatedBy, v.validated_at AS validatedAt
+    SELECT n.id, n.text, n.created_at AS createdAt, n.author_name AS author, v.actor_name AS validatedBy, v.validated_at AS validatedAt
     FROM clinical_notes n LEFT JOIN clinical_note_validations v ON n.id = v.note_id
     WHERE n.patient_id = ? ORDER BY n.created_at DESC, n.rowid DESC
   `);
@@ -113,7 +128,8 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
   `);
   const readTeeth = db.prepare('SELECT tooth, status FROM clinical_teeth WHERE patient_id = ? ORDER BY tooth');
   const readProcedures = db.prepare(`
-    SELECT id, code, label, quantity, tooth, surfaces, date, note, created_at AS createdAt
+    SELECT id, code, label, quantity, tooth, surfaces, date, note, created_at AS createdAt, source, charge_id AS chargeId,
+      voided_at AS voidedAt, void_reason AS voidReason, voided_by AS voidedBy
     FROM clinical_procedures WHERE patient_id = ? ORDER BY date DESC, created_at DESC, rowid DESC
   `);
   const createProfile = db.prepare(`
@@ -125,7 +141,7 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     UPDATE clinical_profiles SET medical_history = ?, allergies = ?, version = version + 1
     WHERE patient_id = ? AND version = ?
   `);
-  const insertNote = db.prepare('INSERT INTO clinical_notes (id, patient_id, text, created_at) VALUES (?, ?, ?, ?)');
+  const insertNote = db.prepare('INSERT INTO clinical_notes (id, patient_id, text, created_at, author, author_name) VALUES (?, ?, ?, ?, ?, ?)');
   const upsertTooth = db.prepare(`
     INSERT INTO clinical_teeth (patient_id, tooth, status) VALUES (?, ?, ?)
     ON CONFLICT(patient_id, tooth) DO UPDATE SET status = excluded.status
@@ -135,12 +151,16 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
   const readToothEvents = db.prepare(`SELECT status, recorded_at AS recordedAt FROM clinical_tooth_events
     WHERE patient_id = ? AND tooth = ? ORDER BY sequence DESC LIMIT 100`);
   const readToothProcedures = db.prepare(`SELECT id, code, label, surfaces, date, note FROM clinical_procedures
-    WHERE patient_id = ? AND tooth = ? ORDER BY date DESC, created_at DESC LIMIT 100`);
+    WHERE patient_id = ? AND tooth = ? AND voided_at IS NULL ORDER BY date DESC, created_at DESC LIMIT 100`);
   const currentTooth = db.prepare('SELECT status FROM clinical_teeth WHERE patient_id = ? AND tooth = ?');
   const insertProcedure = db.prepare(`
-    INSERT INTO clinical_procedures (id, patient_id, code, label, quantity, tooth, date, note, created_at, surfaces)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO clinical_procedures (id, patient_id, code, label, quantity, tooth, date, note, created_at, surfaces, source, unit_cents)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  const procedureState = db.prepare(`SELECT source, charge_id AS chargeId, voided_at AS voidedAt
+    FROM clinical_procedures WHERE patient_id = ? AND id = ?`);
+  const voidProcedureRow = db.prepare(`UPDATE clinical_procedures SET voided_at = ?, void_reason = ?, voided_by = ?
+    WHERE patient_id = ? AND id = ? AND voided_at IS NULL AND charge_id IS NULL AND source = 'chart'`);
 
   function get(patientId) {
     // Keep the four queries on one read snapshot, including across SQLite connections.
@@ -149,11 +169,13 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       const profile = readProfile.get(patientId) ?? { medicalHistory: '', allergies: '', version: 0 };
       return {
         profile: { ...profile },
-        notes: readNotes.all(patientId).map(({ validatedBy, validatedAt, ...row }) =>
-          ({ ...row, ...(validatedAt && { validatedBy, validatedAt }) })),
+        notes: readNotes.all(patientId).map(({ author, validatedBy, validatedAt, ...row }) =>
+          ({ ...row, ...(author && { author }), ...(validatedAt && { validatedBy, validatedAt }) })),
         teeth: readTeeth.all(patientId).map(row => ({ ...row })),
-        procedures: readProcedures.all(patientId).map(({ label, quantity, surfaces, ...row }) =>
-          ({ ...row, ...(label !== null && { label }), ...(quantity !== 1 && { quantity }), ...(surfaces && { surfaces }) })),
+        procedures: readProcedures.all(patientId).map(({ label, quantity, surfaces, source, chargeId, voidedAt, voidReason, voidedBy, ...row }) =>
+          ({ ...row, ...(label !== null && { label }), ...(quantity !== 1 && { quantity }), ...(surfaces && { surfaces }),
+            ...(source === 'chart' && !chargeId && !voidedAt && { pendingCharge: true }), ...(chargeId && { charged: true }),
+            ...(voidedAt && { voidedAt, voidReason, voidedBy }) })),
       };
     } finally {
       db.exec('RELEASE read_clinical_chart');
@@ -172,14 +194,16 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     return result.changes === 1;
   }
 
-  function addNote(patientId, { text }) {
+  // L'autore della nota resta registrato accanto al testo (identificativo e nome visualizzato).
+  function addNote(patientId, { text }, actor) {
     const entry = {
       id: randomUUID(),
       text: clinicalText(text, 'Nota clinica', 2000),
       createdAt: new Date().toISOString(),
     };
     if (!entry.text) throw new TypeError('Inserisci il testo della nota clinica.');
-    insertNote.run(entry.id, patientId, entry.text, entry.createdAt);
+    entry.author = actor?.name ?? 'Demo locale';
+    insertNote.run(entry.id, patientId, entry.text, entry.createdAt, actor?.sub ?? 'demo', entry.author);
     return entry;
   }
 
@@ -196,7 +220,7 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     return { tooth, status };
   }
 
-  function recordProcedure(patientId, { code, label, quantity = 1, tooth = '', surfaces = '', date, note = '' }) {
+  function recordProcedure(patientId, { code, label, quantity = 1, tooth = '', surfaces = '', date, note = '' }, { source = 'visit', unitCents = null } = {}) {
     if (tooth !== '') requireTooth(tooth);
     if (typeof surfaces !== 'string' || !/^[MODBLVP]{0,5}$/.test(surfaces) || new Set(surfaces).size !== surfaces.length
       || (surfaces && !tooth)) {
@@ -211,7 +235,8 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     if (label) entry.label = label;
     if (quantity !== 1) entry.quantity = quantity;
     if (surfaces) entry.surfaces = surfaces;
-    insertProcedure.run(entry.id, patientId, code, label ?? null, quantity, tooth, date, entry.note, entry.createdAt, surfaces);
+    insertProcedure.run(entry.id, patientId, code, label ?? null, quantity, tooth, date, entry.note, entry.createdAt, surfaces, source, unitCents);
+    if (source === 'chart') entry.pendingCharge = true;
     return entry;
   }
 
@@ -240,7 +265,19 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       const procedure = findProcedure(body.code);
       if (!procedure) throw new TypeError('Seleziona una procedura dimostrativa valida.');
       return recordProcedure(patientId, { code: body.code, tooth: body.tooth, surfaces: body.surfaces, date: body.date,
-        note: body.note, label: procedure.label });
+        note: body.note, label: procedure.label }, { source: 'chart', unitCents: procedure.priceCents });
+    },
+    // Annulla con motivazione una prestazione inserita in Cartella e non ancora addebitata.
+    voidProcedure(patientId, id, body, actor) {
+      const reason = clinicalText(body?.reason ?? '', 'Motivo', 300);
+      if (!reason) throw new TypeError('Indica il motivo dell’annullamento della prestazione.');
+      const current = procedureState.get(patientId, id);
+      if (!current) return 'missing';
+      if (current.voidedAt) return 'voided-already';
+      if (current.source !== 'chart') return 'not-editable';
+      if (current.chargeId) return 'charged';
+      voidProcedureRow.run(new Date().toISOString(), reason, actor?.name ?? 'Demo locale', patientId, id);
+      return 'voided';
     },
   };
 }

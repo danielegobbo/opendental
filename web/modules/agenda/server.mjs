@@ -109,6 +109,8 @@ const clinicalWrites = new Map([
   ['PUT:teeth', 'setTooth'],
   ['POST:procedures', 'addProcedure'],
 ]);
+const reschedulePath = new RegExp('^/api/agenda/(' + uuid + ')/(reschedule|unscheduled-close)$');
+const procedureVoidPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/procedures/(' + uuid + ')$');
 const appointmentPath = new RegExp('^/api/agenda/(' + uuid + ')$');
 const appointmentConfirmationPath = new RegExp('^/api/agenda/(' + uuid + ')/confirmation$');
 const appointmentReminderPath = new RegExp('^/api/agenda/(' + uuid + ')/reminder$');
@@ -305,6 +307,14 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   }
   const auth = oidc ?? localAuth;
   const mode = oidc ? 'oidc' : localAuth ? 'local' : 'demo';
+  // Cartella con la sovrapposizione dell'odontogramma (prestazioni non annullate, piani e problemi aperti).
+  function clinicalChart(id) {
+    const chart = store.clinical.get(id);
+    const odontogram = odontogramOverlay({ procedures: chart.procedures.filter(item => !item.voidedAt),
+      plans: store.treatment.list(id), problems: store.problems.list(id) });
+    if (odontogram.length) chart.odontogram = odontogram;
+    return chart;
+  }
   const oidcOrigin = oidc && new URL(publicOrigin);
   if (oidcOrigin && (oidcOrigin.protocol !== 'https:' || publicOrigin !== oidcOrigin.origin)) {
     throw new TypeError('L’origine pubblica deve essere un’origine HTTPS senza percorso.');
@@ -472,8 +482,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (url.pathname === '/api/audit.csv') {
           const { events, truncated } = store.audit.export({ actor, operation, targetId, from, to, outcome });
           const cell = value => {
-            const text = String(value ?? '');
-            return /[",\r\n]/.test(text) || /^[=+\-@]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
+            const raw = String(value ?? '');
+            const text = /^[=+\-@\t\r]/.test(raw) ? "'" + raw : raw;
+            return /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
           };
           const lines = ['sequence,occurredAt,actor,operation,targetId,status',
             ...events.map(event => [event.sequence, event.occurredAt, event.actor, event.operation, event.targetId, event.status].map(cell).join(','))];
@@ -550,7 +561,10 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (url.pathname === '/api/tables/procedures.csv') {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
         if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
-        const quote = text => /[";\r\n]/.test(text) || /^[=+\-@]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
+        const quote = raw => {
+          const text = /^[=+\-@\t\r]/.test(raw) ? "'" + raw : raw;
+          return /[";\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
+        };
         const lines = ['\uFEFF' + [translate(language, 'Codice'), translate(language, 'Descrizione'), translate(language, 'Prezzo (EUR)'), translate(language, 'Attiva')].join(';')];
         for (const item of store.account.listProcedures({ includeInactive: true })) {
           const cents = String(item.priceCents).padStart(3, '0');
@@ -698,6 +712,21 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      const procedureVoid = procedureVoidPath.exec(url.pathname);
+      if (procedureVoid) {
+        const [, id, procedureId] = procedureVoid;
+        if (method !== 'PATCH') throw new HttpError(405, 'Metodo non supportato.');
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        const body = await parseBody(request);
+        const outcome = applyInput(() => store.clinical.voidProcedure(id, procedureId, body, user));
+        if (outcome === 'missing') throw new HttpError(404, 'Prestazione non trovata.');
+        if (outcome === 'charged') throw new HttpError(409, 'La prestazione è già addebitata: storna prima l’addebito in Contabilità.');
+        if (outcome === 'not-editable') throw new HttpError(409, 'La prestazione viene da una visita completata o da un’importazione e non si annulla dalla Cartella.');
+        if (outcome === 'voided-already') throw new HttpError(409, 'La prestazione è già annullata.');
+        json(response, 200, clinicalChart(id));
+        return;
+      }
+
       const clinicalMatch = clinicalPath.exec(url.pathname);
       if (clinicalMatch) {
         const [, id, area = ''] = clinicalMatch;
@@ -706,14 +735,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
         if (change) {
           const body = await parseBody(request, 16_384);
-          const outcome = applyInput(() => store.clinical[change](id, body));
+          const outcome = applyInput(() => store.clinical[change](id, body, user));
           if (change === 'updateProfile' && !outcome) {
             throw new HttpError(409, 'L’anamnesi è cambiata. Ricarica la cartella prima di salvare.');
           }
         }
-        const chart = store.clinical.get(id);
-        const odontogram = odontogramOverlay({ procedures: chart.procedures, plans: store.treatment.list(id), problems: store.problems.list(id) });
-        if (odontogram.length) chart.odontogram = odontogram;
+        const chart = clinicalChart(id);
         if (method === 'GET' && url.searchParams.get('include') === 'catalog') {
           chart.catalog = store.account.listProcedures();
         }
@@ -1758,12 +1785,35 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const body = await parseBody(request);
           const version = versionFrom(body);
           const result = applyInput(() => completion
-            ? store.workflow.complete(id, version, body.positions)
+            ? store.workflow.complete(id, version, body.positions ?? [], body.procedures ?? [])
             : store.workflow.assign(id, version, body.planId));
           json(response, 200, result);
           return;
         }
         throw new HttpError(405, 'Metodo non supportato.');
+      }
+      if (url.pathname === '/api/agenda/unscheduled' && method === 'GET') {
+        json(response, 200, { appointments: store.unscheduled() });
+        return;
+      }
+      const rescheduleMatch = reschedulePath.exec(url.pathname);
+      if (rescheduleMatch && method === 'POST') {
+        const [, id, action] = rescheduleMatch;
+        const body = await parseBody(request);
+        const version = versionFrom(body);
+        if (action === 'unscheduled-close') {
+          const outcome = store.closeUnscheduledVisit(id, version);
+          if (outcome === 'missing') throw new HttpError(404, 'Appuntamento non trovato.');
+          if (outcome !== 'closed') throw new HttpError(409, 'L’appuntamento è cambiato o non è più da riprogrammare.');
+          json(response, 200, { appointments: store.unscheduled() });
+          return;
+        }
+        const change = placement(body);
+        if (Object.hasOwn(body, 'pattern')) change.pattern = visitPattern(body.pattern);
+        const result = store.reschedule(id, version, change, { actor: user });
+        if (result.notUnscheduled) throw new HttpError(409, 'La visita non è disdetta o è già stata riprogrammata.');
+        json(response, 201, saved(result));
+        return;
       }
       const appointmentMatch = appointmentPath.exec(url.pathname);
       if (appointmentMatch && (method === 'PATCH' || method === 'DELETE')) {

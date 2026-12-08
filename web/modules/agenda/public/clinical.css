@@ -310,3 +310,6 @@
 
 .clinical-tooth-history { margin-top: .6rem; }
 .clinical-tooth-history h4 { margin: 0 0 .3rem; font-size: .95rem; }
+
+.clinical-void { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .35rem; }
+.clinical-void input { flex: 1 1 12rem; min-width: 0; }
