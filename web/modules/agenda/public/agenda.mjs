@@ -1,4 +1,8 @@
-import { renderAgendaGrid } from './agenda-grid.mjs';
+import { locale, t } from './i18n.mjs';
+
+import { appointmentStatusLabel, renderAgendaGrid } from './agenda-grid.mjs';
+import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
+import { mountAppointmentTreatment } from './appointment-treatment.mjs';
 import { mountPatients } from './patients.mjs';
 import { mountClinical } from './clinical.mjs';
 import { mountTreatment } from './treatment.mjs';
@@ -9,6 +13,10 @@ import { mountInsurance } from './insurance.mjs';
 import { mountReports } from './reports.mjs';
 import { mountExchange } from './exchange.mjs';
 import { initializeAccess } from './access.mjs';
+import { mountProcedureTables } from './procedure-tables.mjs';
+import { availabilityLabel } from './agenda-availability.mjs';
+import { arrivalLabel, mountAgendaPlanning, renderWeek, weekStart } from './agenda-planning.mjs';
+import { mountSavedViews } from './agenda-views.mjs';
 
 const date = document.querySelector('#date');
 const previous = document.querySelector('#previous-day');
@@ -31,7 +39,18 @@ const fields = document.querySelector('#edit-fields');
 const grid = document.querySelector('#agenda-grid');
 const gridButton = document.querySelector('#grid-view');
 const listButton = document.querySelector('#list-view');
+const weekButton = document.querySelector('#week-view');
+const week = document.querySelector('#agenda-week');
+const agendaFilters = document.querySelector('#agenda-filters');
+const providerFilter = document.querySelector('#agenda-provider');
+const chairFilter = document.querySelector('#agenda-chair');
+const statusFilter = document.querySelector('#agenda-status');
+const clearFilters = document.querySelector('#agenda-clear-filters');
+const presets = document.querySelector('#agenda-presets');
+const releasedSlot = document.querySelector('#released-slot');
 const operatory = document.querySelector('#operatory');
+const providerSelect = document.querySelector('#appointment-provider');
+const dayAvailability = document.querySelector('#day-availability');
 const appointmentDate = document.querySelector('#appointment-date');
 const appointmentTime = document.querySelector('#appointment-time');
 const duration = document.querySelector('#duration');
@@ -40,19 +59,22 @@ const close = document.querySelector('#close-dialog');
 
 const minuteMs = 60_000;
 const dayMs = 24 * 60 * minuteMs;
-const dayFormat = new Intl.DateTimeFormat('it-IT', { dateStyle: 'full', timeZone: 'UTC' });
-const timeFormat = new Intl.DateTimeFormat('it-IT', { timeStyle: 'short', timeZone: 'UTC' });
+const dayFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeZone: 'UTC' });
+const timeFormat = new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone: 'UTC' });
+const auditDate = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC' });
 const formModes = {
-  create: { title: 'Nuovo appuntamento', button: 'Crea appuntamento', success: 'Appuntamento creato.' },
-  move: { title: 'Sposta appuntamento', button: 'Sposta appuntamento', success: 'Appuntamento spostato.' },
-  cancel: { title: 'Annulla appuntamento', button: 'Annulla appuntamento', success: 'Appuntamento annullato.' },
-  delete: { title: 'Elimina appuntamento', button: 'Elimina definitivamente', success: 'Appuntamento eliminato.' },
+  create: { title: t('Nuovo appuntamento'), button: t('Crea appuntamento'), success: t('Appuntamento creato.') },
+  move: { title: t('Modifica appuntamento'), button: t('Salva modifica'), success: t('Appuntamento aggiornato.') },
+  cancel: { title: t('Annulla appuntamento'), button: t('Annulla appuntamento'), success: t('Appuntamento annullato.') },
+  delete: { title: t('Elimina appuntamento'), button: t('Elimina definitivamente'), success: t('Appuntamento eliminato.') },
 };
 
 let allowed = new Set();
 let accessMode = 'demo';
 let patientPanel;
 let operatories = [];
+let providers = [];
+let windows = [];
 let appointments;
 let selectedPatient;
 let view = 'grid';
@@ -60,6 +82,7 @@ let lastDate = todayUtc();
 let loadId = 0;
 let edit;
 let saving = false;
+let vacancy;
 
 function todayUtc() {
   return new Date().toISOString().slice(0, 10);
@@ -81,13 +104,14 @@ async function request(path, { method = 'GET', body } = {}) {
   try {
     response = await fetch(path, options);
   } catch {
-    throw new Error('Connessione non disponibile. Riprova.');
+    throw new Error(t('Connessione non disponibile. Riprova.'));
   }
   const data = await response.json().catch(() => null);
-  if (response.status === 401 && accessMode === 'oidc') window.location.replace('/login');
+  if (response.status === 401 && accessMode !== 'demo') window.location.replace('/login');
   if (!response.ok || !data) {
-    const error = new Error(data?.error || 'Risposta non disponibile. Riprova.');
+    const error = new Error(data?.error || t('Risposta non disponibile. Riprova.'));
     error.status = response.status;
+    error.details = data;
     throw error;
   }
   return data;
@@ -104,14 +128,36 @@ function addRowAction(container, label, mode, appointment) {
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = label;
-  button.setAttribute('aria-label', label + ' appuntamento di ' + appointment.patientName);
+  button.setAttribute('aria-label', label + t(' appuntamento di ') + appointment.patientName);
   button.addEventListener('click', () => openDialog(mode, appointment));
   container.append(button);
+}
+
+function appointmentActions(appointment) {
+  const actions = [];
+  if (appointment.status === 'completed') return actions;
+  if (appointment.status === 'scheduled') {
+    actions.push([t('Conferma'), 'confirmation']);
+    if (appointment.patientId && allowed.has('workflow:write')) actions.push([t('Prestazioni appuntamento'), 'treatment']);
+    if (allowed.has('agenda:write')) {
+      actions.push([t('Modifica'), 'move'], [t('Cerca un altro orario'), 'alternatives'], [t('Annulla'), 'cancel']);
+      if (appointment.arrivalStatus === 'arrived') actions.push([t('Fai accomodare'), 'arrival-seated']);
+      else if (appointment.arrivalStatus === 'seated') actions.push([t('Riporta in attesa'), 'arrival-arrived']);
+      else actions.push([t('Registra arrivo'), 'arrival-arrived']);
+      if (appointment.arrivalStatus) actions.push([t('Annulla arrivo'), 'arrival-expected']);
+    }
+    if (appointment.patientId && allowed.has('agenda:write')) {
+      actions.push([t('Aggiungi alla lista d’attesa'), 'waitlist'], [t('Promemoria SMS'), 'reminder']);
+    }
+  }
+  if (allowed.has('agenda:write')) actions.push([t('Elimina'), 'delete']);
+  return actions;
 }
 
 function renderList(appointments) {
   list.replaceChildren();
   const names = new Map(operatories.map(({ id, name }) => [id, name]));
+  const providerNames = new Map(providers.map(({ id, name }) => [id, name]));
   for (const appointment of appointments) {
     const row = list.insertRow();
     const start = appointment.startMinute * minuteMs;
@@ -119,80 +165,134 @@ function renderList(appointments) {
     appendCell(row, timeFormat.format(start) + '–' + timeFormat.format(end), 'time-cell');
     appendCell(row, appointment.patientName, 'patient-cell');
     appendCell(row, names.get(appointment.operatoryId) ?? appointment.operatoryId);
+    appendCell(row, providerNames.get(appointment.providerId) ?? '—');
     const status = document.createElement('span');
     const broken = appointment.status === 'broken';
     status.className = broken ? 'status broken' : 'status';
-    status.textContent = broken ? 'Annullato' : 'Prenotato';
-    row.insertCell().append(status);
-    const actions = appendCell(row, '', 'row-actions');
-    if (!allowed.has('agenda:write')) continue;
-    if (!broken) {
-      addRowAction(actions, 'Sposta', 'move', appointment);
-      addRowAction(actions, 'Annulla', 'cancel', appointment);
+    status.textContent = appointmentStatusLabel(appointment.status);
+    const statusCell = row.insertCell();
+    statusCell.append(status);
+    if (appointment.arrivalStatus) {
+      const arrival = document.createElement('span');
+      arrival.className = 'agenda-confirmation-status';
+      arrival.textContent = arrivalLabel(appointment.arrivalStatus);
+      statusCell.append(arrival);
     }
-    addRowAction(actions, 'Elimina', 'delete', appointment);
+    if (appointment.confirmationStatus) {
+      const confirmation = document.createElement('span');
+      confirmation.className = 'agenda-confirmation-status';
+      confirmation.textContent = confirmationLabel(appointment.confirmationStatus);
+      statusCell.append(confirmation);
+    }
+    const actions = appendCell(row, '', 'row-actions');
+    for (const [label, mode] of appointmentActions(appointment)) addRowAction(actions, label, mode, appointment);
   }
 }
 
 function updateCreateButton() {
-  createButton.disabled = !allowed.has('agenda:write') || !selectedPatient || !appointments || operatories.length === 0;
+  createButton.disabled = !allowed.has('agenda:write') || !selectedPatient || Boolean(selectedPatient.archivedAt)
+    || !appointments || operatories.length === 0;
 }
 
 function renderAgenda() {
   if (!appointments) return;
+  for (const [select, values, label] of [[providerFilter, providers, 'Qualsiasi operatore'], [chairFilter, operatories, 'Qualsiasi poltrona']]) {
+    const current = select.value;
+    select.replaceChildren(new Option(t(label), ''), ...values.map(item => new Option(item.name, item.id)));
+    if (values.some(item => item.id === current)) select.value = current;
+  }
+  const providerId = providerFilter.value;
+  const operatoryId = chairFilter.value;
+  const status = statusFilter.value;
+  const shown = appointments.filter(appointment =>
+    (!providerId || appointment.providerId === providerId) && (!operatoryId || appointment.operatoryId === operatoryId)
+    && (!status || appointment.status === status || appointment.confirmationStatus === status || appointment.arrivalStatus === status));
+  const visibleChairs = operatories.filter(chair => !operatoryId || chair.id === operatoryId);
+  const visibleWindows = windows.filter(window =>
+    (!providerId || !window.providerId || window.providerId === providerId)
+    && (!operatoryId || !window.operatoryId || window.operatoryId === operatoryId));
+  agendaFilters.hidden = false;
+  presets.hidden = !allowed.has('agenda:write');
+  clearFilters.disabled = !(providerId || operatoryId || status);
+  const count = shown.length;
+  dayContext.textContent = (count === 1 ? t('1 appuntamento') : count + t(' appuntamenti')) + t(' · orari in UTC');
   gridButton.setAttribute('aria-pressed', String(view === 'grid'));
   listButton.setAttribute('aria-pressed', String(view === 'list'));
+  weekButton.setAttribute('aria-pressed', String(view === 'week'));
+  week.hidden = view !== 'week';
   grid.hidden = view !== 'grid';
-  tableWrap.hidden = view !== 'list' || appointments.length === 0;
-  empty.hidden = view === 'grid' || appointments.length > 0;
-  emptyTitle.textContent = 'Nessun appuntamento per questa data';
+  tableWrap.hidden = view !== 'list' || count === 0;
+  empty.hidden = view !== 'list' || count > 0;
+  emptyTitle.textContent = t('Nessun appuntamento per questa data');
+  dayAvailability.hidden = view === 'week' || visibleWindows.length === 0;
+  dayAvailability.querySelector('ul').replaceChildren(...visibleWindows.map(window => {
+    const item = document.createElement('li');
+    item.textContent = availabilityLabel(window, providers, operatories);
+    return item;
+  }));
   if (view === 'grid') {
     const editable = allowed.has('agenda:write');
     renderAgendaGrid(grid, {
-      appointments, operatories, date: lastDate, onAction: editable ? openDialog : undefined,
+      appointments: shown, operatories: visibleChairs, providers, windows: visibleWindows,
+      date: lastDate, actionsFor: appointmentActions, onAction: openDialog,
       onSlot: editable ? slot => {
         if (!selectedPatient) {
-          showMessage(feedback, 'Seleziona un paziente per prenotare.');
+          showMessage(feedback, t('Seleziona un paziente per prenotare.'));
           document.querySelector('#patient-query').focus();
           return;
         }
-        openDialog('create', undefined, slot);
+        openDialog('create', undefined, { ...slot, providerId: providerId || null });
       } : undefined,
     });
+  } else if (view === 'week') {
+    renderWeek(week.querySelector('#week-columns'), {
+      start: weekStart(lastDate), appointments: shown, providers, operatories, windows: visibleWindows,
+      onDay(day) { view = 'grid'; loadAgenda(day); },
+    });
   } else {
-    renderList(appointments);
+    renderList(shown);
   }
 }
 
 async function loadAgenda(selectedDate) {
   const id = ++loadId;
+  releasedSlot.hidden = true;
+  vacancy = undefined;
   lastDate = selectedDate;
   date.value = selectedDate;
   previous.disabled = selectedDate === date.min;
   next.disabled = selectedDate === date.max;
-  heading.textContent = dayFormat.format(new Date(selectedDate + 'T00:00:00Z'));
-  dayContext.textContent = 'Orari in UTC';
+  const startOfWeek = weekStart(selectedDate);
+  const start = view === 'week' && startOfWeek >= date.min ? startOfWeek : selectedDate;
+  heading.textContent = view === 'week' ? t('Settimana del {0}', dayFormat.format(new Date(start + 'T00:00:00Z')))
+    : dayFormat.format(new Date(selectedDate + 'T00:00:00Z'));
+  dayContext.textContent = t('Orari in UTC');
   results.setAttribute('aria-busy', 'true');
   appointments = undefined;
   updateCreateButton();
   grid.hidden = true;
+  week.hidden = true;
+  presets.hidden = true;
+  dayAvailability.hidden = true;
   tableWrap.hidden = true;
   empty.hidden = false;
-  emptyTitle.textContent = 'Caricamento appuntamenti…';
+  emptyTitle.textContent = t('Caricamento appuntamenti…');
   showMessage(feedback, '');
   try {
-    const agenda = await request('/api/agenda?' + new URLSearchParams({ date: selectedDate }));
+    const agenda = await request('/api/agenda?' + new URLSearchParams({
+      date: start, include: 'confirmations,availability,arrivals', ...(view === 'week' && { days: 7 }),
+    }));
     if (id !== loadId) return false;
     operatories = agenda.operatories;
+    providers = agenda.providers;
+    windows = agenda.windows;
     appointments = agenda.appointments;
     renderAgenda();
-    const count = agenda.appointments.length;
-    dayContext.textContent = (count === 1 ? '1 appuntamento' : count + ' appuntamenti') + ' · orari in UTC';
     updateCreateButton();
     return true;
   } catch (error) {
     if (id !== loadId) return false;
-    emptyTitle.textContent = 'Agenda non disponibile';
+    emptyTitle.textContent = t('Agenda non disponibile');
     showMessage(feedback, error.message, true);
     return false;
   } finally {
@@ -200,44 +300,75 @@ async function loadAgenda(selectedDate) {
   }
 }
 
-function openDialog(mode, appointment, slot) {
-  if (mode === 'create' && !selectedPatient) return;
-  edit = { appointment, mode, patient: selectedPatient };
+function openDialog(mode, appointment, slot, plan) {
+  if (mode.startsWith('arrival-')) return changeArrival(appointment, mode.slice('arrival-'.length));
+  if (mode === 'confirmation') {
+    return confirmations.openAppointment(appointment.id, allowed.has('agenda:write'));
+  }
+  if (mode === 'treatment') return visitTreatment.open(appointment);
+  if (mode === 'waitlist') return planning.addWaitlist(appointment);
+  if (mode === 'reminder') return planning.openReminder(appointment);
+  if (mode === 'alternatives') return planning.openSearch(dayOf(appointment.startMinute), undefined, appointment);
+  if (mode === 'create' && (!selectedPatient || selectedPatient.archivedAt)) {
+    showMessage(feedback, t(selectedPatient ? 'Riattiva il paziente prima di prenotare.' : 'Seleziona un paziente per prenotare.'), true);
+    return;
+  }
+  edit = { appointment, mode, patient: selectedPatient, plan, waitlistId: slot?.waitlistId };
   const labels = formModes[mode];
   const editing = mode === 'create' || mode === 'move';
   form.reset();
   fields.hidden = !editing;
   for (const control of fields.querySelectorAll('input, select')) control.disabled = !editing;
-  duration.disabled = mode !== 'create';
-  document.querySelector('#duration-field').hidden = mode !== 'create';
-  formTitle.textContent = labels.title;
+  duration.readOnly = Boolean(slot?.waitlistId);
+  document.querySelector('#duration-field').hidden = !editing;
+  formTitle.textContent = plan ? t('Prenota appuntamento') : labels.title;
   formContext.textContent = appointment
-    ? appointment.patientName + (mode === 'delete' ? ' · questa azione è definitiva.' : '')
-    : 'Paziente: ' + selectedPatient.firstName + ' ' + selectedPatient.lastName;
+    ? appointment.patientName + (mode === 'delete' ? t(' · questa azione è definitiva.') : '')
+    : t('Paziente: ') + selectedPatient.firstName + ' ' + selectedPatient.lastName;
+  if (plan) formContext.textContent += ' · ' + t('Piano di cura: {0}', plan.title);
   submit.textContent = labels.button;
   submit.className = mode === 'delete' ? 'danger' : 'primary';
   showMessage(formFeedback, '');
   if (editing) {
     operatory.replaceChildren(...operatories.map(({ id, name }) => new Option(name, id)));
-    const booking = appointment ?? slot;
+    providerSelect.replaceChildren(new Option(t('Nessun operatore assegnato'), ''),
+      ...providers.map(({ id, name }) => new Option(name, id)));
+    const booking = slot ?? appointment;
     const start = booking ? new Date(booking.startMinute * minuteMs).toISOString() : '';
-    operatory.value = booking?.operatoryId ?? operatories[0]?.id ?? '';
+    operatory.value = booking?.operatoryId ?? (chairFilter.value || operatories[0]?.id || '');
+    providerSelect.value = booking ? booking.providerId ?? '' : providerFilter.value;
     appointmentDate.value = start ? start.slice(0, 10) : date.value;
     appointmentTime.value = start ? start.slice(11, 16) : '09:00';
+    if (slot?.duration) duration.value = slot.duration;
+    else if (appointment?.pattern) duration.value = appointment.pattern.length * 5;
   }
   dialog.showModal();
   if (editing) (mode === 'create' ? operatory : appointmentDate).focus();
   else close.focus();
 }
 
+async function bookFromPlan(plan) {
+  const patient = selectedPatient;
+  if (!patient || plan.patientId !== patient.id || dialog.open) return;
+  if (patient.archivedAt) throw new Error(t('Riattiva il paziente prima di prenotare.'));
+  if (!operatories.length && !await loadAgenda(lastDate)) throw new Error(t('Agenda non disponibile'));
+  if (selectedPatient?.id === patient.id && activeModule === 'treatment' && !dialog.open) {
+    openDialog('create', undefined, undefined, plan);
+  }
+}
+
 async function saveAppointment(event) {
   event.preventDefault();
   if (saving || !edit) return;
-  const { mode, appointment, patient } = edit;
+  const { mode, appointment, patient, plan, waitlistId } = edit;
   const labels = formModes[mode];
   const path = '/api/agenda' + (appointment ? '/' + encodeURIComponent(appointment.id) : '');
   const targetDate = mode === 'create' || mode === 'move' ? appointmentDate.value : lastDate;
-  const slot = { operatoryId: operatory.value, startMinute: Date.parse(appointmentDate.value + 'T' + appointmentTime.value + ':00Z') / minuteMs };
+  const slot = {
+    operatoryId: operatory.value, providerId: providerSelect.value || null,
+    startMinute: Date.parse(appointmentDate.value + 'T' + appointmentTime.value + ':00Z') / minuteMs,
+  };
+  let updatedVisit;
 
   saving = true;
   submit.disabled = true;
@@ -246,10 +377,18 @@ async function saveAppointment(event) {
   try {
     switch (mode) {
       case 'create':
-        await request(path, { method: 'POST', body: { ...slot, patientId: patient.id, pattern: 'X'.repeat(duration.valueAsNumber / 5) } });
+        await request(path, { method: 'POST', body: {
+          ...slot, patientId: patient.id, pattern: 'X'.repeat(duration.valueAsNumber / 5),
+          ...(plan && { planId: plan.id }),
+        } });
         break;
       case 'move':
-        await request(path, { method: 'PATCH', body: { ...slot, version: appointment.version } });
+        ({ appointment: updatedVisit } = await request(path, { method: 'PATCH', body: {
+          ...slot, version: appointment.version, waitlistId,
+          ...(appointment.pattern && appointment.pattern.length !== duration.valueAsNumber / 5 && {
+            pattern: appointment.pattern.padEnd(duration.valueAsNumber / 5, 'X').slice(0, duration.valueAsNumber / 5),
+          }),
+        } }));
         break;
       case 'cancel':
         await request(path, { method: 'PATCH', body: { status: 'broken', version: appointment.version } });
@@ -267,52 +406,203 @@ async function saveAppointment(event) {
     close.disabled = false;
   }
   dialog.close();
+  if (plan || mode === 'cancel' || mode === 'delete') stalePatientModules.add('treatment');
+  if (plan) showModule('agenda');
   const [loaded] = await Promise.all([loadAgenda(targetDate), patientPanel.refresh()]);
-  if (loaded) showMessage(feedback, labels.success);
+  if (loaded) showMessage(feedback, plan ? t('Appuntamento prenotato e collegato al piano.') : labels.success);
+  const released = mode === 'move' && appointment.pattern ? releasedPart(appointment, updatedVisit)
+    : mode === 'cancel' || (mode === 'delete' && appointment.status === 'scheduled') ? releasedPart(appointment) : null;
+  if (loaded && released && released.startMinute * minuteMs > Date.now()) {
+    vacancy = released;
+    releasedSlot.hidden = false;
+  }
+}
+
+function releasedPart(before, after) {
+  const oldStart = before.startMinute;
+  const oldEnd = oldStart + before.pattern.length * 5;
+  const result = (startMinute, endMinute) => ({
+    operatoryId: before.operatoryId, startMinute, duration: endMinute - startMinute,
+  });
+  if (!after || after.operatoryId !== before.operatoryId) return result(oldStart, oldEnd);
+  const newEnd = after.startMinute + after.pattern.length * 5;
+  const leading = result(oldStart, Math.min(oldEnd, after.startMinute));
+  const trailing = result(Math.max(oldStart, newEnd), oldEnd);
+  const largest = leading.duration >= trailing.duration ? leading : trailing;
+  return largest.duration >= 5 ? largest : null;
+}
+
+function dayOf(minute) {
+  return new Date(minute * minuteMs).toISOString().slice(0, 10);
+}
+
+async function changeArrival(appointment, status) {
+  try {
+    await request('/api/agenda/' + appointment.id + '/arrival', {
+      method: 'PATCH', body: { version: appointment.version, status },
+    });
+    if (await loadAgenda(lastDate)) showMessage(feedback, t('Stato di arrivo aggiornato.'));
+  } catch (error) {
+    if (error.status === 409) await loadAgenda(lastDate);
+    showMessage(feedback, error.message, true);
+  }
 }
 
 function moveDay(days) {
   const start = new Date(lastDate + 'T00:00:00Z');
-  const adjacentDate = new Date(start.valueOf() + dayMs * days).toISOString().slice(0, 10);
+  const adjacentDate = new Date(start.valueOf() + dayMs * days * (view === 'week' ? 7 : 1)).toISOString().slice(0, 10);
   if (adjacentDate >= date.min && adjacentDate <= date.max) loadAgenda(adjacentDate);
 }
 
+const stalePatientModules = new Set();
+const planning = mountAgendaPlanning({
+  container: document.querySelector('#agenda-planning'), request,
+  resources: () => ({ providers, operatories }),
+  onArrivalChanged: () => loadAgenda(lastDate),
+  onSlot(slot, waiting, moving) {
+    if (waiting) {
+      openDialog('move', {
+        id: waiting.appointmentId, version: waiting.version, patientName: waiting.firstName + ' ' + waiting.lastName,
+        startMinute: waiting.startMinute, operatoryId: waiting.operatoryId, pattern: 'X'.repeat(waiting.duration / 5),
+      }, { ...slot, waitlistId: waiting.id });
+    } else if (moving) {
+      openDialog('move', moving, slot);
+    } else if (selectedPatient) {
+      openDialog('create', undefined, slot);
+    } else {
+      showMessage(feedback, t('Seleziona un paziente per prenotare.'), true);
+      document.querySelector('#patient-query').focus();
+    }
+  },
+});
+const confirmations = mountAgendaConfirmations({
+  dialog: document.querySelector('#confirmation-dialog'), request, onChanged: () => loadAgenda(lastDate),
+});
+const visitTreatment = mountAppointmentTreatment({
+  dialog: document.querySelector('#visit-treatment-dialog'),
+  request,
+  onChanged(completed) {
+    stalePatientModules.add('treatment');
+    if (completed) {
+      stalePatientModules.add('clinical');
+      stalePatientModules.add('account');
+      patientPanel?.refresh();
+    }
+    loadAgenda(lastDate);
+  },
+});
 const modules = {
   agenda: { button: document.querySelector('#agenda-module'), section: document.querySelector('#agenda-section') },
   clinical: { button: document.querySelector('#clinical-module'), section: document.querySelector('#clinical-section'), mount: mountClinical },
-  treatment: { button: document.querySelector('#treatment-module'), section: document.querySelector('#treatment-section'), mount: mountTreatment },
+  treatment: {
+    button: document.querySelector('#treatment-module'), section: document.querySelector('#treatment-section'),
+    mount: options => mountTreatment({ ...options, onBook: allowed.has('agenda:write') && allowed.has('workflow:write')
+      ? bookFromPlan : undefined }),
+  },
   account: { button: document.querySelector('#account-module'), section: document.querySelector('#account-section'), mount: mountAccount },
-  documents: { button: document.querySelector('#documents-module'), section: document.querySelector('#documents-section'), mount: mountDocuments },
+  documents: {
+    button: document.querySelector('#documents-module'), section: document.querySelector('#documents-section'),
+    mount: options => mountDocuments({ ...options, canEdit: allowed.has('documents:write'), canLink: allowed.has('agenda:read') }),
+  },
   recalls: { button: document.querySelector('#recalls-module'), section: document.querySelector('#recalls-section'), mount: mountRecalls },
   insurance: { button: document.querySelector('#insurance-module'), section: document.querySelector('#insurance-section'), mount: mountInsurance },
   reports: { button: document.querySelector('#reports-module'), section: document.querySelector('#reports-section'), mount: mountReports, global: true },
-  exchange: { button: document.querySelector('#exchange-module'), section: document.querySelector('#exchange-section'), mount: mountExchange },
+  exchange: { button: document.querySelector('#exchange-module'), section: document.querySelector('#exchange-section'),
+    mount: options => mountExchange({ ...options, canImport: allowed.has('exchange:write') }) },
+  tables: {
+    button: document.querySelector('#tables-module'), section: document.querySelector('#tables-section'), global: true,
+    mount: options => mountProcedureTables({
+      ...options,
+      onCatalogChange: () => ['clinical', 'treatment', 'account'].forEach(name => stalePatientModules.add(name)),
+      agendaDate: () => lastDate,
+      availabilityContainer: document.querySelector('#tables-availability-editor'),
+      onAvailabilityChange: () => { if (allowed.has('agenda:read')) loadAgenda(lastDate); },
+    }),
+  },
   audit: { button: document.querySelector('#audit-module'), section: document.querySelector('#audit-section'), global: true },
 
 };
 let activeModule;
+let auditGeneration = 0;
+let auditNext = null;
 
-async function showAudit() {
+async function showAudit(before = null) {
+  const generation = ++auditGeneration;
   const state = document.querySelector('#audit-state');
   const list = document.querySelector('#audit-list');
-  showMessage(state, 'Caricamento degli eventi…');
+  const filters = document.querySelector('#audit-filters');
+  const first = document.querySelector('#audit-first');
+  const older = document.querySelector('#audit-next');
+  const query = new URLSearchParams({ page: '1' });
+  for (const [key, value] of new FormData(filters)) {
+    if (value) query.set(key, value);
+  }
+  if (before !== null) query.set('before', before);
+  auditNext = null;
+  first.disabled = true;
+  older.disabled = true;
+  list.replaceChildren();
+  showMessage(state, t('Caricamento degli eventi…'));
   try {
-    const { events } = await request('/api/audit');
+    const { events, next } = await request('/api/audit?' + query);
+    if (generation !== auditGeneration) return;
     list.replaceChildren(...events.map(event => {
       const row = document.createElement('tr');
-      for (const value of [event.occurredAt, event.actor ?? '—', event.operation, event.targetId ?? '—', event.status]) {
+      for (const value of [auditDate.format(new Date(event.occurredAt)), event.actor ?? '—', event.operation,
+        event.targetId ?? '—', event.status]) {
         appendCell(row, value);
       }
       return row;
     }));
-    showMessage(state, events.length ? '' : 'Nessun evento registrato.');
+    auditNext = next;
+    const filtersOnly = new URLSearchParams(query);
+    for (const key of ['page', 'before']) filtersOnly.delete(key);
+    document.querySelector('#audit-csv').href = '/api/audit.csv?' + filtersOnly;
+    if (before === null) showAuditSummary(filtersOnly, generation);
+    first.disabled = before === null;
+    older.disabled = next === null;
+    showMessage(state, events.length ? '' : t('Nessun evento registrato.'));
   } catch (error) {
-    showMessage(state, error.message, true);
+    if (generation === auditGeneration) showMessage(state, error.message, true);
+  }
+}
+
+async function showAuditSummary(filters, generation) {
+  const range = new URLSearchParams();
+  for (const key of ['from', 'to']) if (filters.get(key)) range.set(key, filters.get(key));
+  try {
+    const { operations, deniedActors } = await request('/api/audit/summary?' + range);
+    if (generation !== auditGeneration) return;
+    document.querySelector('#audit-operations').replaceChildren(...operations.slice(0, 20).map(entry => {
+      const row = document.createElement('tr');
+      for (const value of [entry.operation, entry.total, entry.denied, entry.errors]) appendCell(row, value);
+      return row;
+    }));
+    document.querySelector('#audit-denied').replaceChildren(...deniedActors.map(entry => {
+      const row = document.createElement('tr');
+      for (const value of [entry.actor ?? '—', entry.denied, auditDate.format(new Date(entry.lastAt))]) appendCell(row, value);
+      return row;
+    }));
+  } catch {
+    // Il riepilogo è accessorio: l'elenco degli eventi resta disponibile.
+  }
+}
+
+async function verifyAudit() {
+  const output = document.querySelector('#audit-integrity');
+  showMessage(output, t('Verifica in corso…'));
+  try {
+    const { ok, checked, brokenAt } = await request('/api/audit/verify');
+    showMessage(output, ok ? t('Catena integra: {0} eventi verificati.', checked)
+      : t('Catena interrotta all’evento {0}: il registro è stato modificato.', brokenAt), !ok);
+  } catch (error) {
+    showMessage(output, error.message, true);
   }
 }
 
 function showModule(module) {
-  const refreshInsurance = module === 'insurance' && activeModule !== module;
+  const refreshPatientModule = (module === 'insurance' && activeModule !== module)
+    || stalePatientModules.delete(module);
   activeModule = module;
   for (const [name, { button, section }] of Object.entries(modules)) {
     const active = name === module;
@@ -323,7 +613,7 @@ function showModule(module) {
   if (module === 'agenda') renderAgenda();
   else if (module === 'audit') showAudit();
   else if (module && modules[module].global) modules[module].panel.select();
-  else if (module) modules[module].panel.select(selectedPatient ?? null, { force: refreshInsurance });
+  else if (module) modules[module].panel.select(selectedPatient ?? null, { force: refreshPatientModule });
 }
 
 function startAgenda(session) {
@@ -343,11 +633,19 @@ function startAgenda(session) {
     module.panel = module.mount?.({ request, container: module.section, onPatient: id => patientPanel.select(id) });
     module.button.addEventListener('click', () => showModule(name));
   }
-  document.querySelector('#audit-refresh').addEventListener('click', showAudit);
+  document.querySelector('#audit-refresh').addEventListener('click', () => showAudit());
+  document.querySelector('#audit-verify').addEventListener('click', verifyAudit);
+  document.querySelector('#audit-first').addEventListener('click', () => showAudit());
+  document.querySelector('#audit-next').addEventListener('click', () => showAudit(auditNext));
+  document.querySelector('#audit-filters').addEventListener('submit', event => { event.preventDefault(); showAudit(); });
+  document.querySelector('.module-nav').hidden = available.length === 0;
   document.querySelector('#no-modules').hidden = available.length > 0;
   showModule(available[0]);
   if (allowed.has('patients:read')) patientPanel = mountPatients({
     request,
+    canWrite: allowed.has('patients:write'),
+    onModule(module) { if (allowed.has(module + ':read')) showModule(module); },
+    onRegistrationChanged: () => { if (allowed.has('agenda:read')) loadAgenda(lastDate); },
     onSelect(patient) {
       selectedPatient = patient;
       updateCreateButton();
@@ -360,12 +658,36 @@ function startAgenda(session) {
       heading.scrollIntoView({ block: 'center' });
     },
   });
-  for (const [button, selectedView] of [[gridButton, 'grid'], [listButton, 'list']]) {
-    button.addEventListener('click', () => {
-      view = selectedView;
-      renderAgenda();
-    });
+  for (const [button, selectedView] of [[gridButton, 'grid'], [listButton, 'list'], [weekButton, 'week']]) {
+    button.addEventListener('click', () => applyAgendaView(selectedView));
   }
+  if (allowed.has('agenda:write')) mountSavedViews(presets, {
+    request,
+    readView: () => ({ view, providerId: providerFilter.value || null, operatoryId: chairFilter.value || null, status: statusFilter.value }),
+    applyView(saved) {
+      providerFilter.value = saved.providerId ?? '';
+      chairFilter.value = saved.operatoryId ?? '';
+      statusFilter.value = saved.status;
+      applyAgendaView(saved.view);
+    },
+  });
+  for (const field of [providerFilter, chairFilter, statusFilter]) field.addEventListener('change', renderAgenda);
+  clearFilters.addEventListener('click', () => {
+    for (const field of [providerFilter, chairFilter, statusFilter]) field.value = '';
+    renderAgenda();
+  });
+  releasedSlot.querySelector('button').addEventListener('click', () => { if (vacancy) planning.openMatches(vacancy); });
+  const openings = document.querySelector('#openings-open');
+  const waitlist = document.querySelector('#waitlist-open');
+  const availability = document.querySelector('#availability-open');
+  openings.hidden = !allowed.has('agenda:write');
+  waitlist.hidden = !allowed.has('agenda:write');
+  availability.hidden = !allowed.has('tables:write');
+  openings.addEventListener('click', () => planning.openSearch(lastDate));
+  waitlist.addEventListener('click', () => planning.openWaitlist());
+  document.querySelector('#arrivals-open').addEventListener('click',
+    () => planning.openArrivals(lastDate, allowed.has('agenda:write')));
+  availability.addEventListener('click', () => modules.tables.panel.openAvailability());
 
   form.addEventListener('submit', saveAppointment);
   dialog.addEventListener('cancel', (event) => {
@@ -373,6 +695,8 @@ function startAgenda(session) {
   });
   close.addEventListener('click', () => dialog.close());
   createButton.addEventListener('click', () => openDialog('create'));
+  document.querySelector('#confirmations-open').addEventListener('click',
+    () => confirmations.openList(lastDate, allowed.has('agenda:write')));
   previous.addEventListener('click', () => moveDay(-1));
   next.addEventListener('click', () => moveDay(1));
   document.querySelector('#today').addEventListener('click', () => loadAgenda(todayUtc()));
@@ -381,6 +705,13 @@ function startAgenda(session) {
     else date.value = lastDate;
   });
   if (allowed.has('agenda:read')) loadAgenda(todayUtc());
+}
+
+function applyAgendaView(selectedView) {
+  const reload = (view === 'week') !== (selectedView === 'week');
+  view = selectedView;
+  if (reload) loadAgenda(lastDate);
+  else renderAgenda();
 }
 
 const session = await initializeAccess();

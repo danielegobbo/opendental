@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="./insurance.css">
   <link rel="stylesheet" href="./reports.css">
   <link rel="stylesheet" href="./access.css">
+  <link rel="stylesheet" href="./procedure-tables.css">
   <script type="module" src="./agenda.mjs"></script>
 </head>
 <body>
@@ -25,11 +26,12 @@
         <span>OpenDental <strong>Web</strong></span>
       </div>
       <span class="demo"><span aria-hidden="true"></span>Demo · dati fittizi</span>
+      <div data-language-picker></div>
       <div id="app-access"></div>
     </div>
   </header>
 
-  <main>
+  <div class="app-shell">
     <nav class="module-nav" aria-label="Moduli OpenDental Web">
       <button id="agenda-module" type="button" aria-pressed="true" aria-controls="agenda-section">Agenda</button>
       <button id="clinical-module" type="button" aria-pressed="false" aria-controls="clinical-section">Cartella clinica</button>
@@ -41,7 +43,9 @@
       <button id="reports-module" type="button" aria-pressed="false" aria-controls="reports-section">Report operativi</button>
       <button id="exchange-module" type="button" aria-pressed="false" aria-controls="exchange-section">Scambio dati</button>
       <button id="audit-module" type="button" aria-pressed="false" aria-controls="audit-section" hidden>Audit accessi</button>
+      <button id="tables-module" type="button" aria-pressed="false" aria-controls="tables-section" hidden>Tabelle</button>
     </nav>
+    <main>
     <div class="page-head" id="workspace-head">
       <h1>Agenda</h1>
       <button class="primary" id="new-appointment" type="button" disabled><span aria-hidden="true">+</span> Nuovo appuntamento</button>
@@ -55,18 +59,68 @@
       <div class="patient-panel-body">
         <div>
           <form id="patient-search">
-            <label for="patient-query">Cerca per nome, cognome o telefono</label>
+            <label for="patient-query">Cerca per nome, recapito o numero scheda</label>
             <div class="patient-search-line">
               <input id="patient-query" type="search" maxlength="120">
               <button type="submit">Cerca</button>
             </div>
+            <label>Stato
+              <select id="patient-search-filter">
+                <option value="active">Attivi</option>
+                <option value="archived">Archiviati</option>
+                <option value="all">Tutti</option>
+              </select>
+            </label>
           </form>
           <p id="patient-search-status" class="muted" role="status"></p>
           <ul id="patient-results" class="patient-results" aria-label="Risultati ricerca"></ul>
+          <div class="patient-actions" id="patient-pagination" hidden>
+            <button type="button" id="patient-prev">Pagina precedente</button>
+            <span id="patient-page"></span>
+            <button type="button" id="patient-next">Pagina successiva</button>
+          </div>
         </div>
         <div class="patient-profile" id="patient-profile" aria-live="polite">
           <h3 id="patient-name">Nessun paziente selezionato</h3>
           <p id="patient-details" class="muted"></p>
+          <div class="patient-actions" id="patient-context" hidden>
+            <button type="button" id="patient-recall"></button>
+            <button type="button" id="patient-insurance"></button>
+          </div>
+          <div class="patient-actions" id="patient-profile-actions" hidden>
+            <button type="button" id="edit-patient">Modifica anagrafica</button>
+            <button type="button" id="status-patient">Archivia paziente</button>
+          </div>
+          <div class="patient-actions" id="patient-primary" hidden>
+            <button type="button" id="patient-primary-open">Apri scheda principale</button>
+          </div>
+          <details id="patient-relationships" hidden>
+            <summary>Familiari, tutori e contatti</summary>
+            <button type="button" id="patient-add-relationship" hidden>Aggiungi collegamento</button>
+            <p id="patient-relationship-feedback" class="feedback error" role="status" hidden></p>
+            <ul id="patient-relationship-list" class="patient-relationship-list"></ul>
+          </details>
+          <details id="patient-household" hidden>
+            <summary>Nucleo familiare</summary>
+            <ul class="patient-relationship-list"></ul>
+            <button type="button" data-create hidden>Crea nucleo familiare</button>
+            <form class="fields" hidden>
+              <label>Cerca paziente <input type="search" name="query" maxlength="120"></label>
+              <button type="button" data-search>Cerca</button>
+              <label>Membro del nucleo <select name="memberId" required></select></label>
+              <button type="submit">Aggiungi al nucleo</button>
+            </form>
+            <p class="feedback error" role="status" hidden></p>
+          </details>
+          <details id="patient-changes" hidden>
+            <summary>Storico anagrafica</summary>
+            <ul id="patient-change-list"></ul>
+          </details>
+          <details id="patient-duplicates" hidden>
+            <summary>Verifica duplicati</summary>
+            <p id="patient-duplicate-status" class="muted" role="status"></p>
+            <ul id="patient-duplicates-list" class="patient-relationship-list"></ul>
+          </details>
           <h4 id="patient-history-title" hidden>Appuntamenti del paziente</h4>
           <ul id="patient-history" class="patient-history"></ul>
         </div>
@@ -90,18 +144,65 @@
       <div class="agenda-views" aria-label="Vista dell’agenda">
         <button id="grid-view" type="button" aria-pressed="true">Griglia</button>
         <button id="list-view" type="button" aria-pressed="false">Elenco</button>
+        <button id="week-view" type="button" aria-pressed="false">Settimana</button>
+        <button id="confirmations-open" type="button">Lista conferme</button>
+        <button id="openings-open" type="button">Cerca primo posto libero</button>
+        <button id="waitlist-open" type="button">Lista d’attesa</button>
+        <button id="arrivals-open" type="button">Sala d’attesa</button>
+        <button id="availability-open" type="button" hidden>Disponibilità agenda</button>
       </div>
+      <div id="agenda-filters" class="agenda-views" aria-label="Filtri agenda" hidden>
+        <label>Operatore <select id="agenda-provider"></select></label>
+        <label>Poltrona <select id="agenda-chair"></select></label>
+        <label>Stato
+          <select id="agenda-status">
+            <option value="">Tutti gli stati</option>
+            <option value="scheduled">Prenotato</option>
+            <option value="pending">Da confermare</option>
+            <option value="confirmed">Confermato</option>
+            <option value="no-answer">Nessuna risposta</option>
+            <option value="arrived">In sala d’attesa</option>
+            <option value="seated">Accomodato</option>
+            <option value="broken">Annullato</option>
+            <option value="completed">Appuntamento completato</option>
+          </select>
+        </label>
+        <button id="agenda-clear-filters" type="button">Azzera filtri</button>
+      </div>
+      <details id="agenda-presets" class="day-availability" hidden>
+        <summary>Viste salvate</summary>
+        <div class="agenda-views">
+          <label>Vista <select></select></label>
+          <button type="button" data-apply>Applica vista</button>
+          <button type="button" data-remove>Elimina vista</button>
+        </div>
+        <form class="agenda-views">
+          <label>Nome vista <input name="name" maxlength="50" required></label>
+          <button type="submit">Salva vista corrente</button>
+        </form>
+        <p class="feedback error" role="status" hidden></p>
+      </details>
       <p class="feedback" id="feedback" role="status" hidden></p>
+      <div class="agenda-views" id="released-slot" hidden>
+        <button type="button">Cerca pazienti per la fascia liberata</button>
+      </div>
       <div id="results" aria-busy="true">
+        <details id="day-availability" class="day-availability" hidden>
+          <summary>Turni e blocchi del giorno</summary>
+          <ul></ul>
+        </details>
         <div id="empty" class="empty">
           <span class="calendar-mark" aria-hidden="true"><span></span><span></span><span></span></span>
           <h3 id="empty-title">Caricamento appuntamenti…</h3>
         </div>
         <div id="agenda-grid" hidden></div>
+        <div id="agenda-week" hidden>
+          <div id="week-columns" class="week-columns"></div>
+        </div>
         <div id="table-wrap" class="table-wrap" hidden>
           <table>
             <thead>
-              <tr><th scope="col">Orario UTC</th><th scope="col">Paziente</th><th scope="col">Poltrona</th><th scope="col">Stato</th><th scope="col">Azioni</th></tr>
+              <tr><th scope="col">Orario UTC</th><th scope="col">Paziente</th><th scope="col">Poltrona</th><th scope="col">Operatore</th><th scope="col">Stato</th><th scope="col">Azioni</th></tr>
             </thead>
             <tbody id="appointment-list"></tbody>
           </table>
@@ -116,8 +217,22 @@
     <section id="insurance-section" hidden aria-label="Assicurazioni"></section>
     <section id="reports-section" hidden aria-label="Report operativi"></section>
     <section id="exchange-section" hidden aria-label="Scambio dati"></section>
+    <section id="tables-section" class="schedule" hidden aria-labelledby="tables-title"></section>
     <section id="audit-section" class="schedule" hidden aria-labelledby="audit-title">
-      <header class="schedule-head"><h2 id="audit-title">Audit accessi</h2><button id="audit-refresh" type="button">Aggiorna</button></header>
+      <header class="schedule-head"><h2 id="audit-title">Audit accessi</h2>
+        <div class="agenda-views"><button id="audit-verify" type="button">Verifica integrità</button>
+          <a id="audit-csv" class="reports-download" href="/api/audit.csv" download>Scarica CSV</a>
+          <button id="audit-refresh" type="button">Aggiorna</button></div></header>
+      <p class="feedback" id="audit-integrity" role="status" hidden></p>
+      <form id="audit-filters" class="agenda-views">
+        <label>Dal <input name="from" type="date" min="2000-01-01" max="2099-12-31"></label>
+        <label>Al <input name="to" type="date" min="2000-01-01" max="2099-12-31"></label>
+        <label>Identificativo utente <input name="actor" maxlength="200"></label>
+        <label>Operazione <input name="operation" maxlength="200"></label>
+        <label>Esito <select name="outcome"><option value="">Tutti</option><option value="ok">Riuscite</option>
+          <option value="denied">Accessi negati</option><option value="error">Errori</option></select></label>
+        <button type="submit">Filtra registro</button>
+      </form>
       <p class="feedback" id="audit-state" role="status" hidden></p>
       <div class="table-wrap">
         <table>
@@ -125,16 +240,39 @@
           <tbody id="audit-list"></tbody>
         </table>
       </div>
+      <div class="agenda-views">
+        <button id="audit-first" type="button" disabled>Eventi più recenti</button>
+        <button id="audit-next" type="button" disabled>Eventi precedenti</button>
+      </div>
+      <section class="audit-summary" aria-labelledby="audit-summary-title">
+        <h3 id="audit-summary-title">Riepilogo del periodo</h3>
+        <div class="audit-summary-grid">
+          <div class="table-wrap"><table>
+            <caption>Operazioni</caption>
+            <thead><tr><th scope="col">Operazione</th><th scope="col">Eventi</th><th scope="col">Negati</th><th scope="col">Errori</th></tr></thead>
+            <tbody id="audit-operations"></tbody>
+          </table></div>
+          <div class="table-wrap"><table>
+            <caption>Utenti con accessi negati</caption>
+            <thead><tr><th scope="col">Identificativo utente</th><th scope="col">Negati</th><th scope="col">Ultimo</th></tr></thead>
+            <tbody id="audit-denied"></tbody>
+          </table></div>
+        </div>
+      </section>
     </section>
     <p id="no-modules" role="status" hidden>Nessun modulo assegnato al tuo account.</p>
-  </main>
+    </main>
+  </div>
 
+  <div id="agenda-planning"></div>
+  <div id="tables-availability-editor"></div>
   <dialog id="appointment-dialog" aria-labelledby="form-title">
     <form id="appointment-form">
       <h2 id="form-title">Nuovo appuntamento</h2>
       <p id="form-context" class="muted"></p>
       <div id="edit-fields" class="fields">
         <label>Poltrona <select id="operatory" required></select></label>
+        <label>Operatore <select id="appointment-provider"></select></label>
         <div class="inline-fields">
           <label>Data UTC <input id="appointment-date" type="date" min="2000-01-01" max="2099-12-31" required></label>
           <label>Ora UTC <input id="appointment-time" type="time" required></label>
@@ -147,6 +285,80 @@
         <button id="save-appointment" class="primary" type="submit">Salva</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="confirmation-dialog" class="confirmation-dialog" aria-labelledby="confirmation-title">
+    <h2 id="confirmation-title">Conferme appuntamenti</h2>
+    <p id="confirmation-feedback" class="feedback" role="status" hidden></p>
+    <div id="confirmation-list" hidden>
+      <form id="confirmation-filter" class="fields confirmation-filter">
+        <label>Dal <input id="confirmation-from" type="date" min="2000-01-01" max="2099-12-31" required></label>
+        <label>Al <input id="confirmation-to" type="date" min="2000-01-01" max="2099-12-31" required></label>
+        <label>Poltrona
+          <select id="confirmation-chair"><option value="">Tutte le poltrone</option></select>
+        </label>
+        <label>Stato
+          <select id="confirmation-filter-status">
+            <option value="">Tutti gli stati</option>
+            <option value="pending">Da confermare</option>
+            <option value="confirmed">Confermato</option>
+            <option value="no-answer">Nessuna risposta</option>
+          </select>
+        </label>
+        <label>Stato SMS
+          <select id="confirmation-filter-sms">
+            <option value="">Tutti gli stati SMS</option>
+            <option value="pending">Programmato</option>
+            <option value="sent">Inviato</option>
+            <option value="failed">Invio non riuscito</option>
+            <option value="confirmed">Confermato via SMS</option>
+            <option value="expired">Scaduto</option>
+          </select>
+        </label>
+        <button type="submit">Filtra conferme</button>
+      </form>
+      <p id="confirmation-empty" class="muted" hidden>Nessun appuntamento corrisponde ai filtri.</p>
+      <ul id="confirmation-results" class="confirmation-results"></ul>
+    </div>
+    <div id="confirmation-detail" class="confirmation-detail" hidden>
+      <h3 id="confirmation-patient"></h3>
+      <p id="confirmation-time" class="muted"></p>
+      <p id="confirmation-current" class="status"></p>
+      <form id="confirmation-editor" class="fields" hidden>
+        <fieldset class="confirmation-editor">
+          <label>Esito della conferma
+            <select id="confirmation-outcome" required>
+              <option value="pending">Da confermare</option>
+              <option value="confirmed">Confermato</option>
+              <option value="no-answer">Nessuna risposta</option>
+            </select>
+          </label>
+          <button type="submit" class="primary">Salva esito</button>
+        </fieldset>
+      </form>
+      <h3>Storico conferme</h3>
+      <p id="confirmation-no-history" class="muted" hidden>Nessun esito registrato.</p>
+      <ol id="confirmation-history" class="confirmation-history"></ol>
+    </div>
+    <div class="dialog-actions">
+      <button id="confirmation-back" type="button" hidden>Torna alla lista</button>
+      <button id="confirmation-close" type="button">Chiudi</button>
+    </div>
+  </dialog>
+  <dialog id="visit-treatment-dialog" aria-labelledby="visit-treatment-title">
+    <h2 id="visit-treatment-title">Prestazioni dell’appuntamento</h2>
+    <p id="visit-treatment-patient" class="muted"></p>
+    <div class="fields">
+      <label for="visit-treatment-plan">Piano di cura accettato
+        <select id="visit-treatment-plan"></select>
+      </label>
+      <fieldset id="visit-treatment-lines" class="visit-treatment-lines" aria-label="Prestazioni eseguite"></fieldset>
+    </div>
+    <p id="visit-treatment-feedback" class="feedback" role="status" hidden></p>
+    <div class="dialog-actions visit-treatment-actions">
+      <button id="visit-treatment-close" type="button">Chiudi</button>
+      <button id="visit-treatment-save" type="button">Salva collegamento</button>
+      <button id="visit-treatment-complete" type="button" class="primary">Completa appuntamento</button>
+    </div>
   </dialog>
   <dialog id="patient-dialog" aria-labelledby="patient-dialog-title">
     <form id="patient-form">
@@ -161,11 +373,81 @@
           <label>Data di nascita <input name="birthDate" type="date"></label>
           <label>Telefono <input name="phone" type="tel" maxlength="40"></label>
         </div>
+        <div class="inline-fields">
+          <label>E-mail <input name="email" type="email" maxlength="160"></label>
+          <label>Numero scheda <input name="reference" maxlength="32"></label>
+        </div>
+        <label>Indirizzo <input name="address" maxlength="140"></label>
+        <div class="inline-fields">
+          <label>Città <input name="city" maxlength="80"></label>
+          <label>Codice postale <input name="postalCode" maxlength="20"></label>
+        </div>
+        <div class="inline-fields">
+          <label>Paese <input name="country" maxlength="80"></label>
+          <label>Lingua di contatto
+            <select name="preferredLanguage">
+              <option value="">Lingua dell’app</option>
+              <option value="it-IT">Italiano</option>
+              <option value="pt-AO">Português (Angola)</option>
+              <option value="pt-PT">Português (Portugal)</option>
+            </select>
+          </label>
+        </div>
       </div>
       <p id="patient-form-error" class="feedback error" role="alert" hidden></p>
+      <div id="patient-duplicate-check" class="fields" hidden>
+        <ul class="patient-relationship-list"></ul>
+        <label class="planning-consent"><input id="patient-confirm-duplicate" type="checkbox"> Ho verificato che si tratta di persone diverse.</label>
+      </div>
       <div class="dialog-actions">
         <button id="close-patient" type="button">Chiudi</button>
         <button id="save-patient" class="primary" type="submit">Salva paziente</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="patient-status-dialog" aria-labelledby="patient-status-title">
+    <form>
+      <h2 id="patient-status-title"></h2>
+      <p class="muted" id="patient-status-context"></p>
+      <p class="feedback error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" data-close>Chiudi</button>
+        <button type="submit" class="primary" data-save>Conferma</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="patient-relationship-dialog" aria-labelledby="patient-relationship-title">
+    <form>
+      <h2 id="patient-relationship-title">Aggiungi collegamento</h2>
+      <div class="fields">
+        <label>Tipo di collegamento
+          <select name="kind">
+            <option value="family">Familiare</option>
+            <option value="guardian">Tutore</option>
+            <option value="emergency">Contatto di emergenza</option>
+          </select>
+        </label>
+        <label id="patient-relationship-mode">Persona
+          <select name="mode">
+            <option value="patient">Paziente registrato</option>
+            <option value="external">Contatto esterno</option>
+          </select>
+        </label>
+        <div id="patient-related-search" class="fields">
+          <label>Cerca paziente <input type="search" name="query" maxlength="120"></label>
+          <button type="button" data-search>Cerca</button>
+          <label>Paziente collegato <select name="relatedId"></select></label>
+        </div>
+        <div id="patient-related-contact" class="fields" hidden>
+          <label>Nome del contatto <input name="name" maxlength="120"></label>
+          <label>Telefono <input name="phone" type="tel" maxlength="40"></label>
+          <label>E-mail <input name="email" type="email" maxlength="160"></label>
+        </div>
+      </div>
+      <p class="feedback error" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" data-close>Chiudi</button>
+        <button type="submit" data-save class="primary">Salva</button>
       </div>
     </form>
   </dialog>

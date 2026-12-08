@@ -93,3 +93,42 @@
 @media (max-width: 390px) {
   .insurance-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+.insurance-rules,
+.insurance-charges {
+  display: grid;
+  gap: .4rem;
+  min-width: 0;
+  margin: 0;
+  padding: .55rem .6rem;
+  border: 1px solid var(--insurance-border);
+  border-radius: .5rem;
+}
+
+.insurance-rules legend,
+.insurance-charges legend { padding: 0 .25rem; color: var(--insurance-ink); font-size: .85rem; font-weight: 650; }
+.insurance-rule-list,
+.insurance-charges ul,
+.insurance-breakdown,
+.insurance-claim-list { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; }
+.insurance-rule { display: grid; grid-template-columns: minmax(0, 1fr) 5.5rem auto; gap: .35rem; align-items: center; }
+.insurance-charges label { display: flex; gap: .4rem; align-items: baseline; font-weight: 400; }
+.insurance-breakdown { margin-top: .6rem; font-size: .85rem; color: #39524b; }
+
+.insurance-claims { grid-column: 1 / -1; }
+.insurance-claim-list { margin-top: .75rem; }
+.insurance-claim { border-top: 1px solid var(--insurance-border); padding-top: .55rem; }
+.insurance-claim p { margin: .1rem 0; }
+.insurance-claim-actions { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin-top: .35rem; }
+.insurance-claim-actions input:not([type="date"]) { width: 7rem; }
+
+@media (max-width: 760px) {
+  .insurance-rule { grid-template-columns: minmax(0, 1fr) 4.5rem; }
+  .insurance-rule button { grid-column: 1 / -1; justify-self: start; }
+}
+
+.insurance-worklist { margin-top: 1rem; }
+.insurance-worklist-head { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.insurance-worklist input { width: 7rem; }
+.insurance-worklist .link-button { background: none; border: 0; padding: 0; color: #1f5f46; text-decoration: underline; cursor: pointer; font: inherit; }
+.insurance-remittance { display: flex; gap: .75rem; align-items: end; flex-wrap: wrap; margin-top: .6rem; }

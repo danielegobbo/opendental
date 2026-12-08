@@ -1,0 +1,61 @@
+name: opendental-web-public
+
+services:
+  web:
+    image: opendental-web-app:publication
+    build:
+      context: .
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 15s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    environment:
+      AGENDA_BIND: 0.0.0.0
+      AGENDA_PORT: "3080"
+      AGENDA_DB: /data/agenda.sqlite
+      OPENDENTAL_AUTH: oidc
+      OPENDENTAL_PUBLIC_ORIGIN: "https://${OPENDENTAL_DOMAIN:?Indica il dominio dell’app}"
+      OPENDENTAL_OIDC_ISSUER: "${OPENDENTAL_OIDC_ISSUER:?Indica l’emittente OIDC}"
+      OPENDENTAL_OIDC_CLIENT_ID: "${OPENDENTAL_OIDC_CLIENT_ID:?Indica l’ID del client OIDC}"
+      OPENDENTAL_OIDC_ACR: "${OPENDENTAL_OIDC_ACR:?Indica il livello ACR richiesto}"
+      OPENDENTAL_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
+    volumes:
+      - web-data:/data
+    secrets:
+      - oidc_client_secret
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      OPENDENTAL_DOMAIN: "${OPENDENTAL_DOMAIN:?Indica il dominio dell’app}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  web-data:
+  caddy-data:
+  caddy-config:
+
+secrets:
+  oidc_client_secret:
+    file: "${OPENDENTAL_OIDC_SECRET_FILE:?Indica il file contenente il segreto del client OIDC}"

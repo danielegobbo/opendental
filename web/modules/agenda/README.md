@@ -16,49 +16,73 @@ node web/modules/agenda/server.mjs
 
 Aprire [127.0.0.1:3080](http://127.0.0.1:3080). Il server ascolta sulla sola interfaccia locale. Per impostazione predefinita salva il database SQLite in `~/.opendental-web-demo/agenda.sqlite`. Le variabili `AGENDA_DB` e `AGENDA_PORT` impostano rispettivamente percorso e porta. Il valore `:memory:` crea una demo che riparte vuota.
 
+Il selettore **Lingua** è disponibile nell’Agenda e nella pagina di accesso. Scegli **Português (Angola)** o **Português (Portugal)**, oppure apri l’indirizzo della demo con `?lang=pt_AO` o `?lang=pt_PT`. La scelta viene salvata nel browser. In assenza di una scelta viene usata una lingua supportata fra le preferenze del browser, con l’italiano come ripiego. Gli orari sono in UTC e gli importi in EUR.
+
 Il progetto ha moduli distinti per regole di collocamento, mappa dei permessi, archivio, API e interfaccia. Per il pilota l’interfaccia usa i componenti nativi del browser e JavaScript senza dipendenze esterne. La modalità OIDC usa openid-client sul server. In SQLite il controllo di sovrapposizione e la scrittura avvengono nella stessa transazione. Una versione per appuntamento permette di rifiutare aggiornamenti basati su dati obsoleti.
 
-La demo usa tre poltrone fittizie, appuntamenti di durata da 5 a 540 minuti e disdetta semplificata. Il database storico MariaDB, i ruoli effettivi, i blocchi di agenda configurabili, la ricerca per operatore, lo storico e le notifiche richiedono altre tappe prima dell’uso clinico.
+Per il container locale e il profilo HTTPS, consulta [OpenDental Web su Docker Desktop](../../README.Docker.md).
+
+La demo usa tre poltrone fittizie, appuntamenti di durata da 5 a 540 minuti e disdetta semplificata. Il database storico MariaDB, i ruoli effettivi, i blocchi di agenda configurabili, la ricerca per operatore e le notifiche automatiche richiedono altre tappe prima dell’uso clinico.
+
+In **Agenda → Lista conferme**, filtra gli appuntamenti in programma per intervallo, poltrona e stato. La reception può registrare **Da confermare**, **Confermato** oppure **Nessuna risposta**. Lo storico mostra chi ha registrato ogni cambio e a che ora. Se cambia la data o l’orario, lo stato torna **Da confermare**.
 
 ## Cartella clinica
 
-Seleziona un paziente e apri **Cartella clinica**. Puoi salvare l’anamnesi e le allergie, aggiungere note, registrare lo stato di un dente e inserire una prestazione eseguita a scopo dimostrativo. L’odontogramma distingue dentizione permanente e decidua con numerazione FDI. Il catalogo è composto da codici `DEMO-*` e non ha tariffe.
+Seleziona un paziente e apri **Cartella clinica**. Puoi salvare l’anamnesi e le allergie, aggiungere note, registrare lo stato di un dente e inserire una prestazione eseguita a scopo dimostrativo. L’odontogramma distingue dentizione permanente e decidua con numerazione FDI. La prestazione accetta le superfici `M`, `O`, `D`, `B`, `L`, `V` e `P`, senza ripetizioni e solo con un dente indicato. La scelta delle prestazioni legge le voci attive del catalogo di **Tabelle**.
 
-La cartella è legata all’identificativo paziente. SQLite salva anamnesi, note, stati dentali e prestazioni in tabelle dedicate. Il salvataggio di anamnesi e allergie rifiuta una versione superata. Le note e le prestazioni registrate restano in cronologia. La demo salva dati fittizi sul server locale. La modalità OIDC permette accessi per ruolo. Audit clinico completo, firma e integrazione con i dati Open Dental richiedono altre tappe.
+**Problemi e diagnosi** elenca i problemi clinici del paziente con dente FDI facoltativo, data di insorgenza e nota; un problema si segna come risolto e si riattiva con controllo di versione.
+
+**Parodontologia** registra profondità di sondaggio, recessione e sanguinamento su 6 siti per i 32 denti permanenti, più mobilità e forcazione. Le celle con almeno 4 mm o 6 mm sono evidenziate. Ogni esame riporta media, siti oltre soglia, percentuale di sanguinamento e il confronto con l’esame precedente. **Prescrizioni** propone farmaci dimostrativi e controlla le allergie della cartella. Una corrispondenza richiede conferma esplicita. La prescrizione si stampa e si annulla solo con motivazione.
+
+La cartella è legata all’identificativo paziente. SQLite salva anamnesi, note, stati dentali, prestazioni, esami parodontali, problemi clinici e prescrizioni in tabelle dedicate. I salvataggi rifiutano versioni superate. La demo usa dati fittizi e non produce ricette valide.
 
 Riferimento funzionale: [Chart Module 24.3](https://www.opendental.com/manual243/chart.html).
 
 ## Piani di cura e contabilità
 
-Seleziona un paziente e apri **Piani di cura**. Un piano proposto contiene prestazioni dimostrative, priorità, quantità, prezzo unitario in EUR e dente facoltativo. Il totale è calcolato in centesimi. L’accettazione registra la decisione sul piano; una seconda accettazione con la versione precedente viene respinta.
+Seleziona un paziente e apri **Piani di cura**. Un piano proposto contiene prestazioni dimostrative, priorità, quantità, prezzo unitario in EUR, dente facoltativo e fase da 1 a 5. Il totale è calcolato in centesimi. Un piano proposto si accetta o si rifiuta con motivazione; entrambe le scelte richiedono la versione corrente. Le voci eseguite in Agenda mostrano l’avanzamento del piano. **Stampa preventivo** produce un preventivo per fasi con subtotali e spazio per la firma.
 
-In **Contabilità** puoi registrare addebiti e incassi fittizi e vedere il saldo del paziente. Gli incassi simulati non trasferiscono denaro. L’accettazione del piano non genera movimenti: nel pilota gli addebiti sono registrati manualmente. Avanzamento del piano, collegamento con le prestazioni eseguite, documenti fiscali, ricevute, incassi reali e pratiche assicurative richiedono altre tappe.
+In **Contabilità** puoi registrare addebiti, incassi fittizi con metodo di pagamento e numero di ricevuta progressivo per anno, rettifiche a credito e rimborsi con motivazione. **Storna** crea il movimento opposto collegato all’originale; un movimento si storna una sola volta e lo storno non si storna. **Estratto conto** stampa saldo iniziale, movimenti con saldo progressivo e saldo finale del periodo. **Piani di rateizzazione** suddivide un importo in 2–60 rate mensili; gli incassi registrati dalla creazione del piano coprono le rate in ordine e le rate scadute sono evidenziate. Un paziente ha un solo piano attivo alla volta. Gli incassi simulati non trasferiscono denaro e i documenti non hanno valore fiscale. Nei report rettifiche e rimborsi non contano come incassi o produzione.
+
+Negli addebiti, **Descrizione** mostra le prestazioni e i prezzi in EUR della tabella SQLite `account_procedure_prices`. Scegliendo una prestazione, il modulo compila l’importo. I prezzi dimostrativi sono Visita (40 €), Igiene (60 €), Restauro (60 €), Visita di urgenza (50 €), Radiografia periapicale (15 €) ed Estrazione semplice (75 €). **Altra descrizione** consente un addebito manuale. I movimenti già registrati conservano l’importo applicato al salvataggio.
+
+Con il ruolo `amministratore`, **Tabelle** permette di aggiungere prestazioni con codice univoco, modificare descrizione e prezzo, eliminare voci dal listino e aggiornare l’elenco. La rimozione disattiva la voce per i nuovi addebiti e conserva i movimenti registrati. **Strumenti del listino** applica una variazione percentuale con arrotondamento dopo un’anteprima; se nel frattempo il listino cambia, l’applicazione viene rifiutata. **Scarica listino CSV** esporta codici, descrizioni, prezzi e stato.
+
+Il catalogo di **Tabelle** alimenta anche Cartella clinica e Piani di cura. Nei nuovi piani il prezzo parte dal listino e il salvataggio conserva descrizione e importo concordati. Da **Agenda → Prestazioni appuntamento**, un clinico collega un piano accettato dello stesso paziente, seleziona le voci eseguite e completa l’appuntamento. Le voci completate entrano nella cartella e compaiono in **Contabilità → Prestazioni da addebitare**. L’addebito usa la quantità e il prezzo del piano, una sola volta per voce. Le voci non eseguite possono essere collegate a un appuntamento successivo.
+
+Dal piano accettato, **Prenota appuntamento** apre il modulo dell’Agenda con il paziente e il piano già selezionati. La prenotazione e il collegamento al piano vengono salvati insieme. Il comando richiede i permessi di prenotazione e di gestione delle prestazioni. Un piano con una visita ancora aperta torna prenotabile dopo la disdetta, oppure dopo il completamento se restano voci da eseguire.
 
 ## Documenti e immagini
 
-Seleziona un paziente e apri **Documenti e immagini**. Carica PDF, PNG o JPEG dimostrativi fino a 5 MiB. L’elenco mostra nome, tipo, dimensione e data. Puoi visualizzare in anteprima PNG e JPEG e scaricare tutti i formati supportati. I PDF si aprono con un lettore dopo il download.
+Seleziona un paziente e apri **Documenti e immagini**. Carica PDF, PNG o JPEG dimostrativi fino a 5 MiB in una cartella (radiografie, foto, consensi, referti, amministrativi, altro) con descrizione facoltativa. L’elenco si filtra per cartella, tipo e data. I documenti si archiviano e si ripristinano; gli archiviati restano esclusi dall’elenco finché non scegli **Mostra archiviati**. Il visualizzatore di immagini offre rotazione, zoom, luminosità, contrasto e negativo. Selezionando due immagini con **Confronta** si apre il confronto affiancato in ordine di data, con le stesse regolazioni applicate a entrambe.
 
-SQLite conserva i file insieme ai metadati associati all’identificativo paziente. La demo limita l’archivio a 50 file e 25 MiB per paziente e verifica estensione e firma iniziale dei formati. Il modulo gira sul server locale e serve per file fittizi. Acquisizione da dispositivi, DICOM e regole cliniche di conservazione richiedono altre tappe.
+**Consensi** genera il testo da un modello (trattamento, privacy, radiografie), raccoglie la firma grafica e salva PNG, testo completo e impronta SHA-256 del testo nella cartella consensi. SQLite conserva file e metadati associati all’identificativo paziente. La demo limita l’archivio a 50 file e 25 MiB per paziente e verifica estensione e firma iniziale dei formati. Acquisizione da dispositivi, DICOM e firma elettronica qualificata richiedono altre tappe.
 
 ## Richiami e comunicazioni
 
-Apri **Richiami e comunicazioni** per vedere la lista dei richiami aperti fino alla data selezionata, compresi quelli scaduti. Dalla lista puoi aprire la scheda paziente. Nel pannello paziente puoi registrare una scadenza, completare o annullare un richiamo e registrare manualmente un contatto con canale, esito e nota facoltativa. Il contatto può essere collegato a un richiamo dello stesso paziente.
+Apri **Richiami e comunicazioni** per vedere la lista dei richiami aperti fino alla data selezionata, con scaduti evidenziati, ultimo contatto con esito e prossimo appuntamento. Seleziona più richiami per registrare lo stesso contatto su tutti in un’unica operazione: se una voce non è valida non viene salvato nulla. Nel pannello paziente puoi registrare una scadenza con ripetizione facoltativa ogni 3, 4, 6, 12 o 24 mesi, completare, rinviare o annullare un richiamo e registrare un contatto con canale, esito e nota.
 
-Completamento e annullamento tolgono il richiamo dalla lista operativa e mantengono lo storico. La demo conserva tutto in SQLite, usa dati fittizi e non invia email, SMS o telefonate. Ricorrenze automatiche e connettori per invio e conferme sono sviluppi successivi.
+**Copia messaggio** prepara il testo del richiamo da incollare nel canale scelto. In **Tabelle → Regole di richiamo** un amministratore associa un codice di prestazione a un richiamo con intervallo in mesi: quando la prestazione viene registrata in cartella, il richiamo aperto con lo stesso titolo viene spostato oppure creato.
+
+Completare un richiamo ricorrente crea il successivo a partire dalla data di completamento; se il giorno non esiste nel mese di arrivo si usa l’ultimo giorno del mese. La demo conserva tutto in SQLite, usa dati fittizi e non invia email, SMS o telefonate per i richiami.
 
 ## Assicurazioni
 
-Seleziona un paziente e apri **Assicurazioni**. Registra una copertura fittizia con assicuratore, polizza facoltativa, percentuale, periodo di validità e limite facoltativo per singola stima. Scegli la copertura, un piano di cura dello stesso paziente e la data per calcolare quota assicurativa e quota paziente.
+Seleziona un paziente e apri **Assicurazioni**. Registra coperture fittizie con priorità primaria o secondaria, percentuale, franchigia annua, massimale annuo, periodo di validità e percentuali specifiche per prestazione. La stima coordinata su un piano applica prima la copertura primaria e poi la secondaria sul residuo del paziente, con franchigia e massimale già consumati dalle pratiche dell’anno.
 
-La demo applica la percentuale al totale del piano, arrotonda al centesimo e applica il limite della stima, se presente. La data deve rientrare nel periodo della copertura, estremi inclusi. Il calcolo è consultivo, privo di franchigie o coordinamento tra polizze, e non registra addebiti, rimborsi o pratiche. Le regole contrattuali e le integrazioni con assicuratori vanno definite per il mercato di destinazione.
+**Pratiche assicurative** raccoglie gli addebiti in una pratica con ciclo bozza, inviata, pagata, respinta o annullata. Il pagamento della pratica registra l’incasso in Contabilità. Una pratica respinta conserva il motivo del rifiuto e si può **ripresentare** una volta come nuova bozza con gli stessi addebiti. **Stampa modulo** produce il riepilogo della pratica con assicurazione, polizza, righe e stime. **Pratiche aperte di tutti i pazienti** elenca bozze e pratiche inviate dalla più vecchia; per una rimessa indica gli importi ricevuti e registra tutti i pagamenti insieme, oppure nessuno in caso di errore. Le regole contrattuali e l’invio elettronico agli assicuratori vanno definiti per il mercato di destinazione.
 
 ## Report operativi
 
-In **Report operativi**, scegli un intervallo inclusivo in UTC fino a 366 giorni. Il report mostra totali e dettaglio per giorno di appuntamenti attivi, disdette, prestazioni registrate, incassi e addebiti fittizi. Gli appuntamenti sono contati nel giorno di inizio anche se attraversano la mezzanotte. Nei report gli importi sono aggregati in centesimi. Il CSV separato da virgole usa date ISO e importi interi in centesimi. Il report non contiene nominativi.
+In **Report operativi**, scegli il tipo e un intervallo inclusivo in UTC fino a 366 giorni. **Riepilogo giornaliero** mostra appuntamenti attivi, disdette, prestazioni, incassi, addebiti e residuo per giorno, con un grafico a barre di addebitato e incassato e il dettaglio al passaggio del puntatore. Gli altri report sono: produzione per prestazione, poltrone e operatori, anzianità dei crediti alla data (0–30, 31–60, 61–90, oltre 90 giorni), richiami per mese, nuovi pazienti e pratiche assicurative per stato. Nell’anzianità il credito non imputato copre prima gli addebiti più vecchi e i pazienti compaiono solo con l’inizio dell’identificativo.
+
+**Scarica CSV** esporta per i fogli di calcolo con separatore punto e virgola, importi in EUR con la virgola decimale e una riga di totale. Per le integrazioni, `/api/reports.csv?type=…` senza `format=spreadsheet` restituisce campi separati da virgola e importi interi in centesimi. I report non contengono nominativi.
 
 ## Scambio dati e backup
 
-**Scambio dati** scarica un JSON versione 1 con identificativo del paziente, appuntamenti e riferimenti alle prestazioni. Il campo `schema` vale `opendental-web.patient-exchange`. Ogni appuntamento contiene `id`, `beginsAt` in UTC, `durationMinutes`, `operatoryId` e `status`. Ogni prestazione contiene `id`, `code`, `tooth` e `date`. Il file esclude nominativi, recapiti, note, documenti e movimenti. Gli identificativi appartengono alla demo e il formato serve a collaudare un futuro connettore.
+**Scambio dati** scarica un JSON versione 1 con identificativo del paziente, appuntamenti e riferimenti alle prestazioni; facoltativamente anche piani di cura e scadenze dei richiami aperti. Il campo `schema` vale `opendental-web.patient-exchange`. Ogni appuntamento contiene `id`, `beginsAt` in UTC, `durationMinutes`, `operatoryId` e `status`. Ogni prestazione contiene `id`, `code`, `tooth` e `date`. **Scarica FHIR R4** produce un Bundle di tipo collection con Patient, Appointment, Procedure con dente FDI e, se il ruolo consente la cartella, AllergyIntolerance.
+
+L’importazione di un file versione 1 nel paziente selezionato mostra prima un’anteprima con nuovi record, record già presenti e conflitti (poltrone, sovrapposizioni, codici, identificativi). L’importazione scrive tutto o niente e ripeterla non crea duplicati. **Importa anagrafiche da CSV** accetta fino a 500 righe con intestazione, salta i possibili duplicati e non importa nulla se una riga contiene errori. **Esporta l’agenda** scarica un CSV o un file iCalendar senza nominativi per un massimo di 31 giorni. **Scarica HL7 v2** produce un messaggio ADT^A04 dell’anagrafica.
 
 Per salvare una copia del database SQLite dimostrativo usa un percorso di destinazione nuovo in una cartella esistente:
 
@@ -67,6 +91,30 @@ node web/modules/maintenance/backup.mjs ./agenda.sqlite ./backup-agenda.sqlite
 ```
 
 Per collaudare la copia, avvia una seconda istanza della demo impostando `AGENDA_DB` sul percorso della copia e una porta libera in `AGENDA_PORT`.
+
+## Accesso con account locali
+
+Per provare il login su `127.0.0.1`, prepara un file JSON con gli account e i ruoli elencati nella sezione Keycloak. Usa un percorso fuori dal clone. Il comando seguente crea il file per un account di prova con ruolo `reception`, se il file non esiste già. La password viene richiesta da PowerShell e il file contiene solo il suo hash con sale.
+
+```powershell
+$accountsPath = Join-Path (Split-Path (Get-Location).Path) 'opendental-local-accounts.json'
+if (Test-Path -LiteralPath $accountsPath) { throw "File account già esistente: $accountsPath" }
+$password = Read-Host 'Password per reception-demo (almeno 15 caratteri)' -AsSecureString
+try {
+    $account = [System.Net.NetworkCredential]::new('', $password).Password |
+        node web/modules/auth/local-account.mjs reception-demo 'Reception demo' reception
+    if ($LASTEXITCODE -ne 0) { throw 'Creazione account non riuscita.' }
+    Set-Content -LiteralPath $accountsPath -Value $account -Encoding utf8
+} finally {
+    $password.Dispose()
+}
+$env:OPENDENTAL_AUTH = 'local'
+$env:OPENDENTAL_LOCAL_ACCOUNTS = $accountsPath
+$env:AGENDA_DB = ':memory:'
+node web/modules/agenda/server.mjs
+```
+
+Il file è un array JSON. Per aggiungere account, genera altre voci e inseriscile nell’array con nomi utente distinti. Riavvia il server dopo ogni modifica. Il riavvio termina le sessioni attive. Il login locale è limitato alla demo in loopback con dati fittizi. Include permessi lato server e audit delle richieste. Gli account locali non prevedono recupero password o secondo fattore.
 
 ## Accesso con Keycloak
 
@@ -82,7 +130,7 @@ Il server parte in modalità demo locale quando manca una configurazione OIDC. P
 | `reception` | Ricerca e registrazione pazienti, gestione Agenda e Richiami. |
 | `clinico` | Ricerca pazienti, sola lettura Agenda, Cartella clinica, Piani di cura e Documenti. |
 | `contabilita` | Ricerca pazienti, Contabilità, Assicurazioni e Report operativi. |
-| `amministratore` | Consultazione audit tecnico. L’amministrazione identità avviene in Keycloak. |
+| `amministratore` | Gestione del listino prestazioni e consultazione dell’audit tecnico. L’amministrazione identità avviene in Keycloak. |
 | `esportazione` | Ricerca pazienti e download JSON. Permesso assegnabile separatamente. |
 
 Una persona può avere più ruoli. Ogni API verifica il permesso lato server. Le richieste di modifica richiedono l’origine HTTPS configurata. L’app usa lo scambio Authorization Code con PKCE e nonce, poi crea un cookie di sessione opaco, sicuro e HttpOnly. La durata è limitata alla scadenza dei token e comunque a otto ore. Le sessioni restano in memoria nel processo Node. L’uscita chiude la sessione dell’app. L’SSO del provider può restare attivo. La modifica di un ruolo in Keycloak entra in vigore dopo il successivo accesso o alla scadenza della sessione corrente.
@@ -98,7 +146,7 @@ Configura questi valori nell’ambiente del servizio. Fornisci il segreto del cl
 | `OPENDENTAL_OIDC_CLIENT_SECRET` | Segreto del client Keycloak |
 | `OPENDENTAL_OIDC_ACR` | `2` |
 
-Dalla radice del repository avvia `node web/modules/agenda/server.mjs` e apri l’origine HTTPS configurata. In modalità OIDC, **Audit accessi** mostra gli ultimi 100 eventi. L’audit SQLite registra soggetto OIDC, operazione, riferimento quando presente ed esito HTTP. Evita corpi delle richieste, contenuti clinici, codici di accesso e token. È un audit dimostrativo a livello richiesta; conservazione, monitoraggio e protezione da manomissioni richiedono una configurazione separata prima dell’uso in studio.
+Dalla radice del repository avvia `node web/modules/agenda/server.mjs` e apri l’origine HTTPS configurata. In modalità OIDC, **Audit accessi** mostra gli ultimi 100 eventi. L’audit SQLite registra soggetto OIDC, operazione, riferimento quando presente ed esito HTTP. Evita corpi delle richieste, contenuti clinici, codici di accesso e token. Ogni evento contiene l’impronta SHA-256 del precedente: **Verifica integrità** segnala il primo evento modificato o mancante. Il registro si filtra anche per esito (riuscite, accessi negati, errori), mostra un riepilogo per operazione e per utenti con accessi negati e si esporta in CSV. È un audit dimostrativo a livello richiesta: la catena rileva le modifiche ma non le impedisce, e conservazione e monitoraggio richiedono una configurazione separata prima dell’uso in studio.
 
 Fonti per la configurazione: [Keycloak Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/) e [OpenID Client](https://github.com/panva/openid-client).
 
@@ -106,16 +154,16 @@ Fonti per la configurazione: [Keycloak Server Administration Guide](https://www.
 
 | Priorità | Modulo | Stato |
 |---|---|---|
-| P0 | Utenti, ruoli, sedi, audit e backup | Accesso OIDC, permessi, audit dimostrativo e backup. Collaudo sul realm dello studio, sedi e audit di produzione da completare. |
-| P1 | Anagrafica e Agenda | Primo flusso integrato. Familiari, garante, conferme e riprogrammazione avanzata da sviluppare. |
-| P1 | Cartella clinica | Primo flusso dimostrativo. Parodontologia, superfici dentali, audit clinico e firma da sviluppare. |
-| P1 | Piani di cura | Proposte con voci, priorità, preventivo e accettazione. Avanzamento e collegamento alle prestazioni da sviluppare. |
-| P1 | Contabilità | Addebiti, incassi simulati e saldo. Ricevute e collegamento alle prestazioni da sviluppare. |
-| P2 | Documenti e imaging | Allegati PDF, PNG e JPEG, elenco, anteprima e download. DICOM e dispositivi da sviluppare. |
-| P2 | Richiami e comunicazioni | Scadenze, lista operativa, chiusura e storico manuale per paziente. Invii e ricorrenze automatiche da sviluppare. |
-| P2 | Assicurazioni | Coperture associate al paziente e stima delle quote sui piani. Pratiche e integrazioni da sviluppare. |
-| P2 | Report operativi | Appuntamenti, prestazioni, incassi e addebiti per giorno, con esportazione CSV. Filtri per operatore e sede richiedono le anagrafiche corrispondenti. |
-| P3 | Integrazioni con dispositivi e sistemi esterni | Esportazione JSON versionata per scambio dati. Connettori per laboratori, imaging, dispositivi e gestionali da definire per ciascun sistema. |
+| P0 | Utenti, ruoli, sedi, audit e backup | Accesso OIDC e locale, permessi, audit con catena di hash verificabile, filtri per esito, riepilogo e CSV, backup. Collaudo sul realm dello studio, sedi e conservazione di produzione da completare. |
+| P1 | Anagrafica e Agenda | Flusso integrato con conferme manuali. Familiari, garante e riprogrammazione avanzata da sviluppare. |
+| P1 | Cartella clinica | Odontogramma con superfici, problemi e diagnosi, parodontologia a 6 siti, prescrizioni con controllo allergie. Audit clinico e firma qualificata da sviluppare. |
+| P1 | Piani di cura | Proposte con fasi, priorità, preventivo stampabile, accettazione o rifiuto motivato e avanzamento. Le voci completate tramite Agenda passano in cartella. |
+| P1 | Contabilità | Addebiti, incassi con metodo e ricevuta, rettifiche, rimborsi, storni, imputazioni ed estratto conto. Piani di rateizzazione con scadenzario. Documenti fiscali da sviluppare. |
+| P2 | Documenti e imaging | Cartelle, archiviazione, visualizzatore con regolazioni, confronto affiancato e consensi firmati. DICOM e dispositivi da sviluppare. |
+| P2 | Richiami e comunicazioni | Lista operativa con ultimo contatto, ricorrenze, regole automatiche da prestazione, messaggio da copiare e contatti multipli. Invii automatici dei richiami da sviluppare. |
+| P2 | Assicurazioni | Coperture primaria e secondaria, franchigie, massimali, pratiche con motivo di rifiuto e ripresentazione, modulo stampabile, elenco di lavoro e rimesse. Invio elettronico da sviluppare. |
+| P2 | Report operativi | Riepilogo giornaliero con grafico e sei report analitici con CSV. Filtri per sede richiedono le anagrafiche corrispondenti. |
+| P3 | Integrazioni con dispositivi e sistemi esterni | JSON versionato con importazione verificata, FHIR R4, HL7 v2 ADT, iCalendar, CSV di anagrafiche e agenda. Connettori per laboratori, imaging e dispositivi da definire per ciascun sistema. |
 
 Il flusso integrato si prova con il server Node.js locale. GitHub Pages può servire l’HTML e gli asset, mentre anagrafica e agenda interattive usano le API locali e SQLite.
 
@@ -156,7 +204,19 @@ npm --prefix web ci
 node --test web/modules/*/*.test.mjs
 ```
 
-Le funzioni di dominio ricevono intervalli e prenotazioni già normalizzati. La demo conserva gli orari UTC e include nel controllo solo gli appuntamenti attivi. Per la parità con il desktop restano da gestire gli orari locali, i permessi effettivi, la ricerca di una poltrona alternativa e le eccezioni dei singoli flussi.
+Le funzioni di dominio ricevono intervalli e prenotazioni già normalizzati. La demo conserva gli orari UTC. I filtri per operatore, poltrona e stato si applicano a griglia, elenco e settimana. Gli utenti con scrittura sull'Agenda possono salvare fino a 12 configurazioni personali.
+
+La ricerca di disponibilità può considerare più poltrone e più operatori, e propone fino a 12 fasce in ordine cronologico. Dalla fascia liberata dopo una disdetta si possono individuare candidati della lista d'attesa. Il nuovo orario viene ricontrollato prima di salvare l'anticipo. La sala d'attesa raccoglie gli arrivi con il tempo trascorso e l'accomodamento alla poltrona.
+
+I turni e le fasce di blocco si possono ripetere in giorni della settimana selezionati. Le singole occorrenze rimangono modificabili e il salvataggio della serie è atomico. Le fasce informative si vedono nel calendario e consentono di prenotare. Le fasce bloccanti proteggono la disponibilità della risorsa.
+
+## Promemoria e conferma via SMS
+
+La demo locale apre la schermata del promemoria con l'invio disattivato. Per abilitarlo, il deployment OIDC con origine pubblica HTTPS richiede `AGENDA_SMS_ENDPOINT` (URL HTTPS del gateway) e `AGENDA_SMS_KEY_FILE` (file con la chiave Bearer).
+
+Il gateway riceve una richiesta POST JSON con `to` in formato internazionale e `text`. Deve trattare `Idempotency-Key` come identificatore univoco di invio, così un tentativo ripetuto dopo un timeout non genera un secondo SMS. Una risposta 2xx indica che il gateway ha accettato il messaggio.
+
+La segreteria registra il consenso e sceglie l'anticipo per la visita. Lo spostamento o la disdetta revocano il link precedente. Con «Riprogramma l’SMS se cambia l’orario» attivo, lo spostamento crea un nuovo promemoria e un nuovo link, purché il numero del paziente sia invariato. La lista conferme permette di filtrare anche per esito SMS. Il link consente al paziente di confermare con un clic su «Conferma la visita». La conferma compare nello storico dell'appuntamento.
 
 ## Prova degli agenti gratuiti del 3 dicembre 2026
 

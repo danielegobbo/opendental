@@ -1,9 +1,10 @@
 const roles = new Map([
   ['reception', ['patients:read', 'patients:write', 'agenda:read', 'agenda:write', 'recalls:read', 'recalls:write']],
-  ['clinico', ['patients:read', 'agenda:read', 'clinical:read', 'clinical:write', 'treatment:read', 'treatment:write', 'documents:read', 'documents:write']],
+  ['clinico', ['patients:read', 'agenda:read', 'clinical:read', 'clinical:write', 'treatment:read', 'treatment:write',
+    'documents:read', 'documents:write', 'workflow:read', 'workflow:write']],
   ['contabilita', ['patients:read', 'account:read', 'account:write', 'insurance:read', 'insurance:write', 'reports:read']],
-  ['amministratore', ['audit:read']],
-  ['esportazione', ['patients:read', 'exchange:read']],
+  ['amministratore', ['audit:read', 'tables:read', 'tables:write']],
+  ['esportazione', ['patients:read', 'exchange:read', 'exchange:write']],
 ]);
 
 export function permissionsFor(userRoles) {
@@ -12,18 +13,38 @@ export function permissionsFor(userRoles) {
 
 const id = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const patient = '^/api/patients/' + id;
+export const procedureCatalogPath = /^\/api\/tables\/procedures(?:\/([^/]+))?$/;
+export const agendaAvailabilityPath = new RegExp('^/api/tables/agenda(?:/(providers|windows|repeat)(?:/(' + id + '))?)?$');
+export const agendaWaitlistPath = new RegExp('^/api/agenda/waitlist(?:/(' + id + '))?$');
+export const agendaViewsPath = new RegExp('^/api/agenda/views(?:/(' + id + '))?$');
 const resourceRules = [
   [new RegExp('^/api/patients(?:/' + id + ')?$'), 'patients'],
+  [new RegExp(patient + '/(?:registration-status|duplicates|household|relationships(?:/' + id + ')?)$'), 'patients'],
   [new RegExp('^/api/agenda(?:/' + id + ')?$'), 'agenda'],
+  [new RegExp('^/api/agenda/(?:confirmations|' + id + '/confirmation)$'), 'agenda'],
+  [new RegExp('^/api/agenda/' + id + '/reminder$'), 'agenda'],
+  [new RegExp('^/api/agenda/(?:arrivals|' + id + '/arrival)$'), 'agenda'],
+  [/^\/api\/agenda\/openings$/, 'agenda'],
+  [agendaWaitlistPath, 'agenda'],
+  [agendaViewsPath, 'agenda'],
+  [/^\/api\/agenda\/waitlist-matches$/, 'agenda'],
+  [new RegExp('^/api/agenda/' + id + '/treatment(?:/complete)?$'), 'workflow'],
   [new RegExp(patient + '/clinical(?:/(?:notes|teeth|procedures))?$'), 'clinical'],
+  [new RegExp(patient + '/clinical/notes/' + id + '/validation$'), 'clinical'],
+  [new RegExp(patient + '/clinical/(?:perio|prescriptions|problems)(?:/' + id + ')?$'), 'clinical'],
   [new RegExp(patient + '/treatment$'), 'treatment'],
-  [new RegExp(patient + '/account$'), 'account'],
-  [new RegExp(patient + '/documents(?:/' + id + ')?$'), 'documents'],
-  [new RegExp('^/api/recalls$|' + patient + '/(?:recalls(?:/' + id + ')?|communications)$'), 'recalls'],
-  [new RegExp(patient + '/insurance(?:/estimate)?$'), 'insurance'],
+  [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|entries/' + id + '/reverse))?$'), 'account'],
+  [new RegExp(patient + '/documents(?:/' + id + '|/consents)?$'), 'documents'],
+  [new RegExp('^/api/recalls(?:/communications)?$|' + patient + '/(?:recalls(?:/' + id + ')?|communications)$'), 'recalls'],
+  [/^\/api\/insurance\/(?:claims|remittance)$/, 'insurance'],
+  [new RegExp(patient + '/insurance(?:/estimate|/coordinated-estimate|/claims(?:/' + id + ')?|/' + id + ')?$'), 'insurance'],
   [/^\/api\/reports(?:\.csv)?$/, 'reports'],
-  [new RegExp(patient + '/exchange[.]json$'), 'exchange'],
-  [/^\/api\/audit$/, 'audit'],
+  [new RegExp(patient + '/exchange(?:[.]json|[.]fhir[.]json|[.]hl7|/preview|/import)$'), 'exchange'],
+  [/^\/api\/exchange\/(?:agenda[.](?:csv|ics)|patients\/(?:preview|import))$/, 'exchange'],
+  [/^\/api\/audit(?:\.csv|\/summary|\/verify)?$/, 'audit'],
+  [procedureCatalogPath, 'tables'],
+  [/^\/api\/tables\/(?:recall-rules(?:\/[^/]+)?|price-tools\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
+  [agendaAvailabilityPath, 'tables'],
 ];
 const firstId = new RegExp('/(' + id + ')(?:/|$)');
 
@@ -31,6 +52,6 @@ export function apiRule(path, method) {
   const match = resourceRules.find(([pattern]) => pattern.test(path));
   if (!match) return null;
   const resource = match[1];
-  const action = method === 'GET' || path.endsWith('/insurance/estimate') ? 'read' : 'write';
+  const action = method === 'GET' || /\/insurance\/(?:coordinated-)?estimate$|\/exchange\/(?:patients\/)?preview$/.test(path) ? 'read' : 'write';
   return { permission: resource + ':' + action, targetId: firstId.exec(path)?.[1] ?? null };
 }

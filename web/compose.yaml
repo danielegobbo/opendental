@@ -1,0 +1,38 @@
+name: opendental-web-app
+
+services:
+  web:
+    image: opendental-web-app:local
+    build:
+      context: .
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 15s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    environment:
+      AGENDA_BIND: 0.0.0.0
+      AGENDA_PORT: "3080"
+      AGENDA_LOOPBACK_PORT: "${OPENDENTAL_WEB_PORT:-3085}"
+      AGENDA_DB: /data/agenda.sqlite
+      OPENDENTAL_AUTH: local
+      OPENDENTAL_LOCAL_ACCOUNTS: /run/secrets/local_accounts
+    ports:
+      - "127.0.0.1:${OPENDENTAL_WEB_PORT:-3085}:3080"
+    volumes:
+      - web-data:/data
+    secrets:
+      - local_accounts
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  web-data:
+
+secrets:
+  local_accounts:
+    file: "${OPENDENTAL_ACCOUNTS_FILE:?Indica il file JSON degli account locali}"

@@ -91,3 +91,33 @@ dialog.documents-preview { width: min(52rem, calc(100% - 1.5rem)); }
 }
 
 .documents-preview-content img { display: block; max-width: 100%; max-height: 64vh; object-fit: contain; }
+
+.documents-check { display: flex !important; flex: 0 0 auto !important; align-items: center; gap: .35rem; font-weight: 500 !important; }
+.documents-check input { width: auto !important; }
+.documents-note { margin: .2rem 0 0; font-size: .86rem; white-space: pre-wrap; }
+.documents-archived { opacity: .68; }
+.documents-hash { margin: .15rem 0; font-family: ui-monospace, monospace; font-size: .72rem; overflow-wrap: anywhere; color: #526760; }
+.documents-consents { margin-top: 1rem; }
+.documents-consents details { margin-top: .3rem; font-size: .86rem; }
+.documents-signature {
+  display: block;
+  width: 100%;
+  max-width: 600px;
+  aspect-ratio: 600 / 180;
+  margin: .4rem 0;
+  border: 1px dashed #8aa39b;
+  border-radius: .45rem;
+  background: #fff;
+  touch-action: none;
+  cursor: crosshair;
+}
+.documents-viewer-tools { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin: .5rem 0; font-size: .85rem; }
+.documents-viewer-tools label { display: flex; align-items: center; gap: .3rem; }
+.documents-preview-content { overflow: auto; }
+.documents-preview-content img { transition: transform .15s ease, filter .15s ease; transform-origin: center; }
+
+.documents-compare-bar { display: flex; gap: .7rem; align-items: center; flex-wrap: wrap; margin: .4rem 0; }
+.documents-compare-grid { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+.documents-compare-grid figure { margin: 0; }
+.documents-compare-grid img { width: 100%; min-height: 8rem; height: auto; max-height: 60vh; object-fit: contain; background: #f4f7f5; }
+.documents-compare-grid figcaption { font-size: .85rem; color: #3d4f47; margin-top: .3rem; }

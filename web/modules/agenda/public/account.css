@@ -82,7 +82,11 @@
 }
 
 .account-form-grid :is(input, select) { width: 100%; min-width: 0; }
-.account-form-grid .account-label { grid-column: span 2; }
+.account-form-grid .account-label { display: grid; gap: .75rem; grid-column: span 2; min-width: 0; }
+.account-form-grid input[readonly] { background: #edf4ef; }
+
+.account-pending { list-style: none; display: grid; gap: .5rem; padding: 0; margin: .65rem 0 0; }
+.account-pending li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; }
 
 .account-ledger .table-wrap {
   margin-top: .8rem;
@@ -108,3 +112,14 @@
   .account-form-grid { grid-template-columns: 1fr; }
   .account-form-grid .account-label, .account-form-grid button { grid-column: auto; }
 }
+
+.account-entry-actions { white-space: nowrap; }
+.account-entry-actions :is(button, input) { margin-inline-start: .3rem; padding: .25rem .5rem; font-size: .82rem; }
+.account-entry-actions input { width: 12rem; }
+.account-entry-note { display: block; font-weight: 400; color: #5b6b63; font-size: .8rem; }
+.account-reversed :is(th, td):not(.account-entry-actions) { text-decoration: line-through; color: #6b7a72; }
+
+.account-plan { margin-top: .6rem; padding: .5rem .7rem; border: 1px solid #dce5ee; border-radius: .5rem; }
+.account-plan table { width: 100%; margin: .3rem 0; }
+.account-plan tr[data-status="overdue"] td { color: #9b2c2c; font-weight: 600; }
+.account-plan tr[data-status="paid"] td { color: #1f7a4d; }

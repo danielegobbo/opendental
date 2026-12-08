@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import test from 'node:test';
+import { createAgendaServer } from './server.mjs';
+import { createAgendaStore } from './store.mjs';
+import { translateError, translateMarkup } from './public/i18n.mjs';
+
+test('negotiates the language, persists a choice and localizes pages and API messages', async context => {
+  const store = createAgendaStore();
+  const server = createAgendaServer(store);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  context.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    store.close();
+  });
+  const base = 'http://127.0.0.1:' + server.address().port;
+
+  const portuguese = await fetch(base + '/', { headers: { 'Accept-Language': 'pt-PT;q=0.9,it;q=0.8' } });
+  assert.equal(portuguese.headers.get('content-language'), 'pt-PT');
+  const agenda = await portuguese.text();
+  assert.match(agenda, /<html lang="pt-PT">/);
+  assert.match(agenda, />Nova marcação</);
+  assert.match(agenda, /aria-label="Dia anterior"/);
+  assert.match(agenda, /<option value="pt-PT" lang="pt-PT" selected>/);
+  assert.equal((await fetch(base + '/i18n.mjs')).status, 200);
+  assert.equal((await fetch(base + '/messages-pt.mjs')).status, 200);
+
+  const login = await fetch(base + '/login?lang=pt_AO');
+  assert.equal(login.headers.get('content-language'), 'pt-AO');
+  assert.match(await login.text(), /Iniciar sessão no OpenDental Web/);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  assert.equal(cookie, 'odw-locale=pt-AO');
+  const headers = { Cookie: cookie, 'Accept-Language': 'pt-PT' };
+  const saved = await fetch(base + '/', { headers });
+  assert.equal(saved.headers.get('content-language'), 'pt-AO');
+  assert.match(await saved.text(), /Acções/);
+
+  const response = await fetch(base + '/api/agenda?date=2026-12-04', { headers });
+  const { operatories } = await response.json();
+  assert.deepEqual(operatories[0], { id: 'chair-a', name: 'Cadeira 1' });
+  const invalidDate = await fetch(base + '/api/agenda?date=bad', { headers });
+  assert.deepEqual(await invalidDate.json(), { error: 'Data inválida.' });
+
+  const italian = await fetch(base + '/', { headers: { 'Accept-Language': 'pt-AO;q=0,fr' } });
+  assert.equal(italian.headers.get('content-language'), 'it-IT');
+  assert.match(await italian.text(), /> Nuovo appuntamento</);
+});
+
+test('localizes module markup and interpolates API errors in both Portuguese variants', () => {
+  const markup = '<label title="Nome utente">Password</label>';
+  assert.equal(translateMarkup(markup, 'pt-AO'), '<label title="Nome de utilizador">Senha</label>');
+  assert.equal(translateMarkup(markup, 'pt-PT'), '<label title="Nome de utilizador">Palavra-passe</label>');
+  assert.equal(translateError('pt-PT', 'Cognome: inserisci un testo di massimo 60 caratteri senza caratteri di controllo.'),
+    'Apelido: introduza um texto com até 60 caracteres, sem caracteres de controlo.');
+  assert.equal(translateError('pt-AO', 'Voce 2: scegli prestazione e priorità valide.'),
+    'Item 2: escolha um acto clínico e uma prioridade válidos.');
+});

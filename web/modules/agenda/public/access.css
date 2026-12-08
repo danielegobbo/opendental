@@ -87,7 +87,70 @@
 .access-login-link:hover { background: #104738; }
 .access-login-link:focus-visible { outline: 3px solid #247a61; outline-offset: 3px; }
 
+.local-login-form {
+  display: grid;
+  gap: .55rem;
+  margin-top: 1.4rem;
+}
+
+.local-login-form label { font-weight: 650; }
+
+.local-login-form input {
+  min-width: 0;
+  min-height: 2.5rem;
+  margin-bottom: .35rem;
+  border: 1px solid #769287;
+  border-radius: .45rem;
+  padding: .4rem .65rem;
+  font: inherit;
+}
+
+.local-login-form button {
+  justify-self: start;
+  border: 0;
+  font-family: inherit;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.local-login-form button:disabled { opacity: .65; cursor: wait; }
+.local-login-form .local-login-feedback { min-height: 1.4em; margin: 0; color: #8d2923; }
+
+.locale-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  font-size: .88rem;
+}
+
+.locale-picker select, .locale-picker button {
+  padding: .3rem .45rem;
+  border: 1px solid #769287;
+  border-radius: .4rem;
+  background: #fff;
+  color: #172e2a;
+  font: inherit;
+}
+
+.locale-picker button { cursor: pointer; }
+
+.access-login-card .locale-picker {
+  margin-top: 1.25rem;
+}
+
+@media (max-width: 720px) {
+  .topbar-inner:has(.locale-picker) {
+    flex-wrap: wrap;
+    padding-block: .6rem;
+  }
+}
+
 @media (max-width: 380px) {
   .app-access { max-width: 55%; }
   .access-name { font-size: .8rem; }
 }
+
+.audit-summary { margin-top: 1rem; padding: 0 1.25rem 1.25rem; }
+.audit-summary-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
+.audit-summary caption { text-align: left; font-weight: 700; padding-bottom: .35rem; }

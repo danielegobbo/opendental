@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { demoProcedure } from '../account/catalog.mjs';
 
 const toothPattern = /^(?:[1-4][1-8]|[5-8][1-5])$/;
 const toothStatuses = new Set(['present', 'missing', 'observed', 'unrecorded']);
-const procedureCodes = new Set(['DEMO-VISITA', 'DEMO-IGIENE', 'DEMO-RESTAURO']);
 
 function clinicalText(value, label, maxLength) {
   if (typeof value !== 'string') throw new TypeError(`${label}: inserisci un testo valido.`);
@@ -13,7 +13,7 @@ function clinicalText(value, label, maxLength) {
   return trimmed;
 }
 
-function requireTooth(tooth) {
+export function requireTooth(tooth) {
   if (typeof tooth !== 'string' || !toothPattern.test(tooth)) {
     throw new TypeError('Seleziona un dente con numerazione FDI valida.');
   }
@@ -30,7 +30,7 @@ function requireProcedureDate(date) {
   }
 }
 
-export function attachClinicalStore(db) {
+export function attachClinicalStore(db, findProcedure = demoProcedure) {
   db.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS clinical_profiles (
@@ -46,6 +46,12 @@ export function attachClinicalStore(db) {
       created_at TEXT NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS clinical_notes_patient ON clinical_notes (patient_id, created_at);
+    CREATE TABLE IF NOT EXISTS clinical_note_validations (
+      note_id TEXT PRIMARY KEY NOT NULL REFERENCES clinical_notes(id),
+      actor TEXT NOT NULL,
+      actor_name TEXT NOT NULL,
+      validated_at TEXT NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS clinical_teeth (
       patient_id TEXT NOT NULL REFERENCES patients(id),
       tooth TEXT NOT NULL,
@@ -56,6 +62,8 @@ export function attachClinicalStore(db) {
       id TEXT PRIMARY KEY NOT NULL,
       patient_id TEXT NOT NULL REFERENCES patients(id),
       code TEXT NOT NULL,
+      label TEXT,
+      quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity BETWEEN 1 AND 1000),
       tooth TEXT NOT NULL,
       date TEXT NOT NULL,
       note TEXT NOT NULL,
@@ -63,18 +71,40 @@ export function attachClinicalStore(db) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS clinical_procedures_patient ON clinical_procedures (patient_id, date, created_at);
   `);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const columns = db.prepare('PRAGMA table_info(clinical_procedures)').all();
+    if (!columns.some(column => column.name === 'label')) db.exec('ALTER TABLE clinical_procedures ADD COLUMN label TEXT');
+    if (!columns.some(column => column.name === 'surfaces')) {
+      db.exec("ALTER TABLE clinical_procedures ADD COLUMN surfaces TEXT NOT NULL DEFAULT ''");
+    }
+    if (!columns.some(column => column.name === 'quantity')) {
+      db.exec('ALTER TABLE clinical_procedures ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity BETWEEN 1 AND 1000)');
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 
   const readProfile = db.prepare(`
     SELECT medical_history AS medicalHistory, allergies, version
     FROM clinical_profiles WHERE patient_id = ?
   `);
   const readNotes = db.prepare(`
-    SELECT id, text, created_at AS createdAt
-    FROM clinical_notes WHERE patient_id = ? ORDER BY created_at DESC, rowid DESC
+    SELECT n.id, n.text, n.created_at AS createdAt, v.actor_name AS validatedBy, v.validated_at AS validatedAt
+    FROM clinical_notes n LEFT JOIN clinical_note_validations v ON n.id = v.note_id
+    WHERE n.patient_id = ? ORDER BY n.created_at DESC, n.rowid DESC
+  `);
+  const noteExists = db.prepare('SELECT id FROM clinical_notes WHERE id = ? AND patient_id = ?');
+  const validateNote = db.prepare(`
+    INSERT INTO clinical_note_validations (note_id, actor, actor_name, validated_at)
+    SELECT id, ?, ?, ? FROM clinical_notes WHERE id = ? AND patient_id = ?
+    ON CONFLICT(note_id) DO NOTHING
   `);
   const readTeeth = db.prepare('SELECT tooth, status FROM clinical_teeth WHERE patient_id = ? ORDER BY tooth');
   const readProcedures = db.prepare(`
-    SELECT id, code, tooth, date, note, created_at AS createdAt
+    SELECT id, code, label, quantity, tooth, surfaces, date, note, created_at AS createdAt
     FROM clinical_procedures WHERE patient_id = ? ORDER BY date DESC, created_at DESC, rowid DESC
   `);
   const createProfile = db.prepare(`
@@ -93,8 +123,8 @@ export function attachClinicalStore(db) {
   `);
   const clearTooth = db.prepare('DELETE FROM clinical_teeth WHERE patient_id = ? AND tooth = ?');
   const insertProcedure = db.prepare(`
-    INSERT INTO clinical_procedures (id, patient_id, code, tooth, date, note, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO clinical_procedures (id, patient_id, code, label, quantity, tooth, date, note, created_at, surfaces)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   function get(patientId) {
@@ -104,9 +134,11 @@ export function attachClinicalStore(db) {
       const profile = readProfile.get(patientId) ?? { medicalHistory: '', allergies: '', version: 0 };
       return {
         profile: { ...profile },
-        notes: readNotes.all(patientId).map(row => ({ ...row })),
+        notes: readNotes.all(patientId).map(({ validatedBy, validatedAt, ...row }) =>
+          ({ ...row, ...(validatedAt && { validatedBy, validatedAt }) })),
         teeth: readTeeth.all(patientId).map(row => ({ ...row })),
-        procedures: readProcedures.all(patientId).map(row => ({ ...row })),
+        procedures: readProcedures.all(patientId).map(({ label, quantity, surfaces, ...row }) =>
+          ({ ...row, ...(label !== null && { label }), ...(quantity !== 1 && { quantity }), ...(surfaces && { surfaces }) })),
       };
     } finally {
       db.exec('RELEASE read_clinical_chart');
@@ -147,18 +179,38 @@ export function attachClinicalStore(db) {
     return { tooth, status };
   }
 
-  function addProcedure(patientId, { code, tooth = '', date, note = '' }) {
-    if (!procedureCodes.has(code)) throw new TypeError('Seleziona una procedura dimostrativa valida.');
+  function recordProcedure(patientId, { code, label, quantity = 1, tooth = '', surfaces = '', date, note = '' }) {
     if (tooth !== '') requireTooth(tooth);
+    if (typeof surfaces !== 'string' || !/^[MODBLVP]{0,5}$/.test(surfaces) || new Set(surfaces).size !== surfaces.length
+      || (surfaces && !tooth)) {
+      throw new TypeError('Superfici non valide: usa le lettere M, O, D, B, L, V, P senza ripetizioni e indica il dente.');
+    }
     requireProcedureDate(date);
     const entry = {
       id: randomUUID(), code, tooth, date,
       note: clinicalText(note, 'Nota procedura', 1000),
       createdAt: new Date().toISOString(),
     };
-    insertProcedure.run(entry.id, patientId, code, tooth, date, entry.note, entry.createdAt);
+    if (label) entry.label = label;
+    if (quantity !== 1) entry.quantity = quantity;
+    if (surfaces) entry.surfaces = surfaces;
+    insertProcedure.run(entry.id, patientId, code, label ?? null, quantity, tooth, date, entry.note, entry.createdAt, surfaces);
     return entry;
   }
 
-  return { get, updateProfile, addNote, setTooth, addProcedure };
+  return {
+    get, updateProfile, addNote, setTooth, recordProcedure,
+    validateNote(patientId, id, actor) {
+      if (validateNote.run(actor?.sub ?? 'demo', actor?.name ?? 'Demo locale', new Date().toISOString(), id, patientId).changes) {
+        return 'validated';
+      }
+      return noteExists.get(id, patientId) ? 'existing' : 'missing';
+    },
+    addProcedure(patientId, body) {
+      const procedure = findProcedure(body.code);
+      if (!procedure) throw new TypeError('Seleziona una procedura dimostrativa valida.');
+      return recordProcedure(patientId, { code: body.code, tooth: body.tooth, surfaces: body.surfaces, date: body.date,
+        note: body.note, label: procedure.label });
+    },
+  };
 }

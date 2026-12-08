@@ -1,13 +1,16 @@
+import { locale, t, translateMarkup } from './i18n.mjs';
+import { mountClinicalRecords } from './clinical-records.mjs';
+
 const dentitions = {
   permanent: [['18', '17', '16', '15', '14', '13', '12', '11'], ['21', '22', '23', '24', '25', '26', '27', '28'],
     ['48', '47', '46', '45', '44', '43', '42', '41'], ['31', '32', '33', '34', '35', '36', '37', '38']],
   primary: [['55', '54', '53', '52', '51'], ['61', '62', '63', '64', '65'],
     ['85', '84', '83', '82', '81'], ['71', '72', '73', '74', '75']],
 };
-const toothLabels = { unrecorded: 'Non registrato', present: 'Presente', missing: 'Assente', observed: 'Da osservare' };
-const procedureLabels = { 'DEMO-VISITA': 'Visita', 'DEMO-IGIENE': 'Igiene', 'DEMO-RESTAURO': 'Restauro' };
-const dayFormat = new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeZone: 'UTC' });
-const timestampFormat = new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
+const toothLabels = { unrecorded: t('Non registrato'), present: 'Presente', missing: t('Assente'), observed: t('Da osservare') };
+const procedureLabels = { 'DEMO-VISITA': t('Visita'), 'DEMO-IGIENE': t('Igiene'), 'DEMO-RESTAURO': t('Restauro') };
+const dayFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
+const timestampFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 const utcDate = () => new Date().toISOString().slice(0, 10);
 
 function create(tag, text, className) {
@@ -23,7 +26,7 @@ function setFeedback(element, text = '', error = false) {
   element.hidden = !text;
 }
 
-function appendHistory(list, entries, describe) {
+function appendHistory(list, entries, describe, actionFor) {
   list.replaceChildren();
   for (const entry of entries) {
     const { heading, metadata, detail } = describe(entry);
@@ -31,6 +34,8 @@ function appendHistory(list, entries, describe) {
     if (heading) item.append(create('strong', heading));
     if (metadata) item.append(create('p', metadata, 'clinical-meta'));
     if (detail) item.append(create('p', detail, 'clinical-detail'));
+    const action = actionFor?.(entry);
+    if (action) item.append(action);
     list.append(item);
   }
   list.hidden = entries.length === 0;
@@ -40,7 +45,7 @@ function appendHistory(list, entries, describe) {
 export function mountClinical({ request, container }) {
   container.classList.add('clinical-chart');
   container.setAttribute('aria-labelledby', 'clinical-title');
-  container.innerHTML = `
+  container.innerHTML = translateMarkup(`
     <header class="schedule-head">
       <div>
         <h2 id="clinical-title">Cartella clinica</h2>
@@ -103,6 +108,9 @@ export function mountClinical({ request, container }) {
             <label for="clinical-procedure-tooth">Dente della prestazione
               <select id="clinical-procedure-tooth"></select>
             </label>
+            <label for="clinical-procedure-surfaces">Superfici
+              <input id="clinical-procedure-surfaces" maxlength="5" placeholder="M O D B L V P" autocapitalize="characters">
+            </label>
           </div>
           <label for="clinical-procedure-note">Nota della prestazione</label>
           <textarea id="clinical-procedure-note" rows="2" maxlength="1000"></textarea>
@@ -123,7 +131,8 @@ export function mountClinical({ request, container }) {
         <ul id="clinical-note-log" class="clinical-history" aria-label="Cronologia delle note"></ul>
         <p class="clinical-empty">Nessuna nota registrata.</p>
       </section>
-    </div>`;
+      <div id="clinical-records" class="clinical-records"></div>
+    </div>`);
 
   const $ = (selector) => container.querySelector(selector);
   const subject = $('#clinical-subject');
@@ -142,6 +151,8 @@ export function mountClinical({ request, container }) {
   const procedureDate = $('#clinical-procedure-date');
   const procedureTooth = $('#clinical-procedure-tooth');
   const procedureNote = $('#clinical-procedure-note');
+  const procedureSurfaces = $('#clinical-procedure-surfaces');
+  const records = mountClinicalRecords({ request, container: $('#clinical-records') });
   const selectedLabel = $('#clinical-selected-tooth');
   const toothStatus = $('#clinical-tooth-status');
   const forms = [profileForm, noteForm, procedureForm, toothForm];
@@ -157,9 +168,8 @@ export function mountClinical({ request, container }) {
   let toothButtons = [];
 
   toothStatus.replaceChildren(...Object.entries(toothLabels).map(([value, name]) => new Option(name, value)));
-  code.replaceChildren(...Object.entries(procedureLabels).map(([value, name]) => new Option(name + ' · ' + value, value)));
-  procedureTooth.append(new Option('Nessun dente', ''));
-  for (const [label, numbers] of [['Permanente', dentitions.permanent], ['Decidua', dentitions.primary]]) {
+  procedureTooth.append(new Option(t('Nessun dente'), ''));
+  for (const [label, numbers] of [['Permanente', dentitions.permanent], [t('Decidua'), dentitions.primary]]) {
     const group = create('optgroup');
     group.label = label;
     group.append(...numbers.flat().sort().map(number => new Option(number, number)));
@@ -174,6 +184,7 @@ export function mountClinical({ request, container }) {
     for (const form of forms) form.querySelector('button[type="submit"]').disabled = !chart || saving;
     profileForm.querySelector('button[type="submit"]').disabled ||= !profileDirty() || profileStale;
     toothForm.querySelector('button[type="submit"]').disabled ||= !tooth;
+    procedureForm.querySelector('button[type="submit"]').disabled ||= code.options.length === 0;
     toothStatus.disabled = !tooth;
     reload.disabled = saving;
   }
@@ -187,7 +198,7 @@ export function mountClinical({ request, container }) {
       button.setAttribute('aria-label', 'Dente ' + number + ', ' + toothLabels[status].toLowerCase());
       button.setAttribute('aria-pressed', String(number === tooth));
     }
-    selectedLabel.textContent = tooth ? 'Dente selezionato · ' + tooth : 'Seleziona un dente.';
+    selectedLabel.textContent = tooth ? t('Dente selezionato · ') + tooth : t('Seleziona un dente.');
     if (syncSelection) toothStatus.value = statuses.get(tooth) ?? 'unrecorded';
     updateControls();
   }
@@ -235,11 +246,24 @@ export function mountClinical({ request, container }) {
     chart = next;
     updateTeeth({ syncSelection: syncTooth });
     appendHistory($('#clinical-note-log'), chart.notes, entry => ({
-      metadata: timestampFormat.format(new Date(entry.createdAt)) + ' UTC', detail: entry.text,
-    }));
+      metadata: timestampFormat.format(new Date(entry.createdAt)) + ' UTC'
+        + (entry.validatedAt ? ' · ' + t('Validata da {0} il {1}', entry.validatedBy,
+          timestampFormat.format(new Date(entry.validatedAt)) + ' UTC') : ''),
+      detail: entry.text,
+    }), entry => {
+      if (entry.validatedAt) return;
+      const button = create('button', t('Valida nota'));
+      button.type = 'button';
+      button.addEventListener('click', () => mutate(noteForm, {
+        suffix: '/notes/' + entry.id + '/validation', body: {}, message: t('Nota validata.'),
+      }));
+      return button;
+    });
     appendHistory($('#clinical-procedure-log'), chart.procedures, entry => ({
-      heading: procedureLabels[entry.code] ?? entry.code,
-      metadata: dayFormat.format(new Date(entry.date + 'T00:00:00Z')) + (entry.tooth ? ' · Dente ' + entry.tooth : ''),
+      heading: (entry.label ? t(entry.label) : procedureLabels[entry.code] ?? entry.code)
+        + (entry.quantity ? ' × ' + entry.quantity : ''),
+      metadata: dayFormat.format(new Date(entry.date + 'T00:00:00Z')) + (entry.tooth ? t(' · Dente ') + entry.tooth : '')
+        + (entry.surfaces ? ' ' + entry.surfaces : ''),
       detail: entry.note,
     }));
   }
@@ -269,13 +293,19 @@ export function mountClinical({ request, container }) {
     procedureDate.value = utcDate();
     updateControls();
     state.hidden = false;
-    state.textContent = patient ? 'Caricamento cartella…' : 'Seleziona un paziente per aprire la cartella.';
-    if (!patient) return;
+    state.textContent = patient ? t('Caricamento cartella…') : t('Seleziona un paziente per aprire la cartella.');
+    if (!patient) {
+      records.select(null);
+      return;
+    }
     try {
-      const next = await request(path(patient));
+      const { catalog, ...next } = await request(path(patient) + '?include=catalog');
       if (token !== generation) return;
+      code.replaceChildren(...catalog.map(item => new Option(t(item.label) + ' · ' + item.code, item.code)));
       renderDentition();
       renderChart(next, { syncTooth: true });
+      await records.select(patient);
+      if (token !== generation) return;
       state.hidden = true;
       content.hidden = false;
     } catch (error) {
@@ -316,7 +346,7 @@ export function mountClinical({ request, container }) {
     if (!profileBase || !profileDirty() || profileStale) return;
     const input = { medicalHistory: history.value, allergies: allergies.value, version: profileBase.version };
     mutate(profileForm, {
-      method: 'PATCH', body: input, message: 'Anamnesi salvata.',
+      method: 'PATCH', body: input, message: t('Anamnesi salvata.'),
       accept({ profile }) {
         const historyEdited = history.value !== input.medicalHistory;
         const allergiesEdited = allergies.value !== input.allergies;
@@ -337,12 +367,12 @@ export function mountClinical({ request, container }) {
     event.preventDefault();
     const text = note.value;
     if (!text.trim()) {
-      setFeedback(noteForm.querySelector('.feedback'), 'Scrivi una nota per continuare.', true);
+      setFeedback(noteForm.querySelector('.feedback'), t('Scrivi una nota per continuare.'), true);
       note.focus();
       return;
     }
     mutate(noteForm, {
-      suffix: '/notes', body: { text }, message: 'Nota aggiunta.',
+      suffix: '/notes', body: { text }, message: t('Nota aggiunta.'),
       accept() { if (note.value === text) note.value = ''; },
     });
   });
@@ -362,7 +392,7 @@ export function mountClinical({ request, container }) {
     const status = toothStatus.value;
     const registeredTooth = tooth;
     mutate(toothForm, {
-      suffix: '/teeth', method: 'PUT', body: { tooth, status }, message: 'Stato registrato per il dente ' + tooth + '.',
+      suffix: '/teeth', method: 'PUT', body: { tooth, status }, message: t('Stato registrato per il dente ') + tooth + '.',
       accept(next) {
         if (tooth !== registeredTooth || toothStatus.value !== status) return;
         toothStatus.value = next.teeth.find(mark => mark.tooth === tooth)?.status ?? 'unrecorded';
@@ -371,9 +401,12 @@ export function mountClinical({ request, container }) {
   });
   procedureForm.addEventListener('submit', event => {
     event.preventDefault();
-    const body = { code: code.value, tooth: procedureTooth.value, date: procedureDate.value, note: procedureNote.value };
+    const body = {
+      code: code.value, tooth: procedureTooth.value, date: procedureDate.value, note: procedureNote.value,
+      surfaces: [...new Set(procedureSurfaces.value.toUpperCase().replace(/[^MODBLVP]/g, ''))].join(''),
+    };
     mutate(procedureForm, {
-      suffix: '/procedures', body, message: 'Prestazione registrata.',
+      suffix: '/procedures', body, message: t('Prestazione registrata.'),
       accept() { if (procedureNote.value === body.note) procedureNote.value = ''; },
     });
   });

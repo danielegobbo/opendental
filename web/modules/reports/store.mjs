@@ -1,3 +1,5 @@
+import { attachAnalytics } from './analytics.mjs';
+
 const dayMs = 86_400_000;
 
 function utcDay(date) {
@@ -27,15 +29,22 @@ export function attachReportStore(db) {
     GROUP BY day, status
   `);
   const countProcedures = db.prepare(`
-    SELECT date AS day, COUNT(*) AS count
+    SELECT date AS day, SUM(quantity) AS count
     FROM clinical_procedures WHERE date BETWEEN ? AND ? GROUP BY date
   `);
   const readMovements = db.prepare(`
-    SELECT date AS day, kind, amount_cents AS amount FROM account_entries WHERE date BETWEEN ? AND ?
+    SELECT date AS day, kind, amount_cents AS amount FROM account_entries WHERE date BETWEEN ? AND ? AND subtype IS NULL
   `);
   readMovements.setReadBigInts(true);
+  const unpaidDebits = db.prepare(`
+    SELECT e.date AS day, e.amount_cents - COALESCE(
+      (SELECT SUM(a.amount_cents) FROM account_allocations a WHERE a.debit_id = e.id), 0
+    ) AS amount
+    FROM account_entries e WHERE e.kind = 'debit' AND e.date BETWEEN ? AND ?
+  `);
+  unpaidDebits.setReadBigInts(true);
 
-  function get(range) {
+  function get(range, { includeOutstanding = false } = {}) {
     if (!range || typeof range !== 'object' || Array.isArray(range)) throw new TypeError('Inserisci il periodo del report.');
     const { from, to } = range;
     const firstDay = utcDay(from);
@@ -48,6 +57,8 @@ export function attachReportStore(db) {
       days.set(new Date(timestamp).toISOString().slice(0, 10), emptyMetrics());
     }
     const totals = emptyMetrics();
+    const outstanding = new Map([...days.keys()].map(date => [date, 0n]));
+    let outstandingTotal = 0n;
 
     db.exec('SAVEPOINT read_operational_report');
     try {
@@ -64,15 +75,22 @@ export function attachReportStore(db) {
         days.get(day)[key] += amount;
         totals[key] += amount;
       }
+      if (includeOutstanding) for (const { day, amount } of unpaidDebits.iterate(from, to)) {
+        outstanding.set(day, outstanding.get(day) + amount);
+        outstandingTotal += amount;
+      }
     } finally {
       db.exec('RELEASE read_operational_report');
     }
 
     return {
-      from, to, totals: serialize(totals),
-      days: Array.from(days, ([date, metrics]) => ({ date, ...serialize(metrics) })),
+      from, to, totals: { ...serialize(totals), ...(includeOutstanding && { outstandingCents: outstandingTotal.toString() }) },
+      days: Array.from(days, ([date, metrics]) => ({
+        date, ...serialize(metrics), ...(includeOutstanding && { outstandingCents: outstanding.get(date).toString() }),
+      })),
     };
   }
 
-  return { get };
+  const analytics = attachAnalytics(db);
+  return { get, run: analytics.run };
 }

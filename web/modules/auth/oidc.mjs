@@ -1,20 +1,13 @@
-import { createHash, randomBytes } from 'node:crypto';
+import {
+  AuthHttpError as OidcHttpError, cookieKey, createSessionStore, expires, hash, opaqueToken, sessionLifetime, setCookie,
+} from './session.mjs';
 
 const pendingCookie = '__Host-odw-login';
 const sessionCookie = '__Host-odw-session';
 const callbackPath = '/auth/callback';
 const pendingLifetime = 5 * 60_000;
-const sessionLifetime = 8 * 60 * 60_000;
 const pendingCapacity = 512;
-const sessionCapacity = 1024;
-const cookieValue = /^[A-Za-z0-9_-]{43}$/;
-
-export class OidcHttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
+export { OidcHttpError };
 
 function httpsUrl(value, label) {
   let url;
@@ -28,41 +21,6 @@ function httpsUrl(value, label) {
     throw new TypeError(`Configurazione OIDC: usa un URL HTTPS senza credenziali, query o frammenti per ${label}.`);
   }
   return url;
-}
-
-function readCookie(request, name) {
-  let value = '';
-  for (const part of (request.headers.cookie ?? '').split(';')) {
-    const cookie = part.trim();
-    if (!cookie.startsWith(name + '=')) continue;
-    if (value) return null;
-    value = cookie.slice(name.length + 1);
-    if (!cookieValue.test(value)) return null;
-  }
-  return value || null;
-}
-
-function setCookie(response, name, value, maxAge) {
-  response.appendHeader('Set-Cookie', `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`);
-}
-
-function expires(store, now) {
-  for (const [key, record] of store) {
-    if (record.expiresAt <= now) store.delete(key);
-  }
-}
-
-function cookieKey(request, name) {
-  const value = readCookie(request, name);
-  return value && hash(value);
-}
-
-function hash(value) {
-  return createHash('sha256').update(value).digest('base64url');
-}
-
-function opaqueToken() {
-  return randomBytes(32).toString('base64url');
 }
 
 function redirect(response, location) {
@@ -98,7 +56,7 @@ export async function createOidcAuth({ issuer, clientId, clientSecret, origin, r
   const configuration = await client.discovery(provider, clientId, { id_token_signed_response_alg: 'RS256' },
     client.ClientSecretBasic(clientSecret), { execute: [client.enableNonRepudiationChecks] });
   const attempts = new Map();
-  const sessions = new Map();
+  const sessions = createSessionStore({ name: sessionCookie, now });
   const redirectUri = new URL(callbackPath, application).href;
 
   async function begin(request, response) {
@@ -160,12 +118,7 @@ export async function createOidcAuth({ issuer, clientId, clientSecret, origin, r
       const maxAge = Math.floor((expiresAt - startedAt) / 1000);
       if (maxAge < 1) throw new OidcHttpError(401, 'L’identità OIDC è già scaduta.');
 
-      expires(sessions, startedAt);
-      sessions.delete(cookieKey(request, sessionCookie));
-      if (sessions.size >= sessionCapacity) throw new OidcHttpError(503, 'Troppe sessioni attive. Riprova più tardi.');
-      const id = opaqueToken();
-      sessions.set(hash(id), { user, expiresAt });
-      setCookie(response, sessionCookie, id, maxAge);
+      sessions.start(request, response, user, expiresAt, startedAt);
       redirect(response, '/');
       return user;
     } finally {
@@ -173,24 +126,12 @@ export async function createOidcAuth({ issuer, clientId, clientSecret, origin, r
     }
   }
 
-  function session(request) {
-    const key = cookieKey(request, sessionCookie);
-    const record = sessions.get(key);
-    if (!record) return null;
-    if (record.expiresAt <= now()) {
-      sessions.delete(key);
-      return null;
-    }
-    return record.user;
-  }
-
   function logout(request, response) {
     attempts.delete(cookieKey(request, pendingCookie));
-    sessions.delete(cookieKey(request, sessionCookie));
     setCookie(response, pendingCookie, '', 0);
-    setCookie(response, sessionCookie, '', 0);
+    sessions.clear(request, response);
     redirect(response, '/');
   }
 
-  return { begin, callback, session, logout };
+  return { begin, callback, session: sessions.session, logout };
 }

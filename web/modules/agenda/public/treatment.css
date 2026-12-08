@@ -105,3 +105,7 @@
 @media (max-width: 390px) {
   .treatment-line-fields { grid-template-columns: minmax(0, 1fr); }
 }
+
+.treatment-plan-status[data-declined="true"] { background: #fde8e8; color: #9b2c2c; }
+.treatment-line-done strong:first-child::before { content: '✓ '; color: #1f7a4d; }
+.treatment-plan-foot input { min-width: 14rem; }

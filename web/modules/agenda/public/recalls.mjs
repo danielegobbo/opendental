@@ -1,8 +1,10 @@
-const statuses = { pending: 'Da fare', completed: 'Completato', cancelled: 'Annullato' };
-const channels = { phone: 'Telefono', email: 'E-mail', sms: 'SMS', 'in-person': 'Di persona', other: 'Altro' };
-const outcomes = { reached: 'Raggiunto', 'no-response': 'Nessuna risposta', 'message-left': 'Messaggio lasciato', other: 'Altro' };
-const dateFormat = new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeZone: 'UTC' });
-const timestampFormat = new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
+import { locale, t, translateMarkup } from './i18n.mjs';
+
+const statuses = { pending: t('Da fare'), completed: t('Completato'), cancelled: t('Annullato') };
+const channels = { phone: t('Telefono'), email: 'E-mail', sms: 'SMS', 'in-person': t('Di persona'), other: t('Altro') };
+const outcomes = { reached: t('Raggiunto'), 'no-response': t('Nessuna risposta'), 'message-left': t('Messaggio lasciato'), other: t('Altro') };
+const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
+const timestampFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 const todayUtc = () => new Date().toISOString().slice(0, 10);
 const formatDate = value => dateFormat.format(new Date(value + 'T00:00:00Z'));
 
@@ -30,7 +32,7 @@ function action(text, label, onClick) {
 export function mountRecalls({ request, container, onPatient }) {
   container.classList.add('recalls-panel');
   container.setAttribute('aria-labelledby', 'recalls-title');
-  container.innerHTML = `
+  container.innerHTML = translateMarkup(`
     <header class="schedule-head"><h2 id="recalls-title">Richiami e comunicazioni</h2></header>
     <div class="recalls-workspace">
       <section class="recalls-card" aria-labelledby="recall-queue-title">
@@ -44,6 +46,16 @@ export function mountRecalls({ request, container, onPatient }) {
         </div>
         <p id="recall-queue-state" class="muted" role="status">Caricamento dei richiami…</p>
         <ul id="recall-queue" class="recalls-list" role="list" hidden></ul>
+        <form id="recall-bulk" class="recall-bulk" hidden>
+          <fieldset class="recall-fields">
+            <legend>Contatto per i richiami selezionati</legend>
+            <label for="recall-bulk-channel">Canale <select id="recall-bulk-channel" required></select></label>
+            <label for="recall-bulk-outcome">Esito <select id="recall-bulk-outcome" required></select></label>
+            <label for="recall-bulk-note">Nota <input id="recall-bulk-note" maxlength="1000"></label>
+            <button class="primary" type="submit" id="recall-bulk-submit" disabled>Registra contatto</button>
+          </fieldset>
+          <p id="recall-bulk-feedback" class="feedback" role="status" hidden></p>
+        </form>
       </section>
       <section aria-labelledby="recall-patient-title">
         <header class="recalls-patient-head">
@@ -62,6 +74,13 @@ export function mountRecalls({ request, container, onPatient }) {
                 </label>
                 <label for="recall-due-date">Data del richiamo
                   <input id="recall-due-date" type="date" min="2000-01-01" max="2099-12-31" required>
+                </label>
+                <label for="recall-interval">Ripeti ogni (mesi)
+                  <select id="recall-interval">
+                    <option value="">Nessuna ripetizione</option>
+                    <option value="3">3</option><option value="4">4</option><option value="6">6</option>
+                    <option value="12">12</option><option value="24">24</option>
+                  </select>
                 </label>
                 <button class="primary" type="submit">Registra richiamo</button>
               </fieldset>
@@ -98,7 +117,7 @@ export function mountRecalls({ request, container, onPatient }) {
           </section>
         </div>
       </section>
-    </div>`;
+    </div>`);
 
   const $ = (selector) => container.querySelector(selector);
   const formFilter = $('#recall-filter');
@@ -131,6 +150,12 @@ export function mountRecalls({ request, container, onPatient }) {
   through.value = queueThrough;
   channel.replaceChildren(...Object.entries(channels).map(([code, label]) => new Option(label, code)));
   outcome.replaceChildren(...Object.entries(outcomes).map(([code, label]) => new Option(label, code)));
+  const bulk = $('#recall-bulk');
+  const bulkSubmit = $('#recall-bulk-submit');
+  const bulkFeedback = $('#recall-bulk-feedback');
+  const interval = $('#recall-interval');
+  $('#recall-bulk-channel').replaceChildren(...Object.entries(channels).map(([code, label]) => new Option(label, code)));
+  $('#recall-bulk-outcome').replaceChildren(...Object.entries(outcomes).map(([code, label]) => new Option(label, code)));
 
   function setBusy(value) {
     busy = value;
@@ -148,25 +173,55 @@ export function mountRecalls({ request, container, onPatient }) {
     queueThrough = until;
     const token = ++queueGeneration;
     queueState.hidden = false;
-    queueState.textContent = 'Caricamento dei richiami…';
+    queueState.textContent = t('Caricamento dei richiami…');
     queue.hidden = true;
     try {
-      const result = await request('/api/recalls?' + new URLSearchParams({ through: until }));
+      const result = await request('/api/recalls?' + new URLSearchParams({ through: until, details: '1' }));
       if (token !== queueGeneration) return;
+      const today = todayUtc();
       const rows = result.recalls.map(recall => {
         const row = element('li');
         const info = element('div', undefined, 'recall-info');
         const name = recall.firstName + ' ' + recall.lastName;
-        const due = 'Scadenza ' + formatDate(recall.dueDate);
-        info.append(element('strong', recall.title), element('p', name + ' · ' + due, 'muted'));
-        row.append(info, action('Apri paziente', 'Apri scheda di ' + name, () => onPatient(recall.patientId)));
+        const due = t('Scadenza ') + formatDate(recall.dueDate);
+        const pick = element('input');
+        pick.type = 'checkbox';
+        pick.className = 'recall-pick';
+        pick.value = recall.id;
+        pick.dataset.patient = recall.patientId;
+        pick.setAttribute('aria-label', t('Seleziona il richiamo di ') + name);
+        pick.addEventListener('change', updateBulk);
+        const title = element('strong', recall.title);
+        if (recall.dueDate < today) title.append(' ', element('span', t('Scaduto'), 'recall-overdue'));
+        const lines = [name + ' · ' + due];
+        if (recall.lastContactAt) {
+          lines.push(t('Ultimo contatto ') + formatDate(recall.lastContactAt.slice(0, 10)) + ' · '
+            + (outcomes[recall.lastOutcome] ?? recall.lastOutcome) + ' (' + recall.contacts + ')');
+        } else lines.push(t('Mai contattato'));
+        if (recall.nextAppointmentAt) lines.push(t('Appuntamento il ') + formatDate(recall.nextAppointmentAt.slice(0, 10)));
+        info.append(title, ...lines.map(line => element('p', line, 'muted')));
+        const message = action(t('Copia messaggio'), t('Copia il messaggio per ') + name, async () => {
+          const text = t('Gentile {0}, le ricordiamo che è il momento del richiamo «{1}» (scadenza {2}). Ci contatti per fissare l’appuntamento.',
+            recall.firstName, recall.title, formatDate(recall.dueDate));
+          try {
+            await navigator.clipboard.writeText(text);
+            notify(bulkFeedback, t('Messaggio copiato negli appunti.'));
+          } catch {
+            notify(bulkFeedback, text);
+          }
+        });
+        const buttons = element('div', undefined, 'recall-actions');
+        buttons.append(message, action(t('Apri paziente'), t('Apri scheda di ') + name, () => onPatient(recall.patientId)));
+        row.append(pick, info, buttons);
         return row;
       });
       queue.replaceChildren(...rows);
+      bulk.hidden = rows.length === 0;
+      updateBulk();
       queue.hidden = rows.length === 0;
       queueState.textContent = rows.length === 0
-        ? 'Nessun richiamo in scadenza fino al ' + formatDate(result.through) + '.'
-        : (rows.length === 1 ? '1 richiamo' : rows.length + ' richiami') + ' fino al ' + formatDate(result.through) + '.';
+        ? t('Nessun richiamo in scadenza fino al ') + formatDate(result.through) + '.'
+        : (rows.length === 1 ? t('1 richiamo') : rows.length + t(' richiami')) + t(' fino al ') + formatDate(result.through) + '.';
     } catch (error) {
       if (token === queueGeneration) queueState.textContent = error.message;
     }
@@ -175,23 +230,48 @@ export function mountRecalls({ request, container, onPatient }) {
   function renderPatient({ recalls, communications: entries }) {
     const mappedRecalls = new Map(recalls.map(recall => [recall.id, recall.title]));
     const linked = associatedRecall.value;
-    associatedRecall.replaceChildren(new Option('Nessun richiamo', ''), ...recalls.map(recall => (
+    associatedRecall.replaceChildren(new Option(t('Nessun richiamo'), ''), ...recalls.map(recall => (
       new Option(recall.title + ' · ' + formatDate(recall.dueDate), recall.id)
     )));
     associatedRecall.value = mappedRecalls.has(linked) ? linked : '';
     recallItems.replaceChildren(...recalls.map(recall => {
       const row = element('li');
       const info = element('div', undefined, 'recall-info');
-      info.append(element('strong', recall.title), element('p', 'Scadenza ' + formatDate(recall.dueDate), 'muted'));
+      info.append(element('strong', recall.title), element('p', t('Scadenza ') + formatDate(recall.dueDate)
+        + (recall.intervalMonths ? ' · ' + t('ogni {0} mesi', recall.intervalMonths) : ''), 'muted'));
       const actions = element('div', undefined, 'recall-actions');
       const status = element('span', statuses[recall.status] ?? recall.status, 'recall-status');
       status.dataset.status = recall.status;
       actions.append(status);
       if (recall.status === 'pending') {
+        const postpone = element('form', undefined, 'recall-actions');
+        postpone.hidden = true;
+        const label = element('label', t('Nuova scadenza'));
+        const date = element('input');
+        date.type = 'date';
+        date.required = true;
+        date.min = '2000-01-01';
+        date.max = '2099-12-31';
+        date.value = recall.dueDate;
+        label.append(date);
+        const save = element('button', t('Salva'));
+        save.type = 'submit';
+        postpone.append(label, save);
+        postpone.addEventListener('submit', event => {
+          event.preventDefault();
+          mutate({ suffix: '/recalls/' + encodeURIComponent(recall.id), method: 'PATCH',
+            body: { dueDate: date.value, version: recall.version },
+            feedback: recallFeedback, message: t('Scadenza aggiornata.'), changeQueue: true });
+        });
         actions.append(
-          action('Completa', 'Completa richiamo ' + recall.title, () => closeRecall(recall, 'completed')),
-          action('Annulla', 'Annulla richiamo ' + recall.title, () => closeRecall(recall, 'cancelled')),
+          action(t('Sposta scadenza'), t('Sposta scadenza') + ' · ' + recall.title, () => {
+            postpone.hidden = !postpone.hidden;
+            if (!postpone.hidden) date.focus();
+          }),
+          action(t('Completa'), t('Completa richiamo ') + recall.title, () => closeRecall(recall, 'completed')),
+          action(t('Annulla'), t('Annulla richiamo ') + recall.title, () => closeRecall(recall, 'cancelled')),
         );
+        info.append(postpone);
       }
       row.append(info, actions);
       return row;
@@ -205,7 +285,7 @@ export function mountRecalls({ request, container, onPatient }) {
         element('strong', (channels[entry.channel] ?? entry.channel) + ' · ' + (outcomes[entry.outcome] ?? entry.outcome)),
         element('p', timestampFormat.format(new Date(entry.createdAt)) + ' UTC', 'muted'),
       );
-      if (mappedRecalls.has(entry.recallId)) info.append(element('p', 'Richiamo · ' + mappedRecalls.get(entry.recallId), 'muted'));
+      if (mappedRecalls.has(entry.recallId)) info.append(element('p', t('Richiamo · ') + mappedRecalls.get(entry.recallId), 'muted'));
       if (entry.note) info.append(element('p', entry.note, 'recall-note'));
       row.append(info);
       return row;
@@ -224,10 +304,10 @@ export function mountRecalls({ request, container, onPatient }) {
     content.hidden = true;
     patientName.textContent = patient ? patient.firstName + ' ' + patient.lastName : '';
     patientState.hidden = false;
-    patientState.textContent = patient ? 'Caricamento del registro…' : 'Seleziona un paziente per consultare i richiami e i contatti.';
+    patientState.textContent = patient ? t('Caricamento del registro…') : t('Seleziona un paziente per consultare i richiami e i contatti.');
     recallItems.replaceChildren();
     communications.replaceChildren();
-    associatedRecall.replaceChildren(new Option('Nessun richiamo', ''));
+    associatedRecall.replaceChildren(new Option(t('Nessun richiamo'), ''));
     recallForm.reset();
     communicationForm.reset();
     dueDate.value = todayUtc();
@@ -270,12 +350,18 @@ export function mountRecalls({ request, container, onPatient }) {
           if (token === generation) renderPatient(latest);
           if (changeQueue) void loadQueue();
         } catch {
-          if (token === generation) notify(feedback, error.message + ' Aggiornamento del registro non disponibile.', true);
+          if (token === generation) notify(feedback, error.message + t(' Aggiornamento del registro non disponibile.'), true);
         }
       }
     } finally {
       if (token === generation) setBusy(false);
     }
+  }
+
+  function updateBulk() {
+    const count = queue.querySelectorAll('.recall-pick:checked').length;
+    bulkSubmit.disabled = count === 0;
+    bulkSubmit.textContent = count ? t('Registra contatto') + ' (' + count + ')' : t('Registra contatto');
   }
 
   function closeRecall(recall, status) {
@@ -284,7 +370,7 @@ export function mountRecalls({ request, container, onPatient }) {
       method: 'PATCH',
       body: { status, version: recall.version },
       feedback: recallFeedback,
-      message: status === 'completed' ? 'Richiamo completato.' : 'Richiamo annullato.',
+      message: status === 'completed' ? t('Richiamo completato.') : t('Richiamo annullato.'),
       changeQueue: true,
     });
   }
@@ -298,9 +384,10 @@ export function mountRecalls({ request, container, onPatient }) {
     event.preventDefault();
     mutate({
       suffix: '/recalls',
-      body: { title: recallTitle.value, dueDate: dueDate.value },
+      body: { title: recallTitle.value, dueDate: dueDate.value,
+        ...(interval.value && { intervalMonths: Number(interval.value) }) },
       feedback: recallFeedback,
-      message: 'Richiamo registrato.',
+      message: t('Richiamo registrato.'),
       reset() { recallForm.reset(); dueDate.value = todayUtc(); },
       changeQueue: true,
     });
@@ -311,9 +398,27 @@ export function mountRecalls({ request, container, onPatient }) {
       suffix: '/communications',
       body: { channel: channel.value, outcome: outcome.value, note: note.value, recallId: associatedRecall.value || null },
       feedback: communicationFeedback,
-      message: 'Contatto registrato.',
+      message: t('Contatto registrato.'),
       reset() { communicationForm.reset(); associatedRecall.value = ''; },
     });
+  });
+
+  bulk.addEventListener('submit', async event => {
+    event.preventDefault();
+    const entries = [...queue.querySelectorAll('.recall-pick:checked')]
+      .map(pick => ({ patientId: pick.dataset.patient, recallId: pick.value }));
+    bulkSubmit.disabled = true;
+    try {
+      const { saved } = await request('/api/recalls/communications', { method: 'POST', body: {
+        entries, channel: $('#recall-bulk-channel').value, outcome: $('#recall-bulk-outcome').value, note: $('#recall-bulk-note').value,
+      } });
+      $('#recall-bulk-note').value = '';
+      await loadQueue(queueThrough);
+      notify(bulkFeedback, saved === 1 ? t('1 contatto registrato.') : saved + t(' contatti registrati.'));
+    } catch (error) {
+      notify(bulkFeedback, error.message, true);
+      updateBulk();
+    }
   });
 
   return { select };

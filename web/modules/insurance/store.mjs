@@ -1,4 +1,21 @@
 import { randomUUID } from 'node:crypto';
+import { coordinate, coverageShare } from './benefits.mjs';
+
+const claimStatuses = ['draft', 'sent', 'paid', 'denied', 'cancelled'];
+const claimTransitions = new Map([
+  ['send', ['draft', 'sent']],
+  ['cancel', ['draft', 'cancelled']],
+  ['deny', ['sent', 'denied']],
+  ['pay', ['sent', 'paid']],
+]);
+const codePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
+
+export class ClaimError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
 
 function requireBody(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -29,7 +46,69 @@ function nonnegativeInteger(value) {
   return Number.isSafeInteger(value) && value >= 0;
 }
 
-export function attachInsuranceStore(db) {
+function requireRate(value, message) {
+  if (!nonnegativeInteger(value) || value > 10000) throw new TypeError(message);
+}
+
+function codeRulesInput(rules, findProcedure) {
+  if (rules === undefined) return [];
+  if (!Array.isArray(rules) || rules.length > 50) {
+    throw new TypeError('Le percentuali per prestazione devono essere un elenco di massimo 50 voci.');
+  }
+  const seen = new Set();
+  return rules.map(rule => {
+    if (!rule || typeof rule !== 'object' || typeof rule.code !== 'string' || !codePattern.test(rule.code)) {
+      throw new TypeError('Indica un codice prestazione valido per ogni percentuale.');
+    }
+    if (seen.has(rule.code)) throw new TypeError(`Prestazione ${rule.code} ripetuta nelle percentuali.`);
+    seen.add(rule.code);
+    if (findProcedure && !findProcedure(rule.code)) throw new TypeError(`Prestazione ${rule.code} assente dal listino attivo.`);
+    requireRate(rule.coverageBps, `Inserisci una percentuale tra 0 e 100% per ${rule.code}.`);
+    return { code: rule.code, coverageBps: rule.coverageBps };
+  });
+}
+
+function coverageInput(body, findProcedure) {
+  requireBody(body);
+  const insurer = insuranceText(body.insurer, 'Assicuratore', 100, true);
+  const {
+    policy: policyText = '', coverageBps, limitCents = null, validFrom, validTo = null,
+    ordinal = 1, annualMaxCents = null, deductibleCents = 0,
+  } = body;
+  const policy = insuranceText(policyText, 'Polizza', 80);
+  requireRate(coverageBps, 'Inserisci una percentuale di copertura compresa tra 0 e 100%.');
+  if (limitCents !== null && !nonnegativeInteger(limitCents)) {
+    throw new TypeError('Inserisci un massimale valido in centesimi interi.');
+  }
+  requireDate(validFrom);
+  if (validTo !== null) {
+    requireDate(validTo);
+    if (validTo < validFrom) throw new TypeError('La fine della validità precede l’inizio.');
+  }
+  if (ordinal !== 1 && ordinal !== 2) throw new TypeError('Scegli se la copertura è primaria o secondaria.');
+  if (annualMaxCents !== null && !nonnegativeInteger(annualMaxCents)) {
+    throw new TypeError('Inserisci un massimale annuo valido in centesimi interi.');
+  }
+  if (!nonnegativeInteger(deductibleCents)) throw new TypeError('Inserisci una franchigia annua valida in centesimi interi.');
+  const codeRules = codeRulesInput(body.codeRules, findProcedure);
+  return { insurer, policy, coverageBps, limitCents, validFrom, validTo, ordinal, annualMaxCents, deductibleCents, codeRules };
+}
+
+function requireVersion(version) {
+  if (!Number.isSafeInteger(version) || version < 1) throw new TypeError('Versione non valida.');
+}
+
+// Campi facoltativi esposti solo se diversi dal valore predefinito, per compatibilità con le versioni precedenti.
+function benefitFields({ ordinal, annualMaxCents, deductibleCents }, codeRules) {
+  return {
+    ...(ordinal !== 1 && { ordinal }),
+    ...(annualMaxCents !== null && { annualMaxCents }),
+    ...(deductibleCents !== 0 && { deductibleCents }),
+    ...(codeRules.length > 0 && { codeRules }),
+  };
+}
+
+export function attachInsuranceStore(db, { account, findProcedure } = {}) {
   db.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS patient_insurance (
@@ -41,48 +120,219 @@ export function attachInsuranceStore(db) {
       limit_cents INTEGER CHECK (limit_cents BETWEEN 0 AND 9007199254740991),
       valid_from TEXT NOT NULL,
       valid_to TEXT CHECK (valid_to >= valid_from),
+      version INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS patient_insurance_patient ON patient_insurance (patient_id, valid_from);
+    CREATE TABLE IF NOT EXISTS insurance_code_rules (
+      coverage_id TEXT NOT NULL REFERENCES patient_insurance(id),
+      code TEXT NOT NULL,
+      coverage_bps INTEGER NOT NULL CHECK (coverage_bps BETWEEN 0 AND 10000),
+      PRIMARY KEY (coverage_id, code)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS insurance_claims (
+      id TEXT PRIMARY KEY NOT NULL,
+      patient_id TEXT NOT NULL REFERENCES patients(id),
+      coverage_id TEXT NOT NULL REFERENCES patient_insurance(id),
+      status TEXT NOT NULL CHECK (status IN ('draft', 'sent', 'paid', 'denied', 'cancelled')),
+      service_date TEXT NOT NULL,
+      fee_cents INTEGER NOT NULL CHECK (fee_cents >= 0),
+      estimate_cents INTEGER NOT NULL CHECK (estimate_cents >= 0),
+      deductible_cents INTEGER NOT NULL CHECK (deductible_cents >= 0),
+      paid_cents INTEGER CHECK (paid_cents >= 0),
+      payment_entry_id TEXT,
+      created_at TEXT NOT NULL,
+      sent_at TEXT,
+      closed_at TEXT,
+      version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS insurance_claims_patient ON insurance_claims (patient_id, created_at);
+    CREATE INDEX IF NOT EXISTS insurance_claims_coverage ON insurance_claims (coverage_id, service_date);
+    CREATE TABLE IF NOT EXISTS insurance_claim_lines (
+      claim_id TEXT NOT NULL REFERENCES insurance_claims(id),
+      entry_id TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      code TEXT,
+      label TEXT NOT NULL,
+      date TEXT NOT NULL,
+      fee_cents INTEGER NOT NULL CHECK (fee_cents >= 0),
+      estimate_cents INTEGER NOT NULL CHECK (estimate_cents >= 0),
+      deductible_cents INTEGER NOT NULL CHECK (deductible_cents >= 0),
+      PRIMARY KEY (claim_id, entry_id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS insurance_claim_lines_entry ON insurance_claim_lines (entry_id);
   `);
 
+  function write(operation) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = operation();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  write(() => {
+    const columns = db.prepare('PRAGMA table_info(patient_insurance)').all().map(column => column.name);
+    if (!columns.includes('version')) db.exec('ALTER TABLE patient_insurance ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
+    if (!columns.includes('ordinal')) {
+      db.exec('ALTER TABLE patient_insurance ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 1 CHECK (ordinal IN (1, 2))');
+    }
+    if (!columns.includes('annual_max_cents')) {
+      db.exec('ALTER TABLE patient_insurance ADD COLUMN annual_max_cents INTEGER CHECK (annual_max_cents BETWEEN 0 AND 9007199254740991)');
+    }
+    if (!columns.includes('deductible_cents')) {
+      db.exec('ALTER TABLE patient_insurance ADD COLUMN deductible_cents INTEGER NOT NULL DEFAULT 0 CHECK (deductible_cents BETWEEN 0 AND 9007199254740991)');
+    }
+    const claimColumns = db.prepare('PRAGMA table_info(insurance_claims)').all().map(column => column.name);
+    if (!claimColumns.includes('denial_reason')) db.exec('ALTER TABLE insurance_claims ADD COLUMN denial_reason TEXT');
+    if (!claimColumns.includes('resubmitted_as')) db.exec('ALTER TABLE insurance_claims ADD COLUMN resubmitted_as TEXT');
+  });
+
   const columns = `id, insurer, policy, coverage_bps AS coverageBps, limit_cents AS limitCents,
-    valid_from AS validFrom, valid_to AS validTo, created_at AS createdAt`;
+    valid_from AS validFrom, valid_to AS validTo, created_at AS createdAt,
+    ordinal, annual_max_cents AS annualMaxCents, deductible_cents AS deductibleCents`;
   const readAll = db.prepare(`
-    SELECT ${columns} FROM patient_insurance WHERE patient_id = ?
+    SELECT ${columns}, version FROM patient_insurance WHERE patient_id = ?
     ORDER BY valid_from DESC, created_at DESC, rowid DESC
   `);
   const readOne = db.prepare(`SELECT ${columns} FROM patient_insurance WHERE patient_id = ? AND id = ?`);
+  const readValid = db.prepare(`
+    SELECT ${columns} FROM patient_insurance
+    WHERE patient_id = ? AND valid_from <= ? AND (valid_to IS NULL OR valid_to >= ?)
+    ORDER BY ordinal, valid_from DESC, created_at DESC, rowid DESC
+  `);
+  const readRules = db.prepare('SELECT code, coverage_bps AS coverageBps FROM insurance_code_rules WHERE coverage_id = ? ORDER BY code');
+  const deleteRules = db.prepare('DELETE FROM insurance_code_rules WHERE coverage_id = ?');
+  const insertRule = db.prepare('INSERT INTO insurance_code_rules (coverage_id, code, coverage_bps) VALUES (?, ?, ?)');
   const insert = db.prepare(`
-    INSERT INTO patient_insurance (id, patient_id, insurer, policy, coverage_bps, limit_cents, valid_from, valid_to, created_at)
+    INSERT INTO patient_insurance (id, patient_id, insurer, policy, coverage_bps, limit_cents, valid_from, valid_to, created_at,
+      ordinal, annual_max_cents, deductible_cents)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const update = db.prepare(`
+    UPDATE patient_insurance
+    SET insurer = ?, policy = ?, coverage_bps = ?, limit_cents = ?, valid_from = ?, valid_to = ?,
+      ordinal = ?, annual_max_cents = ?, deductible_cents = ?, version = version + 1
+    WHERE patient_id = ? AND id = ? AND version = ?
+  `);
+  const usage = db.prepare(`
+    SELECT COALESCE(SUM(CASE status WHEN 'paid' THEN paid_cents ELSE estimate_cents END), 0) AS benefitCents,
+      COALESCE(SUM(deductible_cents), 0) AS deductibleCents
+    FROM insurance_claims
+    WHERE coverage_id = ? AND status IN ('draft', 'sent', 'paid') AND substr(service_date, 1, 4) = ? AND id != ?
+  `);
+  // Le istruzioni su account_entries sono preparate al primo uso: la tabella appartiene a Contabilità.
+  const lazy = sql => {
+    let statement;
+    return { get: (...args) => (statement ??= db.prepare(sql)).get(...args), all: (...args) => (statement ??= db.prepare(sql)).all(...args) };
+  };
+  const readEntry = lazy(`
+    SELECT id, kind, amount_cents AS amountCents, date, label, procedure_code AS code
+    FROM account_entries WHERE patient_id = ? AND id = ?
+  `);
+  const entryClaimed = db.prepare(`
+    SELECT 1 FROM insurance_claim_lines AS line JOIN insurance_claims AS claim ON claim.id = line.claim_id
+    WHERE line.entry_id = ? AND claim.coverage_id = ? AND claim.status IN ('draft', 'sent', 'paid')
+  `);
+  const otherCoverageShare = db.prepare(`
+    SELECT COALESCE(SUM(line.estimate_cents), 0) AS cents
+    FROM insurance_claim_lines AS line JOIN insurance_claims AS claim ON claim.id = line.claim_id
+    JOIN patient_insurance AS coverage ON coverage.id = claim.coverage_id
+    WHERE line.entry_id = ? AND coverage.ordinal < ? AND claim.status IN ('draft', 'sent', 'paid')
+  `);
+  const insertClaim = db.prepare(`
+    INSERT INTO insurance_claims (id, patient_id, coverage_id, status, service_date, fee_cents, estimate_cents, deductible_cents, created_at)
+    VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?)
+  `);
+  const insertClaimLine = db.prepare(`
+    INSERT INTO insurance_claim_lines (claim_id, entry_id, position, code, label, date, fee_cents, estimate_cents, deductible_cents)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  const readClaims = db.prepare(`
+    SELECT claim.id, claim.coverage_id AS coverageId, coverage.insurer, coverage.ordinal, claim.status,
+      claim.service_date AS serviceDate, claim.fee_cents AS feeCents, claim.estimate_cents AS estimateCents,
+      claim.deductible_cents AS deductibleCents, claim.paid_cents AS paidCents, claim.payment_entry_id AS paymentEntryId,
+      claim.created_at AS createdAt, claim.sent_at AS sentAt, claim.closed_at AS closedAt, claim.version,
+      coverage.policy, claim.denial_reason AS denialReason, claim.resubmitted_as AS resubmittedAs
+    FROM insurance_claims AS claim JOIN patient_insurance AS coverage ON coverage.id = claim.coverage_id
+    WHERE claim.patient_id = ? ORDER BY claim.created_at DESC, claim.rowid DESC
+  `);
+  const readClaim = db.prepare(`
+    SELECT claim.id, claim.status, claim.fee_cents AS feeCents, claim.version, coverage.insurer
+    FROM insurance_claims AS claim JOIN patient_insurance AS coverage ON coverage.id = claim.coverage_id
+    WHERE claim.patient_id = ? AND claim.id = ?
+  `);
+  const readClaimLines = db.prepare(`
+    SELECT entry_id AS entryId, code, label, date, fee_cents AS feeCents, estimate_cents AS estimateCents,
+      deductible_cents AS deductibleCents
+    FROM insurance_claim_lines WHERE claim_id = ? ORDER BY position
+  `);
+  const changeClaim = db.prepare(`
+    UPDATE insurance_claims SET status = ?, sent_at = COALESCE(?, sent_at), closed_at = COALESCE(?, closed_at),
+      paid_cents = COALESCE(?, paid_cents), payment_entry_id = COALESCE(?, payment_entry_id), version = version + 1
+    WHERE patient_id = ? AND id = ? AND version = ? AND status = ?
+  `);
+  const readDebits = lazy(`
+    SELECT id, amount_cents AS amountCents, date, label, procedure_code AS code
+    FROM account_entries WHERE patient_id = ? AND kind = 'debit' ORDER BY date DESC, created_at DESC, rowid DESC
+  `);
+  const readClaimedEntries = db.prepare(`
+    SELECT line.entry_id AS entryId, claim.coverage_id AS coverageId
+    FROM insurance_claim_lines AS line JOIN insurance_claims AS claim ON claim.id = line.claim_id
+    WHERE claim.patient_id = ? AND claim.status IN ('draft', 'sent', 'paid')
+  `);
 
-  function list(patientId) {
-    return readAll.all(patientId).map(row => ({ ...row }));
+  function rulesOf(coverageId) {
+    return readRules.all(coverageId).map(row => ({ ...row }));
+  }
+
+  function present({ ordinal, annualMaxCents, deductibleCents, ...row }, codeRules) {
+    return { ...row, ...benefitFields({ ordinal, annualMaxCents, deductibleCents }, codeRules) };
+  }
+
+  function list(patientId, { editable = false } = {}) {
+    return readAll.all(patientId).map(({ version, ...row }) => {
+      const coverage = present(row, rulesOf(row.id));
+      return editable ? { ...coverage, version } : coverage;
+    });
+  }
+
+  function saveRules(id, codeRules) {
+    deleteRules.run(id);
+    for (const rule of codeRules) insertRule.run(id, rule.code, rule.coverageBps);
   }
 
   function add(patientId, body) {
-    requireBody(body);
-    const insurer = insuranceText(body.insurer, 'Assicuratore', 100, true);
-    const { policy: policyText = '', coverageBps, limitCents = null, validFrom, validTo = null } = body;
-    const policy = insuranceText(policyText, 'Polizza', 80);
-    if (!nonnegativeInteger(coverageBps) || coverageBps > 10000) {
-      throw new TypeError('Inserisci una percentuale di copertura compresa tra 0 e 100%.');
-    }
-    if (limitCents !== null && !nonnegativeInteger(limitCents)) {
-      throw new TypeError('Inserisci un massimale valido in centesimi interi.');
-    }
-    requireDate(validFrom);
-    if (validTo !== null) {
-      requireDate(validTo);
-      if (validTo < validFrom) throw new TypeError('La fine della validità precede l’inizio.');
-    }
+    const input = coverageInput(body, findProcedure);
+    const { insurer, policy, coverageBps, limitCents, validFrom, validTo, ordinal, annualMaxCents, deductibleCents, codeRules } = input;
     const entry = {
       id: randomUUID(), insurer, policy, coverageBps, limitCents, validFrom, validTo, createdAt: new Date().toISOString(),
+      ...benefitFields(input, codeRules),
     };
-    insert.run(entry.id, patientId, insurer, policy, coverageBps, limitCents, validFrom, validTo, entry.createdAt);
+    write(() => {
+      insert.run(entry.id, patientId, insurer, policy, coverageBps, limitCents, validFrom, validTo, entry.createdAt,
+        ordinal, annualMaxCents, deductibleCents);
+      saveRules(entry.id, codeRules);
+    });
     return entry;
+  }
+
+  function edit(patientId, id, body) {
+    const input = coverageInput(body, findProcedure);
+    if (!Number.isSafeInteger(body.version) || body.version < 1) throw new TypeError('Versione della copertura non valida.');
+    return write(() => {
+      const { insurer, policy, coverageBps, limitCents, validFrom, validTo, ordinal, annualMaxCents, deductibleCents } = input;
+      if (update.run(insurer, policy, coverageBps, limitCents, validFrom, validTo, ordinal, annualMaxCents, deductibleCents,
+        patientId, id, body.version).changes) {
+        saveRules(id, input.codeRules);
+        return 'updated';
+      }
+      return readOne.get(patientId, id) ? 'stale' : 'missing';
+    });
   }
 
   function estimate(patientId, body) {
@@ -101,5 +351,232 @@ export function attachInsuranceStore(db) {
     return { totalCents, insuranceCents, patientCents: totalCents - insuranceCents };
   }
 
-  return { list, add, estimate };
+  function linesInput(lines) {
+    if (!Array.isArray(lines) || lines.length < 1 || lines.length > 60) {
+      throw new TypeError('Il piano deve contenere da 1 a 60 righe.');
+    }
+    return lines.map(line => {
+      if (!line || typeof line.code !== 'string' || !nonnegativeInteger(line.amountCents)) {
+        throw new TypeError('Righe del piano non valide.');
+      }
+      return { code: line.code, amountCents: line.amountCents };
+    });
+  }
+
+  function shareFor(coverage, lines, year, excludeClaimId = '') {
+    const rules = new Map(rulesOf(coverage.id).map(rule => [rule.code, rule.coverageBps]));
+    const used = usage.get(coverage.id, year, excludeClaimId);
+    return coverageShare(coverage, rules, lines, used);
+  }
+
+  // Stima coordinata: primaria e secondaria valide alla data, con franchigia e massimale annuo residui.
+  function estimateCoordinated(patientId, body) {
+    requireBody(body);
+    requireDate(body.date);
+    const lines = linesInput(body.lines);
+    const totalCents = lines.reduce((total, line) => total + line.amountCents, 0);
+    if (!Number.isSafeInteger(totalCents)) throw new TypeError('Totale del piano non valido.');
+    const valid = readValid.all(patientId, body.date, body.date);
+    const chosen = [1, 2].map(ordinal => valid.find(coverage => coverage.ordinal === ordinal)).filter(Boolean);
+    if (chosen.length === 0) throw new TypeError('Nessuna copertura valida alla data selezionata.');
+    const year = body.date.slice(0, 4);
+    const shares = chosen.map(coverage => {
+      const share = shareFor(coverage, lines, year);
+      return {
+        coverageId: coverage.id, insurer: coverage.insurer, ordinal: coverage.ordinal,
+        insuranceCents: share.insuranceCents, deductibleCents: share.deductibleCents,
+        annualRemainingCents: share.annualRemainingCents,
+      };
+    });
+    return coordinate(totalCents, shares);
+  }
+
+  function claimable(patientId) {
+    const claimed = new Map();
+    for (const { entryId, coverageId } of readClaimedEntries.all(patientId)) {
+      if (!claimed.has(entryId)) claimed.set(entryId, []);
+      claimed.get(entryId).push(coverageId);
+    }
+    return readDebits.all(patientId).map(({ code, ...row }) => ({
+      ...row, ...(code !== null && { code }), claimedBy: claimed.get(row.id) ?? [],
+    }));
+  }
+
+  function listClaims(patientId) {
+    return readClaims.all(patientId).map(({ paidCents, paymentEntryId, sentAt, closedAt, policy, denialReason, resubmittedAs, ...claim }) => ({
+      ...claim,
+      ...(policy && { policy }),
+      ...(denialReason !== null && { denialReason }),
+      ...(resubmittedAs !== null && { resubmittedAs }),
+      ...(sentAt !== null && { sentAt }),
+      ...(closedAt !== null && { closedAt }),
+      ...(paidCents !== null && { paidCents }),
+      ...(paymentEntryId !== null && { paymentEntryId }),
+      lines: readClaimLines.all(claim.id).map(({ code, ...line }) => ({ ...line, ...(code !== null && { code }) })),
+    }));
+  }
+
+  function createClaim(patientId, body, { nested = false } = {}) {
+    requireBody(body);
+    const { coverageId, entryIds } = body;
+    if (typeof coverageId !== 'string' || !coverageId) throw new TypeError('Seleziona una copertura.');
+    if (!Array.isArray(entryIds) || entryIds.length < 1 || entryIds.length > 30
+      || entryIds.some(id => typeof id !== 'string' || !id) || new Set(entryIds).size !== entryIds.length) {
+      throw new TypeError('Seleziona da 1 a 30 addebiti diversi per la pratica.');
+    }
+    const run = () => {
+      const coverage = readOne.get(patientId, coverageId);
+      if (!coverage) throw new ClaimError(404, 'Copertura non trovata per questo paziente.');
+      const entries = entryIds.map(id => {
+        const entry = readEntry.get(patientId, id);
+        if (!entry || entry.kind !== 'debit') throw new ClaimError(404, 'Addebito non trovato per questo paziente.');
+        if (entryClaimed.get(id, coverageId)) throw new ClaimError(409, `L’addebito “${entry.label}” è già in una pratica di questa copertura.`);
+        if (entry.date < coverage.validFrom || (coverage.validTo !== null && entry.date > coverage.validTo)) {
+          throw new TypeError(`La copertura non è valida alla data dell’addebito “${entry.label}”.`);
+        }
+        return entry;
+      });
+      const years = new Set(entries.map(entry => entry.date.slice(0, 4)));
+      if (years.size > 1) throw new TypeError('Gli addebiti di una pratica devono appartenere allo stesso anno di beneficio.');
+      // Per la secondaria la base è la parte non coperta dalle pratiche della primaria.
+      const lines = entries.map(entry => ({
+        code: entry.code ?? '',
+        amountCents: Math.max(0, entry.amountCents - (coverage.ordinal > 1 ? otherCoverageShare.get(entry.id, coverage.ordinal).cents : 0)),
+      }));
+      const share = shareFor(coverage, lines, [...years][0]);
+      // Ripartisce l'eventuale taglio da massimale sulle righe, in ordine.
+      let left = share.insuranceCents;
+      const id = randomUUID();
+      const createdAt = new Date().toISOString();
+      const serviceDate = entries.reduce((last, entry) => entry.date > last ? entry.date : last, entries[0].date);
+      const feeCents = entries.reduce((total, entry) => total + entry.amountCents, 0);
+      insertClaim.run(id, patientId, coverageId, serviceDate, feeCents, share.insuranceCents, share.deductibleCents, createdAt);
+      entries.forEach((entry, index) => {
+        const estimateCents = Math.min(share.lines[index].insuranceCents, left);
+        left -= estimateCents;
+        insertClaimLine.run(id, entry.id, index, entry.code, entry.label, entry.date, entry.amountCents, estimateCents,
+          share.lines[index].deductibleCents);
+      });
+      return id;
+    };
+    return nested ? run() : write(run);
+  }
+
+  function changeClaimStatus(patientId, claimId, body) {
+    requireBody(body);
+    const transition = claimTransitions.get(body.action);
+    if (!transition) throw new TypeError('Operazione sulla pratica non valida.');
+    requireVersion(body.version);
+    if (body.reason !== undefined && (typeof body.reason !== 'string' || body.reason.length > 300)) {
+      throw new TypeError('Indica un motivo di massimo 300 caratteri.');
+    }
+    const [from, to] = transition;
+    let paidCents = null;
+    if (body.action === 'pay') {
+      if (!nonnegativeInteger(body.paidCents)) throw new TypeError('Inserisci l’importo pagato in centesimi interi.');
+      requireDate(body.date);
+      paidCents = body.paidCents;
+    }
+    return write(() => transition_(patientId, claimId, body, from, to, paidCents));
+  }
+
+  // Applica il passaggio di stato nella transazione del chiamante.
+  function transition_(patientId, claimId, body, from, to, paidCents) {
+    {
+      const claim = readClaim.get(patientId, claimId);
+      if (!claim) throw new ClaimError(404, 'Pratica non trovata per questo paziente.');
+      if (claim.version !== body.version) throw new ClaimError(409, 'La pratica è cambiata. Aggiorna l’elenco e riprova.');
+      if (claim.status !== from) throw new ClaimError(409, 'Operazione non consentita nello stato attuale della pratica.');
+      if (paidCents !== null && paidCents > claim.feeCents) {
+        throw new TypeError('L’importo pagato supera il totale della pratica.');
+      }
+      const now = new Date().toISOString();
+      let paymentEntryId = null;
+      if (paidCents) {
+        if (!account) throw new Error('Contabilità non disponibile per registrare il pagamento.');
+        const label = ('Pagamento assicurazione · ' + claim.insurer).slice(0, 120);
+        paymentEntryId = account.recordInsurancePayment(patientId, { amountCents: paidCents, date: body.date, label }).id;
+      }
+      const changed = changeClaim.run(to, body.action === 'send' ? now : null, ['send'].includes(body.action) ? null : now,
+        paidCents, paymentEntryId, patientId, claimId, body.version, from).changes;
+      if (!changed) throw new ClaimError(409, 'La pratica è cambiata. Aggiorna l’elenco e riprova.');
+      if (body.action === 'deny' && typeof body.reason === 'string' && body.reason.trim()) {
+        setDenial.run(body.reason.trim().slice(0, 300), claimId);
+      }
+      return to;
+    }
+  }
+
+  // Ripresenta una pratica respinta come nuova bozza con gli stessi addebiti; l'originale resta collegata.
+  const setDenial = db.prepare('UPDATE insurance_claims SET denial_reason = ? WHERE id = ?');
+  const claimSource = db.prepare(`SELECT coverage_id AS coverageId, status, version, resubmitted_as AS resubmittedAs
+    FROM insurance_claims WHERE patient_id = ? AND id = ?`);
+  const claimEntries = db.prepare('SELECT entry_id AS entryId FROM insurance_claim_lines WHERE claim_id = ? ORDER BY position');
+  const setResubmitted = db.prepare('UPDATE insurance_claims SET resubmitted_as = ? WHERE id = ?');
+  const markResubmitted = db.prepare('UPDATE insurance_claims SET resubmitted_as = ?, version = version + 1 WHERE id = ? AND version = ?');
+  function resubmitClaim(patientId, claimId, body) {
+    requireBody(body);
+    requireVersion(body.version);
+    const source = claimSource.get(patientId, claimId);
+    if (!source) throw new ClaimError(404, 'Pratica non trovata per questo paziente.');
+    if (source.status !== 'denied' || source.resubmittedAs) throw new ClaimError(409, 'Si può ripresentare una sola volta una pratica respinta.');
+    if (source.version !== body.version) throw new ClaimError(409, 'La pratica è cambiata. Aggiorna l’elenco e riprova.');
+    const entryIds = claimEntries.all(claimId).map(row => row.entryId);
+    return write(() => {
+      if (!markResubmitted.run('pending', claimId, body.version).changes) {
+        throw new ClaimError(409, 'La pratica è cambiata. Aggiorna l’elenco e riprova.');
+      }
+      const created = createClaim(patientId, { coverageId: source.coverageId, entryIds }, { nested: true });
+      setResubmitted.run(created, claimId);
+      return created;
+    });
+  }
+
+  // Elenco di lavoro: pratiche aperte di tutti i pazienti, dalla più vecchia.
+  let worklistQuery;
+  function worklist({ status = 'open' } = {}) {
+    const statuses = status === 'open' ? ['draft', 'sent'] : [status];
+    if (!statuses.every(item => claimStatuses.includes(item))) throw new TypeError('Stato della pratica non valido.');
+    worklistQuery ??= db.prepare(`
+      SELECT c.id, c.patient_id AS patientId, p.first_name AS firstName, p.last_name AS lastName, i.insurer, i.ordinal,
+        c.status, c.service_date AS serviceDate, c.fee_cents AS feeCents, c.estimate_cents AS estimateCents,
+        c.created_at AS createdAt, c.sent_at AS sentAt, c.version
+      FROM insurance_claims c JOIN patients p ON p.id = c.patient_id JOIN patient_insurance i ON i.id = c.coverage_id
+      WHERE c.status IN (SELECT value FROM json_each(?)) ORDER BY COALESCE(c.sent_at, c.created_at), c.id LIMIT 500
+    `);
+    const now = Date.now();
+    return worklistQuery.all(JSON.stringify(statuses)).map(({ sentAt, ...row }) => ({
+      ...row, ...(sentAt !== null && { sentAt }),
+      ageDays: Math.floor((now - Date.parse(sentAt ?? row.createdAt)) / 86_400_000),
+    }));
+  }
+
+  // Esito dei pagamenti di più pratiche inviate (rimessa): tutto o niente.
+  function remit(body) {
+    requireBody(body);
+    const { payments } = body;
+    if (!Array.isArray(payments) || payments.length < 1 || payments.length > 200) {
+      throw new TypeError('Indica da 1 a 200 pagamenti.');
+    }
+    const seen = new Set();
+    for (const [index, payment] of payments.entries()) {
+      if (!payment || typeof payment.claimId !== 'string' || typeof payment.patientId !== 'string'
+        || !nonnegativeInteger(payment.paidCents) || !Number.isSafeInteger(payment.version)) {
+        throw new TypeError(`Pagamento ${index + 1}: dati non validi.`);
+      }
+      if (seen.has(payment.claimId)) throw new TypeError(`Pagamento ${index + 1}: pratica ripetuta.`);
+      seen.add(payment.claimId);
+      requireDate(payment.date);
+    }
+    return write(() => {
+      let totalCents = 0;
+      for (const payment of payments) {
+        transition_(payment.patientId, payment.claimId, { ...payment, action: 'pay' }, 'sent', 'paid', payment.paidCents);
+        totalCents += payment.paidCents;
+      }
+      return { paid: payments.length, totalCents };
+    });
+  }
+
+  return { worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, claimable, listClaims, createClaim, changeClaimStatus, claimStatuses };
 }

@@ -1,0 +1,110 @@
+import { portuguese } from './messages-pt.mjs';
+
+const languages = new Map([
+  ['it-IT', 'Italiano'],
+  ['pt-AO', 'Português (Angola)'],
+  ['pt-PT', 'Português (Portugal)'],
+]);
+
+export const defaultLocale = 'it-IT';
+export const locale = normalizeLocale(globalThis.document?.documentElement.lang) ?? defaultLocale;
+
+export function normalizeLocale(value) {
+  const tag = value?.trim().toLowerCase().replaceAll('_', '-');
+  if (tag === 'pt-ao') return 'pt-AO';
+  if (tag === 'pt-pt' || tag === 'pt') return 'pt-PT';
+  if (tag === 'it-it' || tag === 'it') return 'it-IT';
+  return null;
+}
+
+export function requestLocale(cookie, acceptLanguage) {
+  const preference = cookie?.split(';').map(value => value.trim()).find(value => value.startsWith('odw-locale='));
+  const saved = normalizeLocale(preference?.slice('odw-locale='.length));
+  if (saved) return saved;
+  const requested = (acceptLanguage ?? '').split(',').map(entry => {
+    const [tag, ...parameters] = entry.split(';').map(value => value.trim());
+    const quality = parameters.find(value => value.startsWith('q='));
+    return { locale: normalizeLocale(tag), quality: quality ? Number(quality.slice(2)) : 1 };
+  });
+  return requested.filter(entry => entry.locale && entry.quality > 0 && entry.quality <= 1)
+    .sort((left, right) => right.quality - left.quality)[0]?.locale ?? defaultLocale;
+}
+
+const angolanWords = new Map([
+  ['Palavra-passe', 'Senha'], ['palavra-passe', 'senha'],
+  ['Aç', 'Acç'], ['aç', 'acç'],
+  ['Ativ', 'Activ'], ['ativ', 'activ'],
+  ['Atual', 'Actual'], ['atual', 'actual'],
+  ['Ato', 'Acto'], ['ato', 'acto'],
+  ['Extração', 'Extracção'],
+  ['Selecion', 'Seleccion'], ['selecion', 'seleccion'],
+  ['correta', 'correcta'],
+]);
+
+function inAngolanPortuguese(text) {
+  return text.replace(/\b(?:[Pp]alavra-passe|[Aa]ç|[Aa]tiv|[Aa]tual|[Aa]to(?=s?\b)|Extração\b|[Ss]elecion|correta\b)/gu,
+    word => angolanWords.get(word));
+}
+
+export function translate(language, message, ...values) {
+  const key = message.trim();
+  const translated = language !== defaultLocale && Object.hasOwn(portuguese, key) ? portuguese[key] : key;
+  const localized = language === 'pt-AO' && translated !== key ? inAngolanPortuguese(translated) : translated;
+  return message.replace(key, () => localized.replace(/\{(\d+)\}/g, (placeholder, index) => values[index] ?? placeholder));
+}
+
+export function t(message, ...values) {
+  return translate(locale, message, ...values);
+}
+
+const escapeHtml = text => text.replace(/[&<>"']/g, char => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[char]);
+
+// Only static application markup is passed here. User content is rendered separately with textContent.
+export function translateMarkup(markup, language = locale) {
+  const render = value => {
+    const translated = translate(language, value);
+    return translated === value ? value : escapeHtml(translated);
+  };
+  return markup.replace(/<!--[\s\S]*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|[^<]+/g, token => {
+    if (token.startsWith('<!--')) return token;
+    if (!token.startsWith('<')) return render(token);
+    return token.replace(/(\s(?:aria-label|title|placeholder|alt)=")([^"]*)"/g,
+      (_, opening, value) => opening + render(value) + '"');
+  });
+}
+
+export function renderLocalizedPage(markup, language, path) {
+  const options = [...languages].map(([value, name]) =>
+    `<option value="${value}" lang="${value}"${value === language ? ' selected' : ''}>${name}</option>`).join('');
+  const label = escapeHtml(translate(language, 'Lingua'));
+  const submit = escapeHtml(translate(language, 'Cambia lingua'));
+  const picker = `<form class="locale-picker" method="get" action="${path}">
+    <label for="app-locale">${label}</label>
+    <select id="app-locale" name="lang">${options}</select>
+    <button type="submit">${submit}</button>
+  </form>`;
+  return translateMarkup(markup, language)
+    .replace('<html lang="it">', `<html lang="${language}">`)
+    .replace('<div data-language-picker></div>', picker);
+}
+
+const dynamicErrors = [
+  [/^Voce (\d+): (dati non validi\.|scegli prestazione e priorità valide\.|scegli un dente con numerazione FDI valida\.|inserisci una quantità e un prezzo unitario validi\.)$/,
+    (language, [number, detail]) => translate(language, 'Voce {0}: ' + detail, number)],
+  [/^([^:]+): (inserisci un testo valido\.|campo obbligatorio\.)$/,
+    (language, [field, detail]) => translate(language, '{0}: ' + detail, translate(language, field))],
+  [/^([^:]+): (inserisci al massimo|inserisci un testo di massimo) (\d+) (caratteri(?: senza caratteri di controllo)?\.)$/,
+    (language, [field, detail, maximum, unit]) =>
+      translate(language, '{0}: ' + detail + ' {1} ' + unit, translate(language, field), maximum)],
+];
+
+export function translateError(language, message) {
+  if (language === defaultLocale) return message;
+  for (const [pattern, render] of dynamicErrors) {
+    const match = pattern.exec(message);
+    if (match) return render(language, match.slice(1));
+  }
+  return translate(language, message);
+}

@@ -269,3 +269,33 @@
   .clinical-form-split { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
   .clinical-tooth-controls label { width: 100%; }
 }
+
+.clinical-records { display: grid; gap: .75rem; grid-column: 1 / -1; }
+.perio-scroll { overflow-x: auto; border: 1px solid #dce5df; border-radius: .5rem; }
+.perio-grid { border-collapse: collapse; font-size: .78rem; min-width: 100%; }
+.perio-grid th, .perio-grid td { padding: .1rem; border-bottom: 1px solid #eef2ef; text-align: center; white-space: nowrap; }
+.perio-grid thead th { position: sticky; top: 0; background: #f3f6f3; font-weight: 650; }
+.perio-grid tbody th { position: sticky; left: 0; background: #fff; padding: 0 .4rem; }
+.perio-grid input[type="number"] { width: 2.6rem; padding: .1rem; text-align: center; }
+.perio-grid td:nth-child(8), .perio-grid td:nth-child(14), .perio-grid td:nth-child(20) { border-left: 2px solid #cfdad4; }
+.perio-warn { background: #fff4cc; }
+.perio-alert { background: #ffd9d6; font-weight: 700; }
+.perio-actions { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-top: .4rem; }
+.perio-better { color: #1d6b3a; }
+.perio-worse { color: #9b2c1f; }
+.rx-confirm { display: flex; gap: .4rem; align-items: center; color: #9b2c1f; font-weight: 650; }
+.rx-allergy { color: #9b2c1f; }
+.rx-voided { opacity: .65; }
+.rx-voided strong { text-decoration: line-through; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.perio-grid input { min-height: 0; height: 1.55rem; margin: 0; border-radius: .25rem; font-size: .78rem; box-shadow: none; }
+.perio-grid input[type="checkbox"] { width: 1rem; height: 1rem; padding: 0; accent-color: #b42318; }
+.perio-grid th, .perio-grid td { line-height: 1; }
+.perio-scroll { max-height: 26rem; overflow: auto; }
+
+.clinical-problem-form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; }
+.clinical-problem-form #problem-tooth { width: 4rem; }
+.problem-list { list-style: none; padding: 0; margin: .6rem 0 0; display: grid; gap: .4rem; }
+.problem-list li { display: flex; flex-wrap: wrap; gap: .3rem .8rem; align-items: center; padding: .35rem 0; border-bottom: 1px solid #e3e9e6; }
+.problem-list li button { margin-inline-start: auto; }
+.problem-resolved strong { text-decoration: line-through; color: #6b7a72; }

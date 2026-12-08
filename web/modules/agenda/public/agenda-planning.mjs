@@ -1,0 +1,323 @@
+import { locale, t, translateMarkup } from './i18n.mjs';
+import { availabilityLabel } from './agenda-availability.mjs';
+import { smsLabel } from './agenda-confirmations.mjs';
+
+const minuteMs = 60_000;
+const dayMs = 1440 * minuteMs;
+const dayFormat = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+const timeFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+const dateOf = time => new Date(time).toISOString().slice(0, 10);
+const clockMinute = value => {
+  const [hours, minutes] = value.split(':').map(Number);
+  return hours * 60 + minutes;
+};
+
+export function weekStart(date) {
+  const value = new Date(date + 'T00:00:00Z');
+  return dateOf(value.valueOf() - ((value.getUTCDay() + 6) % 7) * dayMs);
+}
+
+export function arrivalLabel(status) {
+  return t(status === 'seated' ? 'Accomodato' : 'In sala d’attesa');
+}
+
+function node(tag, text) {
+  const item = document.createElement(tag);
+  item.textContent = text;
+  return item;
+}
+
+function button(text, click) {
+  const action = node('button', text);
+  action.type = 'button';
+  action.addEventListener('click', click);
+  return action;
+}
+
+export function renderWeek(container, { start, appointments, providers, operatories, windows, providerId, operatoryId, onDay }) {
+  const first = Date.parse(start + 'T00:00:00Z');
+  const columns = [];
+  for (let index = 0; index < 7; index++) {
+    const time = first + index * dayMs;
+    const date = dateOf(time);
+    if (date < '2000-01-01' || date > '2099-12-31') continue;
+    const startMinute = time / minuteMs;
+    const endMinute = startMinute + 1440;
+    const column = node('section', '');
+    const heading = node('h3', '');
+    heading.append(button(dayFormat.format(time), () => onDay(date)));
+    column.append(heading);
+    for (const appointment of appointments) {
+      if (appointment.startMinute >= endMinute || appointment.startMinute + appointment.pattern.length * 5 <= startMinute
+        || (providerId && appointment.providerId !== providerId) || (operatoryId && appointment.operatoryId !== operatoryId)) continue;
+      const chair = operatories.find(item => item.id === appointment.operatoryId)?.name;
+      const provider = providers.find(item => item.id === appointment.providerId)?.name;
+      const label = [timeFormat.format(appointment.startMinute * minuteMs), appointment.patientName, chair, provider,
+        appointment.status === 'broken' ? t('Annullato') : appointment.status === 'completed' ? t('Appuntamento completato') : '',
+        appointment.arrivalStatus && arrivalLabel(appointment.arrivalStatus)];
+      column.append(node('p', label.filter(Boolean).join(' · ')));
+    }
+    for (const window of windows) {
+      if (window.startMinute < startMinute || window.startMinute >= endMinute
+        || (providerId && window.providerId && window.providerId !== providerId)
+        || (operatoryId && window.operatoryId && window.operatoryId !== operatoryId)) continue;
+      const item = node('p', availabilityLabel(window, providers, operatories));
+      item.className = 'week-window';
+      column.append(item);
+    }
+    columns.push(column);
+  }
+  container.replaceChildren(...columns);
+}
+
+export function mountAgendaPlanning({ container, request, resources, onSlot, onArrivalChanged }) {
+  container.innerHTML = translateMarkup(`
+    <dialog aria-labelledby="planning-title">
+      <h2 id="planning-title"></h2>
+      <form class="fields" data-panel="openings">
+        <div class="inline-fields">
+          <label>Da <input name="from" type="date" required></label>
+          <label>A <input name="to" type="date" required></label>
+        </div>
+        <div class="inline-fields">
+          <label>Inizio UTC <input name="start" type="time" value="08:00" required></label>
+          <label>Fine UTC <input name="end" type="time" value="18:00" required></label>
+        </div>
+        <div class="inline-fields">
+          <label>Operatore <select name="providerId"></select></label>
+          <label>Poltrona <select name="operatoryId"></select></label>
+        </div>
+        <label>Durata (minuti) <input name="duration" type="number" min="5" max="540" step="5" value="30" required></label>
+        <div><button class="primary" type="submit">Cerca orari</button></div>
+      </form>
+      <form class="fields" data-panel="wait-add">
+        <p data-patient></p>
+        <div class="inline-fields">
+          <label>Da <input name="from" type="date" required></label>
+          <label>A <input name="to" type="date" required></label>
+        </div>
+        <div><button class="primary" type="submit">Aggiungi alla lista</button></div>
+      </form>
+      <form class="fields" data-panel="reminder">
+        <p data-patient></p>
+        <label>Ore di anticipo <input name="leadHours" type="number" min="1" max="168" value="24" required></label>
+        <label class="planning-consent"><input name="consent" type="checkbox" required> Il paziente acconsente a ricevere il promemoria via SMS.</label>
+        <label class="planning-consent"><input name="keepOnMove" type="checkbox"> Riprogramma l’SMS se cambia l’orario</label>
+        <div class="dialog-actions">
+          <button type="button" data-disable>Disattiva</button>
+          <button type="submit" class="primary">Programma SMS</button>
+        </div>
+      </form>
+      <p class="feedback" role="status" hidden></p>
+      <ul class="availability-windows"></ul>
+      <div class="dialog-actions"><button type="button" data-close>Chiudi</button></div>
+    </dialog>
+  `);
+  const dialog = container.querySelector('dialog');
+  const title = container.querySelector('h2');
+  const openingForm = container.querySelector('[data-panel="openings"]');
+  const waitForm = container.querySelector('[data-panel="wait-add"]');
+  const reminderForm = container.querySelector('[data-panel="reminder"]');
+  const reminderSubmit = reminderForm.querySelector('button[type="submit"]');
+  const disableReminder = container.querySelector('[data-disable]');
+  const feedback = container.querySelector('.feedback');
+  const list = container.querySelector('ul');
+  let appointment;
+  let entry;
+  let moving;
+  let busy = false;
+
+  function message(text = '', error = false) {
+    feedback.hidden = !text;
+    feedback.textContent = text;
+    feedback.classList.toggle('error', error);
+  }
+
+  function show(label, form) {
+    title.textContent = t(label);
+    for (const panel of [openingForm, waitForm, reminderForm]) panel.hidden = panel !== form;
+    list.replaceChildren();
+    message();
+    if (!dialog.open) dialog.showModal();
+  }
+
+  async function perform(task) {
+    if (busy) return;
+    busy = true;
+    dialog.setAttribute('aria-busy', 'true');
+    message();
+    try { await task(); } catch (error) { message(error.message, true); } finally {
+      busy = false;
+      dialog.removeAttribute('aria-busy');
+    }
+  }
+
+  function addResult(text, ...actions) {
+    const row = node('li', text);
+    row.append(...actions);
+    list.append(row);
+  }
+
+  function openSearch(date, waiting, visit) {
+    entry = waiting;
+    moving = visit;
+    openingForm.reset();
+    const { from, to, providerId, operatoryId, duration } = openingForm.elements;
+    const available = resources();
+    providerId.replaceChildren(new Option(t('Nessun operatore assegnato'), ''),
+      new Option(t('Qualsiasi operatore disponibile'), '*'), ...available.providers.map(item => new Option(item.name, item.id)));
+    operatoryId.replaceChildren(new Option(t('Qualsiasi poltrona'), ''), ...available.operatories.map(item => new Option(item.name, item.id)));
+    const today = dateOf(Date.now());
+    from.value = waiting ? dateOf(Math.max(waiting.fromMinute * minuteMs, Date.parse(today))) : (date < today ? today : date);
+    to.value = waiting ? dateOf(waiting.toMinute * minuteMs - 1) : dateOf(Date.parse(from.value) + 6 * dayMs);
+    from.min = to.min = waiting ? from.value : today;
+    from.max = to.max = waiting ? to.value : '2099-12-31';
+    providerId.value = waiting?.providerId ?? visit?.providerId ?? '';
+    providerId.disabled = Boolean(waiting?.providerId);
+    duration.value = waiting?.duration ?? (visit ? visit.pattern.length * 5 : 30);
+    duration.readOnly = Boolean(waiting);
+    show('Cerca primo posto libero', openingForm);
+  }
+
+  openingForm.addEventListener('submit', event => {
+    event.preventDefault();
+    perform(async () => {
+      list.replaceChildren();
+      const { from, to, start, end, providerId, operatoryId, duration } = openingForm.elements;
+      const params = new URLSearchParams({
+        from: from.value, to: to.value, operatoryId: operatoryId.value,
+        duration: duration.value, dailyStart: clockMinute(start.value), dailyEnd: end.value === '00:00' ? 1440 : clockMinute(end.value),
+      });
+      if (providerId.value === '*') params.set('providerMode', 'any');
+      else if (providerId.value) params.set('providerId', providerId.value);
+      if (entry) params.set('before', entry.toMinute);
+      if (moving) params.set('appointmentId', moving.id);
+      const { slots } = await request('/api/agenda/openings?' + params);
+      if (!slots.length) message(t('Nessun orario disponibile.'));
+      const { operatories, providers } = resources();
+      for (const slot of slots) {
+        const time = slot.startMinute * minuteMs;
+        const chair = operatories.find(item => item.id === slot.operatoryId)?.name;
+        const provider = providers.find(item => item.id === slot.providerId)?.name;
+        addResult([dayFormat.format(time), timeFormat.format(time), chair, provider].filter(Boolean).join(' · '),
+          button(t('Usa orario'), () => { dialog.close(); onSlot(slot, entry, moving); }));
+      }
+    });
+  });
+
+  async function loadWaitlist() {
+    list.replaceChildren();
+    const { entries } = await request('/api/agenda/waitlist');
+    if (!entries.length) message(t('Lista d’attesa vuota.'));
+    for (const waiting of entries) {
+      const label = [waiting.firstName + ' ' + waiting.lastName, dayFormat.format(waiting.startMinute * minuteMs)].join(' · ');
+      addResult(label, button(t('Cerca anticipo'), () => openSearch('', waiting)),
+        button(t('Rimuovi'), () => perform(async () => {
+          await request('/api/agenda/waitlist/' + waiting.id, { method: 'DELETE' });
+          await loadWaitlist();
+        })));
+    }
+  }
+
+  async function loadArrivals(date, canEdit) {
+    list.replaceChildren();
+    const { entries, operatories } = await request('/api/agenda/arrivals?' + new URLSearchParams({ date }));
+    if (!entries.length) message(t('Nessun paziente in sala d’attesa o accomodato.'));
+    for (const visit of entries) {
+      const chair = operatories.find(item => item.id === visit.operatoryId)?.name;
+      const elapsed = Math.max(0, Math.floor((Date.now() - Date.parse(visit.arrivedAt)) / minuteMs));
+      const status = visit.arrivalStatus === 'seated' ? arrivalLabel(visit.arrivalStatus)
+        : t('In attesa da {0} min', elapsed);
+      const mutate = state => perform(async () => {
+        await request('/api/agenda/' + visit.id + '/arrival', {
+          method: 'PATCH', body: { version: visit.version, status: state },
+        });
+        onArrivalChanged();
+        await loadArrivals(date, canEdit);
+      });
+      addResult([visit.patientName, chair, status].filter(Boolean).join(' · '), ...(canEdit ? [
+        visit.arrivalStatus === 'arrived' ? button(t('Fai accomodare'), () => mutate('seated'))
+          : button(t('Riporta in attesa'), () => mutate('arrived')),
+        button(t('Annulla arrivo'), () => mutate('expected')),
+      ] : []));
+    }
+    if (entries.length) addResult('', button(t('Aggiorna elenco'), () => perform(() => loadArrivals(date, canEdit))));
+  }
+
+  waitForm.addEventListener('submit', event => {
+    event.preventDefault();
+    perform(async () => {
+      const { from, to } = waitForm.elements;
+      await request('/api/agenda/waitlist', { method: 'POST', body: { appointmentId: appointment.id, from: from.value, to: to.value } });
+      show('Lista d’attesa');
+      await loadWaitlist();
+    });
+  });
+
+  function showReminder(state) {
+    reminderSubmit.disabled = !state.enabled || ['sending', 'sent', 'confirmed', 'expired', 'suppressed'].includes(state.state);
+    disableReminder.disabled = state.state === 'off';
+    reminderForm.elements.leadHours.value = state.leadMinutes ? state.leadMinutes / 60 : 24;
+    reminderForm.elements.keepOnMove.checked = Boolean(state.keepOnMove);
+    const label = state.enabled ? smsLabel(state.state) : t('Gateway SMS non configurato.');
+    const schedule = state.enabled && state.state === 'pending' && Number.isSafeInteger(state.dueMinute)
+      ? ' ' + t('Invio previsto dal {0} UTC.', new Intl.DateTimeFormat(locale, {
+        dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC',
+      }).format(Math.max(Date.now(), state.dueMinute * minuteMs))) : '';
+    message(label + schedule);
+  }
+
+  function setReminder(leadHours, consent, keepOnMove) {
+    perform(async () => {
+      const state = await request('/api/agenda/' + appointment.id + '/reminder', {
+        method: 'PUT', body: { leadHours, consent, keepOnMove },
+      });
+      showReminder(state);
+    });
+  }
+
+  reminderForm.addEventListener('submit', event => {
+    event.preventDefault();
+    setReminder(reminderForm.elements.leadHours.valueAsNumber, reminderForm.elements.consent.checked,
+      reminderForm.elements.keepOnMove.checked);
+  });
+  disableReminder.addEventListener('click', () => setReminder(null));
+  container.querySelector('[data-close]').addEventListener('click', () => { if (!busy) dialog.close(); });
+  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  return {
+    openSearch,
+    openWaitlist() { show('Lista d’attesa'); perform(loadWaitlist); },
+    openArrivals(date, canEdit) { show('Sala d’attesa'); perform(() => loadArrivals(date, canEdit)); },
+    openMatches(slot) {
+      show('Pazienti compatibili con la fascia');
+      perform(async () => {
+        const { entries } = await request('/api/agenda/waitlist-matches?' + new URLSearchParams(slot));
+        if (!entries.length) message(t('Nessun paziente in lista è compatibile con questa fascia.'));
+        for (const waiting of entries) {
+          addResult(t('{0} · {1} · {2} minuti', waiting.firstName + ' ' + waiting.lastName,
+            timeFormat.format(waiting.slotStartMinute * minuteMs), waiting.duration),
+            button(t('Anticipa visita'), () => {
+              dialog.close();
+              onSlot({ ...slot, startMinute: waiting.slotStartMinute, duration: waiting.duration, providerId: waiting.providerId }, waiting);
+            }));
+        }
+      });
+    },
+    addWaitlist(visit) {
+      appointment = visit;
+      waitForm.querySelector('[data-patient]').textContent = visit.patientName;
+      waitForm.elements.from.value = dateOf(Date.now());
+      waitForm.elements.to.value = dateOf(visit.startMinute * minuteMs);
+      show('Aggiungi alla lista d’attesa', waitForm);
+    },
+    openReminder(visit) {
+      appointment = visit;
+      reminderForm.reset();
+      reminderSubmit.disabled = true;
+      disableReminder.disabled = true;
+      reminderForm.querySelector('[data-patient]').textContent = visit.patientName;
+      show('Promemoria SMS', reminderForm);
+      perform(async () => showReminder(await request('/api/agenda/' + visit.id + '/reminder')));
+    },
+  };
+}

@@ -1,9 +1,14 @@
+import { locale, t } from './i18n.mjs';
+import { confirmationLabel } from './agenda-confirmations.mjs';
+import { availabilityLabel } from './agenda-availability.mjs';
+import { arrivalLabel } from './agenda-planning.mjs';
+
 const minutesPerDay = 24 * 60;
 const millisecondsPerMinute = 60_000;
 const pixelsPerMinute = 1.2;
 const minimumCardHeight = 32;
-const utcTime = new Intl.DateTimeFormat('it-IT', { timeZone: 'UTC', timeStyle: 'short' });
-const utcDateTime = new Intl.DateTimeFormat('it-IT', { timeZone: 'UTC', dateStyle: 'short', timeStyle: 'short' });
+const utcTime = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', timeStyle: 'short' });
+const utcDateTime = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', dateStyle: 'short', timeStyle: 'short' });
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -58,21 +63,26 @@ function minuteLabel(minute, dayStart) {
     : utcTime.format(minute * millisecondsPerMinute);
 }
 
-function showActions(popover, button, item, chairName, dayStart, onAction) {
+export function appointmentStatusLabel(status) {
+  if (status === 'completed') return t('Appuntamento completato');
+  return status === 'broken' ? t('Annullato') : t('Prenotato');
+}
+
+function showActions(popover, button, item, chairName, provider, dayStart, actionsFor, onAction) {
   const { appointment, start, end } = item;
-  const broken = appointment.status === 'broken';
   const heading = element('h3', 'agenda-grid__popover-name', appointment.patientName);
   const when = minuteLabel(start, dayStart) + '–' + minuteLabel(end, dayStart);
-  const details = element('p', 'agenda-grid__popover-details', chairName + ' · ' + when + ' UTC');
-  const status = element('p', 'agenda-grid__popover-status', broken ? 'Annullato' : 'Prenotato');
+  const details = element('p', 'agenda-grid__popover-details', [chairName, when + ' UTC', provider].filter(Boolean).join(' · '));
+  const status = element('p', 'agenda-grid__popover-status', [
+    appointmentStatusLabel(appointment.status),
+    ...(appointment.arrivalStatus ? [arrivalLabel(appointment.arrivalStatus)] : []),
+    ...(appointment.confirmationStatus ? [confirmationLabel(appointment.confirmationStatus)] : []),
+  ].join(' · '));
   const actions = element('div', 'agenda-grid__popover-actions');
-  const choices = !onAction || broken ? [] : [['Sposta', 'move'], ['Annulla', 'cancel']];
-  if (onAction) choices.push(['Elimina', 'delete']);
-
-  for (const [label, mode] of choices) {
+  for (const [label, mode] of actionsFor(appointment)) {
     const action = element('button', 'agenda-grid__popover-action', label);
     action.type = 'button';
-    action.setAttribute('aria-label', label + ' appuntamento di ' + appointment.patientName);
+    action.setAttribute('aria-label', label + t(' appuntamento di ') + appointment.patientName);
     action.addEventListener('click', () => {
       popover.hidePopover();
       button.focus();
@@ -82,7 +92,7 @@ function showActions(popover, button, item, chairName, dayStart, onAction) {
   }
   const close = element('button', 'agenda-grid__popover-close', '×');
   close.type = 'button';
-  close.setAttribute('aria-label', 'Chiudi azioni appuntamento');
+  close.setAttribute('aria-label', t('Chiudi azioni appuntamento'));
   close.addEventListener('click', () => {
     popover.hidePopover();
     button.focus();
@@ -93,7 +103,7 @@ function showActions(popover, button, item, chairName, dayStart, onAction) {
   initialFocus.focus();
 }
 
-function renderCard(item, chairName, dayStart, popover, onAction) {
+function renderCard(item, chairName, provider, dayStart, popover, actionsFor, onAction) {
   const { appointment, start, end, top, height, lane, lanes } = item;
   const broken = appointment.status === 'broken';
   const range = (start < dayStart ? '← ' : '') + utcTime.format(Math.max(start, dayStart) * millisecondsPerMinute)
@@ -101,19 +111,23 @@ function renderCard(item, chairName, dayStart, popover, onAction) {
     + (end > dayStart + minutesPerDay ? ' →' : '');
   const button = element('button', 'agenda-grid__event' + (broken ? ' agenda-grid__event--broken' : ''));
   button.type = 'button';
+  if (appointment.confirmationStatus) button.dataset.confirmation = appointment.confirmationStatus;
   button.style.setProperty('--event-top', top + 'px');
   button.style.setProperty('--event-height', height + 'px');
   button.style.setProperty('--event-lane', lane);
   button.style.setProperty('--event-lanes', lanes);
   const realRange = minuteLabel(start, dayStart) + '–' + minuteLabel(end, dayStart);
-  const description = appointment.patientName + ', ' + chairName + ', ' + realRange
-    + ' UTC, ' + (broken ? 'annullato' : 'prenotato');
-  button.setAttribute('aria-label', 'Azioni per ' + description);
+  const confirmation = appointment.confirmationStatus ? confirmationLabel(appointment.confirmationStatus) : '';
+  const arrival = appointment.arrivalStatus && arrivalLabel(appointment.arrivalStatus);
+  const description = [appointment.patientName, chairName, provider, realRange + ' UTC',
+    appointmentStatusLabel(appointment.status), arrival, confirmation].filter(Boolean).join(', ');
+  button.setAttribute('aria-label', t('Azioni per ') + description);
   button.title = description;
   const title = element('span', 'agenda-grid__event-name', appointment.patientName);
-  const time = element('span', 'agenda-grid__event-time', (broken ? 'Annullato · ' : '') + range);
+  const prefix = appointment.status === 'scheduled' ? '' : appointmentStatusLabel(appointment.status) + ' · ';
+  const time = element('span', 'agenda-grid__event-time', [prefix + range, provider, arrival, confirmation].filter(Boolean).join(' · '));
   button.append(title, time);
-  button.addEventListener('click', () => showActions(popover, button, item, chairName, dayStart, onAction));
+  button.addEventListener('click', () => showActions(popover, button, item, chairName, provider, dayStart, actionsFor, onAction));
   return button;
 }
 
@@ -127,25 +141,26 @@ function renderRuler() {
   return ruler;
 }
 
-export function renderAgendaGrid(container, { appointments, operatories, date, onAction, onSlot }) {
+export function renderAgendaGrid(container, { appointments, operatories, providers = [], windows = [], date, actionsFor, onAction, onSlot }) {
   const oldViewport = container.querySelector('.agenda-grid__viewport');
   const keepScroll = oldViewport?.dataset.date === date;
   const scrollLeft = oldViewport?.scrollLeft ?? 0;
   const scrollTop = oldViewport?.scrollTop ?? 0;
   const dayStart = Date.parse(date + 'T00:00:00Z') / millisecondsPerMinute;
   const byChair = new Map(operatories.map(({ id }) => [id, []]));
+  const providerNames = new Map(providers.map(({ id, name }) => [id, name]));
   for (const appointment of appointments) byChair.get(appointment.operatoryId)?.push(appointment);
 
   const viewport = element('div', 'agenda-grid__viewport');
   viewport.dataset.date = date;
   viewport.tabIndex = 0;
   viewport.setAttribute('role', 'region');
-  viewport.setAttribute('aria-label', 'Agenda per poltrona, orari in UTC');
+  viewport.setAttribute('aria-label', t('Agenda per poltrona, orari in UTC'));
   const canvas = element('div', 'agenda-grid__canvas');
   const popover = element('div', 'agenda-grid__popover');
   popover.popover = 'auto';
   popover.setAttribute('role', 'region');
-  popover.setAttribute('aria-label', 'Azioni appuntamento');
+  popover.setAttribute('aria-label', t('Azioni appuntamento'));
 
   canvas.append(renderRuler());
   let first = Infinity;
@@ -159,8 +174,8 @@ export function renderAgendaGrid(container, { appointments, operatories, date, o
     if (onSlot) {
       const add = element('button', 'agenda-grid__add', '+');
       add.type = 'button';
-      add.setAttribute('aria-label', 'Prenota in ' + name);
-      add.title = 'Prenota in ' + name;
+      add.setAttribute('aria-label', t('Prenota in ') + name);
+      add.title = t('Prenota in ') + name;
       add.addEventListener('click', () => onSlot({ operatoryId: id, startMinute: dayStart + 9 * 60 }));
       heading.append(add);
       track.classList.add('agenda-grid__track--bookable');
@@ -171,9 +186,21 @@ export function renderAgendaGrid(container, { appointments, operatories, date, o
         onSlot({ operatoryId: id, startMinute: dayStart + Math.floor(minute / 5) * 5 });
       });
     }
+    for (const window of windows.filter(window => window.kind === 'block' && window.operatoryId === id)) {
+      const top = (window.startMinute - dayStart) * pixelsPerMinute;
+      const height = (window.endMinute - window.startMinute) * pixelsPerMinute;
+      const informational = window.blocking === 0;
+      const block = element('span', 'agenda-grid__block' + (informational ? ' agenda-grid__block--informative' : ''),
+        window.reason || t(informational ? 'Fascia informativa' : 'Blocco'));
+      block.title = availabilityLabel(window, providers, operatories);
+      block.style.top = top + 'px';
+      block.style.height = height + 'px';
+      track.append(block);
+      first = Math.min(first, top);
+    }
     for (const item of items) {
       first = Math.min(first, item.top);
-      track.append(renderCard(item, name, dayStart, popover, onAction));
+      track.append(renderCard(item, name, providerNames.get(item.appointment.providerId), dayStart, popover, actionsFor, onAction));
     }
     column.append(heading, track);
     canvas.append(column);

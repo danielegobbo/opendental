@@ -1,0 +1,274 @@
+import { randomUUID } from 'node:crypto';
+
+export class PatientError extends Error {
+  constructor(status, message, details) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+const fold = value => value.normalize('NFKD').replace(/\p{M}/gu, '').toUpperCase().replace(/\s+/gu, ' ').trim();
+const digits = value => value.replace(/\D/g, '');
+const languageCodes = new Set(['', 'it-IT', 'pt-AO', 'pt-PT']);
+const extendedFields = ['email', 'address', 'city', 'postalCode', 'country', 'preferredLanguage', 'reference'];
+const profileFields = ['firstName', 'lastName', 'birthDate', 'phone', ...extendedFields];
+
+function field(value, label, maximum) {
+  if (typeof value !== 'string' || value.trim().length > maximum || /\p{Cc}/u.test(value)) {
+    throw new TypeError(label + ': inserisci un testo di massimo ' + maximum + ' caratteri senza caratteri di controllo.');
+  }
+  return value.trim();
+}
+
+function extension(input) {
+  const email = field(input.email ?? '', 'E-mail', 160);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) throw new TypeError('Inserisci un indirizzo e-mail valido.');
+  const preferredLanguage = input.preferredLanguage ?? '';
+  if (!languageCodes.has(preferredLanguage)) throw new TypeError('Seleziona una lingua di contatto valida.');
+  return {
+    email, preferredLanguage,
+    address: field(input.address ?? '', 'Indirizzo', 140),
+    city: field(input.city ?? '', 'Città', 80),
+    postalCode: field(input.postalCode ?? '', 'Codice postale', 20),
+    country: field(input.country ?? '', 'Paese', 80),
+    reference: field(input.reference ?? '', 'Numero scheda', 32),
+  };
+}
+
+export function attachPatientRegistry(db, { write, patients, hasFutureVisits, isHouseholdContact, onChanged }) {
+  db.function('registry_fold', { deterministic: true }, fold);
+  db.function('registry_digits', { deterministic: true }, digits);
+  write(() => {
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS patient_registration (
+      patient_id TEXT PRIMARY KEY NOT NULL REFERENCES patients(id),
+      version INTEGER NOT NULL DEFAULT 1,
+      email TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      city TEXT NOT NULL DEFAULT '',
+      postal_code TEXT NOT NULL DEFAULT '',
+      country TEXT NOT NULL DEFAULT '',
+      preferred_language TEXT NOT NULL DEFAULT '',
+      reference TEXT NOT NULL DEFAULT '',
+      reference_key TEXT UNIQUE,
+      archived_at TEXT,
+      duplicate_of TEXT REFERENCES patients(id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS patient_registration_events (
+      sequence INTEGER PRIMARY KEY,
+      patient_id TEXT NOT NULL REFERENCES patients(id),
+      action TEXT NOT NULL,
+      fields TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      occurred_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS patient_registration_events_patient ON patient_registration_events(patient_id, sequence DESC);
+  `);
+    const columns = db.prepare('PRAGMA table_info(patient_registration)').all();
+    if (!columns.some(column => column.name === 'duplicate_of')) {
+      db.exec('ALTER TABLE patient_registration ADD COLUMN duplicate_of TEXT REFERENCES patients(id)');
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS patient_registration_duplicate ON patient_registration(duplicate_of)');
+  });
+
+  const baseColumns = 'p.id, p.first_name AS firstName, p.last_name AS lastName, p.birth_date AS birthDate, p.phone';
+  const summaryColumns = `${baseColumns}, COALESCE(r.email, '') AS email, COALESCE(r.reference, '') AS reference, r.archived_at AS archivedAt`;
+  const joined = 'FROM patients p LEFT JOIN patient_registration r ON r.patient_id = p.id';
+  const profile = db.prepare(`SELECT ${summaryColumns}, COALESCE(r.version, 1) AS version, r.duplicate_of AS duplicateOf,
+    COALESCE(r.address, '') AS address, COALESCE(r.city, '') AS city, COALESCE(r.postal_code, '') AS postalCode,
+    COALESCE(r.country, '') AS country, COALESCE(r.preferred_language, '') AS preferredLanguage ${joined} WHERE p.id = ?`);
+  const search = db.prepare(`SELECT ${summaryColumns} ${joined}
+    WHERE ($status = 'all' OR ((r.archived_at IS NULL) = ($status = 'active')))
+      AND (instr(registry_fold(p.first_name || ' ' || p.last_name), $term) > 0
+        OR instr(registry_fold(p.last_name || ' ' || p.first_name), $term) > 0
+        OR instr(registry_fold(p.phone), $term) > 0
+        OR instr(registry_fold(COALESCE(r.email, '')), $term) > 0
+        OR instr(COALESCE(r.reference_key, ''), $term) > 0
+        OR ($phone <> '' AND instr(registry_digits(p.phone), $phone) > 0))
+    ORDER BY registry_fold(p.last_name), registry_fold(p.first_name), p.id LIMIT 26 OFFSET $offset`);
+  const duplicates = db.prepare(`SELECT ${summaryColumns} ${joined}
+    WHERE p.id <> $id
+      AND ($candidate IS NULL OR p.id = $candidate)
+      AND p.id NOT IN (SELECT value FROM json_each($reviewed))
+      AND registry_fold(p.first_name) = $firstName AND registry_fold(p.last_name) = $lastName
+      AND ((p.birth_date = $birthDate OR p.birth_date = '' OR $birthDate = '')
+        OR ($phone <> '' AND registry_digits(p.phone) = $phone)
+        OR ($email <> '' AND registry_fold(COALESCE(r.email, '')) = $email))
+    ORDER BY r.archived_at IS NOT NULL, p.id LIMIT 12`);
+  const referenceOwner = db.prepare('SELECT patient_id FROM patient_registration WHERE reference_key = ?');
+  const incomingDuplicates = db.prepare('SELECT patient_id FROM patient_registration WHERE duplicate_of = ? LIMIT 1');
+  const duplicateLink = db.prepare('UPDATE patient_registration SET duplicate_of = ? WHERE patient_id = ?');
+  const put = db.prepare(`INSERT INTO patient_registration
+    (patient_id, version, email, address, city, postal_code, country, preferred_language, reference, reference_key, archived_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET
+    version=excluded.version, email=excluded.email, address=excluded.address, city=excluded.city,
+    postal_code=excluded.postal_code, country=excluded.country, preferred_language=excluded.preferred_language,
+    reference=excluded.reference, reference_key=excluded.reference_key, archived_at=excluded.archived_at`);
+  const record = db.prepare(`INSERT INTO patient_registration_events (patient_id, action, fields, actor, occurred_at)
+    VALUES (?, ?, ?, ?, ?)`);
+  const history = db.prepare(`SELECT action, fields, actor, occurred_at AS occurredAt FROM patient_registration_events
+    WHERE patient_id = ? ORDER BY sequence DESC LIMIT 50`);
+
+  function get(id) {
+    return profile.get(id) ?? null;
+  }
+
+  function current(id, version) {
+    const patient = get(id);
+    if (!patient) throw new PatientError(404, 'Paziente non trovato.');
+    if (version !== patient.version) throw new PatientError(409, 'L’anagrafica è cambiata. Ricarica e riprova.', { code: 'stale-patient' });
+    return patient;
+  }
+
+  function saveExtension(patient, version, archivedAt) {
+    const { id, email, address, city, postalCode, country, preferredLanguage, reference } = patient;
+    const key = reference ? fold(reference) : null;
+    const owner = referenceOwner.get(key);
+    if (owner && owner.patient_id !== id) throw new PatientError(409, 'Il numero scheda è già assegnato a un paziente.');
+    put.run(id, version, email, address, city, postalCode, country, preferredLanguage, reference, key, archivedAt);
+  }
+
+  function possibleDuplicates(patient, reviewed = [], candidate = null) {
+    const phone = digits(patient.phone);
+    return duplicates.all({
+      id: patient.id ?? '', firstName: fold(patient.firstName), lastName: fold(patient.lastName),
+      birthDate: patient.birthDate, phone: phone.length >= 7 ? phone : '', email: fold(patient.email),
+      reviewed: JSON.stringify(reviewed), candidate,
+    });
+  }
+
+  function assertDuplicates(patient, acknowledged) {
+    const accepted = Array.isArray(acknowledged) ? acknowledged.filter(id => typeof id === 'string') : [];
+    const found = possibleDuplicates(patient, accepted);
+    if (found.length) {
+      throw new PatientError(409, 'Verifica i possibili duplicati prima di salvare.', { duplicates: found });
+    }
+    return accepted.length > 0 && possibleDuplicates(patient).length > 0;
+  }
+
+  function event(id, action, fields, actor) {
+    record.run(id, action, JSON.stringify(fields), actor?.name ?? 'Demo locale', new Date().toISOString());
+  }
+
+  function register(body, actor) {
+    return write(() => {
+      const base = patients.validate(body);
+      const extra = extension(body);
+      const acknowledged = assertDuplicates({ ...base, ...extra }, body.duplicateIds);
+      const patient = patients.create(base);
+      saveExtension({ ...patient, ...extra }, 1, null);
+      event(patient.id, acknowledged ? 'created-after-duplicate-check' : 'created', [], actor);
+      return get(patient.id);
+    });
+  }
+
+  function update(id, version, body, actor) {
+    return write(() => {
+      const previous = current(id, version);
+      const merged = { ...previous, ...body };
+      const next = { ...patients.validate(merged), ...extension(merged), id };
+      const fields = profileFields.filter(key => previous[key] !== next[key]);
+      if (!fields.length) return previous;
+      const checked = fields.some(key => ['firstName', 'lastName', 'birthDate', 'email', 'phone'].includes(key))
+        && assertDuplicates(next, body.duplicateIds);
+      patients.updateBase(id, next);
+      saveExtension(next, version + 1, previous.archivedAt);
+      onChanged(previous, next);
+      event(id, checked ? 'updated-after-duplicate-check' : 'updated', fields, actor);
+      return get(id);
+    });
+  }
+
+  function assertCanArchive(id) {
+    if (hasFutureVisits(id)) throw new PatientError(409, 'Annulla o completa gli appuntamenti in programma prima di archiviare il paziente.');
+    if (incomingDuplicates.get(id)) throw new PatientError(409, 'La scheda principale ha duplicati collegati.');
+    if (isHouseholdContact(id)) throw new PatientError(409, 'Sostituisci o rimuovi il referente del nucleo prima di archiviare.');
+  }
+
+  function changeStatus(id, version, archived, actor) {
+    return write(() => {
+      const patient = current(id, version);
+      if (Boolean(patient.archivedAt) === archived) return patient;
+      if (archived) assertCanArchive(id);
+      saveExtension(patient, version + 1, archived ? new Date().toISOString() : null);
+      if (!archived && patient.duplicateOf) duplicateLink.run(null, id);
+      event(id, archived ? 'archived' : 'reactivated', [], actor);
+      return get(id);
+    });
+  }
+
+  function linkDuplicate(id, version, primaryId, actor) {
+    return write(() => {
+      const patient = current(id, version);
+      const primary = get(primaryId);
+      if (primary?.archivedAt || !primary || !possibleDuplicates(patient, [], primaryId).length) {
+        throw new PatientError(400, 'Scegli una scheda principale attiva tra i possibili duplicati.');
+      }
+      assertCanArchive(id);
+      if (patient.duplicateOf === primaryId) return patient;
+      saveExtension(patient, version + 1, patient.archivedAt ?? new Date().toISOString());
+      duplicateLink.run(primaryId, id);
+      event(id, 'duplicate-linked', [], actor);
+      event(primaryId, 'duplicate-received', [], actor);
+      return get(id);
+    });
+  }
+
+  // Importazione di anagrafiche: valida ogni riga, salta i possibili duplicati e scrive tutto o niente.
+  function importPatients(rows, { apply = false, actor } = {}) {
+    const run = () => {
+      const seen = new Set();
+      const results = rows.map(({ line, values }) => {
+        try {
+          const base = patients.validate({ birthDate: '', phone: '', ...values });
+          const extra = extension(values);
+          const key = fold(base.firstName) + '|' + fold(base.lastName) + '|' + base.birthDate;
+          if (seen.has(key)) return { line, status: 'duplicate', message: 'Riga ripetuta nel file.' };
+          seen.add(key);
+          const found = possibleDuplicates({ ...base, ...extra });
+          if (found.length) return { line, status: 'duplicate', message: 'Possibile duplicato di ' + found[0].firstName + ' ' + found[0].lastName + '.' };
+          if (extra.reference && referenceOwner.get(fold(extra.reference))) {
+            return { line, status: 'error', message: 'Il numero scheda è già assegnato a un paziente.' };
+          }
+          return { line, status: 'new', patient: { ...base, ...extra } };
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+          return { line, status: 'error', message: error.message };
+        }
+      });
+      const summary = { total: rows.length, new: 0, duplicate: 0, error: 0 };
+      for (const result of results) summary[result.status]++;
+      if (apply) {
+        if (summary.error) throw new PatientError(409, 'Correggi le righe con errori prima di importare.', { rows: results });
+        for (const result of results.filter(item => item.status === 'new')) {
+          const created = patients.create(result.patient);
+          saveExtension({ ...created, ...result.patient, id: created.id }, 1, null);
+          event(created.id, 'created', ['import'], actor);
+          result.id = created.id;
+        }
+      }
+      return { summary, rows: results.map(({ patient, ...rest }) => rest) };
+    };
+    return apply ? write(run) : run();
+  }
+
+  return {
+    get, register, update, changeStatus, linkDuplicate, event, importPatients,
+    duplicateCandidates(id) {
+      const patient = get(id);
+      if (!patient) throw new PatientError(404, 'Paziente non trovato.');
+      return possibleDuplicates(patient);
+    },
+    search(query, { status = 'active', page = 1, extended = false } = {}) {
+      const phone = /^[\d\s+().-]+$/.test(query) ? digits(query) : '';
+      const rows = search.all({ term: fold(query), status, phone: phone.length >= 4 ? phone : '', offset: (page - 1) * 25 });
+      return {
+        patients: rows.slice(0, 25).map(({ email, reference, archivedAt, ...base }) =>
+          extended ? { ...base, email, reference, archivedAt } : base),
+        hasMore: rows.length > 25,
+      };
+    },
+    history: id => history.all(id).map(row => ({ ...row, fields: JSON.parse(row.fields) })),
+  };
+}

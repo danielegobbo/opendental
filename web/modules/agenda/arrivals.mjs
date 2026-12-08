@@ -1,0 +1,56 @@
+import { AvailabilityError } from './availability.mjs';
+
+export function attachArrivals(db, { write, getAppointment }) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agenda_arrivals (
+      appointment_id TEXT PRIMARY KEY NOT NULL REFERENCES appointments(id) ON DELETE CASCADE,
+      arrived_at TEXT NOT NULL,
+      seated_at TEXT
+    ) STRICT;
+  `);
+  const current = db.prepare('SELECT arrived_at AS arrivedAt, seated_at AS seatedAt FROM agenda_arrivals WHERE appointment_id = ?');
+  const arrive = db.prepare('INSERT INTO agenda_arrivals (appointment_id, arrived_at) VALUES (?, ?)');
+  const seat = db.prepare('UPDATE agenda_arrivals SET seated_at = ? WHERE appointment_id = ?');
+  const remove = db.prepare('DELETE FROM agenda_arrivals WHERE appointment_id = ?');
+  const touch = db.prepare('UPDATE appointments SET version = version + 1 WHERE id = ?');
+  const queue = db.prepare(`
+    SELECT a.id, a.patient_name AS patientName, a.operatory_id AS operatoryId, a.provider_id AS providerId,
+      a.start_minute AS startMinute, a.version, q.arrived_at AS arrivedAt, q.seated_at AS seatedAt
+    FROM agenda_arrivals q JOIN appointments a ON a.id = q.appointment_id
+    WHERE a.status = 'scheduled' AND a.completed_at IS NULL AND a.start_minute >= ? AND a.start_minute < ?
+    ORDER BY q.seated_at IS NOT NULL, q.arrived_at, a.id
+  `);
+  const stage = row => row ? row.seatedAt ? 'seated' : 'arrived' : 'expected';
+
+  function update(id, version, status) {
+    return write(() => {
+      const appointment = getAppointment(id);
+      if (!appointment) return { missing: true };
+      if (appointment.version !== version) return { stale: true };
+      if (appointment.status === 'broken') return { broken: true };
+      if (appointment.status === 'completed') return { completed: true };
+      const previous = stage(current.get(id));
+      if (status === previous) return { status, version };
+      const now = new Date().toISOString();
+      if (status === 'seated') {
+        if (previous !== 'arrived') throw new AvailabilityError(409, 'Registra l’arrivo prima di far accomodare il paziente.');
+        seat.run(now, id);
+      } else if (status === 'expected') remove.run(id);
+      else if (previous === 'seated') seat.run(null, id);
+      else arrive.run(id, now);
+      touch.run(id);
+      return { status, version: version + 1 };
+    });
+  }
+
+  return {
+    update,
+    invalidate: id => remove.run(id),
+    list: (start, end) => queue.all(start, end).map(row => ({ ...row, arrivalStatus: stage(row) })),
+    decorate: appointments => appointments.map(appointment => {
+      if (appointment.status !== 'scheduled') return appointment;
+      const row = current.get(appointment.id);
+      return row ? { ...appointment, ...row, arrivalStatus: stage(row) } : appointment;
+    }),
+  };
+}

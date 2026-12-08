@@ -53,13 +53,14 @@ export function attachPatientStore(db) {
     INSERT INTO patients (id, first_name, last_name, birth_date, phone)
     VALUES (?, ?, ?, ?, ?)
   `);
+  const edit = db.prepare('UPDATE patients SET first_name = ?, last_name = ?, birth_date = ?, phone = ? WHERE id = ?');
 
   function search(query = '') {
     const term = fold(text(query, 'Ricerca', 160));
     return byQuery.all({ $term: term }).map(row => ({ ...row }));
   }
 
-  function create(data) {
+  function validate(data) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
       throw new TypeError('Inserisci i dati del paziente.');
     }
@@ -67,6 +68,11 @@ export function attachPatientStore(db) {
     const lastName = text(data.lastName, 'Cognome', 60, { required: true });
     const birthDate = validateBirthDate(data.birthDate);
     const phone = text(data.phone, 'Telefono', 40);
+    return { firstName, lastName, birthDate, phone };
+  }
+
+  function create(data) {
+    const { firstName, lastName, birthDate, phone } = validate(data);
     const id = randomUUID();
     insert.run(id, firstName, lastName, birthDate, phone);
     return { id, firstName, lastName, birthDate, phone };
@@ -77,5 +83,10 @@ export function attachPatientStore(db) {
     return row ? { ...row } : null;
   }
 
-  return { search, create, get };
+  return {
+    search, create, get, validate,
+    updateBase(id, { firstName, lastName, birthDate, phone }) {
+      edit.run(firstName, lastName, birthDate, phone, id);
+    },
+  };
 }

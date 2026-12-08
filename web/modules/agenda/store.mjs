@@ -1,3 +1,4 @@
+import { attachProblemStore } from '../clinical/problems.mjs';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { attachAuditStore } from '../auth/audit.mjs';
@@ -6,11 +7,27 @@ import { attachExchangeStore } from '../exchange/store.mjs';
 import { attachInsuranceStore } from '../insurance/store.mjs';
 import { attachRecallStore } from '../recalls/store.mjs';
 import { attachDocumentStore } from '../documents/store.mjs';
+import { attachPerioStore } from '../clinical/perio.mjs';
+import { attachPrescriptionStore } from '../clinical/prescriptions.mjs';
 import { attachAccountStore } from '../account/store.mjs';
 import { attachTreatmentStore } from '../treatment/store.mjs';
 import { attachClinicalStore } from '../clinical/store.mjs';
 import { attachPatientStore } from '../patients/store.mjs';
+import { attachPatientRegistry, PatientError } from '../patients/registry.mjs';
+import { attachPatientRelationships } from '../patients/relationships.mjs';
+import { attachPatientHouseholds } from '../patients/households.mjs';
 import { placementConflicts } from './placement.mjs';
+import { attachTreatmentWorkflow } from './treatment-workflow.mjs';
+import { attachConfirmations } from './confirmations.mjs';
+import { attachAvailability, AvailabilityError } from './availability.mjs';
+import { attachWaitlist } from './waitlist.mjs';
+import { attachReminders } from './reminders.mjs';
+import { attachArrivals } from './arrivals.mjs';
+import { attachSavedViews } from './saved-views.mjs';
+
+function publicAppointment({ providerId, ...appointment }) {
+  return providerId ? { ...appointment, providerId } : appointment;
+}
 
 export function createAgendaStore(filename = ':memory:') {
   const db = new DatabaseSync(filename);
@@ -31,26 +48,42 @@ export function createAgendaStore(filename = ':memory:') {
   `);
 
   const patients = attachPatientStore(db);
-  const clinical = attachClinicalStore(db);
-  const treatment = attachTreatmentStore(db);
   const account = attachAccountStore(db);
-  const documents = attachDocumentStore(db);
+  const clinical = attachClinicalStore(db, account.findActiveProcedure);
+  const perio = attachPerioStore(db);
+  const problems = attachProblemStore(db);
+  const prescriptions = attachPrescriptionStore(db, { readAllergies: patientId => clinical.get(patientId).profile.allergies });
+  const treatment = attachTreatmentStore(db, account.findActiveProcedure);
   const recalls = attachRecallStore(db);
-  const insurance = attachInsuranceStore(db);
+  const insurance = attachInsuranceStore(db, { account, findProcedure: account.findActiveProcedure });
   write(() => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS agenda_providers (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL COLLATE NOCASE UNIQUE
+      ) STRICT;
+    `);
     const columns = db.prepare('PRAGMA table_info(appointments)').all();
     if (!columns.some(column => column.name === 'patient_id')) {
       db.exec('ALTER TABLE appointments ADD COLUMN patient_id TEXT REFERENCES patients(id)');
     }
+    if (!columns.some(column => column.name === 'completed_at')) db.exec('ALTER TABLE appointments ADD COLUMN completed_at TEXT');
+    if (!columns.some(column => column.name === 'provider_id')) db.exec('ALTER TABLE appointments ADD COLUMN provider_id TEXT REFERENCES agenda_providers(id)');
     db.exec('CREATE INDEX IF NOT EXISTS appointments_patient ON appointments(patient_id, start_minute)');
+    db.exec('CREATE INDEX IF NOT EXISTS appointments_provider ON appointments(provider_id, status, start_minute)');
   });
+  const availability = attachAvailability(db, write);
+  const waitlist = attachWaitlist(db, write);
+  const savedViews = attachSavedViews(db, write);
 
   const reports = attachReportStore(db);
+  const documents = attachDocumentStore(db, { withAppointments: true });
   const exchange = attachExchangeStore(db);
   const audit = attachAuditStore(db);
 
   const columns = `id, patient_id AS patientId, patient_name AS patientName, operatory_id AS operatoryId,
-    start_minute AS startMinute, pattern, status, version`;
+    start_minute AS startMinute, pattern, CASE WHEN completed_at IS NOT NULL THEN 'completed' ELSE status END AS status, version,
+    provider_id AS providerId`;
   const byId = db.prepare(`SELECT ${columns} FROM appointments WHERE id = ?`);
   const byInterval = db.prepare(`
     SELECT ${columns} FROM appointments
@@ -67,15 +100,40 @@ export function createAgendaStore(filename = ':memory:') {
     ORDER BY start_minute, id
   `);
   const insert = db.prepare(`
-    INSERT INTO appointments (id, patient_id, patient_name, operatory_id, start_minute, pattern, status, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+    INSERT INTO appointments (id, patient_id, patient_name, operatory_id, start_minute, pattern, status, provider_id, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
   `);
   const update = db.prepare(`
     UPDATE appointments
-    SET patient_id = ?, patient_name = ?, operatory_id = ?, start_minute = ?, pattern = ?, status = ?, version = version + 1
+    SET patient_id = ?, patient_name = ?, operatory_id = ?, start_minute = ?, pattern = ?, status = ?, provider_id = ?, version = version + 1
     WHERE id = ?
   `);
   const deleteById = db.prepare('DELETE FROM appointments WHERE id = ?');
+  const workflow = attachTreatmentWorkflow(db, { write, getAppointment: id => byId.get(id), treatment, clinical, account });
+  const confirmations = attachConfirmations(db, { write, getAppointment: id => byId.get(id) });
+  const reminders = attachReminders(db, {
+    write, getAppointment: id => byId.get(id), confirmations,
+    getPatientLanguage: id => patientRegistry.get(id)?.preferredLanguage,
+  });
+  const arrivals = attachArrivals(db, { write, getAppointment: id => byId.get(id) });
+  const futureVisits = db.prepare(`SELECT id FROM appointments WHERE patient_id = ? AND status = 'scheduled'
+    AND completed_at IS NULL AND start_minute + length(pattern) * 5 > ? LIMIT 1`);
+  const renameVisits = db.prepare('UPDATE appointments SET patient_name = ? WHERE patient_id = ?');
+  const revokePatientReminders = db.prepare(`DELETE FROM agenda_reminders WHERE appointment_id IN
+    (SELECT id FROM appointments WHERE patient_id = ? AND status = 'scheduled' AND completed_at IS NULL)`);
+  const patientRegistry = attachPatientRegistry(db, {
+    write, patients,
+    hasFutureVisits: id => Boolean(futureVisits.get(id, Math.floor(Date.now() / 60_000))),
+    isHouseholdContact: id => patientHouseholds.isContact(id),
+    onChanged(previous, next) {
+      if (previous.firstName !== next.firstName || previous.lastName !== next.lastName) {
+        renameVisits.run(next.firstName + ' ' + next.lastName, next.id);
+      }
+      if (previous.phone !== next.phone) revokePatientReminders.run(next.id);
+    },
+  });
+  const patientRelationships = attachPatientRelationships(db, { write, registry: patientRegistry });
+  const patientHouseholds = attachPatientHouseholds(db, { write, registry: patientRegistry });
 
   // Acquire the write lock before reading versions or checking reservations.
   function write(operation) {
@@ -91,42 +149,122 @@ export function createAgendaStore(filename = ':memory:') {
   }
 
   function list(startMinute, endMinute) {
-    return byInterval.all(endMinute, startMinute).map(row => ({ ...row }));
+    return byInterval.all(endMinute, startMinute).map(publicAppointment);
   }
 
-  function save(candidate, { allowOverlap = false } = {}) {
+  function findOpenings({ from, to, providerId, anyProvider, operatoryIds, duration, dailyStart, dailyEnd,
+    notBefore = from, notAfter = to, appointmentId }) {
+    if (providerId) availability.requireProvider(providerId);
+    if (appointmentId && byId.get(appointmentId)?.status !== 'scheduled') {
+      throw new AvailabilityError(404, 'Appuntamento non trovato.');
+    }
+    const pattern = 'X'.repeat(duration / 5);
+    const reservations = list(from, to).filter(booking => booking.status === 'scheduled' || booking.status === 'completed');
+    const { windows, providers } = availability.list(from, to);
+    const providerIds = anyProvider ? providers.map(provider => provider.id) : [providerId];
+    const blocks = windows
+      .filter(window => window.kind === 'block' && window.blocking && window.operatoryId)
+      .map(window => ({ ...window, noSchedule: true }));
+    const slots = [];
+    for (let day = from; day < to; day += 1440) {
+      for (let minute = dailyStart; minute + duration <= dailyEnd; minute += 5) {
+        if (day + minute < notBefore || day + minute + duration > notAfter) continue;
+        const startMinute = day + minute;
+        const availableProviders = providerIds.filter(providerId => providerFits({ id: appointmentId, startMinute, providerId, pattern }));
+        if (!availableProviders.length) continue;
+        for (const operatoryId of operatoryIds) {
+          if (placementConflicts({ id: appointmentId, startMinute, operatoryId, pattern }, { reservations, blockouts: blocks }).length) continue;
+          for (const providerId of availableProviders) {
+            slots.push({ startMinute, operatoryId, providerId, duration });
+            if (slots.length === 12) return slots;
+          }
+        }
+      }
+    }
+    return slots;
+  }
+
+  function providerFits(appointment) {
+    try {
+      availability.checkProvider(appointment, false);
+      return true;
+    } catch (error) {
+      if (error instanceof AvailabilityError && error.status === 409) return false;
+      throw error;
+    }
+  }
+
+  function findWaitlistMatches({ startMinute, operatoryId, duration, now }) {
+    const end = startMinute + duration;
+    const from = Math.max(startMinute, now);
+    const matches = [];
+    for (const entry of waitlist.matchesFor(from, end)) {
+      const pattern = 'X'.repeat(entry.duration / 5);
+      const earliest = startMinute + Math.ceil((Math.max(from, entry.fromMinute) - startMinute) / 5) * 5;
+      const limit = Math.min(end, entry.toMinute);
+      for (let minute = earliest; minute + entry.duration <= limit; minute += 5) {
+        const candidate = { id: entry.appointmentId, providerId: entry.providerId, operatoryId, startMinute: minute, pattern };
+        if (placementConflicts(candidate, {
+          reservations: scheduledForOperatory.all(operatoryId, minute, pattern),
+          blockouts: availability.chairBlocks(candidate),
+        }).length || !providerFits(candidate)) continue;
+        matches.push({ ...entry, slotStartMinute: minute });
+        break;
+      }
+      if (matches.length === 12) break;
+    }
+    return matches;
+  }
+
+  function save(candidate, { allowOverlap = false, planId, actor, waitlistId } = {}) {
     const { id, version } = candidate;
     return write(() => {
       let proposed = candidate;
+      let existing;
       if (id !== undefined) {
-        const existing = byId.get(id);
+        existing = byId.get(id);
         if (!existing) return { missing: true };
         if (existing.version !== version) return { stale: true };
         if (existing.status === 'broken') return { broken: true };
+        if (existing.status === 'completed') return { completed: true };
         proposed = { ...existing, ...candidate };
       }
 
-      const { patientId = null, patientName, operatoryId, startMinute, pattern, status } = proposed;
+      const { patientId = null, operatoryId, startMinute, pattern, status, providerId = null } = proposed;
+      let { patientName } = proposed;
       if (status === 'scheduled') {
+        if (patientId && (id === undefined || existing.startMinute !== startMinute)) {
+          const patient = patientRegistry.get(patientId);
+          if (patient?.archivedAt) throw new PatientError(409, 'Riattiva il paziente prima di prenotare.');
+          if (patient) patientName = patient.firstName + ' ' + patient.lastName;
+        }
         const conflicts = placementConflicts(proposed, {
           reservations: allowOverlap ? [] : scheduledForOperatory.all(operatoryId, startMinute, pattern),
-          blockouts: [],
+          blockouts: availability.chairBlocks(proposed),
           allowOverlap,
         });
         if (conflicts.length > 0) return { conflicts };
+        availability.checkProvider(proposed, allowOverlap);
       }
 
       const appointmentId = id ?? randomUUID();
+      if (waitlistId) waitlist.fulfill(waitlistId, proposed, existing.startMinute);
       if (id === undefined) {
-        insert.run(appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status);
+        insert.run(appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status, providerId);
+        if (planId !== undefined) workflow.linkBookablePlan({ id: appointmentId, patientId }, planId);
       } else {
-        update.run(patientId, patientName, operatoryId, startMinute, pattern, status, id);
+        update.run(patientId, patientName, operatoryId, startMinute, pattern, status, providerId, id);
+        if (existing.startMinute !== startMinute) confirmations.resetAfterMove(id, actor);
+        if (existing.startMinute !== startMinute || status === 'broken') arrivals.invalidate(id);
+        if (status === 'broken') reminders.invalidate(id);
+        else if (existing.startMinute !== startMinute) reminders.reschedule(id, startMinute);
+        waitlist.sync(id, providerId, pattern.length * 5);
       }
       return {
-        appointment: {
+        appointment: publicAppointment({
           id: appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status,
-          version: id === undefined ? 1 : version + 1,
-        },
+          version: id === undefined ? 1 : version + 1, providerId,
+        }),
       };
     });
   }
@@ -136,10 +274,13 @@ export function createAgendaStore(filename = ':memory:') {
       const existing = byId.get(id);
       if (!existing) return { missing: true };
       if (existing.version !== version) return { stale: true };
+      if (existing.status === 'completed') return { completed: true };
       deleteById.run(id);
       return { removed: true };
     });
   }
 
-  return { patients, clinical, treatment, account, documents, recalls, insurance, reports, exchange, audit, list, listByPatient: id => byPatient.all(id), save, remove, close: () => db.close() };
+  return { patients, patientRegistry, patientRelationships, patientHouseholds, clinical, perio, problems, prescriptions, treatment, account, workflow, confirmations, documents, recalls, insurance, reports, exchange,
+    audit, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
+    list, listByPatient: id => byPatient.all(id).map(publicAppointment), save, remove, close: () => db.close() };
 }

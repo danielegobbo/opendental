@@ -76,3 +76,54 @@ test('enforces decoded size and per-patient file count and storage limits', t =>
   assert.throws(() => documents.add(second, pdf), /25 MiB/);
   assert.deepEqual(documents.list(second).map(row => row.sizeBytes), Array(5).fill(5 * mib));
 });
+
+const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const signaturePng = Buffer.concat([pngHeader, Buffer.alloc(200, 1)]).toString('base64');
+
+test('files documents in folders, edits descriptions and archives without deleting', t => {
+  const { documents, first } = openDocuments(t);
+  const xray = documents.add(first, { ...pdf, folder: 'referti', description: ' Referto fittizio ' });
+  const other = documents.add(first, pdf);
+  let [listed] = documents.list(first, { editable: true }).filter(item => item.id === xray.id);
+  assert.equal(listed.folder, 'referti');
+  assert.equal(listed.description, 'Referto fittizio');
+  assert.equal(documents.list(first, { editable: true }).find(item => item.id === other.id).folder, 'altro');
+  assert.throws(() => documents.add(first, { ...pdf, folder: 'segreti' }), TypeError);
+  assert.throws(() => documents.add(first, { ...pdf, description: 'x'.repeat(501) }), TypeError);
+
+  assert.equal(documents.edit(first, xray.id, { version: 1, archived: true, folder: 'radiografie' }), 'updated');
+  assert.deepEqual(documents.list(first).map(item => item.id), [other.id]);
+  assert.deepEqual(documents.list(first, { editable: true }).map(item => item.id), [other.id]);
+  [listed] = documents.list(first, { editable: true, includeArchived: true }).filter(item => item.id === xray.id);
+  assert.equal(listed.folder, 'radiografie');
+  assert.match(listed.archivedAt, /^\d{4}-\d\d-\d\dT/);
+  assert.ok(documents.get(first, xray.id), 'archived files stay readable');
+  assert.throws(() => documents.edit(first, xray.id, { version: 2, archived: 'no' }), TypeError);
+  assert.equal(documents.edit(first, xray.id, { version: 2, archived: false }), 'updated');
+  assert.equal(documents.list(first).length, 2);
+});
+
+test('records a signed consent with the exact text, its SHA-256 and the signature image', async t => {
+  const { documents, first, second } = openDocuments(t);
+  assert.deepEqual(documents.templates().map(item => item.id), ['trattamento', 'privacy', 'radiografie']);
+  const consent = documents.sign(first, { template: 'trattamento', signer: ' Ana Demo ', signatureBase64: signaturePng },
+    { patientName: 'Ana Demo', actor: 'Clinico demo' });
+  assert.match(consent.text, /^Io sottoscritto\/a Ana Demo, per il paziente Ana Demo,/);
+  assert.match(consent.textSha256, /^[0-9a-f]{64}$/);
+  const { createHash } = await import('node:crypto');
+  assert.equal(consent.textSha256, createHash('sha256').update(consent.text).digest('hex'));
+  assert.deepEqual(documents.consents(first), [consent]);
+  assert.deepEqual(documents.consents(second), []);
+  const image = documents.list(first, { editable: true }).find(item => item.id === consent.documentId);
+  assert.equal(image.folder, 'consensi');
+  assert.equal(image.mimeType, 'image/png');
+  for (const invalid of [
+    { template: 'sconosciuto' }, { signer: ' ' }, { signatureBase64: pdf.contentBase64 },
+    { signatureBase64: pngHeader.toString('base64') },
+  ]) {
+    assert.throws(() => documents.sign(first, { template: 'privacy', signer: 'Ana', signatureBase64: signaturePng, ...invalid },
+      { patientName: 'Ana Demo' }), TypeError);
+  }
+  assert.equal(documents.consents(first).length, 1);
+  assert.equal(documents.list(first).length, 1);
+});

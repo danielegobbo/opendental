@@ -41,7 +41,7 @@ async function registerPatient(request, body = patientDetails) {
 test('registers, searches and links only the selected patient across agenda and profile', async context => {
   const request = await setup(context);
   const patient = await registerPatient(request);
-  const other = await registerPatient(request, { ...patientDetails, phone: '98765' });
+  const other = await registerPatient(request, { ...patientDetails, phone: '98765', duplicateIds: [patient.id] });
   assert.notEqual(patient.id, other.id);
   const result = await request('/api/patients?q=' + encodeURIComponent('álvaro demo'));
   assert.deepEqual(new Set(result.data.patients.map(item => item.id)), new Set([patient.id, other.id]));
@@ -114,7 +114,7 @@ test('validates input and rejects cross-origin writes', async context => {
 test('keeps charts separate and records a note, a tooth and a completed demo procedure', async context => {
   const request = await setup(context);
   const patient = await registerPatient(request);
-  const other = await registerPatient(request, { ...patientDetails, phone: '67890' });
+  const other = await registerPatient(request, { ...patientDetails, firstName: 'Bea', phone: '67890' });
   const first = '/api/patients/' + patient.id + '/clinical';
   const second = '/api/patients/' + other.id + '/clinical';
 
@@ -162,7 +162,7 @@ test('rejects invalid clinical records, unsupported operations and unknown patie
 test('creates and accepts treatment proposals with exact totals and patient isolation', async context => {
   const request = await setup(context);
   const patient = await registerPatient(request);
-  const other = await registerPatient(request, { ...patientDetails, phone: '67890' });
+  const other = await registerPatient(request, { ...patientDetails, firstName: 'Bea', phone: '67890' });
   const first = '/api/patients/' + patient.id + '/treatment';
   const second = '/api/patients/' + other.id + '/treatment';
   const body = {
@@ -191,7 +191,7 @@ test('creates and accepts treatment proposals with exact totals and patient isol
 test('records independent synthetic debits and payments in cents', async context => {
   const request = await setup(context);
   const patient = await registerPatient(request);
-  const other = await registerPatient(request, { ...patientDetails, phone: '67890' });
+  const other = await registerPatient(request, { ...patientDetails, firstName: 'Bea', phone: '67890' });
   const first = '/api/patients/' + patient.id + '/account';
   const second = '/api/patients/' + other.id + '/account';
   const debit = { kind: 'debit', amountCents: 3341, date: '2024-01-15', label: 'Addebito fittizio' };
@@ -205,10 +205,34 @@ test('records independent synthetic debits and payments in cents', async context
   assert.deepEqual((await request(second)).data, { entries: [], balanceCents: 0 });
 });
 
+test('returns the procedure price list and validates catalog debits through the account API', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const path = '/api/patients/' + patient.id + '/account';
+  const { procedures } = (await request(path + '?include=procedures')).data;
+  assert.deepEqual(procedures.map(({ code, priceCents }) => [code, priceCents]), [
+    ['DEMO-VISITA', 4000],
+    ['DEMO-IGIENE', 6000],
+    ['DEMO-RESTAURO', 6000],
+    ['DEMO-URGENZA', 5000],
+    ['DEMO-RX-PERIAPICALE', 1500],
+    ['DEMO-ESTRAZIONE-SEMPLICE', 7500],
+  ]);
+  const debit = { kind: 'debit', amountCents: 4000, date: '2024-01-15', procedureCode: 'DEMO-VISITA' };
+  assert.equal((await request(path, { method: 'POST', body: { ...debit, amountCents: 1 } })).status, 409);
+  assert.equal((await request(path, { method: 'POST', body: { ...debit, procedureCode: 'unknown' } })).status, 400);
+  assert.equal((await request(path, { method: 'POST', body: { ...debit, kind: 'payment' } })).status, 400);
+  const charged = await request(path, { method: 'POST', body: { ...debit, label: 'Ignored client label' } });
+  assert.equal(charged.status, 201);
+  assert.equal(charged.data.balanceCents, 4000);
+  assert.equal(charged.data.entries[0].label, 'Visita');
+  assert.equal(charged.data.entries[0].procedureCode, 'DEMO-VISITA');
+});
+
 test('uploads, previews and downloads patient attachments without crossing patient records', async context => {
   const request = await setup(context);
   const patient = await registerPatient(request);
-  const other = await registerPatient(request, { ...patientDetails, phone: '67890' });
+  const other = await registerPatient(request, { ...patientDetails, firstName: 'Bea', phone: '67890' });
   const first = '/api/patients/' + patient.id + '/documents';
   const second = '/api/patients/' + other.id + '/documents';
   const contentBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0yQAAAAASUVORK5CYII=';
@@ -358,6 +382,16 @@ test('returns operational aggregates and CSV for the same inclusive UTC range', 
   assert.equal(csv.status, 200);
   assert.match(csv.headers.get('content-disposition'), /^attachment;/);
   assert.ok(csv.data.toString('utf8').endsWith('2024-01-15,1,0,0,0,5001\r\n2024-01-16,0,0,1,3001,0\r\n'));
+  const spreadsheet = await request('/api/reports.csv' + query + '&format=spreadsheet', {
+    headers: { 'Accept-Language': 'pt-AO' },
+  });
+  assert.equal(spreadsheet.status, 200);
+  assert.equal(spreadsheet.data.toString('utf8'), [
+    '\uFEFFData UTC;Marcações activas;Marcações canceladas;Actos clínicos;Recebido (EUR);Debitado (EUR)',
+    '2024-01-15;1;0;0;0,00;50,01',
+    '2024-01-16;0;0;1;30,01;0,00',
+    '',
+  ].join('\r\n'));
   assert.equal((await request('/api/reports?from=2024-01-01&to=2025-01-01')).status, 400);
 });
 
@@ -392,4 +426,230 @@ test('exports a versioned patient exchange without names, notes or another patie
   assert.doesNotMatch(JSON.stringify(exchange.data), /Álvaro|Nota fittizia|Bea/);
   assert.deepEqual((await request(second + '/exchange.json')).data.appointments, []);
   assert.equal((await request('/api/patients/00000000-0000-0000-0000-000000000001/exchange.json')).status, 404);
+});
+
+test('coordinates coverages on a plan and runs insurance claims through the API', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const other = await registerPatient(request, { ...patientDetails, firstName: 'Bia' });
+  const path = '/api/patients/' + patient.id;
+  const plan = (await request(path + '/treatment', { method: 'POST', body: {
+    title: 'Piano fittizio', lines: [{ code: 'DEMO-RESTAURO', priority: 'normal', quantity: 2, unitCents: 6000 }],
+  } })).data.plan;
+  const primary = { insurer: 'Primaria demo', coverageBps: 8000, validFrom: '2026-01-01', deductibleCents: 2000, annualMaxCents: 50000 };
+  assert.equal((await request(path + '/insurance', { method: 'POST', body: primary })).status, 201);
+  const secondary = await request(path + '/insurance', { method: 'POST', body: {
+    insurer: 'Secondaria demo', coverageBps: 5000, validFrom: '2026-01-01', ordinal: 2,
+  } });
+  const [secondaryId, primaryId] = ['Secondaria demo', 'Primaria demo']
+    .map(name => secondary.data.coverages.find(item => item.insurer === name).id);
+
+  const coordinated = await request(path + '/insurance/coordinated-estimate', {
+    method: 'POST', body: { planId: plan.id, date: '2026-06-01' },
+  });
+  assert.equal(coordinated.status, 200);
+  // 12000 - 2000 di franchigia = 10000 all'80% = 8000; la secondaria copre il 50% fino al residuo di 4000.
+  assert.deepEqual(coordinated.data.coverages.map(item => item.insuranceCents), [8000, 4000]);
+  assert.equal(coordinated.data.patientCents, 0);
+  assert.equal((await request(path + '/insurance/coordinated-estimate', {
+    method: 'POST', body: { planId: plan.id, date: '2020-01-01' },
+  })).status, 400);
+
+  const charge = await request(path + '/account', { method: 'POST', body: {
+    kind: 'debit', amountCents: 6000, date: '2026-06-02', procedureCode: 'DEMO-RESTAURO',
+  } });
+  const entryId = charge.data.entries[0].id;
+  const claims = path + '/insurance/claims';
+  const empty = await request(claims);
+  assert.deepEqual(empty.data.claims, []);
+  assert.deepEqual(empty.data.charges.map(item => item.claimedBy), [[]]);
+  const created = await request(claims, { method: 'POST', body: { coverageId: primaryId, entryIds: [entryId] } });
+  assert.equal(created.status, 201);
+  const [claim] = created.data.claims;
+  assert.equal(claim.estimateCents, 3200);
+  assert.equal((await request(claims, { method: 'POST', body: { coverageId: primaryId, entryIds: [entryId] } })).status, 409);
+  assert.equal((await request('/api/patients/' + other.id + '/insurance/claims', {
+    method: 'POST', body: { coverageId: primaryId, entryIds: [entryId] },
+  })).status, 404);
+  const claimPath = claims + '/' + claim.id;
+  assert.equal((await request(claimPath, { method: 'PATCH', body: { action: 'send', version: 1 } })).status, 200);
+  assert.equal((await request(claimPath, { method: 'PATCH', body: { action: 'send', version: 1 } })).status, 409);
+  const paid = await request(claimPath, { method: 'PATCH', body: { action: 'pay', version: 2, paidCents: 3000, date: '2026-06-20' } });
+  assert.equal(paid.status, 200);
+  assert.equal(paid.data.claims[0].status, 'paid');
+  assert.equal((await request(path + '/account')).data.balanceCents, 3000);
+  const second = await request(claims, { method: 'POST', body: { coverageId: secondaryId, entryIds: [entryId] } });
+  assert.equal(second.data.claims[0].estimateCents, 1400);
+  assert.equal((await request(claimPath, { method: 'DELETE' })).status, 405);
+});
+
+test('signs consent forms and archives documents through the API', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const path = '/api/patients/' + patient.id + '/documents';
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(200, 1)]).toString('base64');
+  const initial = await request(path + '/consents');
+  assert.equal(initial.status, 200);
+  assert.deepEqual(initial.data.consents, []);
+  assert.equal(initial.data.templates.length, 3);
+  const signed = await request(path + '/consents', { method: 'POST', body: { template: 'privacy', signer: 'Tutore demo', signatureBase64: png } });
+  assert.equal(signed.status, 201);
+  const [consent] = signed.data.consents;
+  assert.match(consent.text, /per il paziente Álvaro Demo/);
+  assert.equal(consent.recordedBy, 'Demo locale');
+  assert.equal((await request(path + '/consents', { method: 'POST', body: { template: 'x', signer: 'A', signatureBase64: png } })).status, 400);
+  assert.equal((await request(path + '/consents', { method: 'DELETE' })).status, 405);
+
+  const archived = await request(path + '/' + consent.documentId, { method: 'PATCH', body: { version: 1, archived: true } });
+  assert.equal(archived.status, 200);
+  assert.deepEqual(archived.data.documents, []);
+  const withArchived = await request(path + '?include=edit&archived=1');
+  assert.equal(withArchived.data.documents[0].folder, 'consensi');
+  assert.ok(withArchived.data.documents[0].archivedAt);
+});
+
+test('records perio charts and prescriptions with allergy confirmation through the API', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const path = '/api/patients/' + patient.id + '/clinical';
+  const exam = { date: '2026-05-04', teeth: [{ tooth: '26', depths: [4, 3, 5, 3, 3, 4], bleeding: [true, false, true, false, false, false] }] };
+  const created = await request(path + '/perio', { method: 'POST', body: exam });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.exams[0].summary.sites4to5, 3);
+  const examPath = path + '/perio/' + created.data.exams[0].id;
+  assert.equal((await request(examPath, { method: 'PUT', body: { ...exam, version: 1 } })).status, 200);
+  assert.equal((await request(examPath, { method: 'PUT', body: { ...exam, version: 1 } })).status, 409);
+  assert.equal((await request(path + '/perio', { method: 'POST', body: { ...exam, teeth: [] } })).status, 400);
+
+  await request(path, { method: 'PATCH', body: { medicalHistory: '', allergies: 'Allergia a clorexidina', version: 0 } });
+  const rx = { date: '2026-05-04', drug: 'Clorexidina collutorio 0,12%', sig: 'Sciacqui 2 volte al giorno', quantity: '1 flacone' };
+  const warned = await request(path + '/prescriptions', { method: 'POST', body: rx });
+  assert.equal(warned.status, 409);
+  assert.deepEqual(warned.data.allergyMatches, ['clorexidin']);
+  const saved = await request(path + '/prescriptions', { method: 'POST', body: { ...rx, acknowledgeAllergy: true } });
+  assert.equal(saved.status, 201);
+  assert.ok(saved.data.drugs.length >= 5);
+  const [prescription] = saved.data.prescriptions;
+  const voided = await request(path + '/prescriptions/' + prescription.id, { method: 'PATCH', body: { version: 1, reason: 'Prova' } });
+  assert.equal(voided.data.prescriptions[0].voidReason, 'Prova');
+  assert.equal((await request(path + '/prescriptions/' + prescription.id, { method: 'PUT', body: {} })).status, 405);
+});
+
+test('previews and imports an exchange file and exports the agenda as CSV', async context => {
+  const request = await setup(context);
+  const source = await registerPatient(request);
+  const target = await registerPatient(request, { ...patientDetails, firstName: 'Bia' });
+  const created = await request(agenda, { method: 'POST', body: { ...visit, patientId: source.id } });
+  assert.equal(created.status, 201);
+  const exported = await request('/api/patients/' + source.id + '/exchange.json?include=plans,recalls');
+  assert.deepEqual(exported.data.treatmentPlans, []);
+  assert.deepEqual(exported.data.recalls, []);
+  const moved = { ...exported.data, appointments: exported.data.appointments.map(item => ({
+    ...item, id: '00000000-0000-4000-8000-000000000101', operatoryId: 'chair-b',
+  })) };
+  const path = '/api/patients/' + target.id + '/exchange';
+  const preview = await request(path + '/preview', { method: 'POST', body: moved });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.data.ok, true);
+  assert.equal(preview.data.summary.createAppointments, 1);
+  assert.equal(preview.data.warnings.length, 1);
+  const imported = await request(path + '/import', { method: 'POST', body: moved });
+  assert.equal(imported.status, 201);
+  assert.equal(imported.data.imported.createAppointments, 1);
+  const clash = await request(path + '/import', { method: 'POST', body: { ...moved, appointments: [{ ...moved.appointments[0],
+    id: '00000000-0000-4000-8000-000000000102' }] } });
+  assert.equal(clash.status, 409);
+  assert.match(clash.data.errors[0], /si sovrappone/);
+  assert.equal((await request(path + '/preview', { method: 'POST', body: { schema: 'x' } })).status, 400);
+
+  const csv = await request('/api/exchange/agenda.csv?from=' + day + '&to=' + day);
+  assert.equal(csv.status, 200);
+  const lines = csv.data.toString('utf8').trim().split('\r\n');
+  assert.equal(lines[0], 'id,beginsAt,durationMinutes,operatoryId,status,patientId');
+  assert.equal(lines.length, 3);
+  assert.equal((await request('/api/exchange/agenda.csv?from=2027-01-01&to=2027-03-01')).status, 400);
+});
+
+test('serves analytic reports as JSON and CSV and rejects unknown types', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  await request('/api/patients/' + patient.id + '/account', { method: 'POST', body: {
+    kind: 'debit', amountCents: 6000, date: '2026-03-01', procedureCode: 'DEMO-RESTAURO',
+  } });
+  const production = await request('/api/reports?type=production&from=2026-01-01&to=2026-12-31');
+  assert.equal(production.status, 200);
+  assert.equal(production.data.totals.billedCents, 6000);
+  const aging = await request('/api/reports?type=aging&asOf=2026-06-15');
+  assert.equal(aging.data.rows[0].days90plus, 6000);
+  const csv = await request('/api/reports.csv?type=aging&asOf=2026-06-15&format=spreadsheet');
+  assert.equal(csv.headers.get('content-disposition'), 'attachment; filename="report-aging.csv"');
+  assert.match(csv.data.toString('utf8'), /Oltre 90 giorni \(EUR\).*\r\n.*;60,00;60,00\r\nTotale;0,00;0,00;0,00;60,00;60,00\r\n$/s);
+  assert.equal((await request('/api/reports?type=boh&from=2026-01-01&to=2026-01-02')).status, 400);
+  for (const type of ['operatories', 'recalls', 'patients', 'claims']) {
+    assert.equal((await request('/api/reports?type=' + type + '&from=2026-01-01&to=2026-01-31')).status, 200, type);
+  }
+});
+
+test('reverses account entries once and serves a statement', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const base = '/api/patients/' + patient.id + '/account';
+  const created = await request(base, { method: 'POST', body: { kind: 'payment', amountCents: 2500, date: '2026-03-02', label: 'Acconto', method: 'cash' } });
+  assert.equal(created.status, 201);
+  const payment = created.data.entries[0];
+  assert.equal(payment.receiptNumber, 'R-2026-00001');
+  const reversed = await request(base + '/entries/' + payment.id + '/reverse', { method: 'POST', body: { note: 'Prova', date: '2026-03-03' } });
+  assert.equal(reversed.status, 201);
+  assert.equal(reversed.data.account.balanceCents, 0);
+  assert.equal((await request(base + '/entries/' + payment.id + '/reverse', { method: 'POST', body: { note: 'Prova' } })).status, 409);
+  const statement = await request(base + '/statement?from=2026-03-01&to=2026-03-31');
+  assert.equal(statement.status, 200);
+  assert.deepEqual(statement.data.entries.map(entry => entry.balanceCents), [-2500, 0]);
+  assert.equal((await request(base + '/statement?from=2026-03-31&to=2026-03-01')).status, 400);
+});
+
+test('exports a FHIR bundle and imports patients from CSV', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const fhir = await request('/api/patients/' + patient.id + '/exchange.fhir.json');
+  assert.equal(fhir.status, 200);
+  assert.equal(fhir.data.resourceType, 'Bundle');
+  assert.equal(fhir.data.entry[0].resource.id, patient.id);
+  const csv = 'firstName;lastName;birthDate\nZoe;Importata;1999-09-09\nZoe;Importata;1999-09-09';
+  const preview = await request('/api/exchange/patients/preview', { method: 'POST', body: { csv } });
+  assert.deepEqual(preview.data.summary, { total: 2, new: 1, duplicate: 1, error: 0 });
+  const imported = await request('/api/exchange/patients/import', { method: 'POST', body: { csv } });
+  assert.equal(imported.status, 201);
+  assert.equal(imported.data.summary.new, 1);
+  const again = await request('/api/exchange/patients/preview', { method: 'POST', body: { csv } });
+  assert.equal(again.data.summary.new, 0);
+  assert.equal((await request('/api/exchange/patients/preview', { method: 'POST', body: { csv: 'nome\nx' } })).status, 400);
+});
+
+test('declines a treatment plan with a reason through the API', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const path = '/api/patients/' + patient.id + '/treatment';
+  const { data: { plan } } = await request(path, { method: 'POST', body: {
+    title: 'Piano fasi', lines: [{ code: 'DEMO-VISITA', tooth: '', priority: 'normal', quantity: 1, phase: 1 }],
+  } });
+  assert.equal(plan.lines[0].phase, 1);
+  assert.equal((await request(path, { method: 'PATCH', body: { action: 'decline', planId: plan.id, version: 1 } })).status, 400);
+  const declined = await request(path, { method: 'PATCH', body: { action: 'decline', planId: plan.id, version: 1, reason: 'Preferisce rimandare' } });
+  assert.equal(declined.status, 200);
+  assert.equal(declined.data.plans[0].status, 'declined');
+  assert.equal((await request(path, { method: 'PATCH', body: { planId: plan.id, version: 1 } })).status, 409);
+});
+
+test('exports the agenda as iCalendar and a patient as HL7 v2', async context => {
+  const request = await setup(context);
+  const patient = await registerPatient(request);
+  const ics = await request('/api/exchange/agenda.ics?from=2026-03-01&to=2026-03-02');
+  assert.equal(ics.status, 200);
+  assert.equal(ics.headers.get('content-type'), 'text/calendar; charset=utf-8');
+  assert.match(ics.data.toString('utf8'), /BEGIN:VCALENDAR/);
+  assert.equal((await request('/api/exchange/agenda.ics?from=2026-03-01&to=2026-05-01')).status, 400);
+  const hl7 = await request('/api/patients/' + patient.id + '/exchange.hl7');
+  assert.equal(hl7.status, 200);
+  assert.match(hl7.data.toString('utf8'), /^MSH[|]/);
 });

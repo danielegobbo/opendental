@@ -1,0 +1,317 @@
+import { formatAmount, parseAmount, priceInputValue } from './account.mjs';
+import { t, translateMarkup } from './i18n.mjs';
+import { mountAgendaAvailability } from './agenda-availability.mjs';
+
+const endpoint = '/api/tables/procedures';
+
+function element(tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+function action(label, accessibleLabel, handle) {
+  const button = element('button', label);
+  button.type = 'button';
+  button.setAttribute('aria-label', accessibleLabel);
+  button.addEventListener('click', handle);
+  return button;
+}
+
+export function mountProcedureTables({ request, container, onCatalogChange, agendaDate, availabilityContainer, onAvailabilityChange }) {
+  container.innerHTML = translateMarkup(`
+    <header class="schedule-head">
+      <h2 id="tables-title">Prestazioni</h2>
+      <div class="procedure-table-actions">
+        <button id="tables-availability" type="button">Disponibilità agenda</button>
+        <button id="tables-refresh" type="button">Aggiorna elenco</button>
+        <button id="tables-new" type="button" class="primary">Nuova prestazione</button>
+      </div>
+    </header>
+    <div class="agenda-views">
+      <label>Cerca prestazione <input id="tables-query" type="search" maxlength="120"></label>
+      <label><input id="tables-inactive" type="checkbox"> Mostra prestazioni inattive</label>
+    </div>
+    <p id="tables-feedback" class="feedback" role="status" hidden></p>
+    <p id="tables-empty" class="procedure-table-empty" hidden>Nessuna prestazione nel listino.</p>
+    <div id="tables-list" class="table-wrap" hidden>
+      <table aria-labelledby="tables-title">
+        <thead>
+          <tr><th scope="col">Codice</th><th scope="col">Descrizione</th><th scope="col">Prezzo (EUR)</th><th scope="col">Azioni</th></tr>
+        </thead>
+        <tbody id="tables-rows"></tbody>
+      </table>
+    </div>
+    <details class="price-tools">
+      <summary>Strumenti del listino</summary>
+      <form id="price-tools-form" class="agenda-views">
+        <label>Variazione % <input id="price-tools-percent" type="number" min="-50" max="100" step="0.1" required value="3"></label>
+        <label>Arrotonda a <select id="price-tools-round">
+          <option value="1">0,01 €</option><option value="10">0,10 €</option><option value="50">0,50 €</option>
+          <option value="100" selected>1,00 €</option><option value="500">5,00 €</option></select></label>
+        <button type="submit">Anteprima</button>
+        <a class="reports-download" href="/api/tables/procedures.csv" download>Scarica listino CSV</a>
+      </form>
+      <div id="price-tools-preview" hidden>
+        <div class="table-wrap"><table>
+          <thead><tr><th scope="col">Codice</th><th scope="col">Descrizione</th><th scope="col">Prezzo attuale</th><th scope="col">Nuovo prezzo</th></tr></thead>
+          <tbody id="price-tools-rows"></tbody>
+        </table></div>
+        <button type="button" id="price-tools-apply" class="primary">Applica al listino</button>
+      </div>
+      <p id="price-tools-feedback" class="feedback" role="status" hidden></p>
+    </details>
+    <details class="price-tools" id="recall-rules">
+      <summary>Regole di richiamo</summary>
+      <p class="muted">Quando una prestazione viene registrata, il richiamo aperto con lo stesso titolo si sposta alla nuova scadenza oppure ne viene creato uno.</p>
+      <form id="recall-rules-form" class="agenda-views">
+        <label>Prestazione <select id="recall-rules-code" required></select></label>
+        <label>Titolo del richiamo <input id="recall-rules-title" maxlength="120" required></label>
+        <label>Mesi <input id="recall-rules-months" type="number" min="1" max="60" required value="6"></label>
+        <button type="submit">Salva regola</button>
+      </form>
+      <ul id="recall-rules-list" class="recall-rules-list" role="list"></ul>
+      <p id="recall-rules-feedback" class="feedback" role="status" hidden></p>
+    </details>
+    <dialog id="tables-editor" aria-labelledby="tables-editor-title">
+      <form class="procedure-table-form">
+        <h2 id="tables-editor-title"></h2>
+        <label for="tables-code">Codice
+          <input id="tables-code" type="text" maxlength="64" required>
+        </label>
+        <label for="tables-label">Descrizione
+          <input id="tables-label" type="text" maxlength="120" required>
+        </label>
+        <label for="tables-price">Prezzo (EUR)
+          <input id="tables-price" type="text" inputmode="decimal" maxlength="18" placeholder="0,00" required>
+        </label>
+        <p id="tables-editor-feedback" class="feedback" role="status" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" id="tables-cancel">Annulla</button>
+          <button class="primary" type="submit">Salva</button>
+        </div>
+      </form>
+    </dialog>
+  `);
+
+  const find = id => container.querySelector('#' + id);
+  const availability = mountAgendaAvailability({
+    request, container: availabilityContainer, onChanged: onAvailabilityChange,
+  });
+  const openAvailability = () => availability.open(agendaDate());
+  find('tables-availability').addEventListener('click', openAvailability);
+  const refresh = find('tables-refresh');
+  const create = find('tables-new');
+  const rows = find('tables-rows');
+  const feedback = find('tables-feedback');
+  const editor = find('tables-editor');
+  const form = editor.querySelector('form');
+  const editorFeedback = find('tables-editor-feedback');
+  const cancel = find('tables-cancel');
+  const submit = form.querySelector('[type="submit"]');
+  const code = find('tables-code');
+  const label = find('tables-label');
+  const price = find('tables-price');
+  const query = find('tables-query');
+  const inactive = find('tables-inactive');
+  let editing;
+  let busy = false;
+  let catalog = [];
+  const requestCatalog = (url, options) => request(url + '?include=inactive', options);
+
+  function showMessage(target, message = '', error = false) {
+    target.textContent = message;
+    target.classList.toggle('error', error);
+    target.hidden = !message;
+  }
+
+  function setBusy(value) {
+    busy = value;
+    container.setAttribute('aria-busy', String(value));
+    for (const button of [refresh, create, cancel, submit, ...rows.querySelectorAll('button')]) {
+      button.disabled = value;
+    }
+  }
+
+  async function perform(operation, success = '') {
+    if (busy) return;
+    setBusy(true);
+    showMessage(feedback);
+    showMessage(editorFeedback);
+    try {
+      const { procedures } = await operation();
+      catalog = procedures;
+      render();
+      if (success) {
+        if (editor.open) editor.close();
+        onCatalogChange();
+        showMessage(feedback, success);
+      }
+    } catch (error) {
+      showMessage(editor.open ? editorFeedback : feedback, error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openEditor(procedure) {
+    if (busy) return;
+    editing = procedure;
+    code.value = procedure?.code ?? '';
+    code.readOnly = Boolean(procedure);
+    label.value = procedure?.label ?? '';
+    price.value = procedure ? priceInputValue(procedure.priceCents) : '';
+    find('tables-editor-title').textContent = procedure ? t('Modifica prestazione') : t('Nuova prestazione');
+    showMessage(editorFeedback);
+    editor.showModal();
+    (procedure ? label : code).focus();
+  }
+
+  const procedurePath = procedure => endpoint + '/' + encodeURIComponent(procedure.code);
+
+  function remove(procedure) {
+    if (!window.confirm(t('Eliminare dal listino la prestazione «{0}»?', t(procedure.label)))) return;
+    const body = { version: procedure.version };
+    return perform(() => requestCatalog(procedurePath(procedure), { method: 'DELETE', body }),
+      t('Prestazione eliminata dal listino.'));
+  }
+
+  function render() {
+    const term = query.value.trim().toLocaleLowerCase();
+    const procedures = catalog.filter(procedure => (procedure.active || inactive.checked)
+      && (procedure.code + ' ' + t(procedure.label)).toLocaleLowerCase().includes(term));
+    rows.replaceChildren(...procedures.map(procedure => {
+      const row = document.createElement('tr');
+      const rowCode = element('th', procedure.code);
+      rowCode.scope = 'row';
+      const actions = document.createElement('td');
+      const controls = document.createElement('div');
+      controls.className = 'procedure-table-actions';
+      if (procedure.active) controls.append(
+        action(t('Modifica'), t('Modifica prestazione {0}', procedure.code), () => openEditor(procedure)),
+        action(t('Elimina'), t('Elimina prestazione {0}', procedure.code), () => remove(procedure)),
+      );
+      else controls.append(action(t('Riattiva'), t('Riattiva prestazione {0}', procedure.code),
+        () => perform(() => requestCatalog(procedurePath(procedure), { method: 'PUT', body: { version: procedure.version } }),
+          t('Prestazione riattivata.'))));
+      actions.append(controls);
+      const amount = element('td', formatAmount(procedure.priceCents));
+      amount.className = 'procedure-table-price';
+      row.append(rowCode, element('td', t(procedure.label)), amount, actions);
+      return row;
+    }));
+    find('tables-empty').hidden = procedures.length > 0;
+    find('tables-list').hidden = procedures.length === 0;
+  }
+
+  const select = () => perform(() => requestCatalog(endpoint));
+  query.addEventListener('input', render);
+  inactive.addEventListener('change', render);
+  refresh.addEventListener('click', select);
+  create.addEventListener('click', () => openEditor());
+  cancel.addEventListener('click', () => editor.close());
+  editor.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (busy) return;
+    const priceCents = parseAmount(price.value);
+    if (priceCents === null) {
+      showMessage(editorFeedback, t('Inserisci un importo positivo con al massimo due decimali, ad esempio 25,50.'), true);
+      price.focus();
+      return;
+    }
+    const body = { label: label.value, priceCents };
+    if (editing) {
+      body.version = editing.version;
+      perform(() => requestCatalog(procedurePath(editing), { method: 'PATCH', body }), t('Prestazione aggiornata.'));
+    } else {
+      body.code = code.value;
+      perform(() => requestCatalog(endpoint, { method: 'POST', body }), t('Prestazione aggiunta al listino.'));
+    }
+  });
+
+  const toolsForm = find('price-tools-form');
+  const toolsPreview = find('price-tools-preview');
+  const toolsFeedback = find('price-tools-feedback');
+  let toolsRequest = null;
+  const toolsBody = () => ({
+    percentBps: Math.round(Number(find('price-tools-percent').value) * 100),
+    roundCents: Number(find('price-tools-round').value),
+  });
+  toolsForm.addEventListener('input', () => { toolsPreview.hidden = true; toolsRequest = null; });
+  toolsForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const body = toolsBody();
+    try {
+      const { items, changed } = await request('/api/tables/price-tools/preview', { method: 'POST', body });
+      toolsRequest = { ...body, versions: items.map(({ code, version }) => ({ code, version })) };
+      find('price-tools-rows').replaceChildren(...items.map(item => {
+        const row = document.createElement('tr');
+        row.append(element('td', item.code), element('td', t(item.label)), element('td', formatAmount(item.oldCents)),
+          element('td', formatAmount(item.newCents)));
+        return row;
+      }));
+      find('price-tools-apply').disabled = changed === 0;
+      toolsPreview.hidden = false;
+      showMessage(toolsFeedback, t('Prezzi che cambiano: {0} di {1}.', changed, items.length));
+    } catch (error) {
+      showMessage(toolsFeedback, error.message, true);
+    }
+  });
+  find('price-tools-apply').addEventListener('click', async () => {
+    if (!toolsRequest) return;
+    try {
+      const { changed } = await request('/api/tables/price-tools/apply', { method: 'POST', body: toolsRequest });
+      toolsRequest = null;
+      toolsPreview.hidden = true;
+      showMessage(toolsFeedback, t('Listino aggiornato: {0} prezzi.', changed));
+      onCatalogChange?.();
+      select();
+    } catch (error) {
+      showMessage(toolsFeedback, error.message, true);
+    }
+  });
+
+  const rulesFeedback = find('recall-rules-feedback');
+  let rules = [];
+  function renderRules(list) {
+    rules = list;
+    find('recall-rules-list').replaceChildren(...list.map(rule => {
+      const item = document.createElement('li');
+      item.append(element('span', rule.code + ' → ' + rule.title + ' · ' + t('ogni {0} mesi', rule.intervalMonths)),
+        action(t('Elimina'), t('Elimina regola {0}', rule.code), () => rulesRequest('/api/tables/recall-rules/' + encodeURIComponent(rule.code),
+          { method: 'DELETE', body: { version: rule.version } }, t('Regola eliminata.'))));
+      return item;
+    }));
+  }
+  async function rulesRequest(path, options, message) {
+    try {
+      const { rules: list } = await request(path, options);
+      renderRules(list);
+      showMessage(rulesFeedback, message ?? '');
+    } catch (error) {
+      showMessage(rulesFeedback, error.message, true);
+    }
+  }
+  find('recall-rules').addEventListener('toggle', async event => {
+    if (!event.target.open) return;
+    try {
+      const { procedures } = await request(endpoint);
+      find('recall-rules-code').replaceChildren(...procedures.map(item => new Option(item.code + ' · ' + t(item.label), item.code)));
+    } catch (error) {
+      showMessage(rulesFeedback, error.message, true);
+    }
+    rulesRequest('/api/tables/recall-rules');
+  });
+  find('recall-rules-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const code = find('recall-rules-code').value;
+    const existing = rules.find(rule => rule.code === code);
+    rulesRequest('/api/tables/recall-rules', { method: 'PUT', body: {
+      code, title: find('recall-rules-title').value, intervalMonths: Number(find('recall-rules-months').value),
+      ...(existing && { version: existing.version }),
+    } }, t('Regola salvata.'));
+  });
+
+  return { select, openAvailability };
+}

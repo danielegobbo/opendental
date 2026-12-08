@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Accedi | OpenDental Web</title>
+  <link rel="stylesheet" href="/access.css">
+  <script type="module" src="/login-local.mjs"></script>
+</head>
+<body class="access-login">
+  <main class="access-login-card">
+    <div class="access-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+    <h1>Accedi a OpenDental Web</h1>
+    <form class="local-login-form" method="post" action="/auth/login">
+      <label for="username">Nome utente</label>
+      <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+      <button class="access-login-link" type="submit">Accedi</button>
+      <p class="local-login-feedback" role="status"></p>
+    </form>
+    <div data-language-picker></div>
+  </main>
+</body>
+</html>

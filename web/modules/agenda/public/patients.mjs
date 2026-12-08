@@ -1,20 +1,71 @@
-const dateTime = new Intl.DateTimeFormat('it-IT', {
+import { locale, t } from './i18n.mjs';
+import { mountPatientHouseholds, mountPatientRelationships } from './patient-relationships.mjs';
+
+const dateTime = new Intl.DateTimeFormat(locale, {
   dateStyle: 'short',
   timeStyle: 'short',
   timeZone: 'UTC',
 });
+const birthDate = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
+const formatBirthDate = value => birthDate.format(new Date(value + 'T00:00:00Z'));
 
 function fullName(patient) {
   return patient.firstName + ' ' + patient.lastName;
 }
 
-export function mountPatients({ request, onSelect, onAppointment }) {
+const fieldLabels = {
+  firstName: 'Nome', lastName: 'Cognome', birthDate: 'Data di nascita', phone: 'Telefono', email: 'E-mail',
+  reference: 'Numero scheda', address: 'Indirizzo', city: 'Città', postalCode: 'Codice postale',
+  country: 'Paese', preferredLanguage: 'Lingua di contatto',
+};
+const languages = { 'it-IT': 'Italiano', 'pt-AO': 'Português (Angola)', 'pt-PT': 'Português (Portugal)' };
+const changeLabels = {
+  created: 'Anagrafica creata', 'created-after-duplicate-check': 'Anagrafica creata dopo verifica duplicati',
+  updated: 'Anagrafica aggiornata', 'updated-after-duplicate-check': 'Anagrafica aggiornata dopo verifica duplicati',
+  archived: 'Paziente archiviato', reactivated: 'Paziente riattivato',
+  'relationship-added': 'Collegamento aggiunto', 'relationship-updated': 'Collegamento aggiornato',
+  'relationship-removed': 'Collegamento rimosso',
+  'duplicate-linked': 'Scheda collegata come duplicato', 'duplicate-received': 'Duplicato collegato alla scheda',
+  'household-created': 'Nucleo familiare creato', 'household-joined': 'Aggiunta al nucleo familiare',
+  'household-left': 'Rimozione dal nucleo familiare', 'household-updated': 'Nucleo familiare aggiornato',
+  'household-contact-changed': 'Referente del nucleo aggiornato',
+};
+
+function summary(patient) {
+  return [fullName(patient), patient.birthDate && formatBirthDate(patient.birthDate), patient.phone,
+    patient.reference, patient.archivedAt && t('Archiviato')].filter(Boolean).join(' · ');
+}
+
+function message(element, value = '') {
+  element.textContent = value;
+  element.hidden = !value;
+}
+
+export function mountPatients({ request, canWrite, onSelect, onAppointment, onRegistrationChanged, onModule }) {
   const search = document.querySelector('#patient-search');
   const query = document.querySelector('#patient-query');
+  const filter = document.querySelector('#patient-search-filter');
+  const pagination = document.querySelector('#patient-pagination');
+  const prev = document.querySelector('#patient-prev');
+  const next = document.querySelector('#patient-next');
+  const pageIndicator = document.querySelector('#patient-page');
   const searchStatus = document.querySelector('#patient-search-status');
   const results = document.querySelector('#patient-results');
   const name = document.querySelector('#patient-name');
   const details = document.querySelector('#patient-details');
+  const context = document.querySelector('#patient-context');
+  const recall = document.querySelector('#patient-recall');
+  const insurance = document.querySelector('#patient-insurance');
+  const actions = document.querySelector('#patient-profile-actions');
+  const edit = document.querySelector('#edit-patient');
+  const status = document.querySelector('#status-patient');
+  const primaryPanel = document.querySelector('#patient-primary');
+  const primaryOpen = document.querySelector('#patient-primary-open');
+  const review = document.querySelector('#patient-duplicates');
+  const reviewStatus = document.querySelector('#patient-duplicate-status');
+  const reviewList = document.querySelector('#patient-duplicates-list');
+  const changes = document.querySelector('#patient-changes');
+  const changeList = document.querySelector('#patient-change-list');
   const historyTitle = document.querySelector('#patient-history-title');
   const history = document.querySelector('#patient-history');
   const dialog = document.querySelector('#patient-dialog');
@@ -22,30 +73,80 @@ export function mountPatients({ request, onSelect, onAppointment }) {
   const save = document.querySelector('#save-patient');
   const close = document.querySelector('#close-patient');
   const error = document.querySelector('#patient-form-error');
+  const duplicatePanel = document.querySelector('#patient-duplicate-check');
+  const duplicateList = duplicatePanel.querySelector('ul');
+  const confirmDuplicate = document.querySelector('#patient-confirm-duplicate');
+  const statusDialog = document.querySelector('#patient-status-dialog');
+  const statusForm = statusDialog.querySelector('form');
+  const statusError = statusDialog.querySelector('[role="alert"]');
+  const statusSave = statusDialog.querySelector('[data-save]');
+  const statusClose = statusDialog.querySelector('[data-close]');
+  const relationships = mountPatientRelationships({
+    request, canWrite, onSelect: select, refresh: id => selectedId === id ? select(id) : undefined,
+  });
+  const households = mountPatientHouseholds({
+    request, canWrite, onSelect: select, refresh: id => selectedId === id ? select(id) : undefined,
+  });
   let selectedId;
+  let selectedPatient;
+  let editing;
+  let statusPatient;
+  let duplicateTarget;
+  let possibleDuplicates = [];
+  const reviewedDuplicates = new Set();
+  let page = 1;
   let searchSequence = 0;
   let profileSequence = 0;
+  let reviewSequence = 0;
 
-  async function loadResults() {
+  async function loadResults(requestedPage = 1) {
     const sequence = ++searchSequence;
-    searchStatus.textContent = 'Ricerca in corso…';
+    prev.disabled = true;
+    next.disabled = true;
+    searchStatus.textContent = t('Ricerca in corso…');
     try {
-      const { patients } = await request('/api/patients?' + new URLSearchParams({ q: query.value }));
+      const { patients, hasMore } = await request('/api/patients?' + new URLSearchParams({
+        q: query.value, status: filter.value, page: requestedPage, include: 'registration',
+      }));
       if (sequence !== searchSequence) return;
+      page = requestedPage;
+      pagination.hidden = !hasMore && page === 1;
+      pageIndicator.textContent = t('Pagina {0}', page);
+      prev.disabled = page === 1;
+      next.disabled = !hasMore;
       results.replaceChildren(...patients.map(patient => {
         const row = document.createElement('li');
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset.patient = patient.id;
-        button.textContent = [fullName(patient), patient.birthDate, patient.phone].filter(Boolean).join(' · ');
+        button.textContent = summary(patient);
         button.setAttribute('aria-pressed', String(patient.id === selectedId));
         button.addEventListener('click', () => select(patient.id));
         row.append(button);
         return row;
       }));
-      searchStatus.textContent = patients.length > 0 ? '' : 'Nessun paziente trovato.';
+      searchStatus.textContent = patients.length > 0 ? '' : t('Nessun paziente trovato.');
     } catch (failure) {
-      if (sequence === searchSequence) searchStatus.textContent = failure.message;
+      if (sequence === searchSequence) {
+        searchStatus.textContent = failure.message;
+        pagination.hidden = true;
+      }
+    }
+  }
+
+  function showChanges(events = []) {
+    changes.hidden = !canWrite;
+    changeList.replaceChildren(...events.map(event => {
+      const item = document.createElement('li');
+      const fields = event.fields.map(key => t(fieldLabels[key] ?? key)).join(', ');
+      item.textContent = [dateTime.format(new Date(event.occurredAt)), t(changeLabels[event.action]), event.actor, fields]
+        .filter(Boolean).join(' · ');
+      return item;
+    }));
+    if (!events.length) {
+      const item = document.createElement('li');
+      item.textContent = t('Nessuna modifica registrata.');
+      changeList.append(item);
     }
   }
 
@@ -54,55 +155,157 @@ export function mountPatients({ request, onSelect, onAppointment }) {
     const changing = selectedId !== id;
     selectedId = id;
     if (changing) {
+      selectedPatient = undefined;
       onSelect(null);
-      name.textContent = 'Caricamento scheda…';
+      name.textContent = t('Caricamento scheda…');
       details.textContent = '';
       historyTitle.hidden = true;
       history.replaceChildren();
+      actions.hidden = true;
+      context.hidden = true;
+      primaryPanel.hidden = true;
+      review.hidden = true;
+      review.open = false;
+      changes.hidden = true;
+      relationships.render(null);
+      households.render(null);
     }
     for (const button of results.querySelectorAll('button[data-patient]')) {
       button.setAttribute('aria-pressed', String(button.dataset.patient === id));
     }
     try {
-      const { patient, appointments } = await request('/api/patients/' + encodeURIComponent(id));
+      const profile = await request('/api/patients/' + encodeURIComponent(id) + '?include=registration');
       if (sequence !== profileSequence) return;
+      const { patient, appointments } = profile;
+      selectedPatient = patient;
       name.textContent = fullName(patient);
+      const address = [patient.address, patient.postalCode, patient.city, patient.country].filter(Boolean).join(', ');
       details.textContent = [
-        patient.birthDate && 'Data di nascita ' + patient.birthDate,
-        patient.phone && 'Telefono ' + patient.phone,
-      ].filter(Boolean).join(' · ');
+        patient.archivedAt && t('Archiviato'),
+        patient.reference && t('Numero scheda: {0}', patient.reference),
+        patient.birthDate && t('Data di nascita ') + formatBirthDate(patient.birthDate),
+        patient.phone && t('Telefono ') + patient.phone,
+        patient.email && t('E-mail: {0}', patient.email),
+        address,
+        patient.preferredLanguage && t('Lingua di contatto: {0}', languages[patient.preferredLanguage]),
+      ].filter(Boolean).join('\n');
+      details.classList.add('patient-registration-line');
+      recall.hidden = !Object.hasOwn(profile, 'nextRecall');
+      if (!recall.hidden) recall.textContent = profile.nextRecall
+        ? t('Prossimo richiamo: {0}', formatBirthDate(profile.nextRecall)) : t('Nessun richiamo in programma');
+      insurance.hidden = !Object.hasOwn(profile, 'activeInsurance');
+      if (!insurance.hidden) insurance.textContent = t('Coperture attive: {0}', profile.activeInsurance);
+      context.hidden = recall.hidden && insurance.hidden;
+      actions.hidden = !canWrite;
+      status.textContent = t(patient.archivedAt ? 'Riattiva paziente' : 'Archivia paziente');
+      primaryPanel.hidden = !profile.primaryPatient;
+      if (profile.primaryPatient) primaryOpen.textContent = t('Apri scheda principale di {0}', fullName(profile.primaryPatient));
+      review.hidden = !canWrite;
+      if (review.open) loadDuplicates();
+      relationships.render(id, profile.relationships);
+      households.render(patient, profile.household);
+      showChanges(profile.changes);
       historyTitle.hidden = false;
       history.replaceChildren(...appointments.map(appointment => {
         const row = document.createElement('li');
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = dateTime.format(appointment.startMinute * 60_000) + ' UTC'
-          + (appointment.status === 'broken' ? ' · Disdetto' : ' · Prenotato');
+          + (appointment.status === 'completed' ? t(' · Completato')
+            : appointment.status === 'broken' ? t(' · Disdetto') : t(' · Prenotato'));
         button.addEventListener('click', () => onAppointment(appointment));
         row.append(button);
         return row;
       }));
       if (appointments.length === 0) {
         const empty = document.createElement('li');
-        empty.textContent = 'Nessun appuntamento.';
+        empty.textContent = t('Nessun appuntamento.');
         history.append(empty);
       }
       onSelect(patient);
     } catch (failure) {
       if (sequence !== profileSequence) return;
       details.textContent = failure.message;
-      if (changing) name.textContent = 'Scheda non disponibile';
+      if (changing) name.textContent = t('Scheda non disponibile');
     }
   }
+
+  async function loadDuplicates() {
+    const patient = selectedPatient;
+    const token = ++reviewSequence;
+    if (!patient || !canWrite || !review.open) return;
+    reviewList.replaceChildren();
+    reviewStatus.textContent = t('Ricerca in corso…');
+    try {
+      const { duplicates } = await request('/api/patients/' + patient.id + '/duplicates');
+      if (token !== reviewSequence || selectedPatient?.id !== patient.id || !review.open) return;
+      reviewStatus.textContent = duplicates.length ? '' : t('Nessun possibile duplicato.');
+      for (const duplicate of duplicates) {
+        const row = document.createElement('li');
+        row.append(document.createTextNode(summary(duplicate)));
+        const buttons = document.createElement('div');
+        buttons.className = 'patient-actions';
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.textContent = t('Apri scheda');
+        open.addEventListener('click', () => select(duplicate.id));
+        buttons.append(open);
+        if (!duplicate.archivedAt && patient.duplicateOf !== duplicate.id) {
+          const link = document.createElement('button');
+          link.type = 'button';
+          link.textContent = t('Collega come duplicato');
+          link.addEventListener('click', () => openStatus(duplicate));
+          buttons.append(link);
+        }
+        row.append(buttons);
+        reviewList.append(row);
+      }
+    } catch (failure) {
+      if (token === reviewSequence && selectedPatient?.id === patient.id && review.open) reviewStatus.textContent = failure.message;
+    }
+  }
+
+  review.addEventListener('toggle', loadDuplicates);
+  primaryOpen.addEventListener('click', () => {
+    if (selectedPatient?.duplicateOf) select(selectedPatient.duplicateOf);
+  });
 
   search.addEventListener('submit', event => {
     event.preventDefault();
     loadResults();
   });
-  document.querySelector('#new-patient').addEventListener('click', () => {
+  filter.addEventListener('change', () => loadResults());
+  recall.addEventListener('click', () => onModule('recalls'));
+  insurance.addEventListener('click', () => onModule('insurance'));
+  prev.addEventListener('click', () => loadResults(page - 1));
+  next.addEventListener('click', () => loadResults(page + 1));
+
+  function resetDuplicates({ keepReviewed = false } = {}) {
+    if (!keepReviewed) reviewedDuplicates.clear();
+    possibleDuplicates = [];
+    duplicatePanel.hidden = true;
+    confirmDuplicate.checked = false;
+    duplicateList.replaceChildren();
+  }
+
+  function openEditor(patient) {
+    if (!canWrite) return;
+    editing = patient;
     form.reset();
-    error.hidden = true;
+    resetDuplicates();
+    message(error);
+    dialog.querySelector('h2').textContent = t(patient ? 'Modifica anagrafica' : 'Registra paziente');
+    if (patient) for (const key of Object.keys(fieldLabels)) form.elements.namedItem(key).value = patient[key];
     dialog.showModal();
+  }
+
+  document.querySelector('#new-patient').addEventListener('click', () => openEditor());
+  edit.addEventListener('click', () => { if (selectedPatient) openEditor(selectedPatient); });
+  form.addEventListener('input', event => {
+    if (event.target !== confirmDuplicate && possibleDuplicates.length) {
+      resetDuplicates();
+      message(error);
+    }
   });
   close.addEventListener('click', () => dialog.close());
   dialog.addEventListener('cancel', event => {
@@ -110,22 +313,91 @@ export function mountPatients({ request, onSelect, onAppointment }) {
   });
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (save.disabled) return;
+    if (save.disabled || !canWrite) return;
+    if (possibleDuplicates.length && !confirmDuplicate.checked) {
+      message(error, t('Verifica i possibili duplicati prima di salvare.'));
+      confirmDuplicate.focus();
+      return;
+    }
     save.disabled = true;
     close.disabled = true;
+    form.querySelector('.fields').inert = true;
     error.hidden = true;
     try {
       const body = Object.fromEntries(new FormData(form));
-      const { patient } = await request('/api/patients', { method: 'POST', body });
+      for (const patient of possibleDuplicates) reviewedDuplicates.add(patient.id);
+      if (reviewedDuplicates.size) body.duplicateIds = [...reviewedDuplicates];
+      if (editing) body.version = editing.version;
+      const endpoint = editing ? '/api/patients/' + encodeURIComponent(editing.id) : '/api/patients';
+      const { patient } = await request(endpoint, { method: editing ? 'PATCH' : 'POST', body });
       dialog.close();
       query.value = fullName(patient);
+      filter.value = patient.archivedAt ? 'archived' : 'active';
       await Promise.all([select(patient.id), loadResults()]);
+      if (editing) onRegistrationChanged();
     } catch (failure) {
-      error.textContent = failure.message;
-      error.hidden = false;
+      message(error, failure.message);
+      if (failure.details?.code === 'stale-patient' && editing?.id === selectedId) select(selectedId);
+      if (Array.isArray(failure.details?.duplicates)) {
+        resetDuplicates({ keepReviewed: true });
+        possibleDuplicates = failure.details.duplicates;
+        duplicatePanel.hidden = false;
+        for (const patient of possibleDuplicates) {
+          const item = document.createElement('li');
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = summary(patient);
+          button.addEventListener('click', () => { dialog.close(); select(patient.id); });
+          item.append(button);
+          duplicateList.append(item);
+        }
+        confirmDuplicate.focus();
+      }
     } finally {
       save.disabled = false;
       close.disabled = false;
+      form.querySelector('.fields').inert = false;
+    }
+  });
+
+  function openStatus(primary) {
+    if (!selectedPatient || !canWrite) return;
+    statusPatient = selectedPatient;
+    duplicateTarget = primary;
+    statusDialog.querySelector('h2').textContent = t(primary ? 'Collega come duplicato'
+      : statusPatient.archivedAt ? 'Riattiva paziente' : 'Archivia paziente');
+    statusDialog.querySelector('#patient-status-context').textContent = primary
+      ? t('Collegare la scheda di {0} a quella di {1}? La scheda duplicata verrà archiviata e lo storico resterà consultabile.',
+        fullName(statusPatient), fullName(primary))
+      : statusPatient.archivedAt
+      ? t('Riattivare {0} per nuove prenotazioni?', fullName(statusPatient))
+      : t('Archiviare {0}? La scheda e lo storico restano consultabili.', fullName(statusPatient));
+    message(statusError);
+    statusDialog.showModal();
+  }
+  status.addEventListener('click', () => openStatus());
+  statusClose.addEventListener('click', () => statusDialog.close());
+  statusDialog.addEventListener('cancel', event => { if (statusSave.disabled) event.preventDefault(); });
+  statusForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (statusSave.disabled || !statusPatient) return;
+    const { id, version, archivedAt } = statusPatient;
+    statusSave.disabled = true;
+    statusClose.disabled = true;
+    message(statusError);
+    try {
+      await request('/api/patients/' + id + (duplicateTarget ? '/duplicates' : '/registration-status'), {
+        method: 'PATCH', body: duplicateTarget ? { version, primaryId: duplicateTarget.id } : { version, archived: !archivedAt },
+      });
+      statusDialog.close();
+      await Promise.all([select(id), loadResults()]);
+      onRegistrationChanged();
+    } catch (failure) {
+      message(statusError, failure.message);
+      if (failure.details?.code === 'stale-patient' && id === selectedId) select(id);
+    } finally {
+      statusSave.disabled = false;
+      statusClose.disabled = false;
     }
   });
 

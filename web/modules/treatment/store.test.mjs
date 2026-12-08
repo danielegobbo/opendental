@@ -73,3 +73,17 @@ test('rolls back a proposal and its lines when a database write fails mid-save',
   assert.equal(db.prepare('SELECT count(*) AS total FROM treatment_plans').get().total, 0);
   assert.equal(db.prepare('SELECT count(*) AS total FROM treatment_plan_lines').get().total, 0);
 });
+
+test('stores phases and declines a proposal once with a reason', t => {
+  const { patient, store } = setup(t);
+  const plan = store.create(patient.id, { title: 'Fasi', lines: [{ ...line, phase: 1 }, { ...line, code: 'DEMO-VISITA', phase: 2 }, line] });
+  assert.deepEqual(plan.lines.map(item => item.phase), [1, 2, undefined]);
+  assert.throws(() => store.create(patient.id, { title: 'X', lines: [{ ...line, phase: 10 }] }), /fase/);
+  assert.throws(() => store.decline(patient.id, { planId: plan.id, version: 1, reason: '' }), /motivo/);
+  assert.equal(store.decline(patient.id, { planId: plan.id, version: 1, reason: 'Costo' }), 'declined');
+  const [listed] = store.list(patient.id);
+  assert.deepEqual([listed.status, listed.declineReason, listed.version], ['declined', 'Costo', 2]);
+  assert.deepEqual(listed.lines.map(item => item.phase), [1, 2, undefined]);
+  assert.equal(store.accept(patient.id, { planId: plan.id, version: 2 }), 'stale');
+  assert.equal(store.decline(patient.id, { planId: plan.id, version: 2, reason: 'Di nuovo' }), 'stale');
+});

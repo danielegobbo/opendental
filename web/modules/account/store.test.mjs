@@ -12,7 +12,7 @@ function openAccounts(t) {
   const patients = attachPatientStore(db);
   const first = patients.create({ firstName: 'Ana', lastName: 'Demo' }).id;
   const second = patients.create({ firstName: 'Bia', lastName: 'Demo' }).id;
-  return { accounts: attachAccountStore(db), first, second };
+  return { accounts: attachAccountStore(db), first, second, db };
 }
 
 test('records independent entries and an exact balance belonging to one patient', t => {
@@ -48,4 +48,86 @@ test('rejects a balance outside the safe range and permits credit balances', t =
   accounts.add(first, { ...debit, kind: 'payment', amountCents: 2 });
   assert.equal(accounts.get(first).balanceCents, -2);
   assert.equal(accounts.get(first).entries.length, 3);
+});
+
+test('preserves older account entries and prices each catalog debit from the current SQLite tariff', t => {
+  const { accounts, first, db } = openAccounts(t);
+  const manual = accounts.add(first, debit);
+  db.exec('ALTER TABLE account_entries DROP COLUMN procedure_code');
+  db.exec('ALTER TABLE account_procedure_prices DROP COLUMN active');
+  db.exec('ALTER TABLE account_procedure_prices DROP COLUMN version');
+  const migratedAccounts = attachAccountStore(db);
+  assert.deepEqual(migratedAccounts.get(first).entries, [manual]);
+
+  const visit = { kind: 'debit', date: debit.date, amountCents: 4000, procedureCode: 'DEMO-VISITA' };
+  const booked = migratedAccounts.add(first, visit);
+  assert.equal(booked.label, 'Visita');
+  assert.equal(booked.procedureCode, visit.procedureCode);
+  db.exec("UPDATE account_procedure_prices SET price_cents = 4500 WHERE code = 'DEMO-VISITA'");
+  const reopened = attachAccountStore(db);
+  assert.equal(reopened.listProcedures().find(item => item.code === visit.procedureCode).priceCents, 4500);
+  assert.throws(() => reopened.add(first, visit), { status: 409 });
+  reopened.removeProcedure(visit.procedureCode, 1);
+  assert.ok(!attachAccountStore(db).listProcedures().some(item => item.code === visit.procedureCode));
+  assert.deepEqual(reopened.get(first), { entries: [booked, manual], balanceCents: 5089 });
+});
+
+test('records payment methods, receipts, adjustments, refunds, reversals and statements', async t => {
+  const { createAgendaStore } = await import('../agenda/store.mjs');
+  const store = createAgendaStore();
+  t.after(() => store.close());
+  const patient = store.patients.create({ firstName: 'Ana', lastName: 'Demo' }).id;
+  const debit = store.account.add(patient, { kind: 'debit', amountCents: 10000, date: '2026-03-01', label: 'Visita' });
+  assert.equal('subtype' in debit, false, 'legacy shape unchanged');
+  const pay = store.account.add(patient, { kind: 'payment', amountCents: 4000, date: '2026-03-02', label: 'Acconto', method: 'card' });
+  assert.equal(pay.method, 'card');
+  assert.equal(pay.receiptNumber, 'R-2026-00001');
+  assert.equal(store.account.add(patient, { kind: 'payment', amountCents: 1000, date: '2026-03-03', label: 'Saldo' }).receiptNumber, 'R-2026-00002');
+  assert.throws(() => store.account.add(patient, { kind: 'payment', amountCents: 1, date: '2026-03-03', label: 'X', method: 'crypto' }), TypeError);
+  assert.throws(() => store.account.add(patient, { kind: 'adjustment', amountCents: 500, date: '2026-03-04', label: 'Sconto' }), /motivazione/);
+  const adjustment = store.account.add(patient, { kind: 'adjustment', amountCents: 500, date: '2026-03-04', label: 'Sconto', note: 'Fedeltà' });
+  assert.deepEqual([adjustment.kind, adjustment.subtype, adjustment.receiptNumber], ['payment', 'adjustment', undefined]);
+  const refund = store.account.add(patient, { kind: 'refund', amountCents: 200, date: '2026-03-05', label: 'Rimborso', note: 'Errore cassa', method: 'cash' });
+  assert.deepEqual([refund.kind, refund.subtype], ['debit', 'refund']);
+  assert.equal(store.account.get(patient).balanceCents, 10000 - 4000 - 1000 - 500 + 200);
+
+  assert.throws(() => store.account.reverse(patient, debit.id, {}), /motivazione/);
+  const reversal = store.account.reverse(patient, debit.id, { note: 'Registrato per errore', date: '2026-03-06' });
+  assert.deepEqual([reversal.kind, reversal.subtype, reversal.reversesId, reversal.label], ['payment', 'adjustment', debit.id, 'Storno: Visita']);
+  assert.throws(() => store.account.reverse(patient, debit.id, { note: 'Di nuovo', date: '2026-03-06' }), /già stato stornato/);
+  assert.throws(() => store.account.reverse(patient, reversal.id, { note: 'No', date: '2026-03-06' }), /non può essere stornato/);
+  assert.equal(store.account.get(patient).entries.find(entry => entry.id === debit.id).reversedBy, reversal.id);
+
+  const statement = store.account.statement(patient, { from: '2026-03-03', to: '2026-03-06' });
+  assert.equal(statement.openingCents, 6000);
+  assert.equal(statement.entries.length, 4);
+  assert.equal(statement.closingCents, store.account.get(patient).balanceCents);
+  assert.equal(statement.entries.at(-1).balanceCents, statement.closingCents);
+  assert.equal(statement.openingCents + statement.chargesCents - statement.creditsCents, statement.closingCents);
+
+  const daily = store.reports.get({ from: '2026-03-01', to: '2026-03-06' });
+  assert.equal(String(daily.totals.receivedCents), '5000', 'adjustments are not receipts');
+  assert.equal(String(daily.totals.billedCents), '10000', 'refunds are not production');
+});
+
+test('builds payment plan schedules and tracks installments with later payments', async t => {
+  const { schedule } = await import('./payment-plans.mjs');
+  assert.deepEqual(schedule({ totalCents: 1000, installments: 3, firstDue: '2026-01-31' }, 400, '2026-03-15').map(item => [item.dueDate, item.amountCents, item.paidCents, item.status]),
+    [['2026-01-31', 333, 333, 'paid'], ['2026-02-28', 333, 67, 'overdue'], ['2026-03-31', 334, 0, 'due']]);
+  const { createAgendaStore } = await import('../agenda/store.mjs');
+  const store = createAgendaStore();
+  t.after(() => store.close());
+  const patient = store.patients.create({ firstName: 'Ana', lastName: 'Demo' }).id;
+  const today = new Date().toISOString().slice(0, 10);
+  store.account.add(patient, { kind: 'payment', amountCents: 999, date: '2026-01-01', label: 'Prima del piano' });
+  assert.throws(() => store.account.paymentPlans.create(patient, { totalCents: 30000, installments: 1, firstDue: today }), /rate/);
+  store.account.paymentPlans.create(patient, { totalCents: 30000, installments: 3, firstDue: today, note: 'Protesi' });
+  assert.throws(() => store.account.paymentPlans.create(patient, { totalCents: 100, installments: 2, firstDue: today }), /già un piano/);
+  store.account.add(patient, { kind: 'payment', amountCents: 12000, date: today, label: 'Rata' });
+  store.account.add(patient, { kind: 'adjustment', amountCents: 5000, date: today, label: 'Sconto', note: 'Non è un incasso' });
+  const [plan] = store.account.paymentPlans.list(patient);
+  assert.deepEqual([plan.paidCents, plan.remainingCents, plan.schedule[0].status, plan.schedule[1].status], [12000, 18000, 'paid', 'partial']);
+  assert.equal(store.account.paymentPlans.close(patient, plan.id, 9), 'stale');
+  assert.equal(store.account.paymentPlans.close(patient, plan.id, 1), 'closed');
+  assert.equal(store.account.paymentPlans.list(patient)[0].status, 'closed');
 });

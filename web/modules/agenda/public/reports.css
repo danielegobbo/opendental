@@ -94,3 +94,19 @@
 .reports-table-wrap th:first-child { padding-left: .5rem; text-align: left; }
 .reports-table-wrap :is(th, td):last-child { padding-right: .5rem; }
 .reports-table-wrap tbody tr:last-child :is(th, td) { border-bottom: 0; }
+
+.reports-table-wrap .numeric { text-align: right; font-variant-numeric: tabular-nums; }
+.reports-table-wrap tfoot :is(th, td) { border-top: 2px solid #cfdad4; font-weight: 700; }
+#reports-analytic { margin-top: .8rem; }
+.reports-table-wrap #reports-analytic-rows td:not(.numeric) { text-align: left; }
+
+.reports-chart { margin: .6rem 0 .8rem; position: relative; }
+.reports-chart figcaption { display: flex; gap: 1rem; font-size: .85rem; color: #3d4f47; margin-bottom: .3rem; }
+.reports-legend { display: inline-flex; align-items: center; gap: .35rem; }
+.reports-legend i { width: .75rem; height: .75rem; border-radius: 2px; display: inline-block; }
+.reports-chart svg { width: 100%; height: auto; max-height: 14rem; }
+.reports-chart .reports-grid { stroke: #e3e9e6; stroke-width: 1; }
+.reports-chart .reports-axis { fill: #5b6b63; font-size: 11px; }
+.reports-tooltip { font-size: .85rem; color: #23384e; background: #fff; border: 1px solid #dce5ee; border-radius: .4rem; padding: .25rem .5rem; display: inline-block; margin-top: .3rem; }
+.reports-legend .swatch-billed { background: #257de0; }
+.reports-legend .swatch-received { background: #f47230; }

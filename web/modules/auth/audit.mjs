@@ -1,3 +1,19 @@
+import { createHash } from 'node:crypto';
+
+const genesis = '0'.repeat(64);
+const outcomes = {
+  ok: 'status < 400',
+  denied: 'status IN (401, 403)',
+  error: 'status >= 400 AND status NOT IN (401, 403)',
+};
+
+// Ogni evento include l'hash del precedente: una modifica o cancellazione interrompe la catena.
+function eventHash(previous, { sequence, occurredAt, actor, operation, targetId, status }) {
+  return createHash('sha256')
+    .update(JSON.stringify([previous, sequence, occurredAt, actor, operation, targetId, status]))
+    .digest('hex');
+}
+
 export function attachAuditStore(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS access_audit (
@@ -9,18 +25,111 @@ export function attachAuditStore(db) {
       status INTEGER NOT NULL
     ) STRICT
   `);
+  const columns = `sequence, occurred_at AS occurredAt, actor, operation, target_id AS targetId, status`;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (!db.prepare('PRAGMA table_info(access_audit)').all().some(column => column.name === 'hash')) {
+      db.exec('ALTER TABLE access_audit ADD COLUMN hash TEXT');
+    }
+    // Gli eventi precedenti alla catena vengono collegati una volta, nell'ordine di registrazione.
+    const missing = db.prepare(`SELECT ${columns} FROM access_audit WHERE hash IS NULL ORDER BY sequence`).all();
+    if (missing.length) {
+      const setHash = db.prepare('UPDATE access_audit SET hash = ? WHERE sequence = ?');
+      const before = db.prepare('SELECT hash FROM access_audit WHERE sequence < ? AND hash IS NOT NULL ORDER BY sequence DESC LIMIT 1');
+      let previous = before.get(missing[0].sequence)?.hash ?? genesis;
+      for (const row of missing) {
+        previous = eventHash(previous, row);
+        setHash.run(previous, row.sequence);
+      }
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+
   const insert = db.prepare(`
     INSERT INTO access_audit (occurred_at, actor, operation, target_id, status)
     VALUES (?, ?, ?, ?, ?)
   `);
-  const latest = db.prepare(`
-    SELECT sequence, occurred_at AS occurredAt, actor, operation, target_id AS targetId, status
-    FROM access_audit ORDER BY sequence DESC LIMIT 100
-  `);
+  const setHash = db.prepare('UPDATE access_audit SET hash = ? WHERE sequence = ?');
+  const lastHash = db.prepare('SELECT hash FROM access_audit WHERE sequence < ? ORDER BY sequence DESC LIMIT 1');
+  const latest = db.prepare(`SELECT ${columns} FROM access_audit ORDER BY sequence DESC LIMIT 100`);
+  const filters = outcome => `
+    WHERE ($before IS NULL OR sequence < $before)
+      AND ($actor IS NULL OR actor = $actor)
+      AND ($operation IS NULL OR operation = $operation)
+      AND ($from IS NULL OR occurred_at >= $from)
+      AND ($to IS NULL OR occurred_at < $to)
+      ${outcome ? 'AND ' + outcomes[outcome] : ''}`;
+  const pages = new Map();
+  const pageFor = (outcome, limit) => {
+    const key = (outcome ?? '') + ':' + limit;
+    if (!pages.has(key)) pages.set(key, db.prepare(`SELECT ${columns} FROM access_audit ${filters(outcome)}
+      ORDER BY sequence DESC LIMIT $size`));
+    return pages.get(key);
+  };
+  const chain = db.prepare(`SELECT ${columns}, hash FROM access_audit ORDER BY sequence`);
+  const byOperation = db.prepare(`SELECT operation, COUNT(*) AS total,
+      SUM(CASE WHEN status IN (401, 403) THEN 1 ELSE 0 END) AS denied,
+      SUM(CASE WHEN status >= 400 AND status NOT IN (401, 403) THEN 1 ELSE 0 END) AS errors
+    FROM access_audit WHERE ($from IS NULL OR occurred_at >= $from) AND ($to IS NULL OR occurred_at < $to)
+    GROUP BY operation ORDER BY total DESC, operation`);
+  const deniedByActor = db.prepare(`SELECT COALESCE(actor, '') AS actor, COUNT(*) AS denied, MAX(occurred_at) AS lastAt
+    FROM access_audit WHERE status IN (401, 403) AND ($from IS NULL OR occurred_at >= $from) AND ($to IS NULL OR occurred_at < $to)
+    GROUP BY actor ORDER BY denied DESC, actor LIMIT 20`);
+
+  function readFilters({ before = null, actor = null, operation = null, from = null, to = null, outcome = null }) {
+    if (outcome !== null && !Object.hasOwn(outcomes, outcome)) throw new TypeError('Filtri del registro non validi.');
+    return { params: { before, actor, operation, from, to }, outcome };
+  }
+
   return {
     add({ actor = null, operation, targetId = null, status }) {
-      insert.run(new Date().toISOString(), actor, operation, targetId, status);
+      db.exec('SAVEPOINT audit_add');
+      try {
+        const occurredAt = new Date().toISOString();
+        const { lastInsertRowid } = insert.run(occurredAt, actor, operation, targetId, status);
+        const sequence = Number(lastInsertRowid);
+        const previous = lastHash.get(sequence)?.hash ?? genesis;
+        setHash.run(eventHash(previous, { sequence, occurredAt, actor, operation, targetId, status }), sequence);
+        db.exec('RELEASE audit_add');
+      } catch (error) {
+        db.exec('ROLLBACK TO audit_add');
+        db.exec('RELEASE audit_add');
+        throw error;
+      }
     },
     latest() { return latest.all().map(row => ({ ...row })); },
+    page(options) {
+      const { params, outcome } = readFilters(options);
+      const size = 50;
+      const events = pageFor(outcome, 'page').all({ ...params, size: size + 1 }).map(row => ({ ...row }));
+      const next = events.length > size ? events[size - 1].sequence : null;
+      return { events: events.slice(0, size), next };
+    },
+    // Esportazione limitata: oltre il limite il chiamante restringe i filtri.
+    export(options, limit = 10_000) {
+      const { params, outcome } = readFilters({ ...options, before: null });
+      const events = pageFor(outcome, 'export').all({ ...params, size: limit + 1 }).map(row => ({ ...row }));
+      return { events: events.slice(0, limit), truncated: events.length > limit };
+    },
+    summary({ from = null, to = null } = {}) {
+      return {
+        operations: byOperation.all({ from, to }).map(row => ({ ...row })),
+        deniedActors: deniedByActor.all({ from, to }).map(row => ({ ...row, actor: row.actor || null })),
+      };
+    },
+    verify() {
+      let previous = genesis;
+      let checked = 0;
+      for (const row of chain.iterate()) {
+        const { hash, ...event } = row;
+        previous = eventHash(previous, event);
+        if (hash !== previous) return { ok: false, checked, brokenAt: row.sequence };
+        checked++;
+      }
+      return { ok: true, checked, brokenAt: null };
+    },
   };
 }
