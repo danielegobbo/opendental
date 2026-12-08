@@ -1,0 +1,25 @@
+# Test end-to-end e prova di carico
+
+I test end-to-end pilotano l’interfaccia reale con `playwright-core` e il Chrome installato sul computer. Non scaricano browser. Ogni test avvia una demo in memoria su una porta libera e usa solo dati fittizi.
+
+Dalla cartella `web`, dopo `npm ci`:
+
+```powershell
+npm run test:e2e
+```
+
+Il comando esegue `node --test --test-isolation=none e2e/*.test.mjs`. Per usare un altro browser Chromium, imposta `OPENDENTAL_E2E_BROWSER` con il percorso dell’eseguibile. Per vedere il browser durante il test, imposta `OPENDENTAL_E2E_HEADED=1`. La suite dei moduli (`npm test`) resta separata e non richiede un browser.
+
+| File | Flusso verificato |
+|---|---|
+| `billing.test.mjs` | Piano accettato e appuntamento, completamento della visita dall’agenda, addebito, fattura, download dell’XML FatturaPA e prestazione sull’odontogramma |
+| `insurance-recalls.test.mjs` | Copertura, pratica, invio, pagamento e incasso in Contabilità; richiamo dall’interfaccia, anteprima della campagna, invio simulato ed esclusione al secondo passaggio |
+| `access.test.mjs` | Account locale con TOTP: codice dopo la password, codice errato, accesso, avviso di inattività, **Resta connesso** e ritorno all’accesso alla scadenza. Usa un orologio simulato nel browser e nel server |
+
+## Prova di carico
+
+```powershell
+node web/e2e/load.mjs 5000 730
+```
+
+Lo script popola un archivio in memoria con il numero di pazienti e di giorni indicati: 32 appuntamenti per giorno feriale su due poltrone e movimenti contabili. Poi misura cinque volte ogni richiesta principale via HTTP e riporta mediana, massimo e dimensione della risposta. Il popolamento usa le funzioni dell’archivio e richiede alcuni minuti.

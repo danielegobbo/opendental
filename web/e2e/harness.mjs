@@ -1,0 +1,42 @@
+import { once } from 'node:events';
+import { chromium } from 'playwright-core';
+import { createAgendaServer } from '../modules/agenda/server.mjs';
+import { createAgendaStore } from '../modules/agenda/store.mjs';
+
+// Avvia la demo in memoria e un Chrome senza interfaccia. Usa il Chrome installato (canale 'chrome')
+// oppure l'eseguibile indicato in OPENDENTAL_E2E_BROWSER.
+export async function startDemo(context, serverOptions = {}) {
+  const store = createAgendaStore();
+  const server = createAgendaServer(store, serverOptions);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const executablePath = process.env.OPENDENTAL_E2E_BROWSER;
+  const browser = await chromium.launch({ headless: process.env.OPENDENTAL_E2E_HEADED !== '1', ...(executablePath ? { executablePath } : { channel: 'chrome' }) });
+  const browserContext = await browser.newContext({ baseURL: origin, locale: 'it-IT', timezoneId: 'UTC', acceptDownloads: true });
+  const page = await browserContext.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  context.after(async () => {
+    await browser.close();
+    await new Promise(resolve => server.close(resolve));
+    store.close();
+  });
+  async function api(path, { method = 'GET', body } = {}) {
+    const response = await page.request.fetch(path, { method, headers: { Origin: origin }, ...(body !== undefined && { data: body }) });
+    const data = response.headers()['content-type']?.startsWith('application/json') ? await response.json() : await response.text();
+    if (!response.ok()) throw new Error(method + ' ' + path + ' → ' + response.status() + ' ' + JSON.stringify(data));
+    return data;
+  }
+  return { origin, page, api, errors, store };
+}
+
+export function today() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export async function selectPatient(page, query) {
+  await page.locator('#patient-query').fill(query);
+  await page.locator('#patient-search button[type="submit"], #patient-search button').first().click();
+  await page.locator('button[data-patient]').first().click();
+}
