@@ -118,7 +118,11 @@ $env:AGENDA_DB = ':memory:'
 node web/modules/agenda/server.mjs
 ```
 
-Il file è un array JSON. Per aggiungere account, genera altre voci e inseriscile nell’array con nomi utente distinti. Riavvia il server dopo ogni modifica. Il riavvio termina le sessioni attive. Il login locale è limitato alla demo in loopback con dati fittizi. Include permessi lato server e audit delle richieste. Gli account locali non prevedono recupero password o secondo fattore.
+Il file è un array JSON. Per aggiungere account, genera altre voci e inseriscile nell’array con nomi utente distinti. Riavvia il server dopo ogni modifica. Il riavvio termina le sessioni attive. Il login locale è limitato alla demo in loopback con dati fittizi. Include permessi lato server e audit delle richieste. Gli account locali non prevedono recupero password.
+
+**Verifica in due passaggi.** Aggiungi `--totp` al comando di creazione: la voce dell’account riceve `totpSecret` e l’URI `otpauth://` da registrare nell’app di autenticazione (codici TOTP a 6 cifre, passo di 30 secondi) viene scritto sull’errore standard, non nel file. Al login, dopo la password corretta compare il campo del codice; si accetta un passo di tolleranza e un codice già usato viene rifiutato. I tentativi errati di password o codice condividono il limite di 5 ogni 5 minuti per utente. Con `OPENDENTAL_LOCAL_MFA=required` il server non parte se un account non ha il segreto.
+
+**Scadenza della sessione.** Le sessioni locali e OIDC durano al massimo 8 ore e scadono dopo `OPENDENTAL_SESSION_IDLE_MINUTES` minuti senza richieste (da 5 a 240, predefinito 15). Ogni richiesta rinnova la scadenza; nell’applicazione tasti, clic e tocchi la rinnovano al massimo una volta al minuto. Negli ultimi 2 minuti compare un avviso con **Resta connesso**; alla scadenza si torna alla pagina di accesso con il motivo. `/api/session` riporta `session.idleTimeoutSeconds`, `idleExpiresAt` ed `expiresAt`.
 
 ## Accesso con Keycloak
 
@@ -158,7 +162,7 @@ Fonti per la configurazione: [Keycloak Server Administration Guide](https://www.
 
 | Priorità | Modulo | Stato |
 |---|---|---|
-| P0 | Utenti, ruoli, sedi, audit e backup | Accesso OIDC e locale, permessi, audit con catena di hash verificabile, filtri per esito, riepilogo, segnalazioni di accessi anomali e CSV, backup. Collaudo sul realm dello studio, sedi e conservazione di produzione da completare. |
+| P0 | Utenti, ruoli, sedi, audit e backup | Accesso OIDC e locale con verifica in due passaggi TOTP, scadenza per inattività, permessi, audit con catena di hash verificabile, filtri per esito, riepilogo, segnalazioni di accessi anomali e CSV, backup. Collaudo sul realm dello studio, sedi e conservazione di produzione da completare. |
 | P1 | Anagrafica e Agenda | Flusso integrato con conferme manuali. Familiari, garante e riprogrammazione avanzata da sviluppare. |
 | P1 | Cartella clinica | Odontogramma con superfici, problemi e diagnosi, parodontologia a 6 siti, prescrizioni con controllo allergie. Audit clinico e firma qualificata da sviluppare. |
 | P1 | Piani di cura | Proposte con fasi, priorità, preventivo stampabile, accettazione o rifiuto motivato e avanzamento. Le voci completate tramite Agenda passano in cartella. |

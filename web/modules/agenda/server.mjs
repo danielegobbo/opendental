@@ -12,7 +12,7 @@ import { InvoiceError } from '../account/invoices.mjs';
 import { FatturaPaError, fatturaPaFilename, fatturaPaXml, studioFromEnv, transmissionSequence } from '../account/fatturapa.mjs';
 import { createLocalAuth } from '../auth/local.mjs';
 import { createOidcAuth } from '../auth/oidc.mjs';
-import { AuthHttpError } from '../auth/session.mjs';
+import { AuthHttpError, idleTimeoutFrom } from '../auth/session.mjs';
 import { agendaAvailabilityPath, agendaViewsPath, agendaWaitlistPath, apiRule, permissionsFor, procedureCatalogPath, procedureHistoryPath } from '../auth/permissions.mjs';
 import { normalizeLocale, renderLocalizedPage, requestLocale, translate, translateError } from './public/i18n.mjs';
 import { createAgendaStore } from './store.mjs';
@@ -59,6 +59,7 @@ const staticFiles = new Map([
   ['/clinical.css', ['clinical.css', 'text/css; charset=utf-8']],
   ['/clinical-records.mjs', ['clinical-records.mjs', 'text/javascript; charset=utf-8']],
   ['/treatment.mjs', ['treatment.mjs', 'text/javascript; charset=utf-8']],
+  ['/session-idle.mjs', ['session-idle.mjs', 'text/javascript; charset=utf-8']],
   ['/treatment.css', ['treatment.css', 'text/css; charset=utf-8']],
   ['/procedure-tables.mjs', ['procedure-tables.mjs', 'text/javascript; charset=utf-8']],
   ['/procedure-tables.css', ['procedure-tables.css', 'text/css; charset=utf-8']],
@@ -409,10 +410,16 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
 
       if (url.pathname === '/api/session' && method === 'GET') {
         if (auth && !user) throw new HttpError(401, 'Accedi per continuare.');
+        const timing = auth?.timing?.(request);
         json(response, 200, {
           mode,
           user: { name: user?.name ?? translate(language, 'Demo locale'), roles: user?.roles ?? [] },
           permissions,
+          ...(timing && { session: {
+            idleTimeoutSeconds: timing.idleTimeout / 1000,
+            expiresAt: new Date(timing.expiresAt).toISOString(),
+            idleExpiresAt: new Date(timing.idleExpiresAt).toISOString(),
+          } }),
         });
         return;
       }
@@ -1820,6 +1827,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   let oidc;
   let localAuth;
+  const idleTimeout = idleTimeoutFrom(process.env.OPENDENTAL_SESSION_IDLE_MINUTES);
+  const mfaPolicy = process.env.OPENDENTAL_LOCAL_MFA ?? 'optional';
+  if (!['optional', 'required'].includes(mfaPolicy)) throw new TypeError('OPENDENTAL_LOCAL_MFA deve valere optional o required.');
   if (mode === 'oidc') {
     const secret = process.env.OPENDENTAL_OIDC_CLIENT_SECRET;
     if (secretPath && secret) throw new TypeError('Indica il segreto OIDC tramite una sola fonte.');
@@ -1829,12 +1839,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       clientId: process.env.OPENDENTAL_OIDC_CLIENT_ID,
       clientSecret: secretPath ? (await readFile(secretPath, 'utf8')).replace(/\r?\n$/, '') : secret,
       requiredAcr: process.env.OPENDENTAL_OIDC_ACR,
-    });
+    }, { idleTimeout });
   }
   if (mode === 'local') {
     if (!accountsPath) throw new TypeError('Imposta OPENDENTAL_LOCAL_ACCOUNTS sul file JSON degli account locali.');
     const accounts = (await readFile(accountsPath, 'utf8')).replace(/^\uFEFF/, '');
-    localAuth = createLocalAuth(JSON.parse(accounts));
+    localAuth = createLocalAuth(JSON.parse(accounts), { idleTimeout, requireMfa: mfaPolicy === 'required' });
   }
   if (filename !== ':memory:') mkdirSync(dirname(resolve(filename)), { recursive: true, mode: 0o700 });
   const smsEndpoint = process.env.AGENDA_SMS_ENDPOINT;

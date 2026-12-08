@@ -17,6 +17,11 @@
       <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
       <label for="password">Password</label>
       <input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+      <div class="local-login-code" hidden>
+        <label for="code">Codice di verifica</label>
+        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" disabled>
+        <p class="local-login-hint">Inserisci il codice a 6 cifre dell’app di autenticazione.</p>
+      </div>
       <button class="access-login-link" type="submit">Accedi</button>
       <p class="local-login-feedback" role="status"></p>
     </form>

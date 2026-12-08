@@ -1,3 +1,4 @@
+import { noteContact, watchSession } from './session-idle.mjs';
 import { locale, t } from './i18n.mjs';
 
 import { appointmentStatusLabel, renderAgendaGrid } from './agenda-grid.mjs';
@@ -107,7 +108,8 @@ async function request(path, { method = 'GET', body } = {}) {
     throw new Error(t('Connessione non disponibile. Riprova.'));
   }
   const data = await response.json().catch(() => null);
-  if (response.status === 401 && accessMode !== 'demo') window.location.replace('/login');
+  if (response.status === 401 && accessMode !== 'demo') window.location.replace('/login?expired=session');
+  else if (accessMode !== 'demo') noteContact();
   if (!response.ok || !data) {
     const error = new Error(data?.error || t('Risposta non disponibile. Riprova.'));
     error.status = response.status;
@@ -647,6 +649,7 @@ function showModule(module) {
 function startAgenda(session) {
   allowed = new Set(session.permissions);
   accessMode = session.mode;
+  watchSession(session.session);
   document.querySelector('.demo').hidden = session.mode === 'oidc';
   document.querySelector('#patient-panel').hidden = !allowed.has('patients:read');
   document.querySelector('#new-patient').hidden = !allowed.has('patients:write');
