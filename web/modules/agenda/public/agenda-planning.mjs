@@ -17,7 +17,7 @@ export function weekStart(date) {
 }
 
 export function arrivalLabel(status) {
-  return t(status === 'seated' ? 'Accomodato' : 'In sala d’attesa');
+  return t(status === 'left' ? 'Uscito' : status === 'seated' ? 'Accomodato' : 'In sala d’attesa');
 }
 
 function node(tag, text) {
@@ -242,8 +242,8 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
         await loadArrivals(date, canEdit);
       });
       addResult([visit.patientName, chair, status].filter(Boolean).join(' · '), ...(canEdit ? [
-        visit.arrivalStatus === 'arrived' ? button(t('Fai accomodare'), () => mutate('seated'))
-          : button(t('Riporta in attesa'), () => mutate('arrived')),
+        ...(visit.arrivalStatus === 'arrived' ? [button(t('Fai accomodare'), () => mutate('seated'))]
+          : [button(t('Registra uscita'), () => mutate('left')), button(t('Riporta in attesa'), () => mutate('arrived'))]),
         button(t('Annulla arrivo'), () => mutate('expected')),
       ] : []));
     }

@@ -59,6 +59,7 @@ const dayAvailability = document.querySelector('#day-availability');
 const appointmentDate = document.querySelector('#appointment-date');
 const appointmentTime = document.querySelector('#appointment-time');
 const duration = document.querySelector('#duration');
+const appointmentNote = document.querySelector('#appointment-note');
 const appointmentType = document.querySelector('#appointment-type');
 const appointmentZone = document.querySelector('#appointment-zone');
 const submit = document.querySelector('#save-appointment');
@@ -154,7 +155,8 @@ function appointmentActions(appointment) {
     if (allowed.has('agenda:write')) {
       actions.push([t('Modifica'), 'move'], [t('Cerca un altro orario'), 'alternatives'], [t('Annulla'), 'cancel']);
       if (appointment.arrivalStatus === 'arrived') actions.push([t('Fai accomodare'), 'arrival-seated']);
-      else if (appointment.arrivalStatus === 'seated') actions.push([t('Riporta in attesa'), 'arrival-arrived']);
+      else if (appointment.arrivalStatus === 'seated') actions.push([t('Registra uscita'), 'arrival-left'], [t('Riporta in attesa'), 'arrival-arrived']);
+      else if (appointment.arrivalStatus === 'left') actions.push([t('Riporta in poltrona'), 'arrival-seated']);
       else actions.push([t('Registra arrivo'), 'arrival-arrived']);
       if (appointment.arrivalStatus) actions.push([t('Annulla arrivo'), 'arrival-expected']);
     }
@@ -332,7 +334,7 @@ function openDialog(mode, appointment, slot, plan) {
   const editing = mode === 'create' || mode === 'move' || mode === 'reschedule';
   form.reset();
   fields.hidden = !editing;
-  for (const control of fields.querySelectorAll('input, select')) control.disabled = !editing;
+  for (const control of fields.querySelectorAll('input, select, textarea')) control.disabled = !editing;
   duration.readOnly = Boolean(slot?.waitlistId);
   document.querySelector('#duration-field').hidden = !editing;
   formTitle.textContent = plan ? t('Prenota appuntamento') : labels.title;
@@ -363,6 +365,9 @@ function openDialog(mode, appointment, slot, plan) {
     document.querySelector('#appointment-type-field').hidden = mode === 'reschedule' || offered.length === 0;
     if (slot?.duration) duration.value = slot.duration;
     else if (appointment?.pattern) duration.value = appointment.pattern.length * 5;
+    appointmentNote.value = mode === 'move' ? appointment?.note ?? '' : '';
+    document.querySelector('#appointment-note-field').hidden = mode === 'reschedule';
+    appointmentNote.disabled = mode === 'reschedule';
   }
   dialog.showModal();
   if (mode === 'reschedule') appointmentDate.value = date.value > appointmentDate.value ? date.value : appointmentDate.value;
@@ -426,6 +431,20 @@ async function bookFromPlan(plan) {
   }
 }
 
+// Prenotazione dal richiamo: apre la scheda del paziente e il dialogo del nuovo appuntamento alla data di scadenza
+// (o a oggi se è già passata), alle 9:00 nel fuso dello studio.
+async function bookFromRecall(recall) {
+  if (dialog.open || !patientPanel) return;
+  await patientPanel.select(recall.patientId);
+  if (selectedPatient?.id !== recall.patientId) throw new Error(t('Paziente non disponibile.'));
+  if (selectedPatient.archivedAt) throw new Error(t('Riattiva il paziente prima di prenotare.'));
+  if (!operatories.length && !await loadAgenda(lastDate)) throw new Error(t('Agenda non disponibile'));
+  const day = recall.dueDate > studioToday() ? recall.dueDate : studioToday();
+  const chair = operatories.find(item => !item.inactive)?.id;
+  openDialog('create', undefined, { startMinute: zonedMinute(day, 9 * 60), ...(chair && { operatoryId: chair }) });
+  formContext.textContent += ' · ' + t('Richiamo: {0}', t(recall.title));
+}
+
 async function saveAppointment(event) {
   event.preventDefault();
   if (saving || !edit) return;
@@ -450,12 +469,14 @@ async function saveAppointment(event) {
         await request(path, { method: 'POST', body: {
           ...slot, patientId: patient.id, pattern: 'X'.repeat(duration.valueAsNumber / 5),
           ...(plan && { planId: plan.id }), ...(typeChoice && { typeId: typeChoice }),
+          ...(appointmentNote.value.trim() && { note: appointmentNote.value }),
         } });
         break;
       case 'move':
         ({ appointment: updatedVisit } = await request(path, { method: 'PATCH', body: {
           ...slot, version: appointment.version, waitlistId,
           ...((appointment.typeId ?? null) !== typeChoice && { typeId: typeChoice }),
+          ...((appointment.note ?? '') !== appointmentNote.value.trim() && { note: appointmentNote.value }),
           ...(appointment.pattern && appointment.pattern.length !== duration.valueAsNumber / 5 && {
             pattern: appointment.pattern.padEnd(duration.valueAsNumber / 5, 'X').slice(0, duration.valueAsNumber / 5),
           }),
@@ -580,7 +601,10 @@ const modules = {
     button: document.querySelector('#documents-module'), section: document.querySelector('#documents-section'),
     mount: options => mountDocuments({ ...options, canEdit: allowed.has('documents:write'), canLink: allowed.has('agenda:read') }),
   },
-  recalls: { button: document.querySelector('#recalls-module'), section: document.querySelector('#recalls-section'), mount: mountRecalls },
+  recalls: {
+    button: document.querySelector('#recalls-module'), section: document.querySelector('#recalls-section'),
+    mount: options => mountRecalls({ ...options, onBook: allowed.has('agenda:write') ? bookFromRecall : undefined }),
+  },
   insurance: { button: document.querySelector('#insurance-module'), section: document.querySelector('#insurance-section'), mount: mountInsurance },
   reports: { button: document.querySelector('#reports-module'), section: document.querySelector('#reports-section'), mount: mountReports, global: true },
   exchange: { button: document.querySelector('#exchange-module'), section: document.querySelector('#exchange-section'),

@@ -105,7 +105,8 @@ function showActions(popover, button, item, chairName, provider, day, actionsFor
     popover.hidePopover();
     button.focus();
   });
-  popover.replaceChildren(heading, details, status, actions, close);
+  const note = appointment.note ? [element('p', 'agenda-grid__popover-details', t('Nota: {0}', appointment.note))] : [];
+  popover.replaceChildren(heading, details, status, ...note, actions, close);
   popover.showPopover({ source: button });
   const initialFocus = actions.firstElementChild ?? close;
   initialFocus.focus();

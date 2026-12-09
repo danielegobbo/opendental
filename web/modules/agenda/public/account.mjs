@@ -4,7 +4,9 @@ import { locale, t, translateMarkup } from './i18n.mjs';
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const kinds = { debit: t('Addebito'), payment: t('Pagamento simulato'), adjustment: t('Rettifica a credito'), refund: t('Rimborso') };
+// Etichette predefinite; le voci configurate in Tabelle le sostituiscono al caricamento.
 const methods = { cash: t('Contanti'), card: t('Carta'), transfer: t('Bonifico'), check: t('Assegno'), other: t('Altro') };
+const adjustmentTypes = {};
 const entryKind = entry => kinds[entry.subtype ?? entry.kind];
 
 export function formatAmount(amountCents) {
@@ -75,6 +77,11 @@ export function mountAccount({ request, container, onPatient }) {
                     <option value="transfer">Bonifico</option>
                     <option value="check">Assegno</option>
                     <option value="other">Altro</option>
+                  </select>
+                </label>
+                <label for="account-adjustment-type" id="account-adjustment-type-field" hidden>Tipo di rettifica
+                  <select id="account-adjustment-type">
+                    <option value="">Non indicato</option>
                   </select>
                 </label>
                 <label for="account-note" id="account-note-field" hidden>Motivazione
@@ -196,6 +203,15 @@ export function mountAccount({ request, container, onPatient }) {
   const procedureInput = find('account-procedure');
   const labelInput = find('account-label');
   const methodInput = find('account-method');
+  const adjustmentTypeInput = find('account-adjustment-type');
+  // Metodi di pagamento e tipi di rettifica attivi dalle definizioni dello studio.
+  request('/api/account/definitions').then(({ paymentMethods, adjustmentTypes: types }) => {
+    for (const entry of paymentMethods) methods[entry.id] = entry.name;
+    for (const entry of types) adjustmentTypes[entry.id] = entry.name;
+    const options = (list, empty) => [new Option(t(empty), ''), ...list.filter(entry => entry.active).map(entry => new Option(entry.name, entry.id))];
+    methodInput.replaceChildren(...options(paymentMethods, 'Non indicato'));
+    adjustmentTypeInput.replaceChildren(...options(types, 'Non indicato'));
+  }).catch(() => {});
   const noteInput = find('account-note');
   const statementForm = find('account-statement');
   const statementFeedback = find('account-statement-feedback');
@@ -304,6 +320,8 @@ export function mountAccount({ request, container, onPatient }) {
     find('account-method-field').hidden = !withMethod;
     methodInput.disabled = !withMethod;
     find('account-note-field').hidden = !withNote;
+    find('account-adjustment-type-field').hidden = kindInput.value !== 'adjustment';
+    adjustmentTypeInput.disabled = kindInput.value !== 'adjustment';
     noteInput.disabled = !withNote;
     noteInput.required = withNote;
     const procedure = isDebit ? procedures.get(procedureInput.value) : undefined;
@@ -360,7 +378,8 @@ export function mountAccount({ request, container, onPatient }) {
       row.append(
         cell('td', day.format(new Date(entry.date + 'T00:00:00Z')), 'account-entry-date'),
         cell('th', entry.procedureCode ? t(entry.label) : entry.label, 'account-entry-label'),
-        cell('td', [entryKind(entry), entry.method && methods[entry.method], entry.receiptNumber].filter(Boolean).join(' · ')),
+        cell('td', [entryKind(entry), entry.method && (methods[entry.method] ?? entry.method),
+          entry.adjustmentType && (adjustmentTypes[entry.adjustmentType] ?? entry.adjustmentType), entry.receiptNumber].filter(Boolean).join(' · ')),
         cell('td', formatAmount(amount), 'account-entry-amount'),
         cell('td', formatAmount(residual(entry)), 'account-entry-amount'),
         entryActions(entry),
@@ -627,7 +646,7 @@ export function mountAccount({ request, container, onPatient }) {
     page.add('p', t('Data: {0}', day.format(new Date(entry.date + 'T00:00:00Z'))));
     page.add('p', t('Descrizione: {0}', entry.label));
     page.add('p', t('Importo ricevuto: {0}', formatAmount(entry.amountCents)));
-    if (entry.method) page.add('p', t('Metodo: {0}', methods[entry.method]));
+    if (entry.method) page.add('p', t('Metodo: {0}', methods[entry.method] ?? entry.method));
     page.add('p', t('Documento dimostrativo con dati fittizi, senza valore fiscale.'));
     page.view.print();
   }
@@ -845,6 +864,7 @@ export function mountAccount({ request, container, onPatient }) {
     const body = { kind, amountCents, date: dateInput.value,
       ...(procedure ? { procedureCode: procedure.code } : { label: labelInput.value }),
       ...(!methodInput.disabled && methodInput.value && { method: methodInput.value }),
+      ...(!adjustmentTypeInput.disabled && adjustmentTypeInput.value && { adjustmentType: adjustmentTypeInput.value }),
       ...(!noteInput.disabled && { note: noteInput.value }) };
     const saving = request(path(patient) + '?include=allocations', { method: 'POST', body });
     pending.set(patient.id, saving);

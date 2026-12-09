@@ -40,8 +40,26 @@ Dalla radice del clone, per l’istanza locale:
 
 ```powershell
 $backup = 'agenda-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.sqlite'
-docker compose -f web/compose.yaml exec -T web node modules/maintenance/backup.mjs /data/agenda.sqlite "/tmp/$backup"
-if ($LASTEXITCODE -eq 0) { docker compose -f web/compose.yaml cp "web:/tmp/$backup" "." }
+docker compose -f web/compose.yaml exec -T web node modules/maintenance/backup.mjs /data/agenda.sqlite "/data/$backup"
+if ($LASTEXITCODE -eq 0) {
+  docker compose -f web/compose.yaml cp "web:/data/$backup" "."
+  docker compose -f web/compose.yaml exec -T web rm "/data/$backup"
+}
 ```
+
+La copia passa dal volume `/data`: `/tmp` del container è un tmpfs e `docker compose cp` non lo legge.
+
+## Ripristino
+
+Il ripristino sostituisce il database a servizio fermo. Lo script verifica la copia (integrità SQLite, chiavi esterne, tabelle di OpenDental Web), conserva il database attuale come `agenda.sqlite.before-restore-<data>` nel volume e poi sostituisce il file. Dalla radice del clone, con la copia `agenda-AAAAMMGG-hhmmss.sqlite` nella cartella corrente:
+
+```powershell
+$copy = 'agenda-20261209-142506.sqlite'
+docker compose -f web/compose.yaml stop web
+docker compose -f web/compose.yaml run --rm --no-deps -v "${PWD}\${copy}:/restore/copia.sqlite:ro" web node modules/maintenance/restore.mjs /restore/copia.sqlite /data/agenda.sqlite
+docker compose -f web/compose.yaml up -d --wait
+```
+
+Fuori da Docker: `node web/modules/maintenance/restore.mjs <copia.sqlite> <database.sqlite>` con il server fermo.
 
 Per il volume pubblico usa `web/compose.public.yaml`. La pubblicazione del pilota è destinata al collaudo con dati fittizi.

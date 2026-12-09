@@ -33,6 +33,20 @@ test('studio configuration: chair and appointment type from Tabelle, typed booki
   await page.locator('#studio-operatories-list li').filter({ hasText: '4. Chirurgia' }).waitFor();
   await page.locator('#studio-settings summary').click();
   await page.waitForFunction(() => document.querySelector('#studio-time-zone').value === 'Europe/Rome');
+  // Definizioni configurabili e dati dello studio.
+  await page.locator('#definitions-payment-method summary').click();
+  await page.locator('#definitions-payment-method-list li').filter({ hasText: '1. Contanti' }).waitFor();
+  await page.locator('#definitions-payment-method-name').fill('Buono welfare');
+  await page.locator('#definitions-payment-method-position').fill('6');
+  await page.locator('#definitions-payment-method-form button[type="submit"]').click();
+  await page.locator('#definitions-payment-method-list li').filter({ hasText: '6. Buono welfare' }).waitFor();
+  await page.locator('#studio-profile summary').click();
+  await page.locator('#studio-profile-form input[name="name"]').fill('Studio Fittizio E2E');
+  await page.locator('#studio-profile-form input[name="province"]').fill('rm');
+  await page.locator('#studio-profile-form button[type="submit"]').click();
+  await page.locator('#studio-profile-feedback').getByText('Dati dello studio salvati.').waitFor();
+  const { profile } = await api('/api/tables/studio-profile');
+  assert.deepEqual([profile.name, profile.province], ['Studio Fittizio E2E', 'RM']);
 
   await page.locator('#agenda-module').click();
   await page.locator('#date').fill(today());

@@ -122,6 +122,30 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       <ul id="studio-types-list" class="recall-rules-list" role="list"></ul>
       <p id="studio-types-feedback" class="feedback" role="status" hidden></p>
     </details>
+    <details class="price-tools" id="definitions-payment-method">
+      <summary>Metodi di pagamento</summary>
+      <p class="muted">Metodi proposti per pagamenti e rimborsi in Contabilità e nel report degli incassi. Una voce disattivata resta sui movimenti già registrati.</p>
+      <form id="definitions-payment-method-form" class="agenda-views">
+        <label>Nome <input id="definitions-payment-method-name" maxlength="40" required></label>
+        <label>Ordine <input id="definitions-payment-method-position" type="number" min="1" max="999" step="1" required value="1"></label>
+        <button type="submit">Salva voce</button>
+        <button id="definitions-payment-method-new" type="button">Nuova voce</button>
+      </form>
+      <ul id="definitions-payment-method-list" class="recall-rules-list" role="list"></ul>
+      <p id="definitions-payment-method-feedback" class="feedback" role="status" hidden></p>
+    </details>
+    <details class="price-tools" id="definitions-adjustment-type">
+      <summary>Tipi di rettifica</summary>
+      <p class="muted">Tipi proposti per le rettifiche a credito in Contabilità. Una voce disattivata resta sui movimenti già registrati.</p>
+      <form id="definitions-adjustment-type-form" class="agenda-views">
+        <label>Nome <input id="definitions-adjustment-type-name" maxlength="40" required></label>
+        <label>Ordine <input id="definitions-adjustment-type-position" type="number" min="1" max="999" step="1" required value="1"></label>
+        <button type="submit">Salva voce</button>
+        <button id="definitions-adjustment-type-new" type="button">Nuova voce</button>
+      </form>
+      <ul id="definitions-adjustment-type-list" class="recall-rules-list" role="list"></ul>
+      <p id="definitions-adjustment-type-feedback" class="feedback" role="status" hidden></p>
+    </details>
     <details class="price-tools" id="studio-settings">
       <summary>Impostazioni dello studio</summary>
       <p class="muted">Giorni e orari dell’agenda e dei promemoria seguono il fuso dello studio. Con la data di blocco non si registrano movimenti contabili fino a quel giorno compreso.</p>
@@ -132,6 +156,24 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
         <button type="submit">Salva impostazioni</button>
       </form>
       <p id="studio-settings-feedback" class="feedback" role="status" hidden></p>
+    </details>
+    <details class="price-tools" id="studio-profile">
+      <summary>Dati dello studio</summary>
+      <p class="muted">Intestazione di lettere ed estratti e dati del cedente nella FatturaPA. Con la partita IVA compilata la fattura elettronica usa questi dati al posto della configurazione del server.</p>
+      <form id="studio-profile-form" class="agenda-views">
+        <label>Denominazione <input name="name" disabled maxlength="80"></label>
+        <label>Indirizzo <input name="street" disabled maxlength="80"></label>
+        <label>CAP <input name="postalCode" disabled maxlength="5"></label>
+        <label>Città <input name="city" disabled maxlength="60"></label>
+        <label>Provincia <input name="province" disabled maxlength="2"></label>
+        <label>Telefono <input name="phone" disabled maxlength="40"></label>
+        <label>E-mail <input name="email" disabled maxlength="120" type="email"></label>
+        <label>Partita IVA <input name="vatNumber" disabled maxlength="11"></label>
+        <label>Codice fiscale <input name="taxCode" disabled maxlength="16"></label>
+        <label>Regime fiscale <input name="taxRegime" disabled maxlength="4" placeholder="RF01"></label>
+        <button type="submit">Salva dati dello studio</button>
+      </form>
+      <p id="studio-profile-feedback" class="feedback" role="status" hidden></p>
     </details>
     <details class="price-tools" id="carriers">
       <summary>Compagnie assicurative</summary>
@@ -748,6 +790,47 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     }
   });
 
+  // Definizioni configurabili: metodi di pagamento e tipi di rettifica.
+  for (const category of ['payment-method', 'adjustment-type']) {
+    let editing = null;
+    const prefix = 'definitions-' + category;
+    const nameInput = find(prefix + '-name');
+    const positionInput = find(prefix + '-position');
+    const section = studioSection({
+      name: prefix, path: '/api/tables/definitions/' + category, key: 'definitions', feedbackId: prefix + '-feedback',
+      render(list) {
+        find(prefix + '-list').replaceChildren(...list.map(entry => {
+          const item = document.createElement('li');
+          item.append(element('span', [entry.position + '. ' + entry.name, !entry.active && t('Disattivata')].filter(Boolean).join(' · ')),
+            action(t('Modifica'), t('Modifica {0}', entry.name), () => {
+              editing = entry;
+              nameInput.value = entry.name;
+              positionInput.value = entry.position;
+              nameInput.focus();
+            }),
+            action(t(entry.active ? 'Disattiva' : 'Riattiva'), t(entry.active ? 'Disattiva {0}' : 'Riattiva {0}', entry.name),
+              () => section.call({ method: 'PUT', body: { ...entry, active: !entry.active } }, t('Voce aggiornata.'))));
+          return item;
+        }));
+      },
+    });
+    find(prefix + '-new').addEventListener('click', () => {
+      editing = null;
+      nameInput.value = '';
+      positionInput.value = String(Math.min(999, Math.max(0, ...section.items().map(entry => entry.position)) + 1));
+      nameInput.focus();
+    });
+    find(prefix + '-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const body = { name: nameInput.value, position: positionInput.valueAsNumber,
+        ...(editing && { id: editing.id, active: editing.active, version: editing.version }) };
+      if (await section.call({ method: 'PUT', body }, t('Voce salvata.'))) {
+        editing = null;
+        nameInput.value = '';
+      }
+    });
+  }
+
   let settings = null;
   const timeZone = find('studio-time-zone');
   const lockDate = find('studio-lock-date');
@@ -764,6 +847,26 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : ['Europe/Rome', 'UTC'];
     find('studio-time-zones').replaceChildren(...zones.map(zone => new Option(zone)));
   });
+  let studioProfile = null;
+  const profileForm = find('studio-profile-form');
+  const profileSection = studioSection({
+    name: 'studio-profile', path: '/api/tables/studio-profile', key: 'profile', feedbackId: 'studio-profile-feedback',
+    render(value) {
+      studioProfile = value;
+      // I campi restano disattivati finché i dati non sono caricati, così il caricamento non sovrascrive ciò che si digita.
+      for (const input of profileForm.querySelectorAll('input')) {
+        input.value = value[input.name] ?? '';
+        input.disabled = false;
+      }
+    },
+  });
+  profileForm.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!studioProfile) return;
+    const body = Object.fromEntries([...profileForm.querySelectorAll('input')].map(input => [input.name, input.value]));
+    profileSection.call({ method: 'PUT', body: { ...body, version: studioProfile.version } }, t('Dati dello studio salvati.'));
+  });
+
   find('studio-settings-form').addEventListener('submit', event => {
     event.preventDefault();
     if (!settings) return;

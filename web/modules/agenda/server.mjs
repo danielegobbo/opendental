@@ -8,6 +8,7 @@ import { AccountPriceChangedError, ProcedureCatalogError } from '../account/stor
 import { AllocationError } from '../account/allocations.mjs';
 import { AccountEntryError } from '../account/store.mjs';
 import { StudioError } from '../studio/store.mjs';
+import { DefinitionError } from '../studio/definitions.mjs';
 import { addDays, dayRange, localDate, today as studioToday } from './public/studio-zone.mjs';
 import { PaymentPlanError } from '../account/payment-plans.mjs';
 import { InvoiceError } from '../account/invoices.mjs';
@@ -104,7 +105,7 @@ const patientImportPath = /^\/api\/exchange\/patients\/(preview|import)$/;
 const exchangeImportPath = new RegExp('^/api/patients/(' + uuid + ')/exchange/(preview|import)$');
 const toothHistoryPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/teeth/([0-9]{2})/history$');
 const clinicalPath = new RegExp('^/api/patients/(' + uuid + ')/clinical(?:/(notes|teeth|procedures))?$');
-const clinicalRecordsPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/(perio|prescriptions|problems)(?:/(' + uuid + '))?$');
+const clinicalRecordsPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/(perio|prescriptions|problems|medications)(?:/(' + uuid + '))?$');
 const clinicalValidationPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/notes/(' + uuid + ')/validation$');
 const clinicalNoteTemplatesPath = new RegExp('^/api/clinical/note-templates(?:/(' + uuid + '))?$');
 const clinicalWrites = new Map([
@@ -238,6 +239,24 @@ function visitPattern(value) {
     throw new HttpError(400, 'Inserisci una durata valida, da 5 a 540 minuti.');
   }
   return value;
+}
+
+// Nota dell'appuntamento facoltativa: testo breve, a capo ammessi; stringa vuota la rimuove.
+function appointmentNote(body) {
+  if (!Object.hasOwn(body, 'note')) return {};
+  const { note } = body;
+  if (typeof note !== 'string' || note.trim().length > 500 || /[\u0000-\u0009\u000B-\u001F\u007F]/u.test(note)) {
+    throw new HttpError(400, 'Nota dell’appuntamento: massimo 500 caratteri senza caratteri di controllo.');
+  }
+  return { note: note.trim() };
+}
+
+// Intestazione delle lettere dai dati dello studio, se compilati.
+function letterClinic(profile) {
+  const address = [profile.street, [profile.postalCode, profile.city].filter(Boolean).join(' '), profile.province && '(' + profile.province + ')']
+    .filter(Boolean).join(' ');
+  const contacts = [profile.phone, profile.email].filter(Boolean).join(' · ');
+  return profile.name ? { clinic: [profile.name, address, contacts].filter(Boolean).join(' · ') } : {};
 }
 
 // Tipo di appuntamento facoltativo: deve esistere ed essere attivo; null lo rimuove.
@@ -535,7 +554,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         json(response, 200, store.audit.page({ before, actor, operation, targetId, from, to, outcome }));
         return;
       }
-      const studioTable = /^\/api\/tables\/(operatories|appointment-types|studio)$/.exec(url.pathname);
+      const studioTable = /^\/api\/tables\/(operatories|appointment-types|studio|studio-profile)$/.exec(url.pathname);
       if (studioTable) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
         const [, table] = studioTable;
@@ -543,13 +562,36 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const body = await parseBody(request);
           if (table === 'operatories') applyInput(() => store.studio.operatories.save(body));
           else if (table === 'appointment-types') applyInput(() => store.studio.appointmentTypes.save(body));
+          else if (table === 'studio-profile') applyInput(() => store.studio.profile.save(body));
           else applyInput(() => store.studio.settings.save(body, { today: studioToday(timeZone) }));
         } else if (method !== 'GET') {
           throw new HttpError(405, 'Metodo non supportato.');
         }
         if (table === 'operatories') json(response, 200, { operatories: store.studio.operatories.list({ includeInactive: true }) });
         else if (table === 'appointment-types') json(response, 200, { appointmentTypes: store.studio.appointmentTypes.list({ includeInactive: true }) });
+        else if (table === 'studio-profile') json(response, 200, { profile: store.studio.profile.get() });
         else json(response, 200, { settings: store.studio.settings.get() });
+        return;
+      }
+
+      // Definizioni configurabili: gestione in Tabelle, lettura delle voci attive per la Contabilità.
+      const definitionTable = /^\/api\/tables\/definitions\/(payment-method|adjustment-type)$/.exec(url.pathname);
+      if (definitionTable) {
+        if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        const [, category] = definitionTable;
+        if (method === 'PUT') {
+          const body = await parseBody(request);
+          applyInput(() => store.studio.definitions.save(category, body));
+        } else if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        json(response, 200, { definitions: store.studio.definitions.list(category, { includeInactive: true }) });
+        return;
+      }
+      if (url.pathname === '/api/account/definitions') {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        json(response, 200, {
+          paymentMethods: store.studio.definitions.list('payment-method', { includeInactive: true }),
+          adjustmentTypes: store.studio.definitions.list('adjustment-type', { includeInactive: true }),
+        });
         return;
       }
 
@@ -738,6 +780,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             outcome = applyInput(() => {
               if (kind === 'perio') return recordId ? store.perio.edit(id, recordId, body) : store.perio.add(id, body, actor);
               if (kind === 'problems') return recordId ? store.problems.setStatus(id, recordId, body) : store.problems.add(id, body, actor);
+              if (kind === 'medications') return recordId ? store.medications.setStatus(id, recordId, body) : store.medications.add(id, body, actor);
               return recordId ? store.prescriptions.cancel(id, recordId, body) : store.prescriptions.add(id, body, actor);
             });
           } catch (error) {
@@ -745,12 +788,13 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             throw error;
           }
           if (outcome === 'missing') throw new HttpError(404, kind === 'perio' ? 'Esame parodontale non trovato.'
-            : kind === 'problems' ? 'Problema non trovato.' : 'Prescrizione non trovata.');
+            : kind === 'problems' ? 'Problema non trovato.' : kind === 'medications' ? 'Farmaco non trovato.' : 'Prescrizione non trovata.');
           if (outcome === 'stale') throw new HttpError(409, 'Il record è cambiato o è già annullato. Ricarica e riprova.');
         }
         json(response, method === 'POST' ? 201 : 200, kind === 'perio'
           ? { exams: store.perio.list(id) }
           : kind === 'problems' ? { problems: store.problems.list(id), suggestions: store.problems.suggestions() }
+          : kind === 'medications' ? { medications: store.medications.list(id) }
           : { prescriptions: store.prescriptions.list(id), drugs: store.prescriptions.drugs() });
         return;
       }
@@ -836,7 +880,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         let xml;
         let filename;
         try {
-          const studio = requireStudio(studioFromEnv(process.env), { demoAllowed: !auth });
+          const studio = requireStudio(store.studio.profile.invoiceIssuer(studioFromEnv(process.env)), { demoAllowed: !auth });
           xml = fatturaPaXml(invoice, studio, { credit });
           filename = fatturaPaFilename(studio, transmissionSequence(documentNumber(invoice, credit)));
         } catch (error) {
@@ -1463,6 +1507,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             activeInsurance: store.insurance.list(id).filter(item =>
               item.validFrom <= today && (item.validTo === null || item.validTo >= today)).length,
           }),
+          ...(extended && permissions.includes('account:read') && { balanceCents: store.account.get(id).balanceCents }),
         });
         return;
       }
@@ -1476,7 +1521,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const input = method === 'POST' ? await parseBody(request) : Object.fromEntries(url.searchParams);
         const today = studioToday(timeZone);
         const letter = applyInput(() => renderLetter(input?.template, {
-          patient, date: today, recipient: input?.recipient, note: input?.note, author: user?.name ?? 'Demo locale' }));
+          patient, date: today, recipient: input?.recipient, note: input?.note, author: user?.name ?? 'Demo locale',
+          ...letterClinic(store.studio.profile.get()) }));
         if (method === 'GET') {
           json(response, 200, letter);
           return;
@@ -1648,7 +1694,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       const arrivalMatch = appointmentArrivalPath.exec(url.pathname);
       if (arrivalMatch && method === 'PATCH') {
         const body = await parseBody(request);
-        if (!['expected', 'arrived', 'seated'].includes(body.status)) throw new HttpError(400, 'Stato di arrivo non valido.');
+        if (!['expected', 'arrived', 'seated', 'left'].includes(body.status)) throw new HttpError(400, 'Stato di arrivo non valido.');
         json(response, 200, saved(store.arrivals.update(arrivalMatch[1], versionFrom(body), body.status)));
         return;
       }
@@ -1750,7 +1796,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const { name, view, providerId = null, operatoryId = null, status = '' } = await parseBody(request);
           if (typeof name !== 'string' || !name.trim() || name.trim().length > 50 || /\p{Cc}/u.test(name)
             || !['grid', 'list', 'week'].includes(view) || (operatoryId !== null && !operatoryIds.includes(operatoryId))
-            || !['', 'scheduled', 'broken', 'completed', 'arrived', 'seated', ...confirmationStatuses].includes(status)
+            || !['', 'scheduled', 'broken', 'completed', 'arrived', 'seated', 'left', ...confirmationStatuses].includes(status)
             || (providerId !== null && (typeof providerId !== 'string' || !recordId.test(providerId)))) {
             throw new HttpError(400, 'Nome o filtri della vista non validi.');
           }
@@ -1842,7 +1888,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           response.auditTarget = patient.id;
           const patientName = patient.firstName + ' ' + patient.lastName;
           const result = store.save({
-            ...placement(body, operatoryIds), ...appointmentType(body, store.studio), patientId: patient.id, patientName, pattern, status: 'scheduled',
+            ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body), patientId: patient.id, patientName, pattern, status: 'scheduled',
           }, { planId });
           json(response, 201, saved(result));
           return;
@@ -1905,12 +1951,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
         let change;
         if (Object.hasOwn(body, 'status')) {
-          if (body.status !== 'broken' || ['startMinute', 'operatoryId', 'providerId', 'pattern', 'typeId'].some(key => Object.hasOwn(body, key))) {
+          if (body.status !== 'broken' || ['startMinute', 'operatoryId', 'providerId', 'pattern', 'typeId', 'note'].some(key => Object.hasOwn(body, key))) {
             throw new HttpError(400, 'La disdetta deve essere inviata separatamente dallo spostamento.');
           }
           change = { status: 'broken' };
         } else {
-          change = { ...placement(body, operatoryIds), ...appointmentType(body, store.studio) };
+          change = { ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body) };
           if (Object.hasOwn(body, 'pattern')) change.pattern = visitPattern(body.pattern);
         }
         const { waitlistId } = body;
@@ -1925,7 +1971,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (error instanceof HttpError || error instanceof AuthHttpError || error instanceof AccountPriceChangedError
         || error instanceof ProcedureCatalogError || error instanceof TreatmentWorkflowError
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
-        || error instanceof AccountEntryError || error instanceof StudioError) {
+        || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);

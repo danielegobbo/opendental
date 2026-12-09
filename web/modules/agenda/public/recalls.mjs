@@ -29,7 +29,7 @@ function action(text, label, onClick) {
   return button;
 }
 
-export function mountRecalls({ request, container, onPatient }) {
+export function mountRecalls({ request, container, onPatient, onBook }) {
   container.classList.add('recalls-panel');
   container.setAttribute('aria-labelledby', 'recalls-title');
   container.innerHTML = translateMarkup(`
@@ -296,6 +296,15 @@ export function mountRecalls({ request, container, onPatient }) {
         });
         const buttons = element('div', undefined, 'recall-actions');
         if (!deferred) buttons.append(message);
+        if (onBook && !recall.nextAppointmentAt) {
+          buttons.append(action(t('Prenota'), t('Prenota il richiamo di {0}', name), async () => {
+            try {
+              await onBook(recall);
+            } catch (error) {
+              notify(bulkFeedback, error.message, true);
+            }
+          }));
+        }
         buttons.append(action(t('Apri paziente'), t('Apri scheda di ') + name, () => onPatient(recall.patientId)));
         row.append(pick, info, buttons);
         return row;

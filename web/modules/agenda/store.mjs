@@ -1,6 +1,7 @@
 import { attachCarriers } from '../insurance/carriers.mjs';
 import { attachPatientAlerts } from '../patients/alerts.mjs';
 import { attachProblemStore } from '../clinical/problems.mjs';
+import { attachMedicationStore } from '../clinical/medications.mjs';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { attachAuditStore } from '../auth/audit.mjs';
@@ -30,8 +31,8 @@ import { attachSavedViews } from './saved-views.mjs';
 import { attachStudio } from '../studio/store.mjs';
 import { addDays, zonedMinute } from './public/studio-zone.mjs';
 
-function publicAppointment({ providerId, unscheduled, typeId, ...appointment }) {
-  return { ...appointment, ...(providerId && { providerId }), ...(typeId && { typeId }), ...(unscheduled && { unscheduled: true }) };
+function publicAppointment({ providerId, unscheduled, typeId, note, ...appointment }) {
+  return { ...appointment, ...(providerId && { providerId }), ...(typeId && { typeId }), ...(note && { note }), ...(unscheduled && { unscheduled: true }) };
 }
 
 export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {}) {
@@ -59,6 +60,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
   const clinical = attachClinicalStore(db, account.findActiveProcedure);
   const perio = attachPerioStore(db);
   const problems = attachProblemStore(db);
+  const medications = attachMedicationStore(db);
   const prescriptions = attachPrescriptionStore(db, { readAllergies: patientId => clinical.get(patientId).profile.allergies });
   const treatment = attachTreatmentStore(db, account.findActiveProcedure);
   const recalls = attachRecallStore(db);
@@ -82,6 +84,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
     }
     if (!columns.some(column => column.name === 'provider_id')) db.exec('ALTER TABLE appointments ADD COLUMN provider_id TEXT REFERENCES agenda_providers(id)');
     if (!columns.some(column => column.name === 'type_id')) db.exec('ALTER TABLE appointments ADD COLUMN type_id TEXT REFERENCES studio_appointment_types(id)');
+    if (!columns.some(column => column.name === 'note')) db.exec("ALTER TABLE appointments ADD COLUMN note TEXT NOT NULL DEFAULT ''");
     db.exec('CREATE INDEX IF NOT EXISTS appointments_patient ON appointments(patient_id, start_minute)');
     db.exec('CREATE INDEX IF NOT EXISTS appointments_provider ON appointments(provider_id, status, start_minute)');
   });
@@ -96,7 +99,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
 
   const columns = `id, patient_id AS patientId, patient_name AS patientName, operatory_id AS operatoryId,
     start_minute AS startMinute, pattern, CASE WHEN completed_at IS NOT NULL THEN 'completed' ELSE status END AS status, version,
-    provider_id AS providerId, type_id AS typeId,
+    provider_id AS providerId, type_id AS typeId, note,
     status = 'broken' AND completed_at IS NULL AND rescheduled_to IS NULL AND unscheduled_closed_at IS NULL
       AND patient_id IS NOT NULL AS unscheduled`;
   const byId = db.prepare(`SELECT ${columns} FROM appointments WHERE id = ?`);
@@ -115,12 +118,12 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
     ORDER BY start_minute, id
   `);
   const insert = db.prepare(`
-    INSERT INTO appointments (id, patient_id, patient_name, operatory_id, start_minute, pattern, status, provider_id, type_id, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    INSERT INTO appointments (id, patient_id, patient_name, operatory_id, start_minute, pattern, status, provider_id, type_id, note, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `);
   const update = db.prepare(`
     UPDATE appointments
-    SET patient_id = ?, patient_name = ?, operatory_id = ?, start_minute = ?, pattern = ?, status = ?, provider_id = ?, type_id = ?, version = version + 1
+    SET patient_id = ?, patient_name = ?, operatory_id = ?, start_minute = ?, pattern = ?, status = ?, provider_id = ?, type_id = ?, note = ?, version = version + 1
     WHERE id = ?
   `);
   const deleteById = db.prepare('DELETE FROM appointments WHERE id = ?');
@@ -260,7 +263,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
         proposed = { ...existing, ...candidate };
       }
 
-      const { patientId = null, operatoryId, startMinute, pattern, status, providerId = null, typeId = null } = proposed;
+      const { patientId = null, operatoryId, startMinute, pattern, status, providerId = null, typeId = null, note = '' } = proposed;
       let { patientName } = proposed;
       if (status === 'scheduled') {
         if (patientId && (id === undefined || existing.startMinute !== startMinute)) {
@@ -280,10 +283,10 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
       const appointmentId = id ?? randomUUID();
       if (waitlistId) waitlist.fulfill(waitlistId, proposed, existing.startMinute);
       if (id === undefined) {
-        insert.run(appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId);
+        insert.run(appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, note);
         if (planId !== undefined) workflow.linkBookablePlan({ id: appointmentId, patientId }, planId);
       } else {
-        update.run(patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, id);
+        update.run(patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, note, id);
         if (existing.startMinute !== startMinute) confirmations.resetAfterMove(id, actor);
         if (existing.startMinute !== startMinute || status === 'broken') arrivals.invalidate(id);
         if (status === 'broken') reminders.invalidate(id);
@@ -293,7 +296,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
       return {
         appointment: publicAppointment({
           id: appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status,
-          version: id === undefined ? 1 : version + 1, providerId, typeId,
+          version: id === undefined ? 1 : version + 1, providerId, typeId, note,
         }),
       };
     }
@@ -351,7 +354,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
   }
 
   const householdAccount = attachHouseholdAccount(db);
-  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, clinical, perio, problems, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
+  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, clinical, perio, problems, medications, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
     audit, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
     list, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

@@ -345,6 +345,8 @@ export function attachAnalytics(db) {
   }
 
   // Incassi per metodo di pagamento; i rimborsi riducono il netto. Rettifiche e storni restano esclusi.
+  const hasDefinitions = () => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_definitions'").get();
+  const definitionRows = lazy("SELECT id, name, active FROM studio_definitions WHERE category = 'payment-method' ORDER BY position, name COLLATE NOCASE");
   const paymentRows = lazy(`
     SELECT COALESCE(method, 'other') AS method,
       SUM(CASE WHEN kind = 'payment' AND subtype IS NULL THEN 1 ELSE 0 END) AS payments,
@@ -357,11 +359,16 @@ export function attachAnalytics(db) {
     GROUP BY COALESCE(method, 'other')`);
   function payments(range) {
     const { from, to } = readRange(range);
+    // Metodi attivi dello studio, più quelli disattivati o sconosciuti che hanno movimenti nel periodo.
     const labels = { cash: 'Contanti', card: 'Carta', transfer: 'Bonifico', check: 'Assegno', other: 'Altro' };
+    const configured = hasDefinitions() ? definitionRows.all() : null;
+    if (configured) for (const row of configured) labels[row.id] = row.name;
     const found = new Map(paymentRows.all(from, to).map(row => [row.method, row]));
-    const rows = Object.keys(labels).map(method => {
+    const shown = configured ? configured.filter(row => row.active === 1).map(row => row.id) : Object.keys(labels);
+    for (const method of found.keys()) if (!shown.includes(method)) shown.push(method);
+    const rows = shown.map(method => {
       const row = found.get(method) ?? { payments: 0, receivedCents: 0, refunds: 0, refundedCents: 0 };
-      return { method: labels[method], payments: row.payments, receivedCents: row.receivedCents, refunds: row.refunds,
+      return { method: labels[method] ?? method, payments: row.payments, receivedCents: row.receivedCents, refunds: row.refunds,
         refundedCents: row.refundedCents, netCents: row.receivedCents - row.refundedCents };
     });
     const totals = { payments: 0, receivedCents: 0, refunds: 0, refundedCents: 0, netCents: 0 };

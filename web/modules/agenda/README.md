@@ -4,7 +4,7 @@ Riferimento pubblico: Open Dental 24.3.63.0, commit `d804c19546233593d8a66af0591
 
 ## Demo web locale
 
-La demo collega l’Anagrafica all’Agenda. Registra o cerca un paziente per nome, cognome o telefono, poi seleziona la scheda. Crea un appuntamento cliccando una fascia della griglia, usando il pulsante della poltrona o scegliendo orario e poltrona da Nuovo appuntamento. La visita compare sia nell’agenda giornaliera sia nella scheda paziente. Nella scheda paziente gli **avvisi** (informazione, attenzione, medico) restano in evidenza finché non vengono archiviati, fino a 10 attivi per paziente. Puoi poi spostarla, disdirla o eliminarla dall’Agenda. Giorni e orari dell’agenda seguono il fuso dello studio (predefinito `Europe/Rome`); il database conserva gli istanti in UTC. Usare soltanto dati fittizi.
+La demo collega l’Anagrafica all’Agenda. Registra o cerca un paziente per nome, cognome o telefono, poi seleziona la scheda. Crea un appuntamento cliccando una fascia della griglia, usando il pulsante della poltrona o scegliendo orario e poltrona da Nuovo appuntamento. La visita compare sia nell’agenda giornaliera sia nella scheda paziente. Nella scheda paziente gli **avvisi** (informazione, attenzione, medico) restano in evidenza finché non vengono archiviati, fino a 10 attivi per paziente. La ricerca accetta anche la data di nascita (`GG/MM/AAAA` o `AAAA-MM-GG`); la scheda registra la **fonte di invio** e, con il permesso di lettura della contabilità, mostra il **saldo** che apre Contabilità. Puoi poi spostarla, disdirla o eliminarla dall’Agenda. Giorni e orari dell’agenda seguono il fuso dello studio (predefinito `Europe/Rome`); il database conserva gli istanti in UTC. Usare soltanto dati fittizi.
 
 L’archivio aggiunge automaticamente il collegamento al paziente al primo avvio. Gli appuntamenti delle versioni precedenti conservano il nome inserito e rimangono modificabili nella loro agenda. Il collegamento alla scheda richiede un identificativo paziente e gli omonimi restano separati.
 
@@ -26,6 +26,8 @@ La demo parte con tre poltrone fittizie (configurabili in **Tabelle → Poltrone
 
 In **Agenda → Lista conferme**, filtra gli appuntamenti in programma per intervallo, poltrona e stato. La reception può registrare **Da confermare**, **Confermato** oppure **Nessuna risposta**. Lo storico mostra chi ha registrato ogni cambio e a che ora. Se cambia la data o l’orario, lo stato torna **Da confermare**.
 
+Ogni appuntamento accetta una **nota** fino a 500 caratteri, visibile nella scheda della griglia e modificabile spostando la visita. In sala d’attesa, dopo **In poltrona**, **Registra uscita** porta lo stato a **Uscito** (filtro dell’agenda incluso); **Riporta in poltrona** annulla l’uscita.
+
 ## Cartella clinica
 
 Seleziona un paziente e apri **Cartella clinica**. Puoi salvare l’anamnesi e le allergie, aggiungere note, registrare lo stato di un dente e inserire una prestazione eseguita a scopo dimostrativo. L’odontogramma distingue dentizione permanente e decidua con numerazione FDI. La prestazione accetta le superfici `M`, `O`, `D`, `B`, `L`, `V` e `P`, senza ripetizioni e solo con un dente indicato. La scelta delle prestazioni legge le voci attive del catalogo di **Tabelle**.
@@ -34,7 +36,7 @@ L’odontogramma è grafico: ogni dente mostra cinque facce (mesiale verso la li
 
 **Problemi e diagnosi** elenca i problemi clinici del paziente con dente FDI facoltativo, data di insorgenza e nota; un problema si segna come risolto e si riattiva con controllo di versione.
 
-**Parodontologia** registra profondità di sondaggio, recessione e sanguinamento su 6 siti per i 32 denti permanenti, più mobilità e forcazione. Le celle con almeno 4 mm o 6 mm sono evidenziate. Ogni esame riporta media, siti oltre soglia, percentuale di sanguinamento e il confronto con l’esame precedente. **Prescrizioni** propone farmaci dimostrativi e controlla le allergie della cartella. Una corrispondenza richiede conferma esplicita. La prescrizione si stampa e si annulla solo con motivazione.
+**Parodontologia** registra profondità di sondaggio, recessione e sanguinamento su 6 siti per i 32 denti permanenti, più mobilità e forcazione. Le celle con almeno 4 mm o 6 mm sono evidenziate. Ogni esame riporta media, siti oltre soglia, percentuale di sanguinamento e il confronto con l’esame precedente. **Farmaci in uso** elenca le terapie del paziente con dosaggio, data di inizio e nota, fino a 50 attive; un farmaco si sospende con data e motivo e si riprende con controllo di versione. **Prescrizioni** propone farmaci dimostrativi e controlla le allergie della cartella. Una corrispondenza richiede conferma esplicita. La prescrizione si stampa e si annulla solo con motivazione.
 
 La cartella è legata all’identificativo paziente. SQLite salva anamnesi, note, stati dentali, prestazioni, esami parodontali, problemi clinici e prescrizioni in tabelle dedicate. I salvataggi rifiutano versioni superate. La demo usa dati fittizi e non produce ricette valide.
 
@@ -66,7 +68,7 @@ Seleziona un paziente e apri **Documenti e immagini**. Carica PDF, PNG o JPEG di
 
 Apri **Richiami e comunicazioni** per vedere la lista dei richiami aperti fino alla data selezionata, con scaduti evidenziati, ultimo contatto con esito e prossimo appuntamento. Seleziona più richiami per registrare lo stesso contatto su tutti in un’unica operazione: se una voce non è valida non viene salvato nulla. Nel pannello paziente puoi registrare una scadenza con ripetizione facoltativa ogni 3, 4, 6, 12 o 24 mesi, completare, rinviare o annullare un richiamo e registrare un contatto con canale, esito e nota.
 
-**Campagna automatica** prepara un messaggio per ogni paziente con richiami fino alla data scelta sul canale preferito (SMS o e-mail), esclude i contatti degli ultimi 14 giorni, chi preferisce telefono o visita e chi non ha il recapito; la conferma registra gli invii simulati nello storico con esito **Invio simulato**, tutti o nessuno. Un invio simulato non conta come contatto, ma esclude lo stesso richiamo da un’altra campagna per 14 giorni. **Copia messaggio** prepara il testo del richiamo da incollare nel canale scelto. In **Tabelle → Regole di richiamo** un amministratore associa un codice di prestazione a un richiamo con intervallo in mesi: quando la prestazione viene registrata in cartella, il richiamo aperto con lo stesso titolo viene spostato oppure creato.
+**Campagna automatica** prepara un messaggio per ogni paziente con richiami fino alla data scelta sul canale preferito (SMS o e-mail), esclude i contatti degli ultimi 14 giorni, chi preferisce telefono o visita e chi non ha il recapito; la conferma registra gli invii simulati nello storico con esito **Invio simulato**, tutti o nessuno. Un invio simulato non conta come contatto, ma esclude lo stesso richiamo da un’altra campagna per 14 giorni. Per un richiamo senza prossimo appuntamento, **Prenota** apre il dialogo dell’Agenda sul paziente alle 9:00 della scadenza (o di oggi, se già scaduta). **Copia messaggio** prepara il testo del richiamo da incollare nel canale scelto. In **Tabelle → Regole di richiamo** un amministratore associa un codice di prestazione a un richiamo con intervallo in mesi: quando la prestazione viene registrata in cartella, il richiamo aperto con lo stesso titolo viene spostato oppure creato.
 
 Completare un richiamo ricorrente crea il successivo a partire dalla data di completamento; se il giorno non esiste nel mese di arrivo si usa l’ultimo giorno del mese. La demo conserva tutto in SQLite, usa dati fittizi e non invia email, SMS o telefonate per i richiami.
 
@@ -83,6 +85,8 @@ In **Tabelle** un amministratore configura anche lo studio:
 - **Poltrone**: nome e ordine, fino a 30 attive. Le tre poltrone iniziali mantengono gli identificativi `chair-a`, `chair-b` e `chair-c`. Una poltrona disattivata non accetta nuove prenotazioni e compare in agenda, con la dicitura «disattivata», solo nei giorni in cui ha appuntamenti. Non si può disattivare l’ultima poltrona attiva né una poltrona con appuntamenti futuri prenotati.
 - **Tipi di appuntamento**: nome, durata da 5 a 540 minuti e colore, fino a 60. Nel dialogo **Nuovo appuntamento** il tipo propone la durata; in griglia e in settimana la scheda mostra nome e colore del tipo. Un tipo disattivato non si propone per le nuove visite ma resta sugli appuntamenti che lo usano.
 - **Impostazioni dello studio**: fuso orario IANA e data di blocco contabile. Il fuso vale per giorni e orari di agenda, disponibilità, ricerca di fasce, sala d’attesa, conferme e promemoria SMS, per la data «oggi» (controlli di data non futura e valori predefiniti di contabilità, fatture, rate, cartella, documenti, richiami, assicurazioni e anagrafica), per la data della prestazione al completamento della visita e per i giorni dei report. Turni e blocchi devono stare in un solo giorno dello studio e possono terminare alla mezzanotte locale (24:00). Nei giorni del cambio d’ora un orario inesistente passa all’ora successiva e uno ripetuto indica la seconda occorrenza. `OPENDENTAL_TIMEZONE` imposta solo il fuso iniziale di un archivio nuovo. Cambiare il fuso chiede conferma: gli appuntamenti restano allo stesso istante e cambia la loro ora locale. Con la data di blocco vengono rifiutati addebiti, pagamenti, storni, incassi assicurativi e fatture con data fino a quel giorno compreso, e non si modificano le imputazioni dei pagamenti del periodo chiuso; un pagamento nuovo può coprire addebiti vecchi. La data deve precedere la data odierna.
+- **Metodi di pagamento** e **Tipi di rettifica**: nome e ordine, almeno una voce attiva. Contabilità propone solo le voci attive; il report degli incassi per metodo usa i nomi configurati e mostra anche i metodi disattivati con movimenti nel periodo.
+- **Dati dello studio**: denominazione, indirizzo, recapiti, partita IVA (11 cifre), codice fiscale e regime (`RFnn`). Con la partita IVA compilata sostituiscono le variabili `OPENDENTAL_STUDIO_*` in FatturaPA e compaiono nell’intestazione delle lettere da modello.
 
 Limiti noti: l’audit (filtri, segnalazioni notturne) resta in UTC; le esportazioni usano istanti UTC espliciti (FHIR e iCalendar con `Z`, HL7 con `+0000`). Senza impostazioni dello studio (moduli usati da soli nei test) la data «oggi» è quella UTC. **Copia settimana** mantiene l’ora locale dei turni anche nel cambio d’ora. Nella griglia l’ora ripetuta del ritorno all’ora solare occupa la stessa fascia e le schede si affiancano.
 
@@ -108,7 +112,13 @@ Per salvare una copia del database SQLite dimostrativo usa un percorso di destin
 node web/modules/maintenance/backup.mjs ./agenda.sqlite ./backup-agenda.sqlite
 ```
 
-Per collaudare la copia, avvia una seconda istanza della demo impostando `AGENDA_DB` sul percorso della copia e una porta libera in `AGENDA_PORT`.
+Per ripristinare una copia, con la demo ferma:
+
+```sh
+node web/modules/maintenance/restore.mjs ./backup-agenda.sqlite ./agenda.sqlite
+```
+
+Il comando verifica integrità, chiavi esterne e tabelle principali della copia, conserva il database corrente come `agenda.sqlite.before-restore-<data>` (con eventuali file `-wal` e `-shm`) e sostituisce l’archivio con una rinomina. Per collaudare la copia, avvia una seconda istanza della demo impostando `AGENDA_DB` sul percorso della copia e una porta libera in `AGENDA_PORT`.
 
 ## Accesso con account locali
 

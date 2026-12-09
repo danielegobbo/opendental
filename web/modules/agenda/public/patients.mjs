@@ -6,6 +6,7 @@ import { zonedFormat } from './studio-zone.mjs';
 // Appuntamenti nel fuso dello studio.
 const dateTime = { format: value => zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(value) };
 const birthDate = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
+const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const formatBirthDate = value => birthDate.format(new Date(value + 'T00:00:00Z'));
 
 function fullName(patient) {
@@ -17,6 +18,7 @@ const fieldLabels = {
   reference: 'Numero scheda', address: 'Indirizzo', city: 'Città', postalCode: 'Codice postale',
   country: 'Paese', preferredLanguage: 'Lingua di contatto', preferredContactChannel: 'Canale di contatto preferito',
   preferredConfirmationChannel: 'Canale preferito per le conferme', preferredRecallChannel: 'Canale preferito per i richiami',
+  referralSource: 'Fonte di invio',
 };
 const languages = { 'it-IT': 'Italiano', 'pt-AO': 'Português (Angola)', 'pt-PT': 'Português (Portugal)' };
 const contactChannels = { phone: 'Telefono', email: 'E-mail', sms: 'SMS', 'in-person': 'Di persona' };
@@ -62,6 +64,7 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
   const context = document.querySelector('#patient-context');
   const recall = document.querySelector('#patient-recall');
   const insurance = document.querySelector('#patient-insurance');
+  const balance = document.querySelector('#patient-balance');
   const actions = document.querySelector('#patient-profile-actions');
   const edit = document.querySelector('#edit-patient');
   const status = document.querySelector('#status-patient');
@@ -199,6 +202,7 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
         patient.preferredContactChannel && t('Canale di contatto preferito: {0}', t(contactChannels[patient.preferredContactChannel])),
         contactPreference(patient.preferredConfirmationChannel, patient.preferredContactChannel, 'Canale preferito per le conferme: {0}'),
         contactPreference(patient.preferredRecallChannel, patient.preferredContactChannel, 'Canale preferito per i richiami: {0}'),
+        patient.referralSource && t('Fonte di invio: {0}', patient.referralSource),
       ].filter(Boolean).join('\n');
       details.classList.add('patient-registration-line');
       recall.hidden = !Object.hasOwn(profile, 'nextRecall');
@@ -206,7 +210,11 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
         ? t('Prossimo richiamo: {0}', formatBirthDate(profile.nextRecall)) : t('Nessun richiamo in programma');
       insurance.hidden = !Object.hasOwn(profile, 'activeInsurance');
       if (!insurance.hidden) insurance.textContent = t('Coperture attive: {0}', profile.activeInsurance);
-      context.hidden = recall.hidden && insurance.hidden;
+      balance.hidden = !Object.hasOwn(profile, 'balanceCents');
+      if (!balance.hidden) balance.textContent = profile.balanceCents > 0
+        ? t('Saldo: {0} da incassare', euro.format(profile.balanceCents / 100))
+        : profile.balanceCents < 0 ? t('Saldo: {0} a credito', euro.format(-profile.balanceCents / 100)) : t('Saldo in pari');
+      context.hidden = recall.hidden && insurance.hidden && balance.hidden;
       actions.hidden = !canWrite;
       status.textContent = t(patient.archivedAt ? 'Riattiva paziente' : 'Archivia paziente');
       primaryPanel.hidden = !profile.primaryPatient;
@@ -288,6 +296,7 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
   filter.addEventListener('change', () => loadResults());
   recall.addEventListener('click', () => onModule('recalls'));
   insurance.addEventListener('click', () => onModule('insurance'));
+  balance.addEventListener('click', () => onModule('account'));
   prev.addEventListener('click', () => loadResults(page - 1));
   next.addEventListener('click', () => loadResults(page + 1));
 

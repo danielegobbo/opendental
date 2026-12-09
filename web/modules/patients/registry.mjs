@@ -13,7 +13,7 @@ const digits = value => value.replace(/\D/g, '');
 const languageCodes = new Set(['', 'it-IT', 'pt-AO', 'pt-PT']);
 const contactChannels = new Set(['', 'phone', 'email', 'sms', 'in-person']);
 const extendedFields = ['email', 'address', 'city', 'postalCode', 'country', 'preferredLanguage', 'preferredContactChannel',
-  'preferredConfirmationChannel', 'preferredRecallChannel', 'reference'];
+  'preferredConfirmationChannel', 'preferredRecallChannel', 'reference', 'referralSource'];
 const profileFields = ['firstName', 'lastName', 'birthDate', 'phone', ...extendedFields];
 
 function field(value, label, maximum) {
@@ -44,7 +44,20 @@ function extension(input) {
     postalCode: field(input.postalCode ?? '', 'Codice postale', 20),
     country: field(input.country ?? '', 'Paese', 80),
     reference: field(input.reference ?? '', 'Numero scheda', 32),
+    referralSource: field(input.referralSource ?? '', 'Fonte di invio', 80),
   };
+}
+
+// Data di nascita cercata come GG/MM/AAAA (anche con - o .) oppure AAAA-MM-GG.
+function searchBirthDate(query) {
+  const text = String(query).trim();
+  const local = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(text);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  const [year, month, day] = local ? [local[3], local[2], local[1]] : iso ? [iso[1], iso[2], iso[3]] : [];
+  if (!year) return '';
+  const date = year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0');
+  const time = Date.parse(date + 'T00:00:00Z');
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date ? date : '';
 }
 
 export function attachPatientRegistry(db, { write, patients, hasFutureVisits, isHouseholdContact, onChanged }) {
@@ -89,6 +102,9 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
           CHECK (${column} IN ('', 'phone', 'email', 'sms', 'in-person'))`);
       }
     }
+    if (!columns.some(column => column.name === 'referral_source')) {
+      db.exec("ALTER TABLE patient_registration ADD COLUMN referral_source TEXT NOT NULL DEFAULT ''");
+    }
     db.exec('CREATE INDEX IF NOT EXISTS patient_registration_duplicate ON patient_registration(duplicate_of)');
   });
 
@@ -100,7 +116,8 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     COALESCE(r.country, '') AS country, COALESCE(r.preferred_language, '') AS preferredLanguage,
     COALESCE(r.preferred_contact_channel, '') AS preferredContactChannel,
     COALESCE(r.preferred_confirmation_channel, '') AS preferredConfirmationChannel,
-    COALESCE(r.preferred_recall_channel, '') AS preferredRecallChannel ${joined} WHERE p.id = ?`);
+    COALESCE(r.preferred_recall_channel, '') AS preferredRecallChannel,
+    COALESCE(r.referral_source, '') AS referralSource ${joined} WHERE p.id = ?`);
   const search = db.prepare(`SELECT ${summaryColumns} ${joined}
     WHERE ($status = 'all' OR ((r.archived_at IS NULL) = ($status = 'active')))
       AND (instr(registry_fold(p.first_name || ' ' || p.last_name), $term) > 0
@@ -108,7 +125,8 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
         OR instr(registry_fold(p.phone), $term) > 0
         OR instr(registry_fold(COALESCE(r.email, '')), $term) > 0
         OR instr(COALESCE(r.reference_key, ''), $term) > 0
-        OR ($phone <> '' AND instr(registry_digits(p.phone), $phone) > 0))
+        OR ($phone <> '' AND instr(registry_digits(p.phone), $phone) > 0)
+        OR ($birthDate <> '' AND p.birth_date = $birthDate))
     ORDER BY registry_fold(p.last_name), registry_fold(p.first_name), p.id LIMIT 26 OFFSET $offset`);
   const duplicates = db.prepare(`SELECT ${summaryColumns} ${joined}
     WHERE p.id <> $id
@@ -124,13 +142,14 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   const duplicateLink = db.prepare('UPDATE patient_registration SET duplicate_of = ? WHERE patient_id = ?');
   const put = db.prepare(`INSERT INTO patient_registration
     (patient_id, version, email, address, city, postal_code, country, preferred_language,
-      preferred_contact_channel, preferred_confirmation_channel, preferred_recall_channel, reference, reference_key, archived_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET
+      preferred_contact_channel, preferred_confirmation_channel, preferred_recall_channel, reference, reference_key, archived_at, referral_source)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET
     version=excluded.version, email=excluded.email, address=excluded.address, city=excluded.city,
     postal_code=excluded.postal_code, country=excluded.country, preferred_language=excluded.preferred_language,
     preferred_contact_channel=excluded.preferred_contact_channel,
     preferred_confirmation_channel=excluded.preferred_confirmation_channel, preferred_recall_channel=excluded.preferred_recall_channel,
-    reference=excluded.reference, reference_key=excluded.reference_key, archived_at=excluded.archived_at`);
+    reference=excluded.reference, reference_key=excluded.reference_key, archived_at=excluded.archived_at,
+    referral_source=excluded.referral_source`);
   const record = db.prepare(`INSERT INTO patient_registration_events (patient_id, action, fields, actor, occurred_at)
     VALUES (?, ?, ?, ?, ?)`);
   const history = db.prepare(`SELECT action, fields, actor, occurred_at AS occurredAt FROM patient_registration_events
@@ -149,12 +168,12 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
 
   function saveExtension(patient, version, archivedAt) {
     const { id, email, address, city, postalCode, country, preferredLanguage, reference,
-      preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel } = patient;
+      preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, referralSource = '' } = patient;
     const key = reference ? fold(reference) : null;
     const owner = referenceOwner.get(key);
     if (owner && owner.patient_id !== id) throw new PatientError(409, 'Il numero scheda è già assegnato a un paziente.');
     put.run(id, version, email, address, city, postalCode, country, preferredLanguage,
-      preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, reference, key, archivedAt);
+      preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, reference, key, archivedAt, referralSource);
   }
 
   function possibleDuplicates(patient, reviewed = [], candidate = null) {
@@ -295,7 +314,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     },
     search(query, { status = 'active', page = 1, extended = false } = {}) {
       const phone = /^[\d\s+().-]+$/.test(query) ? digits(query) : '';
-      const rows = search.all({ term: fold(query), status, phone: phone.length >= 4 ? phone : '', offset: (page - 1) * 25 });
+      const rows = search.all({ term: fold(query), status, phone: phone.length >= 4 ? phone : '', birthDate: searchBirthDate(query), offset: (page - 1) * 25 });
       return {
         patients: rows.slice(0, 25).map(({ email, reference, archivedAt, ...base }) =>
           extended ? { ...base, email, reference, archivedAt } : base),

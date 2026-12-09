@@ -134,6 +134,7 @@ export function attachAccountStore(db) {
       ['receipt_number', 'TEXT'],
       ['reverses_id', 'TEXT REFERENCES account_entries(id)'],
       ['note', 'TEXT'],
+      ['adjustment_type', 'TEXT'],
     ]) {
       if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE account_entries ADD COLUMN ${name} ${definition}`);
     }
@@ -182,7 +183,7 @@ export function attachAccountStore(db) {
   `);
   const revisionLog = attachProcedureRevisions(db, write);
   const entryColumns = `id, kind, amount_cents AS amountCents, date, label, created_at AS createdAt,
-      procedure_code AS procedureCode, subtype, method, receipt_number AS receiptNumber, reverses_id AS reversesId, note,
+      procedure_code AS procedureCode, subtype, method, adjustment_type AS adjustmentType, receipt_number AS receiptNumber, reverses_id AS reversesId, note,
       (SELECT r.id FROM account_entries r WHERE r.reverses_id = account_entries.id) AS reversedBy`;
   const read = db.prepare(`
     SELECT ${entryColumns}
@@ -194,7 +195,16 @@ export function attachAccountStore(db) {
   const readBefore = db.prepare('SELECT kind, amount_cents AS amountCents FROM account_entries WHERE patient_id = ? AND date < ?');
   const lastReceipt = db.prepare(`SELECT receipt_number AS number FROM account_entries WHERE receipt_number LIKE ?
     ORDER BY LENGTH(receipt_number) DESC, receipt_number DESC LIMIT 1`);
-  const setExtras = db.prepare('UPDATE account_entries SET subtype = ?, method = ?, receipt_number = ?, reverses_id = ?, note = ? WHERE id = ?');
+  const setExtras = db.prepare('UPDATE account_entries SET subtype = ?, method = ?, receipt_number = ?, reverses_id = ?, note = ?, adjustment_type = ? WHERE id = ?');
+  // Metodi di pagamento e tipi di rettifica dalle definizioni dello studio; senza studio valgono i metodi storici.
+  let definitionQuery;
+  function activeDefinition(category, id) {
+    if (typeof id !== 'string') return false;
+    definitionQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_definitions'").get()
+      ? db.prepare('SELECT 1 FROM studio_definitions WHERE category = ? AND id = ? AND active = 1') : undefined;
+    if (definitionQuery) return Boolean(definitionQuery.get(category, id));
+    return category === 'payment-method' && paymentMethods.includes(id);
+  }
   // Campi facoltativi solo quando valorizzati, per lasciare invariato il formato dei movimenti esistenti.
   const publicEntry = row => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null));
   const readAmounts = db.prepare(`
@@ -252,12 +262,12 @@ export function attachAccountStore(db) {
     return prefix + String((last ? Number(last.slice(prefix.length)) : 0) + 1).padStart(5, '0');
   }
 
-  function extras(entry, { subtype = null, method = null, reversesId = null, note = null }) {
+  function extras(entry, { subtype = null, method = null, reversesId = null, note = null, adjustmentType = null }) {
     const receiptNumber = entry.kind === 'payment' && subtype === null ? nextReceipt(entry.date) : null;
-    if (subtype || method || receiptNumber || reversesId || note) {
-      setExtras.run(subtype, method, receiptNumber, reversesId, note, entry.id);
+    if (subtype || method || receiptNumber || reversesId || note || adjustmentType) {
+      setExtras.run(subtype, method, receiptNumber, reversesId, note, adjustmentType, entry.id);
     }
-    return publicEntry({ ...entry, subtype, method, receiptNumber, reversesId, note });
+    return publicEntry({ ...entry, subtype, method, adjustmentType, receiptNumber, reversesId, note });
   }
 
   function requireNote(value) {
@@ -280,8 +290,12 @@ export function attachAccountStore(db) {
       throw new TypeError('Scegli un tipo di movimento valido.');
     }
     const method = body.method ?? null;
-    if (method !== null && (body.kind !== 'payment' && body.kind !== 'refund' || !paymentMethods.includes(method))) {
+    if (method !== null && (body.kind !== 'payment' && body.kind !== 'refund' || !activeDefinition('payment-method', method))) {
       throw new TypeError('Scegli un metodo di pagamento valido.');
+    }
+    const adjustmentType = body.adjustmentType ?? null;
+    if (adjustmentType !== null && (body.kind !== 'adjustment' || !activeDefinition('adjustment-type', adjustmentType))) {
+      throw new TypeError('Scegli un tipo di rettifica valido.');
     }
     const note = requireNote(body.note);
     if (subtype && !note) throw new TypeError('Indica la motivazione della rettifica o del rimborso.');
@@ -302,7 +316,7 @@ export function attachAccountStore(db) {
         if (amountCents !== procedure.priceCents) throw new AccountPriceChangedError();
         description = procedure.label;
       }
-      return extras(record(patientId, { kind, amountCents, date, label: description, procedureCode }), { subtype, method, note });
+      return extras(record(patientId, { kind, amountCents, date, label: description, procedureCode }), { subtype, method, note, adjustmentType });
     });
   }
 

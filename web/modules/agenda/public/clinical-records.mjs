@@ -42,6 +42,19 @@ export function mountClinicalRecords({ request, container, onProblemsChange }) {
       <p class="clinical-meta" id="problem-empty">Nessun problema registrato.</p>
       <ul id="problem-list" class="problem-list" role="list"></ul>
     </section>
+    <section class="clinical-card clinical-problems" aria-labelledby="clinical-medications-title">
+      <h3 id="clinical-medications-title">Farmaci in uso</h3>
+      <form id="medication-form" class="clinical-problem-form">
+        <label>Farmaco <input id="medication-name" maxlength="120" required></label>
+        <label>Dose e frequenza <input id="medication-dosage" maxlength="160"></label>
+        <label>Dal <input id="medication-start" type="date"></label>
+        <label>Nota <input id="medication-note" maxlength="500"></label>
+        <button type="submit" class="primary">Aggiungi farmaco</button>
+      </form>
+      <p class="feedback" id="medication-feedback" role="status" hidden></p>
+      <p class="clinical-meta" id="medication-empty">Nessun farmaco registrato.</p>
+      <ul id="medication-list" class="problem-list" role="list"></ul>
+    </section>
     <section class="clinical-card clinical-perio" aria-labelledby="clinical-perio-title">
       <h3 id="clinical-perio-title">Cartella parodontale</h3>
       <p class="muted">Sei siti per dente in millimetri: profondità di sondaggio (PD) e recessione (REC), sanguinamento al sondaggio (BOP), mobilità e forcazione da 0 a 3. I denti senza misure non vengono salvati.</p>
@@ -382,6 +395,45 @@ export function mountClinicalRecords({ request, container, onProblemsChange }) {
   });
   $('#problem-onset').value = studioToday();
 
+  const medicationFeedback = $('#medication-feedback');
+  function renderMedications(medications) {
+    $('#medication-empty').hidden = medications.length > 0;
+    $('#medication-list').replaceChildren(...medications.map(medication => {
+      const item = create('li', undefined, medication.status === 'stopped' ? 'problem-resolved' : '');
+      item.append(create('strong', medication.name + (medication.dosage ? ' · ' + medication.dosage : '')),
+        create('span', [medication.startedOn && t('dal {0}', dayFormat.format(new Date(medication.startedOn + 'T00:00:00Z'))),
+          medication.stoppedOn && t('sospeso il {0}', dayFormat.format(new Date(medication.stoppedOn + 'T00:00:00Z'))),
+          medication.stopReason, medication.note, medication.author].filter(Boolean).join(' · '), 'clinical-meta'));
+      const toggle = create('button', medication.status === 'active' ? t('Sospendi') : t('Riprendi'));
+      toggle.type = 'button';
+      toggle.addEventListener('click', () => {
+        const reason = medication.status === 'active' ? item.querySelector('input')?.value ?? '' : '';
+        send(medicationFeedback, '/medications/' + encodeURIComponent(medication.id), 'PATCH',
+          { action: medication.status === 'active' ? 'stop' : 'resume', version: medication.version, ...(reason && { reason }) },
+          t('Farmaco aggiornato.'), data => renderMedications(data.medications));
+      });
+      if (medication.status === 'active') {
+        const reason = create('input');
+        reason.maxLength = 200;
+        reason.setAttribute('aria-label', t('Motivo della sospensione di {0}', medication.name));
+        reason.placeholder = t('Motivo della sospensione');
+        item.append(reason);
+      }
+      item.append(toggle);
+      return item;
+    }));
+  }
+  $('#medication-form').addEventListener('submit', event => {
+    event.preventDefault();
+    send(medicationFeedback, '/medications', 'POST', {
+      name: $('#medication-name').value, dosage: $('#medication-dosage').value,
+      ...($('#medication-start').value && { startedOn: $('#medication-start').value }), note: $('#medication-note').value,
+    }, t('Farmaco registrato.'), data => {
+      renderMedications(data.medications);
+      $('#medication-form').reset();
+    });
+  });
+
   async function select(next) {
     const token = ++generation;
     patient = next;
@@ -392,10 +444,11 @@ export function mountClinicalRecords({ request, container, onProblemsChange }) {
     perioList.replaceChildren();
     rxList.replaceChildren();
     if (!patient) return;
-    const [perio, rx, problems] = await Promise.all([request(endpoint() + '/perio'), request(endpoint() + '/prescriptions'),
-      request(endpoint() + '/problems')]);
+    const [perio, rx, problems, medications] = await Promise.all([request(endpoint() + '/perio'), request(endpoint() + '/prescriptions'),
+      request(endpoint() + '/problems'), request(endpoint() + '/medications')]);
     if (token !== generation) return;
     renderProblems(problems.problems, problems.suggestions);
+    renderMedications(medications.medications);
     renderExams(perio.exams);
     drugs = rx.drugs;
     rxPreset.replaceChildren(new Option(t('Scrivi il farmaco a mano'), ''), ...drugs.map(drug => new Option(drug.name, drug.id)));

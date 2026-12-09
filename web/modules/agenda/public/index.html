@@ -59,7 +59,7 @@
       <div class="patient-panel-body">
         <div>
           <form id="patient-search">
-            <label for="patient-query">Cerca per nome, recapito o numero scheda</label>
+            <label for="patient-query">Cerca per nome, recapito, numero scheda o data di nascita (GG/MM/AAAA)</label>
             <div class="patient-search-line">
               <input id="patient-query" type="search" maxlength="120">
               <button type="submit">Cerca</button>
@@ -95,6 +95,7 @@
           <div class="patient-actions" id="patient-context" hidden>
             <button type="button" id="patient-recall"></button>
             <button type="button" id="patient-insurance"></button>
+            <button type="button" id="patient-balance"></button>
           </div>
           <div class="patient-actions" id="patient-profile-actions" hidden>
             <button type="button" id="edit-patient">Modifica anagrafica</button>
@@ -173,6 +174,7 @@
             <option value="no-answer">Nessuna risposta</option>
             <option value="arrived">In sala d’attesa</option>
             <option value="seated">Accomodato</option>
+            <option value="left">Uscito</option>
             <option value="broken">Annullato</option>
             <option value="completed">Appuntamento completato</option>
           </select>
@@ -295,6 +297,7 @@
         <p id="appointment-zone" class="muted"></p>
         <label id="appointment-type-field">Tipo di appuntamento <select id="appointment-type"></select></label>
         <label id="duration-field">Durata (minuti) <input id="duration" type="number" min="5" max="540" step="5" value="30" required></label>
+        <label id="appointment-note-field">Note dell’appuntamento <textarea id="appointment-note" maxlength="500" rows="2"></textarea></label>
       </div>
       <p id="form-feedback" class="feedback" role="alert" hidden></p>
       <div class="dialog-actions">
@@ -412,6 +415,7 @@
           <label>E-mail <input name="email" type="email" maxlength="160"></label>
           <label>Numero scheda <input name="reference" maxlength="32"></label>
         </div>
+        <label>Fonte di invio <input name="referralSource" maxlength="80" placeholder="Passaparola, medico, sito…"></label>
         <label>Indirizzo <input name="address" maxlength="140"></label>
         <div class="inline-fields">
           <label>Città <input name="city" maxlength="80"></label>
