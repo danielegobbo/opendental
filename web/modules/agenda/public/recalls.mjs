@@ -73,6 +73,7 @@ export function mountRecalls({ request, container, onPatient, onBook }) {
           <p class="muted">Prepara un messaggio per ogni paziente con richiami fino alla data scelta, sul canale preferito (SMS o e-mail). Esclude i contatti degli ultimi 14 giorni e chi preferisce telefono o visita. La demo registra l’invio nello storico senza inviare messaggi reali.</p>
           <form id="recall-campaign-form" class="recalls-filter">
             <label>Canale predefinito <select id="recall-campaign-channel"><option value="sms">SMS</option><option value="email">E-mail</option></select></label>
+            <label>Modello di messaggio <select id="recall-campaign-template"><option value="">Testo predefinito</option></select></label>
             <button type="submit">Anteprima campagna</button>
             <button type="button" id="recall-campaign-send" class="primary" disabled>Registra invii</button>
           </form>
@@ -200,7 +201,15 @@ export function mountRecalls({ request, container, onPatient, onBook }) {
   const skipReasons = {
     'recent-contact': 'contattato negli ultimi 14 giorni', 'recent-campaign': 'campagna negli ultimi 14 giorni', 'preferred-manual': 'preferisce telefono o visita',
     'missing-phone': 'telefono mancante', 'missing-email': 'e-mail mancante', 'same-patient': 'incluso nel messaggio precedente',
+    deceased: 'paziente deceduto', 'no-consent': 'consenso al canale negato',
   };
+  // I modelli attivi di Tabelle arrivano con l'anteprima della campagna.
+  function renderTemplates(templates = []) {
+    const select = $('#recall-campaign-template');
+    const chosen = select.value;
+    select.replaceChildren(new Option(t('Testo predefinito'), ''), ...templates.map(item => new Option(item.name, item.id)));
+    if (templates.some(item => item.id === chosen)) select.value = chosen;
+  }
   function campaignMessage(text = '', error = false) {
     campaignFeedback.textContent = text;
     campaignFeedback.classList.toggle('error', error);
@@ -218,10 +227,13 @@ export function mountRecalls({ request, container, onPatient, onBook }) {
   }
   async function campaign(method) {
     const channel = $('#recall-campaign-channel').value;
+    const templateId = $('#recall-campaign-template').value;
+    const choice = { through: queueThrough, channel, ...(templateId && { templateId }) };
     try {
       const plan = method === 'POST'
-        ? await request('/api/recalls/campaign', { method, body: { through: queueThrough, channel } })
-        : await request('/api/recalls/campaign?' + new URLSearchParams({ through: queueThrough, channel }));
+        ? await request('/api/recalls/campaign', { method, body: choice })
+        : await request('/api/recalls/campaign?' + new URLSearchParams(choice));
+      renderTemplates(plan.templates);
       if (method === 'POST') {
         campaignMessage(t('Invii registrati: {0}.', plan.send.length));
         campaignSend.disabled = true;

@@ -18,8 +18,10 @@ const fieldLabels = {
   reference: 'Numero scheda', address: 'Indirizzo', city: 'Città', postalCode: 'Codice postale',
   country: 'Paese', preferredLanguage: 'Lingua di contatto', preferredContactChannel: 'Canale di contatto preferito',
   preferredConfirmationChannel: 'Canale preferito per le conferme', preferredRecallChannel: 'Canale preferito per i richiami',
-  referralSource: 'Fonte di invio',
+  referralSource: 'Fonte di invio', consentSms: 'Consenso SMS', consentEmail: 'Consenso e-mail',
+  consentMarketing: 'Comunicazioni promozionali', deceasedOn: 'Data del decesso',
 };
+const consentLabels = { yes: 'dato', no: 'negato' };
 const languages = { 'it-IT': 'Italiano', 'pt-AO': 'Português (Angola)', 'pt-PT': 'Português (Portugal)' };
 const contactChannels = { phone: 'Telefono', email: 'E-mail', sms: 'SMS', 'in-person': 'Di persona' };
 
@@ -41,7 +43,7 @@ const changeLabels = {
 
 function summary(patient) {
   return [fullName(patient), patient.birthDate && formatBirthDate(patient.birthDate), patient.phone,
-    patient.reference, patient.archivedAt && t('Archiviato')].filter(Boolean).join(' · ');
+    patient.reference, patient.deceasedOn && t('Deceduto'), patient.archivedAt && t('Archiviato')].filter(Boolean).join(' · ');
 }
 
 function message(element, value = '') {
@@ -192,6 +194,7 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
       name.textContent = fullName(patient);
       const address = [patient.address, patient.postalCode, patient.city, patient.country].filter(Boolean).join(', ');
       details.textContent = [
+        patient.deceasedOn && t('Deceduto il {0}', formatBirthDate(patient.deceasedOn)),
         patient.archivedAt && t('Archiviato'),
         patient.reference && t('Numero scheda: {0}', patient.reference),
         patient.birthDate && t('Data di nascita ') + formatBirthDate(patient.birthDate),
@@ -203,6 +206,9 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
         contactPreference(patient.preferredConfirmationChannel, patient.preferredContactChannel, 'Canale preferito per le conferme: {0}'),
         contactPreference(patient.preferredRecallChannel, patient.preferredContactChannel, 'Canale preferito per i richiami: {0}'),
         patient.referralSource && t('Fonte di invio: {0}', patient.referralSource),
+        ['consentSms', 'consentEmail', 'consentMarketing'].some(key => patient[key]) && t('Consensi: {0}',
+          [['consentSms', 'SMS'], ['consentEmail', 'E-mail'], ['consentMarketing', 'Promozioni']]
+            .filter(([key]) => patient[key]).map(([key, label]) => t(label) + ' ' + t(consentLabels[patient[key]])).join(', ')),
       ].filter(Boolean).join('\n');
       details.classList.add('patient-registration-line');
       recall.hidden = !Object.hasOwn(profile, 'nextRecall');
@@ -352,7 +358,7 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
       const { patient } = await request(endpoint, { method: editing ? 'PATCH' : 'POST', body });
       dialog.close();
       query.value = fullName(patient);
-      filter.value = patient.archivedAt ? 'archived' : 'active';
+      filter.value = patient.archivedAt ? 'archived' : patient.deceasedOn ? 'deceased' : 'active';
       await Promise.all([select(patient.id), loadResults()]);
       if (editing) onRegistrationChanged();
     } catch (failure) {

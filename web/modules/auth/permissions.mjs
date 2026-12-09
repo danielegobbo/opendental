@@ -38,7 +38,7 @@ const resourceRules = [
   [new RegExp(patient + '/clinical/(?:perio|prescriptions|problems|medications)(?:/' + id + ')?$'), 'clinical'],
   [new RegExp(patient + '/treatment$'), 'treatment'],
   [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|invoices(?:/' + id + '(?:/fatturapa[.]xml)?)?|entries/' + id + '/reverse))?$'), 'account'],
-  [new RegExp(patient + '/documents(?:/' + id + '|/consents)?$'), 'documents'],
+  [new RegExp(patient + '/documents(?:/' + id + '|/consents|/mounts(?:/' + id + ')?)?$'), 'documents'],
   [new RegExp(patient + '/letters$'), 'documents'],
   [new RegExp('^/api/recalls(?:/communications|/campaign)?$|' + patient + '/(?:recalls(?:/' + id + ')?|communications)$'), 'recalls'],
   [/^\/api\/insurance\/(?:claims|remittance|carriers)$/, 'insurance'],
@@ -51,7 +51,7 @@ const resourceRules = [
   [procedureHistoryPath, 'tables'],
   [/^\/api\/tables\/definitions\/(?:payment-method|adjustment-type)$/, 'tables'],
   [/^\/api\/account\/definitions$/, 'account'],
-  [/^\/api\/tables\/(?:operatories|appointment-types|studio|studio-profile|carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
+  [/^\/api\/tables\/(?:operatories|providers|message-templates|api-tokens|appointment-types|studio|studio-profile|carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
   [agendaAvailabilityPath, 'tables'],
 ];
 const firstId = new RegExp('/(' + id + ')(?:/|$)');

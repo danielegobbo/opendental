@@ -8,10 +8,25 @@ const outcomes = {
 };
 
 // Ogni evento include l'hash del precedente: una modifica o cancellazione interrompe la catena.
-function eventHash(previous, { sequence, occurredAt, actor, operation, targetId, status }) {
+// Il dettaglio (valori prima e dopo) entra nell'hash solo se presente: gli eventi precedenti restano verificabili.
+function eventHash(previous, { sequence, occurredAt, actor, operation, targetId, status, detail = null }) {
+  const fields = [previous, sequence, occurredAt, actor, operation, targetId, status];
+  if (detail !== null) fields.push(detail);
   return createHash('sha256')
-    .update(JSON.stringify([previous, sequence, occurredAt, actor, operation, targetId, status]))
+    .update(JSON.stringify(fields))
     .digest('hex');
+}
+
+// Valori testuali oltre 300 caratteri sono accorciati; al massimo 40 campi per evento.
+const clip = value => typeof value === 'string' && value.length > 300 ? value.slice(0, 300) + '…' : value ?? null;
+function auditDetail(changes) {
+  const entries = Object.entries(changes ?? {}).slice(0, 40);
+  return entries.length ? JSON.stringify(Object.fromEntries(entries.map(([key, [before, after]]) => [key, [clip(before), clip(after)]]))) : null;
+}
+
+// Il dettaglio è un oggetto { campo: [prima, dopo] }; senza modifiche registrate il campo manca.
+function publicEvent({ detail, ...row }) {
+  return detail ? { ...row, changes: JSON.parse(detail) } : { ...row };
 }
 
 export function attachAuditStore(db) {
@@ -30,11 +45,14 @@ export function attachAuditStore(db) {
   const targetFilter = withAppointments
     ? '($targetId IS NULL OR target_id = $targetId OR target_id IN (SELECT id FROM appointments WHERE patient_id = $targetId))'
     : '($targetId IS NULL OR target_id = $targetId)';
-  const columns = `sequence, occurred_at AS occurredAt, actor, operation, target_id AS targetId, status`;
+  const columns = `sequence, occurred_at AS occurredAt, actor, operation, target_id AS targetId, status, detail`;
   db.exec('BEGIN IMMEDIATE');
   try {
     if (!db.prepare('PRAGMA table_info(access_audit)').all().some(column => column.name === 'hash')) {
       db.exec('ALTER TABLE access_audit ADD COLUMN hash TEXT');
+    }
+    if (!db.prepare('PRAGMA table_info(access_audit)').all().some(column => column.name === 'detail')) {
+      db.exec('ALTER TABLE access_audit ADD COLUMN detail TEXT');
     }
     // Gli eventi precedenti alla catena vengono collegati una volta, nell'ordine di registrazione.
     const missing = db.prepare(`SELECT ${columns} FROM access_audit WHERE hash IS NULL ORDER BY sequence`).all();
@@ -54,8 +72,8 @@ export function attachAuditStore(db) {
   }
 
   const insert = db.prepare(`
-    INSERT INTO access_audit (occurred_at, actor, operation, target_id, status)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO access_audit (occurred_at, actor, operation, target_id, status, detail)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
   const setHash = db.prepare('UPDATE access_audit SET hash = ? WHERE sequence = ?');
   const lastHash = db.prepare('SELECT hash FROM access_audit WHERE sequence < ? ORDER BY sequence DESC LIMIT 1');
@@ -111,14 +129,15 @@ export function attachAuditStore(db) {
   }
 
   return {
-    add({ actor = null, operation, targetId = null, status }) {
+    add({ actor = null, operation, targetId = null, status, changes = null }) {
+      const detail = auditDetail(changes);
       db.exec('SAVEPOINT audit_add');
       try {
         const occurredAt = new Date().toISOString();
-        const { lastInsertRowid } = insert.run(occurredAt, actor, operation, targetId, status);
+        const { lastInsertRowid } = insert.run(occurredAt, actor, operation, targetId, status, detail);
         const sequence = Number(lastInsertRowid);
         const previous = lastHash.get(sequence)?.hash ?? genesis;
-        setHash.run(eventHash(previous, { sequence, occurredAt, actor, operation, targetId, status }), sequence);
+        setHash.run(eventHash(previous, { sequence, occurredAt, actor, operation, targetId, status, detail }), sequence);
         db.exec('RELEASE audit_add');
       } catch (error) {
         db.exec('ROLLBACK TO audit_add');
@@ -126,18 +145,18 @@ export function attachAuditStore(db) {
         throw error;
       }
     },
-    latest() { return latest.all().map(row => ({ ...row })); },
+    latest() { return latest.all().map(publicEvent); },
     page(options) {
       const { params, outcome } = readFilters(options);
       const size = 50;
-      const events = pageFor(outcome, 'page').all({ ...params, size: size + 1 }).map(row => ({ ...row }));
+      const events = pageFor(outcome, 'page').all({ ...params, size: size + 1 }).map(publicEvent);
       const next = events.length > size ? events[size - 1].sequence : null;
       return { events: events.slice(0, size), next };
     },
     // Esportazione limitata: oltre il limite il chiamante restringe i filtri.
     export(options, limit = 10_000) {
       const { params, outcome } = readFilters({ ...options, before: null });
-      const events = pageFor(outcome, 'export').all({ ...params, size: limit + 1 }).map(row => ({ ...row }));
+      const events = pageFor(outcome, 'export').all({ ...params, size: limit + 1 }).map(publicEvent);
       return { events: events.slice(0, limit), truncated: events.length > limit };
     },
     summary({ targetId = null, from = null, to = null } = {}) {

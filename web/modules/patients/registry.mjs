@@ -13,7 +13,17 @@ const digits = value => value.replace(/\D/g, '');
 const languageCodes = new Set(['', 'it-IT', 'pt-AO', 'pt-PT']);
 const contactChannels = new Set(['', 'phone', 'email', 'sms', 'in-person']);
 const extendedFields = ['email', 'address', 'city', 'postalCode', 'country', 'preferredLanguage', 'preferredContactChannel',
-  'preferredConfirmationChannel', 'preferredRecallChannel', 'reference', 'referralSource'];
+  'preferredConfirmationChannel', 'preferredRecallChannel', 'reference', 'referralSource', 'deceasedOn',
+  'consentSms', 'consentEmail', 'consentMarketing'];
+const consentValues = new Set(['', 'yes', 'no']);
+const consentColumns = [['consentSms', 'consent_sms'], ['consentEmail', 'consent_email'], ['consentMarketing', 'consent_marketing']];
+
+// Consenso alla comunicazione: non indicato (''), dato ('yes') o negato ('no').
+function consent(value, label) {
+  const choice = value ?? '';
+  if (!consentValues.has(choice)) throw new TypeError(label + ': scegli consenso dato, negato o non indicato.');
+  return choice;
+}
 const profileFields = ['firstName', 'lastName', 'birthDate', 'phone', ...extendedFields];
 
 function field(value, label, maximum) {
@@ -29,7 +39,12 @@ function contactChannel(value = '') {
   return channel;
 }
 
-function extension(input) {
+function extension(input, today = '9999-12-31') {
+  const deceasedOn = input.deceasedOn ?? '';
+  if (deceasedOn !== '' && (typeof deceasedOn !== 'string' || searchBirthDate(deceasedOn) !== deceasedOn || deceasedOn > today
+    || (input.birthDate && deceasedOn < input.birthDate))) {
+    throw new TypeError('Data del decesso non valida: usa AAAA-MM-GG, non futura e non anteriore alla nascita.');
+  }
   const email = field(input.email ?? '', 'E-mail', 160);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) throw new TypeError('Inserisci un indirizzo e-mail valido.');
   const preferredLanguage = input.preferredLanguage ?? '';
@@ -45,6 +60,10 @@ function extension(input) {
     country: field(input.country ?? '', 'Paese', 80),
     reference: field(input.reference ?? '', 'Numero scheda', 32),
     referralSource: field(input.referralSource ?? '', 'Fonte di invio', 80),
+    deceasedOn,
+    consentSms: consent(input.consentSms, 'Consenso SMS'),
+    consentEmail: consent(input.consentEmail, 'Consenso e-mail'),
+    consentMarketing: consent(input.consentMarketing, 'Consenso comunicazioni promozionali'),
   };
 }
 
@@ -105,11 +124,20 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     if (!columns.some(column => column.name === 'referral_source')) {
       db.exec("ALTER TABLE patient_registration ADD COLUMN referral_source TEXT NOT NULL DEFAULT ''");
     }
+    if (!columns.some(column => column.name === 'deceased_on')) {
+      db.exec("ALTER TABLE patient_registration ADD COLUMN deceased_on TEXT NOT NULL DEFAULT ''");
+    }
+    for (const [, column] of consentColumns) {
+      if (!columns.some(item => item.name === column)) {
+        db.exec(`ALTER TABLE patient_registration ADD COLUMN ${column} TEXT NOT NULL DEFAULT '' CHECK (${column} IN ('', 'yes', 'no'))`);
+      }
+    }
     db.exec('CREATE INDEX IF NOT EXISTS patient_registration_duplicate ON patient_registration(duplicate_of)');
   });
 
   const baseColumns = 'p.id, p.first_name AS firstName, p.last_name AS lastName, p.birth_date AS birthDate, p.phone';
-  const summaryColumns = `${baseColumns}, COALESCE(r.email, '') AS email, COALESCE(r.reference, '') AS reference, r.archived_at AS archivedAt`;
+  const summaryColumns = `${baseColumns}, COALESCE(r.email, '') AS email, COALESCE(r.reference, '') AS reference, r.archived_at AS archivedAt,
+    COALESCE(r.deceased_on, '') AS deceasedOn`;
   const joined = 'FROM patients p LEFT JOIN patient_registration r ON r.patient_id = p.id';
   const profile = db.prepare(`SELECT ${summaryColumns}, COALESCE(r.version, 1) AS version, r.duplicate_of AS duplicateOf,
     COALESCE(r.address, '') AS address, COALESCE(r.city, '') AS city, COALESCE(r.postal_code, '') AS postalCode,
@@ -117,9 +145,13 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     COALESCE(r.preferred_contact_channel, '') AS preferredContactChannel,
     COALESCE(r.preferred_confirmation_channel, '') AS preferredConfirmationChannel,
     COALESCE(r.preferred_recall_channel, '') AS preferredRecallChannel,
-    COALESCE(r.referral_source, '') AS referralSource ${joined} WHERE p.id = ?`);
+    COALESCE(r.referral_source, '') AS referralSource, COALESCE(r.consent_sms, '') AS consentSms,
+    COALESCE(r.consent_email, '') AS consentEmail, COALESCE(r.consent_marketing, '') AS consentMarketing ${joined} WHERE p.id = ?`);
   const search = db.prepare(`SELECT ${summaryColumns} ${joined}
-    WHERE ($status = 'all' OR ((r.archived_at IS NULL) = ($status = 'active')))
+    WHERE ($status = 'all'
+        OR ($status = 'deceased' AND COALESCE(r.deceased_on, '') <> '')
+        OR ($status = 'active' AND r.archived_at IS NULL AND COALESCE(r.deceased_on, '') = '')
+        OR ($status = 'archived' AND r.archived_at IS NOT NULL))
       AND (instr(registry_fold(p.first_name || ' ' || p.last_name), $term) > 0
         OR instr(registry_fold(p.last_name || ' ' || p.first_name), $term) > 0
         OR instr(registry_fold(p.phone), $term) > 0
@@ -142,14 +174,16 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   const duplicateLink = db.prepare('UPDATE patient_registration SET duplicate_of = ? WHERE patient_id = ?');
   const put = db.prepare(`INSERT INTO patient_registration
     (patient_id, version, email, address, city, postal_code, country, preferred_language,
-      preferred_contact_channel, preferred_confirmation_channel, preferred_recall_channel, reference, reference_key, archived_at, referral_source)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET
+      preferred_contact_channel, preferred_confirmation_channel, preferred_recall_channel, reference, reference_key, archived_at, referral_source,
+      deceased_on, consent_sms, consent_email, consent_marketing)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET
     version=excluded.version, email=excluded.email, address=excluded.address, city=excluded.city,
     postal_code=excluded.postal_code, country=excluded.country, preferred_language=excluded.preferred_language,
     preferred_contact_channel=excluded.preferred_contact_channel,
     preferred_confirmation_channel=excluded.preferred_confirmation_channel, preferred_recall_channel=excluded.preferred_recall_channel,
     reference=excluded.reference, reference_key=excluded.reference_key, archived_at=excluded.archived_at,
-    referral_source=excluded.referral_source`);
+    referral_source=excluded.referral_source, deceased_on=excluded.deceased_on, consent_sms=excluded.consent_sms,
+    consent_email=excluded.consent_email, consent_marketing=excluded.consent_marketing`);
   const record = db.prepare(`INSERT INTO patient_registration_events (patient_id, action, fields, actor, occurred_at)
     VALUES (?, ?, ?, ?, ?)`);
   const history = db.prepare(`SELECT action, fields, actor, occurred_at AS occurredAt FROM patient_registration_events
@@ -168,12 +202,14 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
 
   function saveExtension(patient, version, archivedAt) {
     const { id, email, address, city, postalCode, country, preferredLanguage, reference,
-      preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, referralSource = '' } = patient;
+      preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, referralSource = '',
+      deceasedOn = '', consentSms = '', consentEmail = '', consentMarketing = '' } = patient;
     const key = reference ? fold(reference) : null;
     const owner = referenceOwner.get(key);
     if (owner && owner.patient_id !== id) throw new PatientError(409, 'Il numero scheda è già assegnato a un paziente.');
     put.run(id, version, email, address, city, postalCode, country, preferredLanguage,
-      preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, reference, key, archivedAt, referralSource);
+      preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, reference, key, archivedAt, referralSource,
+      deceasedOn, consentSms, consentEmail, consentMarketing);
   }
 
   function possibleDuplicates(patient, reviewed = [], candidate = null) {
@@ -201,7 +237,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   function register(body, actor) {
     return write(() => {
       const base = patients.validate(body);
-      const extra = extension(body);
+      const extra = extension(body, patients.today?.());
       const acknowledged = assertDuplicates({ ...base, ...extra }, body.duplicateIds);
       const patient = patients.create(base);
       saveExtension({ ...patient, ...extra }, 1, null);
@@ -214,7 +250,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     return write(() => {
       const previous = current(id, version);
       const merged = { ...previous, ...body };
-      const next = { ...patients.validate(merged), ...extension(merged), id };
+      const next = { ...patients.validate(merged), ...extension(merged, patients.today?.()), id };
       const fields = profileFields.filter(key => previous[key] !== next[key]);
       if (!fields.length) return previous;
       const checked = fields.some(key => ['firstName', 'lastName', 'birthDate', 'email', 'phone'].includes(key))
@@ -316,8 +352,8 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       const phone = /^[\d\s+().-]+$/.test(query) ? digits(query) : '';
       const rows = search.all({ term: fold(query), status, phone: phone.length >= 4 ? phone : '', birthDate: searchBirthDate(query), offset: (page - 1) * 25 });
       return {
-        patients: rows.slice(0, 25).map(({ email, reference, archivedAt, ...base }) =>
-          extended ? { ...base, email, reference, archivedAt } : base),
+        patients: rows.slice(0, 25).map(({ email, reference, archivedAt, deceasedOn, ...base }) =>
+          extended ? { ...base, email, reference, archivedAt, ...(deceasedOn && { deceasedOn }) } : base),
         hasMore: rows.length > 25,
       };
     },

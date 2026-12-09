@@ -68,6 +68,7 @@
               <select id="patient-search-filter">
                 <option value="active">Attivi</option>
                 <option value="archived">Archiviati</option>
+                <option value="deceased">Deceduti</option>
                 <option value="all">Tutti</option>
               </select>
             </label>
@@ -250,7 +251,7 @@
       <p class="feedback" id="audit-state" role="status" hidden></p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th scope="col">Data UTC</th><th scope="col">Identificativo utente</th><th scope="col">Operazione</th><th scope="col">Riferimento</th><th scope="col">Esito HTTP</th></tr></thead>
+          <thead><tr><th scope="col">Data UTC</th><th scope="col">Identificativo utente</th><th scope="col">Operazione</th><th scope="col">Riferimento</th><th scope="col">Esito HTTP</th><th scope="col">Valori prima e dopo</th></tr></thead>
           <tbody id="audit-list"></tbody>
         </table>
       </div>
@@ -461,7 +462,31 @@
             </select>
           </label>
         </div>
-        <p id="patient-contact-preference-note" class="muted">Il consenso al contatto va verificato separatamente.</p>
+        <div class="inline-fields">
+          <label>Consenso SMS
+            <select name="consentSms">
+              <option value="">Non indicato</option>
+              <option value="yes">Consenso dato</option>
+              <option value="no">Consenso negato</option>
+            </select>
+          </label>
+          <label>Consenso e-mail
+            <select name="consentEmail">
+              <option value="">Non indicato</option>
+              <option value="yes">Consenso dato</option>
+              <option value="no">Consenso negato</option>
+            </select>
+          </label>
+          <label>Comunicazioni promozionali
+            <select name="consentMarketing">
+              <option value="">Non indicato</option>
+              <option value="yes">Consenso dato</option>
+              <option value="no">Consenso negato</option>
+            </select>
+          </label>
+        </div>
+        <p id="patient-contact-preference-note" class="muted">La campagna dei richiami esclude i canali con consenso negato e i pazienti deceduti.</p>
+        <label>Data del decesso <input name="deceasedOn" type="date" min="1900-01-01" max="2099-12-31"></label>
       </div>
       <p id="patient-form-error" class="feedback error" role="alert" hidden></p>
       <div id="patient-duplicate-check" class="fields" hidden>

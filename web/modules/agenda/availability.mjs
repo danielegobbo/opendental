@@ -36,8 +36,22 @@ export function attachAvailability(db, write) {
     if (!columns.some(column => column.name === 'blocking')) {
       db.exec('ALTER TABLE agenda_windows ADD COLUMN blocking INTEGER NOT NULL DEFAULT 1 CHECK (blocking IN (0, 1))');
     }
+    // Scheda dell'operatore: sigla, specialità, colore, iscrizione all'albo, codice fiscale e stato.
+    const providerColumns = db.prepare('PRAGMA table_info(agenda_providers)').all().map(column => column.name);
+    for (const [name, definition] of [
+      ['abbreviation', "TEXT NOT NULL DEFAULT ''"], ['specialty', "TEXT NOT NULL DEFAULT ''"],
+      ['color', "TEXT NOT NULL DEFAULT '#2f6f9f'"], ['registration', "TEXT NOT NULL DEFAULT ''"],
+      ['tax_code', "TEXT NOT NULL DEFAULT ''"], ['active', 'INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))'],
+      ['version', 'INTEGER NOT NULL DEFAULT 1'],
+    ]) if (!providerColumns.includes(name)) db.exec(`ALTER TABLE agenda_providers ADD COLUMN ${name} ${definition}`);
   });
-  const providers = db.prepare('SELECT id, name FROM agenda_providers ORDER BY name, id');
+  const providerFields = `id, name, abbreviation, specialty, color, registration, tax_code AS taxCode, active, version`;
+  const providerRows = db.prepare(`SELECT ${providerFields} FROM agenda_providers ORDER BY name, id`);
+  const providerById = db.prepare(`SELECT ${providerFields} FROM agenda_providers WHERE id = ?`);
+  const updateProvider = db.prepare(`UPDATE agenda_providers SET name = ?, abbreviation = ?, specialty = ?, color = ?,
+    registration = ?, tax_code = ?, active = ?, version = version + 1 WHERE id = ? AND version = ?`);
+  const publicProvider = ({ active, ...row }) => ({ ...row, active: active === 1 });
+  const providers = { all: () => providerRows.all().map(publicProvider) };
   const provider = db.prepare('SELECT id FROM agenda_providers WHERE id = ?');
   const providerName = db.prepare('SELECT id FROM agenda_providers WHERE name = ?');
   const insertProvider = db.prepare('INSERT INTO agenda_providers (id, name) VALUES (?, ?)');
@@ -92,6 +106,34 @@ export function attachAvailability(db, write) {
     if (!allowOverlap && bookings.all(providerId, null, end, startMinute).some(booking => booking.id !== id)) {
       throw new AvailabilityError(409, 'L’operatore è già occupato in questa fascia.');
     }
+  }
+
+  // Modifica della scheda con controllo di versione; il nome resta univoco.
+  function saveProvider(body) {
+    const text = (value, label, max, pattern) => {
+      if (value === undefined || value === null) return '';
+      if (typeof value !== 'string' || value.trim().length > max || /\p{Cc}/u.test(value)
+        || (pattern && value.trim() && !pattern.test(value.trim()))) throw new AvailabilityError(400, label);
+      return value.trim();
+    };
+    const name = text(body?.name, 'Inserisci un nome operatore valido, fino a 80 caratteri.', 80);
+    if (!name) throw new AvailabilityError(400, 'Inserisci un nome operatore valido, fino a 80 caratteri.');
+    const abbreviation = text(body.abbreviation, 'La sigla ha al massimo 6 caratteri.', 6);
+    const specialty = text(body.specialty, 'La specialità ha al massimo 60 caratteri.', 60);
+    const color = text(body.color, 'Il colore deve essere nel formato #RRGGBB.', 7, /^#[0-9a-fA-F]{6}$/) || '#2f6f9f';
+    const registration = text(body.registration, 'Il numero di iscrizione all’albo ha al massimo 30 caratteri.', 30);
+    const taxCode = text(body.taxCode, 'Il codice fiscale ha 16 caratteri alfanumerici.', 16, /^[A-Za-z0-9]{16}$/).toUpperCase();
+    if (typeof body.active !== 'boolean' || !Number.isSafeInteger(body.version)) throw new AvailabilityError(400, 'Dati dell’operatore non validi.');
+    return write(() => {
+      const current = providerById.get(body.id);
+      if (!current) throw new AvailabilityError(404, 'Operatore non trovato.');
+      const sameName = providerName.get(name);
+      if (sameName && sameName.id !== body.id) throw new AvailabilityError(409, 'Esiste già un operatore con questo nome.');
+      if (!updateProvider.run(name, abbreviation, specialty, color.toLowerCase(), registration, taxCode, Number(body.active), body.id, body.version).changes) {
+        throw new AvailabilityError(409, 'L’operatore è cambiato. Ricarica l’elenco e riprova.');
+      }
+      return publicProvider(providerById.get(body.id));
+    });
   }
 
   function addProvider(name) {
@@ -202,7 +244,7 @@ export function attachAvailability(db, write) {
     chairBlocks: ({ operatoryId, startMinute, pattern }) => windows.all(startMinute + pattern.length * 5, startMinute)
       .filter(window => window.kind === 'block' && window.blocking && window.operatoryId === operatoryId)
       .map(window => ({ ...window, noSchedule: true })),
-    requireProvider, checkProvider, addProvider, addWindow: window => write(() => insert(window)), addSeries,
+    requireProvider, checkProvider, addProvider, saveProvider, providers: () => providers.all(), addWindow: window => write(() => insert(window)), addSeries,
     editWindow, removeWindow, repeatWeek,
   };
 }

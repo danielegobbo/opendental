@@ -9,6 +9,9 @@ import { AllocationError } from '../account/allocations.mjs';
 import { AccountEntryError } from '../account/store.mjs';
 import { StudioError } from '../studio/store.mjs';
 import { DefinitionError } from '../studio/definitions.mjs';
+import { renderTemplate, templatePlaceholders, TemplateError } from '../recalls/templates.mjs';
+import { MountError } from '../documents/mounts.mjs';
+import { ApiTokenError, apiTokenRoles } from '../auth/api-tokens.mjs';
 import { addDays, dayRange, localDate, today as studioToday } from './public/studio-zone.mjs';
 import { PaymentPlanError } from '../account/payment-plans.mjs';
 import { InvoiceError } from '../account/invoices.mjs';
@@ -91,6 +94,7 @@ const patientRelationshipPath = new RegExp('^/api/patients/(' + uuid + ')/relati
 const patientModulePath = new RegExp('^/api/patients/(' + uuid + ')/(treatment|account)$');
 const documentsPath = new RegExp('^/api/patients/(' + uuid + ')/documents(?:/(' + uuid + '))?$');
 const consentsPath = new RegExp('^/api/patients/(' + uuid + ')/documents/consents$');
+const mountsPath = new RegExp('^/api/patients/(' + uuid + ')/documents/mounts(?:/(' + uuid + '))?$');
 const documentExtensions = new Map([
   ['application/pdf', '.pdf'],
   ['image/png', '.png'],
@@ -252,6 +256,21 @@ function appointmentNote(body) {
 }
 
 // Intestazione delle lettere dai dati dello studio, se compilati.
+// Valori prima e dopo dei campi cambiati, per il dettaglio dell'audit (versioni escluse).
+function fieldChanges(before, after) {
+  if (!before || !after) return null;
+  const changes = {};
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (['version', 'updatedAt'].includes(key)) continue;
+    const [was, now] = [before[key] ?? null, after[key] ?? null];
+    const simple = value => value === null || ['string', 'number', 'boolean'].includes(typeof value);
+    if (!simple(was) || !simple(now)) {
+      if (JSON.stringify(was) !== JSON.stringify(now)) changes[key] = [JSON.stringify(was), JSON.stringify(now)];
+    } else if (was !== now) changes[key] = [was, now];
+  }
+  return Object.keys(changes).length ? changes : null;
+}
+
 function letterClinic(profile) {
   const address = [profile.street, [profile.postalCode, profile.city].filter(Boolean).join(' '), profile.province && '(' + profile.province + ')']
     .filter(Boolean).join(' ');
@@ -409,8 +428,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             `odw-locale=${language}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${oidcOrigin ? '; Secure' : ''}`);
         }
       }
-      let user = auth?.session(request) ?? null;
-      const permissions = auth
+      // Sistemi esterni: token Bearer sulle sole API, senza cookie di sessione né controllo dell'origine del browser.
+      const bearer = url.pathname.startsWith('/api/') ? /^Bearer (\S+)$/.exec(headers.authorization ?? '')?.[1] : undefined;
+      let user = bearer !== undefined ? store.apiTokens.authenticate(bearer) : auth?.session(request) ?? null;
+      const authenticated = Boolean(auth) || bearer !== undefined;
+      const permissions = authenticated
         ? permissionsFor(user?.roles ?? [])
         : permissionsFor(['reception', 'clinico', 'contabilita', 'esportazione']);
       const chairs = store.studio.operatories.list();
@@ -488,14 +510,16 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         // Ogni chiamata API è registrata, anche nella demo senza autenticazione (attore "demo").
         const rule = apiRule(url.pathname, method);
         response.once('finish', () => audit({
-          actor: auth ? user?.sub : 'demo',
+          actor: authenticated ? user?.sub ?? null : 'demo',
           operation: rule?.permission ?? 'api:unknown',
           // Le creazioni senza identificativo nel percorso indicano il riferimento con response.auditTarget.
           targetId: response.auditTarget ?? rule?.targetId ?? null,
           status: response.statusCode,
+          ...(response.statusCode < 400 && response.auditChanges && { changes: response.auditChanges }),
         }));
+        if (bearer !== undefined && !user) throw new HttpError(401, 'Token API non valido, scaduto o revocato.');
         if (auth && !user) throw new HttpError(401, 'Accedi per continuare.');
-        if (auth && (!rule || !permissions.includes(rule.permission))) {
+        if (authenticated && (!rule || !permissions.includes(rule.permission))) {
           throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
         }
         if (method !== 'GET' && !auditAvailable) {
@@ -503,7 +527,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
       }
 
-      if (method !== 'GET' && (auth || headers.origin) && headers.origin !== origin) {
+      if (method !== 'GET' && !user?.api && (auth || headers.origin) && headers.origin !== origin) {
         throw new HttpError(403, 'Origine della richiesta non autorizzata.');
       }
       if (/^\/api\/audit(?:\.csv|\/summary|\/verify)?$/.test(url.pathname) && method === 'GET' && auth) {
@@ -541,8 +565,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             const text = /^[=+\-@\t\r]/.test(raw) ? "'" + raw : raw;
             return /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
           };
-          const lines = ['sequence,occurredAt,actor,operation,targetId,status',
-            ...events.map(event => [event.sequence, event.occurredAt, event.actor, event.operation, event.targetId, event.status].map(cell).join(','))];
+          const lines = ['sequence,occurredAt,actor,operation,targetId,status,changes',
+            ...events.map(event => [event.sequence, event.occurredAt, event.actor, event.operation, event.targetId, event.status,
+              event.changes ? JSON.stringify(event.changes) : ''].map(cell).join(','))];
           response.writeHead(200, {
             'Content-Type': 'text/csv; charset=utf-8',
             'Content-Disposition': 'attachment; filename="audit-accessi.csv"',
@@ -554,20 +579,60 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         json(response, 200, store.audit.page({ before, actor, operation, targetId, from, to, outcome }));
         return;
       }
-      const studioTable = /^\/api\/tables\/(operatories|appointment-types|studio|studio-profile)$/.exec(url.pathname);
+      // Token dei sistemi esterni: creazione (valore mostrato una volta), elenco e revoca, solo per gli amministratori.
+      if (url.pathname === '/api/tables/api-tokens') {
+        if (!auth || user?.api) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        let created;
+        if (method === 'POST') {
+          const body = await parseBody(request);
+          created = applyInput(() => store.apiTokens.create(body, user));
+          response.auditTarget = created.id;
+        } else if (method === 'PATCH') {
+          const body = await parseBody(request);
+          applyInput(() => store.apiTokens.revoke(body?.id));
+          response.auditTarget = body.id;
+        } else if (method !== 'GET') {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, created ? 201 : 200, { tokens: store.apiTokens.list(), roles: apiTokenRoles, ...(created && { created }) });
+        return;
+      }
+      if (url.pathname === '/api/tables/message-templates') {
+        if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        if (method === 'PUT') {
+          const body = await parseBody(request, 8192);
+          const before = body?.id ? store.messageTemplates.get(body.id) : null;
+          const saved = applyInput(() => store.messageTemplates.save(body));
+          response.auditTarget = saved.id;
+          response.auditChanges = fieldChanges(before ?? {}, saved);
+        } else if (method !== 'GET') {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, 200, { templates: store.messageTemplates.list({ includeInactive: true }), placeholders: templatePlaceholders });
+        return;
+      }
+      const studioTable = /^\/api\/tables\/(operatories|providers|appointment-types|studio|studio-profile)$/.exec(url.pathname);
       if (studioTable) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
         const [, table] = studioTable;
         if (method === 'PUT') {
           const body = await parseBody(request);
+          const tableReader = { studio: () => store.studio.settings.get(), 'studio-profile': () => store.studio.profile.get() }[table];
+          const before = tableReader?.();
           if (table === 'operatories') applyInput(() => store.studio.operatories.save(body));
+          else if (table === 'providers') {
+            const before = store.availability.providers().find(item => item.id === body?.id);
+            response.auditChanges = fieldChanges(before, store.availability.saveProvider(body));
+          }
           else if (table === 'appointment-types') applyInput(() => store.studio.appointmentTypes.save(body));
           else if (table === 'studio-profile') applyInput(() => store.studio.profile.save(body));
           else applyInput(() => store.studio.settings.save(body, { today: studioToday(timeZone) }));
+          if (tableReader) response.auditChanges = fieldChanges(before, tableReader());
         } else if (method !== 'GET') {
           throw new HttpError(405, 'Metodo non supportato.');
         }
         if (table === 'operatories') json(response, 200, { operatories: store.studio.operatories.list({ includeInactive: true }) });
+        else if (table === 'providers') json(response, 200, { providers: store.availability.providers() });
         else if (table === 'appointment-types') json(response, 200, { appointmentTypes: store.studio.appointmentTypes.list({ includeInactive: true }) });
         else if (table === 'studio-profile') json(response, 200, { profile: store.studio.profile.get() });
         else json(response, 200, { settings: store.studio.settings.get() });
@@ -724,7 +789,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const extended = url.searchParams.get('include') === 'registration';
           const status = url.searchParams.get('status') ?? 'active';
           const page = Number(url.searchParams.get('page') ?? 1);
-          if (!['active', 'archived', 'all'].includes(status) || !Number.isSafeInteger(page) || page < 1 || page > 10000) {
+          if (!['active', 'archived', 'deceased', 'all'].includes(status) || !Number.isSafeInteger(page) || page < 1 || page > 10000) {
             throw new HttpError(400, 'Filtri paziente non validi.');
           }
           const { patients, hasMore } = store.patientRegistry.search(query, { status, page, extended });
@@ -833,14 +898,17 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
         if (change) {
           const body = await parseBody(request, 16_384);
+          const before = change === 'updateProfile' ? store.clinical.get(id).profile : null;
           const outcome = applyInput(() => store.clinical[change](id, body, user));
           if (change === 'updateProfile' && !outcome) {
             throw new HttpError(409, 'L’anamnesi è cambiata. Ricarica la cartella prima di salvare.');
           }
+          if (before) response.auditChanges = fieldChanges(before, store.clinical.get(id).profile);
         }
         const chart = clinicalChart(id);
         if (method === 'GET' && url.searchParams.get('include') === 'catalog') {
           chart.catalog = store.account.listProcedures();
+          chart.providers = store.availability.list(0, 0).providers.filter(item => item.active !== false);
         }
         json(response, method === 'POST' ? 201 : 200, chart);
         return;
@@ -1068,6 +1136,25 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      // Montaggi radiografici del paziente: elenco, creazione e collocazione delle immagini nelle caselle.
+      const mountsMatch = mountsPath.exec(url.pathname);
+      if (mountsMatch) {
+        const [, patientId, mountId] = mountsMatch;
+        if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
+        let status = 200;
+        if (mountId && method === 'PATCH') {
+          const body = await parseBody(request);
+          applyInput(() => store.mounts.update(patientId, mountId, body));
+        } else if (!mountId && method === 'POST') {
+          const body = await parseBody(request);
+          applyInput(() => store.mounts.create(patientId, body));
+          status = 201;
+        } else if (method !== 'GET' || mountId) {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, status, { mounts: store.mounts.list(patientId), layouts: store.mounts.layouts() });
+        return;
+      }
       const documentsMatch = documentsPath.exec(url.pathname);
       if (documentsMatch) {
         const [, patientId, documentId] = documentsMatch;
@@ -1151,14 +1238,23 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (url.pathname === '/api/recalls/campaign') {
         if (method !== 'GET' && method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
         const body = method === 'POST' ? await parseBody(request) : {
-          through: url.searchParams.get('through'), channel: url.searchParams.get('channel') ?? 'sms' };
+          through: url.searchParams.get('through'), channel: url.searchParams.get('channel') ?? 'sms',
+          templateId: url.searchParams.get('templateId') || undefined };
         const today = studioToday(timeZone);
+        // Modello scelto in Tabelle; senza modello resta il testo predefinito nella lingua del paziente.
+        const template = body?.templateId ? store.messageTemplates.get(body.templateId) : null;
+        if (body?.templateId && !template?.active) throw new HttpError(400, 'Scegli un modello di messaggio attivo.');
+        const studioProfile = store.studio.profile.get();
         const plan = applyInput(() => planCampaign(store.recalls.queue(body?.through ?? '', { withDetails: true }),
           id => store.patientRegistry.get(id), {
             today, channel: body?.channel,
             message(patient, entry) {
               const target = patient.preferredLanguage || language;
               const due = new Intl.DateTimeFormat(target, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(entry.dueDate + 'T00:00:00Z'));
+              if (template) {
+                return renderTemplate(template.body, { nome: patient.firstName, cognome: patient.lastName, richiamo: entry.title,
+                  scadenza: due, studio: studioProfile.name, telefono_studio: studioProfile.phone });
+              }
               return translate(target, 'Gentile {0}, le ricordiamo che è il momento del richiamo «{1}» (scadenza {2}). Ci contatti per fissare l’appuntamento.',
                 patient.firstName, entry.title, due);
             },
@@ -1173,7 +1269,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             outcome: 'simulated', note: translate(language, 'Campagna automatica (invio simulato)'),
           }, { simulated: true });
         }
-        json(response, method === 'POST' ? 201 : 200, plan);
+        json(response, method === 'POST' ? 201 : 200, { ...plan, templates: store.messageTemplates.list() });
         return;
       }
 
@@ -1488,7 +1584,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const [, id] = patientMatch;
         if (method === 'PATCH') {
           const body = await parseBody(request);
+          const before = store.patientRegistry.get(id);
           const patient = applyInput(() => store.patientRegistry.update(id, registrationVersion(body.version), body, user));
+          response.auditChanges = fieldChanges(before, patient);
           json(response, 200, { patient });
           return;
         }
@@ -1963,7 +2061,10 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (waitlistId !== undefined && (change.status || typeof waitlistId !== 'string' || !recordId.test(waitlistId))) {
           throw new HttpError(400, 'Dati della lista d’attesa non validi.');
         }
-        json(response, 200, saved(store.save({ id, version, ...change }, { actor: user, waitlistId })));
+        const before = store.get(id);
+        const result = store.save({ id, version, ...change }, { actor: user, waitlistId });
+        if (result.appointment) response.auditChanges = fieldChanges(before, result.appointment);
+        json(response, 200, saved(result));
         return;
       }
       throw new HttpError(404, 'Risorsa non trovata.');
@@ -1971,7 +2072,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (error instanceof HttpError || error instanceof AuthHttpError || error instanceof AccountPriceChangedError
         || error instanceof ProcedureCatalogError || error instanceof TreatmentWorkflowError
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
-        || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError) {
+        || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);

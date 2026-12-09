@@ -68,6 +68,8 @@ function describeProcedure(entry) {
       + (entry.quantity ? ' × ' + entry.quantity : ''),
     metadata: dayFormat.format(new Date(entry.date + 'T00:00:00Z')) + (entry.tooth ? t(' · Dente ') + entry.tooth : '')
       + (entry.surfaces ? ' ' + entry.surfaces : '')
+      + (entry.status === 'existing' ? ' · ' + t('Esistente') : entry.status === 'existing-other' ? ' · ' + t('Eseguita altrove') : '')
+      + (entry.providerName ? ' · ' + entry.providerName : '')
       + (entry.voidedAt ? ' · ' + t('Annullata da {0}: {1}', entry.voidedBy, entry.voidReason)
         : entry.charged ? ' · ' + t('Addebitata') : entry.pendingCharge ? ' · ' + t('Da addebitare in Contabilità') : ''),
     detail: entry.note,
@@ -134,6 +136,10 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
           <p class="feedback" role="status" hidden></p>
           <button id="clinical-reload" type="button" hidden>Scarta bozze e ricarica la cartella</button>
         </form>
+        <details id="clinical-profile-history" class="clinical-profile-history" hidden>
+          <summary>Storico dell’anamnesi</summary>
+          <ul class="clinical-history"></ul>
+        </details>
       </section>
       <section class="clinical-card" aria-labelledby="clinical-procedures-title">
         <h3 id="clinical-procedures-title">Prestazioni eseguite</h3>
@@ -149,6 +155,18 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
             </label>
             <label for="clinical-procedure-surfaces">Superfici
               <input id="clinical-procedure-surfaces" maxlength="5" placeholder="M O D B L V P" autocapitalize="characters">
+            </label>
+          </div>
+          <div class="clinical-form-split">
+            <label for="clinical-procedure-status">Stato
+              <select id="clinical-procedure-status">
+                <option value="done">Eseguita nello studio</option>
+                <option value="existing">Esistente</option>
+                <option value="existing-other">Eseguita altrove</option>
+              </select>
+            </label>
+            <label for="clinical-procedure-provider">Operatore
+              <select id="clinical-procedure-provider"><option value="">Nessun operatore</option></select>
             </label>
           </div>
           <label for="clinical-procedure-note">Nota della prestazione</label>
@@ -401,6 +419,16 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
   function renderChart(next, { syncTooth = false } = {}) {
     if (!profileDirty()) applyProfile(next.profile);
     chart = next;
+    // Versioni salvate dell'anamnesi, dalla più recente, con autore e data.
+    const revisions = next.profileHistory ?? [];
+    const historyBox = $('#clinical-profile-history');
+    historyBox.hidden = revisions.length === 0;
+    historyBox.querySelector('ul').replaceChildren(...revisions.map(item => {
+      const row = create('li');
+      row.append(create('strong', t('Versione {0} · {1} · {2}', item.version, new Date(item.savedAt).toLocaleString(), item.author)),
+        create('p', t('Anamnesi') + ': ' + (item.medicalHistory || '—')), create('p', t('Allergie') + ': ' + (item.allergies || '—')));
+      return row;
+    }));
     updateTeeth({ syncSelection: syncTooth });
     appendHistory($('#clinical-note-log'), chart.notes, describeNote, entry => {
       if (entry.validatedAt) return;
@@ -499,9 +527,13 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
       return;
     }
     try {
-      const { catalog, ...next } = await request(path(patient) + '?include=catalog');
+      const { catalog, providers, ...next } = await request(path(patient) + '?include=catalog');
       if (token !== generation) return;
       code.replaceChildren(...catalog.map(item => new Option(t(item.label) + ' · ' + item.code, item.code)));
+      const providerSelect = $('#clinical-procedure-provider');
+      const chosenProvider = providerSelect.value;
+      providerSelect.replaceChildren(new Option(t('Nessun operatore'), ''), ...(providers ?? []).map(item => new Option(item.name, item.id)));
+      if ([...providerSelect.options].some(option => option.value === chosenProvider)) providerSelect.value = chosenProvider;
       renderDentition();
       renderChart(next, { syncTooth: true });
       await records.select(patient);
@@ -626,6 +658,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     event.preventDefault();
     const body = {
       code: code.value, tooth: procedureTooth.value, date: procedureDate.value, note: procedureNote.value,
+      status: $('#clinical-procedure-status').value, providerId: $('#clinical-procedure-provider').value || null,
       surfaces: [...new Set(procedureSurfaces.value.toUpperCase().replace(/[^MODBLVP]/g, ''))].join(''),
     };
     mutate(procedureForm, {

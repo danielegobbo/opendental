@@ -14,6 +14,10 @@ export function planCampaign(entries, patientFor, { today, channel = 'sms', minD
     if (!patient) continue;
     const preferred = patient.preferredRecallChannel || patient.preferredContactChannel || '';
     const chosen = automatic.has(preferred) ? preferred : channel;
+    if (patient.deceasedOn) {
+      skipped.push({ ...base, reason: 'deceased' });
+      continue;
+    }
     if (preferred && !automatic.has(preferred)) {
       skipped.push({ ...base, reason: 'preferred-manual', channel: preferred });
       continue;
@@ -25,6 +29,11 @@ export function planCampaign(entries, patientFor, { today, channel = 'sms', minD
     // Un invio simulato non è un contatto, ma blocca un nuovo messaggio della campagna nello stesso intervallo.
     if (entry.lastCampaignAt && Date.parse(today) - Date.parse(entry.lastCampaignAt.slice(0, 10)) < minDaysSinceContact * dayMs) {
       skipped.push({ ...base, reason: 'recent-campaign' });
+      continue;
+    }
+    // Consenso negato al canale scelto: nessun messaggio automatico.
+    if ((chosen === 'sms' ? patient.consentSms : patient.consentEmail) === 'no') {
+      skipped.push({ ...base, reason: 'no-consent', channel: chosen });
       continue;
     }
     const address = chosen === 'sms' ? patient.phone : patient.email;

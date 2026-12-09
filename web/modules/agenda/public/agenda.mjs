@@ -669,6 +669,20 @@ async function showAudit(before = null) {
         appendCell(row, '—');
       }
       appendCell(row, event.status);
+      // Dettaglio: campo, valore precedente e nuovo valore.
+      const detail = row.insertCell();
+      if (event.changes) {
+        const items = document.createElement('ul');
+        items.className = 'audit-changes';
+        for (const [field, [was, now]] of Object.entries(event.changes)) {
+          const item = document.createElement('li');
+          item.textContent = t('{0}: {1} → {2}', field, was === null || was === '' ? '—' : String(was), now === null || now === '' ? '—' : String(now));
+          items.append(item);
+        }
+        detail.append(items);
+      } else {
+        detail.textContent = '—';
+      }
       return row;
     }));
     auditNext = next;

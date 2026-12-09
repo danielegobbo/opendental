@@ -32,7 +32,7 @@ export function attachReportStore(db) {
   `);
   const countProcedures = db.prepare(`
     SELECT date AS day, SUM(quantity) AS count
-    FROM clinical_procedures WHERE date BETWEEN ? AND ? AND voided_at IS NULL GROUP BY date
+    FROM clinical_procedures WHERE date BETWEEN ? AND ? AND voided_at IS NULL AND status = 'done' GROUP BY date
   `);
   // Gli storni annullano il movimento originale: nei report non contano né l'uno né l'altro.
   const notReversed = 'e.reverses_id IS NULL AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id)';

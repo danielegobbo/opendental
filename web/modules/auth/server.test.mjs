@@ -977,7 +977,7 @@ test('chains audit hashes, detects tampering, filters by outcome, summarizes and
 
   const csv = await request('/api/audit.csv?operation=test%3Aerror', { role: 'admin' });
   assert.equal(csv.status, 200);
-  assert.match(csv.text, /^sequence,occurredAt,actor,operation,targetId,status\r\n\d+,[^,]+,'=cmd,test:error,,500\r\n$/);
+  assert.match(csv.text, /^sequence,occurredAt,actor,operation,targetId,status,changes\r\n\d+,[^,]+,'=cmd,test:error,,500,\r\n$/);
 
 });
 
@@ -1005,7 +1005,7 @@ test('scopes audit events, CSV and period summaries to an existing patient or ap
   const csv = await request('/api/audit.csv' + query + '&outcome=denied', admin);
   assert.equal(csv.status, 200);
   assert.equal(csv.text.split('\r\n').length, 3);
-  assert.ok(csv.text.includes(`,clinical:read,${patient},403\r\n`));
+  assert.ok(csv.text.includes(`,clinical:read,${patient},403,\r\n`));
   assert.ok(!csv.text.includes(other));
   assert.equal((await request('/api/audit/verify', admin)).data.ok, true);
 });

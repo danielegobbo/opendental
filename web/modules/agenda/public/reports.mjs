@@ -89,6 +89,7 @@ export function mountReports({ request, container }) {
             <option value="claims">Pratiche assicurative</option>
             <option value="treatment">Accettazione piani di cura</option>
             <option value="payments">Incassi per metodo</option>
+            <option value="providers">Produzione e incassi per operatore</option>
           </select>
         </label>
         <label for="reports-from" id="reports-from-label">Dal
@@ -193,6 +194,7 @@ export function mountReports({ request, container }) {
     claims: 'Pratiche assicurative con data delle prestazioni nel periodo, per stato.',
     treatment: 'Piani di cura per mese di proposta: accettati, rifiutati e in attesa, con valori e percentuale di accettazione sui piani decisi.',
     payments: 'Incassi del periodo per metodo di pagamento; i rimborsi riducono il netto, rettifiche e movimenti stornati sono esclusi.',
+    providers: 'Produzione: addebiti del periodo attribuiti all’operatore della visita o della prestazione. Incassato: pagamenti del periodo imputati a quegli addebiti; la parte non imputata è indicata a parte.',
   };
   const formatValue = (kind, value) => value === null || value === undefined ? '—'
     : kind === 'cents' ? formatCents(value) : kind === 'count' ? integer.format(value)

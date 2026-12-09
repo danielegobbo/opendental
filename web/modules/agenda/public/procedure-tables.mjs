@@ -109,6 +109,52 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       <ul id="studio-operatories-list" class="recall-rules-list" role="list"></ul>
       <p id="studio-operatories-feedback" class="feedback" role="status" hidden></p>
     </details>
+    <details class="price-tools" id="api-tokens">
+      <summary>Token API per sistemi esterni</summary>
+      <p class="muted">Un sistema esterno chiama le API con l’intestazione <code>Authorization: Bearer &lt;token&gt;</code> e i permessi dei ruoli scelti. Il token si vede una sola volta: conservalo subito. Ogni chiamata resta nell’audit.</p>
+      <form id="api-tokens-form" class="agenda-views">
+        <label>Sistema <input id="api-token-name" maxlength="60" required placeholder="Gestionale radiologico"></label>
+        <fieldset id="api-token-roles"><legend>Ruoli</legend></fieldset>
+        <label>Validità (giorni) <input id="api-token-days" type="number" min="1" max="365" value="90" required></label>
+        <button type="submit">Crea token</button>
+      </form>
+      <p id="api-token-created" class="feedback" role="status" hidden></p>
+      <ul id="api-tokens-list" class="recall-rules-list" role="list"></ul>
+      <p id="api-tokens-feedback" class="feedback" role="status" hidden></p>
+    </details>
+    <details class="price-tools" id="message-templates">
+      <summary>Modelli di messaggio</summary>
+      <p class="muted">Testi per la campagna dei richiami. Segnaposto: {nome}, {cognome}, {richiamo}, {scadenza}, {studio}, {telefono_studio}.</p>
+      <form id="message-templates-form" class="clinical-fields">
+        <label>Nome <input id="message-template-name" maxlength="60" required></label>
+        <label>Testo <textarea id="message-template-body" rows="3" maxlength="480" required></textarea></label>
+        <button type="submit">Salva modello</button>
+        <button id="message-template-new" type="button">Nuovo modello</button>
+      </form>
+      <ul id="message-templates-list" class="recall-rules-list" role="list"></ul>
+      <p id="message-templates-feedback" class="feedback" role="status" hidden></p>
+    </details>
+    <details class="price-tools" id="studio-providers">
+      <summary>Operatori</summary>
+      <p class="muted">Scheda degli operatori dell’agenda: sigla, specialità, colore, iscrizione all’albo e codice fiscale. Un operatore disattivato non è proposto in cartella; i nuovi operatori si aggiungono da Disponibilità agenda.</p>
+      <form id="studio-providers-form" class="agenda-views" hidden>
+        <label>Nome <input id="studio-provider-name" maxlength="80" required></label>
+        <label>Sigla <input id="studio-provider-abbreviation" maxlength="6"></label>
+        <label>Specialità <input id="studio-provider-specialty" maxlength="60" list="studio-provider-specialties"></label>
+        <datalist id="studio-provider-specialties">
+          <option value="Odontoiatria generale"></option><option value="Igiene dentale"></option><option value="Ortodonzia"></option>
+          <option value="Chirurgia orale"></option><option value="Endodonzia"></option><option value="Parodontologia"></option>
+          <option value="Protesi"></option><option value="Implantologia"></option><option value="Pedodonzia"></option>
+        </datalist>
+        <label>Colore <input id="studio-provider-color" type="color" value="#2f6f9f"></label>
+        <label>Iscrizione all’albo <input id="studio-provider-registration" maxlength="30"></label>
+        <label>Codice fiscale <input id="studio-provider-tax-code" maxlength="16" autocapitalize="characters"></label>
+        <button type="submit">Salva operatore</button>
+        <button id="studio-provider-cancel" type="button">Annulla</button>
+      </form>
+      <ul id="studio-providers-list" class="recall-rules-list" role="list"></ul>
+      <p id="studio-providers-feedback" class="feedback" role="status" hidden></p>
+    </details>
     <details class="price-tools" id="studio-types">
       <summary>Tipi di appuntamento</summary>
       <p class="muted">Il tipo propone la durata nel dialogo dell’appuntamento e colora la scheda in agenda.</p>
@@ -743,6 +789,133 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     if (await chairs.call({ method: 'PUT', body }, t('Poltrona salvata.'))) {
       editingChair = null;
       chairName.value = '';
+    }
+  });
+
+  // Token API: il valore compare solo nella risposta di creazione.
+  const tokenFeedback = find('api-tokens-feedback');
+  const tokenCreated = find('api-token-created');
+  async function tokenCall(options, message = '') {
+    try {
+      const data = await request('/api/tables/api-tokens', options);
+      const roleBox = find('api-token-roles');
+      if (roleBox.querySelectorAll('input').length === 0) {
+        for (const role of data.roles) {
+          const label = document.createElement('label');
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.value = role;
+          label.append(box, ' ' + role);
+          roleBox.append(label);
+        }
+      }
+      find('api-tokens-list').replaceChildren(...data.tokens.map(token => {
+        const item = document.createElement('li');
+        const state = token.revokedAt ? t('Revocato') : token.expiresAt <= new Date().toISOString() ? t('Scaduto') : t('Attivo');
+        item.append(element('span', [token.name, token.roles.join(', '), state, t('scade il {0}', token.expiresAt.slice(0, 10)),
+          token.lastUsedAt && t('ultimo uso {0}', token.lastUsedAt.slice(0, 16).replace('T', ' '))].filter(Boolean).join(' · ')));
+        if (!token.revokedAt) item.append(action(t('Revoca'), t('Revoca token {0}', token.name), () => {
+          if (window.confirm(t('Revocare il token di {0}? Il sistema esterno non potrà più accedere.', token.name))) {
+            tokenCall({ method: 'PATCH', body: { id: token.id } }, t('Token revocato.'));
+          }
+        }));
+        return item;
+      }));
+      tokenCreated.hidden = !data.created;
+      tokenCreated.textContent = data.created ? t('Token creato, copialo ora: {0}', data.created.token) : '';
+      showMessage(tokenFeedback, message);
+      return true;
+    } catch (error) {
+      showMessage(tokenFeedback, error.message, true);
+      return false;
+    }
+  }
+  find('api-tokens').addEventListener('toggle', event => { if (event.target.open) tokenCall(); });
+  find('api-tokens-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const roles = [...find('api-token-roles').querySelectorAll('input:checked')].map(box => box.value);
+    if (await tokenCall({ method: 'POST', body: { name: find('api-token-name').value, roles, days: find('api-token-days').valueAsNumber } })) {
+      find('api-token-name').value = '';
+    }
+  });
+
+  let editingTemplate = null;
+  const templateName = find('message-template-name');
+  const templateBody = find('message-template-body');
+  const templates = studioSection({
+    name: 'message-templates', path: '/api/tables/message-templates', key: 'templates', feedbackId: 'message-templates-feedback',
+    render(list) {
+      find('message-templates-list').replaceChildren(...list.map(template => {
+        const item = document.createElement('li');
+        item.append(element('span', [template.name, !template.active && t('Disattivato')].filter(Boolean).join(' · ') + ' — ' + template.body),
+          action(t('Modifica'), t('Modifica modello {0}', template.name), () => {
+            editingTemplate = template;
+            templateName.value = template.name;
+            templateBody.value = template.body;
+            templateName.focus();
+          }),
+          action(t(template.active ? 'Disattiva' : 'Riattiva'), t(template.active ? 'Disattiva modello {0}' : 'Riattiva modello {0}', template.name),
+            () => templates.call({ method: 'PUT', body: { ...template, active: !template.active } }, t('Modello aggiornato.'))));
+        return item;
+      }));
+    },
+  });
+  find('message-template-new').addEventListener('click', () => {
+    editingTemplate = null;
+    templateName.value = '';
+    templateBody.value = '';
+    templateName.focus();
+  });
+  find('message-templates-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const body = { name: templateName.value, body: templateBody.value,
+      ...(editingTemplate && { id: editingTemplate.id, active: editingTemplate.active, version: editingTemplate.version }) };
+    if (await templates.call({ method: 'PUT', body }, t('Modello salvato.'))) {
+      editingTemplate = null;
+      templateName.value = '';
+      templateBody.value = '';
+    }
+  });
+
+  let editingProvider = null;
+  const providerForm = find('studio-providers-form');
+  const providerField = id => find('studio-provider-' + id);
+  const providerSection = studioSection({
+    name: 'studio-providers', path: '/api/tables/providers', key: 'providers', feedbackId: 'studio-providers-feedback',
+    render(list) {
+      find('studio-providers-list').replaceChildren(...list.map(provider => {
+        const item = document.createElement('li');
+        const swatch = element('span', '■');
+        swatch.style.color = provider.color;
+        swatch.setAttribute('aria-hidden', 'true');
+        item.append(swatch, element('span', [provider.name, provider.abbreviation, provider.specialty,
+          provider.registration && t('Albo {0}', provider.registration), !provider.active && t('Disattivato')].filter(Boolean).join(' · ')),
+        action(t('Modifica'), t('Modifica operatore {0}', provider.name), () => {
+          editingProvider = provider;
+          for (const [id, key] of [['name', 'name'], ['abbreviation', 'abbreviation'], ['specialty', 'specialty'],
+            ['color', 'color'], ['registration', 'registration'], ['tax-code', 'taxCode']]) providerField(id).value = provider[key];
+          providerForm.hidden = false;
+          providerField('name').focus();
+        }),
+        action(t(provider.active ? 'Disattiva' : 'Riattiva'), t(provider.active ? 'Disattiva operatore {0}' : 'Riattiva operatore {0}', provider.name),
+          () => providerSection.call({ method: 'PUT', body: { ...provider, active: !provider.active } }, t('Operatore aggiornato.'))));
+        return item;
+      }));
+    },
+  });
+  find('studio-provider-cancel').addEventListener('click', () => {
+    editingProvider = null;
+    providerForm.hidden = true;
+  });
+  providerForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!editingProvider) return;
+    const body = { ...editingProvider, name: providerField('name').value, abbreviation: providerField('abbreviation').value,
+      specialty: providerField('specialty').value, color: providerField('color').value,
+      registration: providerField('registration').value, taxCode: providerField('tax-code').value };
+    if (await providerSection.call({ method: 'PUT', body }, t('Operatore salvato.'))) {
+      editingProvider = null;
+      providerForm.hidden = true;
     }
   });
 

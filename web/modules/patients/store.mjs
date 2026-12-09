@@ -86,7 +86,7 @@ export function attachPatientStore(db) {
   }
 
   return {
-    search, create, get, validate,
+    search, create, get, validate, today: () => clock.today(),
     updateBase(id, { firstName, lastName, birthDate, phone }) {
       edit.run(firstName, lastName, birthDate, phone, id);
     },

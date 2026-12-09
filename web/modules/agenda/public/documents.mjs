@@ -119,6 +119,18 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
         <p id="documents-empty" class="muted">Nessun allegato caricato.</p>
         <ul id="documents-list" class="documents-list" hidden></ul>
       </section>
+      <details id="documents-mounts" class="documents-consents">
+        <summary>Montaggi radiografici</summary>
+        <p class="muted">Raccogli le immagini in uno schema (status completo, bitewing, endorali o griglia) e visualizzale insieme.</p>
+        <form id="documents-mount-form" class="documents-upload">
+          <label>Titolo <input id="documents-mount-title" maxlength="80" required></label>
+          <label>Schema <select id="documents-mount-layout"></select></label>
+          <button type="submit">Crea montaggio</button>
+        </form>
+        <ul id="documents-mount-list" class="documents-list"></ul>
+        <div id="documents-mount-view" hidden></div>
+        <p id="documents-mount-feedback" class="feedback" role="status" hidden></p>
+      </details>
       <section class="documents-consents" aria-labelledby="documents-letters-title">
         <h3 id="documents-letters-title">Lettere da modello</h3>
         <p class="muted">Compila una lettera con i dati del paziente, controlla l’anteprima e salvala come PDF negli allegati.</p>
@@ -721,6 +733,11 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     clearSignature();
     consentList.replaceChildren();
     feedback(consentFeedback);
+    mountSection.open = false;
+    openMount = null;
+    mountView.hidden = true;
+    $('#documents-mount-list').replaceChildren();
+    feedback(mountFeedback);
     updateQueue();
     feedback(uploadFeedback);
     state.hidden = false;
@@ -740,6 +757,101 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
       retry.hidden = false;
     }
   }
+
+  // Montaggi: caricati all'apertura della sezione con l'elenco delle immagini attive del paziente.
+  const mountSection = $('#documents-mounts');
+  const mountFeedback = $('#documents-mount-feedback');
+  const mountView = $('#documents-mount-view');
+  let mountImages = [];
+  let mountState = { mounts: [], layouts: [] };
+  let openMount = null;
+  function renderMountList() {
+    const layoutSelect = $('#documents-mount-layout');
+    if (!layoutSelect.options.length) layoutSelect.replaceChildren(...mountState.layouts.map(item => new Option(t(item.name), item.id)));
+    $('#documents-mount-form').hidden = !canEdit;
+    $('#documents-mount-list').replaceChildren(...mountState.mounts.map(mount => {
+      const item = element('li');
+      const filled = mount.slots.filter(Boolean).length;
+      const open = element('button', t('Apri'));
+      open.type = 'button';
+      open.setAttribute('aria-label', t('Apri montaggio {0}', mount.title));
+      open.addEventListener('click', () => showMount(mount.id));
+      item.append(element('span', mount.title + ' · ' + t(mount.layoutName) + ' · ' + t('{0} immagini su {1}', filled, mount.slots.length)), ' ', open);
+      return item;
+    }));
+  }
+  function showMount(id) {
+    const mount = mountState.mounts.find(item => item.id === id);
+    openMount = mount ?? null;
+    mountView.hidden = !mount;
+    if (!mount) return;
+    const slots = [...mount.slots];
+    const grid = element('div', undefined, 'documents-mount-grid');
+    let index = 0;
+    for (const row of mount.rows) {
+      const line = element('div', undefined, 'documents-mount-row');
+      for (const label of row) {
+        const position = index++;
+        const cell = element('figure', undefined, 'documents-mount-cell');
+        const picture = element('img');
+        picture.alt = t('Casella {0}', t(label));
+        const caption = element('figcaption', t(label));
+        const refresh = () => {
+          // La casella vuota mantiene lo spazio dell'immagine, così le righe restano allineate.
+          picture.style.visibility = slots[position] ? 'visible' : 'hidden';
+          if (slots[position]) picture.src = endpoint() + '/' + encodeURIComponent(slots[position]) + '?preview=1';
+          else picture.removeAttribute('src');
+        };
+        cell.append(picture, caption);
+        if (canEdit) {
+          const choose = element('select');
+          choose.setAttribute('aria-label', t('Immagine della casella {0}', t(label)));
+          choose.append(new Option(t('Vuota'), ''), ...mountImages.map(image => new Option(image.name, image.id)));
+          choose.value = slots[position] ?? '';
+          choose.addEventListener('change', () => { slots[position] = choose.value || null; refresh(); });
+          cell.append(choose);
+        }
+        refresh();
+        line.append(cell);
+      }
+      grid.append(line);
+    }
+    const heading = element('h4', mount.title + ' · ' + t(mount.layoutName));
+    mountView.replaceChildren(heading, grid);
+    if (canEdit) {
+      const save = element('button', t('Salva montaggio'));
+      save.type = 'button';
+      save.className = 'primary';
+      save.addEventListener('click', () => mountCall({ suffix: '/' + mount.id, method: 'PATCH', body: { version: mount.version, slots } },
+        t('Montaggio salvato.'), mount.id));
+      mountView.append(save);
+    }
+  }
+  async function mountCall({ suffix = '', method, body } = {}, message = '', reopen = null) {
+    try {
+      const [{ documents }, state] = await Promise.all([
+        request(endpoint()),
+        request(endpoint() + '/mounts' + suffix, method ? { method, body } : undefined),
+      ]);
+      mountImages = documents.filter(item => item.category === 'image');
+      mountState = state;
+      renderMountList();
+      showMount(reopen ?? openMount?.id);
+      feedback(mountFeedback, message);
+      return true;
+    } catch (error) {
+      feedback(mountFeedback, error.message, true);
+      return false;
+    }
+  }
+  mountSection.addEventListener('toggle', () => { if (mountSection.open && selected) mountCall(); });
+  $('#documents-mount-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const title = $('#documents-mount-title');
+    if (await mountCall({ method: 'POST', body: { title: title.value, layout: $('#documents-mount-layout').value } }, t('Montaggio creato.'))) {
+      title.value = '';
+    }
+  });
 
   retry.addEventListener('click', () => select(selected, { force: true }));
   const mayDiscardAnnotations = () => !annotationView?.dirty || window.confirm(t('Scartare le modifiche alle annotazioni?'));

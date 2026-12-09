@@ -3,7 +3,7 @@
 import { studioClock } from '../studio/clock.mjs';
 const dayMs = 86_400_000;
 
-export const reportTypes = ['production', 'operatories', 'aging', 'recalls', 'patients', 'claims', 'treatment', 'payments'];
+export const reportTypes = ['production', 'operatories', 'aging', 'recalls', 'patients', 'claims', 'treatment', 'payments', 'providers'];
 
 function utcDay(date) {
   if (typeof date !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(date)) {
@@ -45,7 +45,7 @@ export function attachAnalytics(db) {
   const procedureCounts = lazy(`
     SELECT p.code, COALESCE(MAX(p.label), MAX(c.label), p.code) AS label, SUM(p.quantity) AS count
     FROM clinical_procedures p LEFT JOIN account_procedure_prices c ON c.code = p.code
-    WHERE p.date BETWEEN ? AND ? AND p.voided_at IS NULL GROUP BY p.code
+    WHERE p.date BETWEEN ? AND ? AND p.voided_at IS NULL AND p.status = 'done' GROUP BY p.code
   `);
   const completedProcedureCounts = lazy(`
     SELECT done.code, MAX(done.label) AS label, SUM(done.quantity) AS count
@@ -384,6 +384,59 @@ export function attachAnalytics(db) {
     };
   }
 
+  // Operatore di un addebito: quello della visita completata o della prestazione inserita in Cartella.
+  const debitProvider = `COALESCE(
+      (SELECT a.provider_id FROM completed_appointment_procedures d JOIN appointments a ON a.id = d.appointment_id
+        WHERE d.charge_id = e.id LIMIT 1),
+      (SELECT c.provider_id FROM clinical_procedures c WHERE c.charge_id = e.id LIMIT 1), '')`;
+  const validEntry = alias => `${alias}.reverses_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = ${alias}.id)`;
+  const providerProduction = lazy(`
+    SELECT ${debitProvider} AS providerId, COUNT(*) AS charges, SUM(e.amount_cents) AS billedCents
+    FROM account_entries e WHERE e.kind = 'debit' AND e.subtype IS NULL AND ${validEntry('e')}
+      AND e.date BETWEEN ? AND ? GROUP BY providerId
+  `);
+  const providerCollections = lazy(`
+    SELECT ${debitProvider} AS providerId, SUM(x.amount_cents) AS collectedCents
+    FROM account_allocations x JOIN account_entries p ON p.id = x.payment_id JOIN account_entries e ON e.id = x.debit_id
+    WHERE p.kind = 'payment' AND p.subtype IS NULL AND ${validEntry('p')} AND p.date BETWEEN ? AND ? GROUP BY providerId
+  `);
+  const unallocatedPayments = lazy(`
+    SELECT COALESCE(SUM(p.amount_cents - COALESCE((SELECT SUM(amount_cents) FROM account_allocations WHERE payment_id = p.id), 0)), 0) AS cents
+    FROM account_entries p WHERE p.kind = 'payment' AND p.subtype IS NULL AND ${validEntry('p')} AND p.date BETWEEN ? AND ?
+  `);
+  const providerNames = lazy('SELECT id, name FROM agenda_providers ORDER BY name, id');
+  const hasProviderTables = () => ['agenda_providers', 'account_allocations', 'completed_appointment_procedures']
+    .every(name => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+
+  // Produzione (addebiti per data) e incassi (pagamenti imputati per data del pagamento) per operatore.
+  function providers(range) {
+    const { from, to } = readRange(range);
+    const rows = new Map();
+    const row = (id, name) => rows.get(id) ?? rows.set(id, { provider: name, charges: 0, billedCents: 0, collectedCents: 0 }).get(id);
+    if (hasProviderTables()) {
+      for (const { id, name } of providerNames.all()) row(id, name);
+      row('', 'Senza operatore');
+      for (const { providerId, charges, billedCents } of providerProduction.all(from, to)) {
+        Object.assign(row(providerId, 'Senza operatore'), { charges, billedCents });
+      }
+      for (const { providerId, collectedCents } of providerCollections.all(from, to)) row(providerId, 'Senza operatore').collectedCents = collectedCents;
+      const unallocated = unallocatedPayments.get(from, to).cents;
+      if (unallocated) rows.set('unallocated', { provider: 'Incassi non imputati', charges: 0, billedCents: 0, collectedCents: unallocated });
+    }
+    const list = [...rows.values()];
+    const totals = list.reduce((sum, item) => ({ charges: sum.charges + item.charges, billedCents: sum.billedCents + item.billedCents,
+      collectedCents: sum.collectedCents + item.collectedCents }), { charges: 0, billedCents: 0, collectedCents: 0 });
+    return {
+      type: 'providers', from, to,
+      columns: [
+        { key: 'provider', label: 'Operatore', kind: 'text' }, { key: 'charges', label: 'Addebiti', kind: 'count' },
+        { key: 'billedCents', label: 'Produzione', kind: 'cents' }, { key: 'collectedCents', label: 'Incassato', kind: 'cents' },
+      ],
+      rows: list, totals,
+    };
+  }
+
   return {
     run(type, params) {
       db.exec('SAVEPOINT read_analytics');
@@ -397,6 +450,7 @@ export function attachAnalytics(db) {
           case 'claims': return claims(params);
           case 'treatment': return treatment(params);
           case 'payments': return payments(params);
+          case 'providers': return providers(params);
           default: throw new TypeError('Tipo di report non valido.');
         }
       } finally {

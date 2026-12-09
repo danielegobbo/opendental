@@ -5,6 +5,7 @@ import { attachNoteTemplates } from './note-templates.mjs';
 
 const toothPattern = /^(?:[1-4][1-8]|[5-8][1-5])$/;
 const toothStatuses = new Set(['present', 'missing', 'observed', 'unrecorded']);
+const procedureStatuses = new Set(['done', 'existing', 'existing-other']);
 
 function clinicalText(value, label, maxLength) {
   if (typeof value !== 'string') throw new TypeError(`${label}: inserisci un testo valido.`);
@@ -102,6 +103,20 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       db.exec('ALTER TABLE clinical_procedures ADD COLUMN void_reason TEXT');
       db.exec('ALTER TABLE clinical_procedures ADD COLUMN voided_by TEXT');
     }
+    // Stato della prestazione: eseguita nello studio, esistente (eseguita in passato) o eseguita altrove.
+    if (!columns.some(column => column.name === 'status')) {
+      db.exec("ALTER TABLE clinical_procedures ADD COLUMN status TEXT NOT NULL DEFAULT 'done' CHECK (status IN ('done', 'existing', 'existing-other'))");
+    }
+    if (!columns.some(column => column.name === 'provider_id')) db.exec('ALTER TABLE clinical_procedures ADD COLUMN provider_id TEXT');
+    db.exec(`CREATE TABLE IF NOT EXISTS clinical_profile_revisions (
+      patient_id TEXT NOT NULL REFERENCES patients(id),
+      version INTEGER NOT NULL,
+      medical_history TEXT NOT NULL,
+      allergies TEXT NOT NULL,
+      saved_at TEXT NOT NULL,
+      author TEXT NOT NULL,
+      PRIMARY KEY (patient_id, version)
+    ) STRICT`);
     const noteColumns = db.prepare('PRAGMA table_info(clinical_notes)').all();
     if (!noteColumns.some(column => column.name === 'author')) {
       db.exec("ALTER TABLE clinical_notes ADD COLUMN author TEXT NOT NULL DEFAULT ''");
@@ -113,6 +128,20 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     throw error;
   }
 
+  // Gli operatori sono quelli dell'agenda, creata dopo la cartella nello stesso archivio: la lettura è differita.
+  let providerQuery;
+  const providerRow = id => {
+    if (providerQuery === undefined) {
+      providerQuery = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agenda_providers'").get()
+        ? db.prepare('SELECT name FROM agenda_providers WHERE id = ?') : null;
+    }
+    return providerQuery?.get(id);
+  };
+  const providerExists = id => Boolean(providerRow(id));
+  const insertRevision = db.prepare(`INSERT OR REPLACE INTO clinical_profile_revisions
+    (patient_id, version, medical_history, allergies, saved_at, author) VALUES (?, ?, ?, ?, ?, ?)`);
+  const readRevisions = db.prepare(`SELECT version, medical_history AS medicalHistory, allergies, saved_at AS savedAt, author
+    FROM clinical_profile_revisions WHERE patient_id = ? ORDER BY version DESC LIMIT 20`);
   const readProfile = db.prepare(`
     SELECT medical_history AS medicalHistory, allergies, version
     FROM clinical_profiles WHERE patient_id = ?
@@ -130,9 +159,9 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
   `);
   const readTeeth = db.prepare('SELECT tooth, status FROM clinical_teeth WHERE patient_id = ? ORDER BY tooth');
   const readProcedures = db.prepare(`
-    SELECT id, code, label, quantity, tooth, surfaces, date, note, created_at AS createdAt, source, charge_id AS chargeId,
-      voided_at AS voidedAt, void_reason AS voidReason, voided_by AS voidedBy
-    FROM clinical_procedures WHERE patient_id = ? ORDER BY date DESC, created_at DESC, rowid DESC
+    SELECT p.id, p.code, p.label, p.quantity, p.tooth, p.surfaces, p.date, p.note, p.created_at AS createdAt, p.source, p.charge_id AS chargeId,
+      p.voided_at AS voidedAt, p.void_reason AS voidReason, p.voided_by AS voidedBy, p.status, p.provider_id AS providerId
+    FROM clinical_procedures p WHERE p.patient_id = ? ORDER BY p.date DESC, p.created_at DESC, p.rowid DESC
   `);
   const createProfile = db.prepare(`
     INSERT INTO clinical_profiles (patient_id, medical_history, allergies, version)
@@ -156,8 +185,8 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     WHERE patient_id = ? AND tooth = ? AND voided_at IS NULL ORDER BY date DESC, created_at DESC LIMIT 100`);
   const currentTooth = db.prepare('SELECT status FROM clinical_teeth WHERE patient_id = ? AND tooth = ?');
   const insertProcedure = db.prepare(`
-    INSERT INTO clinical_procedures (id, patient_id, code, label, quantity, tooth, date, note, created_at, surfaces, source, unit_cents)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO clinical_procedures (id, patient_id, code, label, quantity, tooth, date, note, created_at, surfaces, source, unit_cents, status, provider_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const procedureState = db.prepare(`SELECT source, charge_id AS chargeId, voided_at AS voidedAt
     FROM clinical_procedures WHERE patient_id = ? AND id = ?`);
@@ -169,14 +198,17 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     db.exec('SAVEPOINT read_clinical_chart');
     try {
       const profile = readProfile.get(patientId) ?? { medicalHistory: '', allergies: '', version: 0 };
+      const profileHistory = readRevisions.all(patientId).map(row => ({ ...row }));
       return {
         profile: { ...profile },
+        ...(profileHistory.length && { profileHistory }),
         notes: readNotes.all(patientId).map(({ author, validatedBy, validatedAt, ...row }) =>
           ({ ...row, ...(author && { author }), ...(validatedAt && { validatedBy, validatedAt }) })),
         teeth: readTeeth.all(patientId).map(row => ({ ...row })),
-        procedures: readProcedures.all(patientId).map(({ label, quantity, surfaces, source, chargeId, voidedAt, voidReason, voidedBy, ...row }) =>
+        procedures: readProcedures.all(patientId).map(({ label, quantity, surfaces, source, chargeId, voidedAt, voidReason, voidedBy, status, providerId, ...row }) =>
           ({ ...row, ...(label !== null && { label }), ...(quantity !== 1 && { quantity }), ...(surfaces && { surfaces }),
-            ...(source === 'chart' && !chargeId && !voidedAt && { pendingCharge: true }), ...(chargeId && { charged: true }),
+            ...(status !== 'done' && { status }), ...(providerId && { providerId, ...(providerRow(providerId) && { providerName: providerRow(providerId).name }) }),
+            ...(source === 'chart' && status === 'done' && !chargeId && !voidedAt && { pendingCharge: true }), ...(chargeId && { charged: true }),
             ...(voidedAt && { voidedAt, voidReason, voidedBy }) })),
       };
     } finally {
@@ -184,7 +216,8 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     }
   }
 
-  function updateProfile(patientId, { medicalHistory, allergies, version }) {
+  // Ogni salvataggio conserva la versione nello storico dell'anamnesi, con autore e data.
+  function updateProfile(patientId, { medicalHistory, allergies, version }, actor) {
     const historyText = clinicalText(medicalHistory, 'Anamnesi', 1500);
     const allergyText = clinicalText(allergies, 'Allergie', 1000);
     if (!Number.isSafeInteger(version) || version < 0 || version >= Number.MAX_SAFE_INTEGER) {
@@ -193,7 +226,10 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     const result = version === 0
       ? createProfile.run(patientId, historyText, allergyText)
       : editProfile.run(historyText, allergyText, patientId, version);
-    return result.changes === 1;
+    if (result.changes !== 1) return false;
+    const saved = readProfile.get(patientId);
+    insertRevision.run(patientId, saved.version, saved.medicalHistory, saved.allergies, new Date().toISOString(), actor?.name ?? 'Demo locale');
+    return true;
   }
 
   // L'autore della nota resta registrato accanto al testo (identificativo e nome visualizzato).
@@ -222,8 +258,13 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     return { tooth, status };
   }
 
-  function recordProcedure(patientId, { code, label, quantity = 1, tooth = '', surfaces = '', date, note = '' }, { source = 'visit', unitCents = null } = {}) {
+  function recordProcedure(patientId, { code, label, quantity = 1, tooth = '', surfaces = '', date, note = '', providerId = null },
+    { source = 'visit', unitCents = null, status = 'done' } = {}) {
     if (tooth !== '') requireTooth(tooth);
+    if (!procedureStatuses.has(status)) throw new TypeError('Stato della prestazione non valido.');
+    if (providerId !== null && (typeof providerId !== 'string' || !providerExists(providerId))) {
+      throw new TypeError('Scegli un operatore valido per la prestazione.');
+    }
     if (typeof surfaces !== 'string' || !/^[MODBLVP]{0,5}$/.test(surfaces) || new Set(surfaces).size !== surfaces.length
       || (surfaces && !tooth)) {
       throw new TypeError('Superfici non valide: usa le lettere M, O, D, B, L, V, P senza ripetizioni e indica il dente.');
@@ -237,8 +278,12 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     if (label) entry.label = label;
     if (quantity !== 1) entry.quantity = quantity;
     if (surfaces) entry.surfaces = surfaces;
-    insertProcedure.run(entry.id, patientId, code, label ?? null, quantity, tooth, date, entry.note, entry.createdAt, surfaces, source, unitCents);
-    if (source === 'chart') entry.pendingCharge = true;
+    if (status !== 'done') entry.status = status;
+    if (providerId) entry.providerId = providerId;
+    // Le prestazioni esistenti o eseguite altrove non si addebitano: nessun prezzo registrato.
+    const cents = status === 'done' ? unitCents : null;
+    insertProcedure.run(entry.id, patientId, code, label ?? null, quantity, tooth, date, entry.note, entry.createdAt, surfaces, source, cents, status, providerId);
+    if (source === 'chart' && status === 'done') entry.pendingCharge = true;
     return entry;
   }
 
@@ -267,7 +312,8 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       const procedure = findProcedure(body.code);
       if (!procedure) throw new TypeError('Seleziona una procedura dimostrativa valida.');
       return recordProcedure(patientId, { code: body.code, tooth: body.tooth, surfaces: body.surfaces, date: body.date,
-        note: body.note, label: procedure.label }, { source: 'chart', unitCents: procedure.priceCents });
+        note: body.note, label: procedure.label, providerId: body.providerId || null },
+      { source: 'chart', unitCents: procedure.priceCents, status: body.status ?? 'done' });
     },
     // Annulla con motivazione una prestazione inserita in Cartella e non ancora addebitata.
     voidProcedure(patientId, id, body, actor) {

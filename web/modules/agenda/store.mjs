@@ -2,15 +2,18 @@ import { attachCarriers } from '../insurance/carriers.mjs';
 import { attachPatientAlerts } from '../patients/alerts.mjs';
 import { attachProblemStore } from '../clinical/problems.mjs';
 import { attachMedicationStore } from '../clinical/medications.mjs';
+import { attachMessageTemplates } from '../recalls/templates.mjs';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { attachAuditStore } from '../auth/audit.mjs';
+import { attachApiTokens } from '../auth/api-tokens.mjs';
 import { attachReportStore } from '../reports/store.mjs';
 import { attachExchangeStore } from '../exchange/store.mjs';
 import { attachHouseholdAccount } from '../account/household.mjs';
 import { attachInsuranceStore } from '../insurance/store.mjs';
 import { attachRecallStore } from '../recalls/store.mjs';
 import { attachDocumentStore } from '../documents/store.mjs';
+import { attachMounts } from '../documents/mounts.mjs';
 import { attachPerioStore } from '../clinical/perio.mjs';
 import { attachPrescriptionStore } from '../clinical/prescriptions.mjs';
 import { attachAccountStore } from '../account/store.mjs';
@@ -61,6 +64,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
   const perio = attachPerioStore(db);
   const problems = attachProblemStore(db);
   const medications = attachMedicationStore(db);
+  const messageTemplates = attachMessageTemplates(db, write);
   const prescriptions = attachPrescriptionStore(db, { readAllergies: patientId => clinical.get(patientId).profile.allergies });
   const treatment = attachTreatmentStore(db, account.findActiveProcedure);
   const recalls = attachRecallStore(db);
@@ -94,8 +98,10 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
 
   const reports = attachReportStore(db);
   const documents = attachDocumentStore(db, { withAppointments: true });
+  const mounts = attachMounts(db);
   const exchange = attachExchangeStore(db, { availability });
   const audit = attachAuditStore(db);
+  const apiTokens = attachApiTokens(db);
 
   const columns = `id, patient_id AS patientId, patient_name AS patientName, operatory_id AS operatoryId,
     start_minute AS startMinute, pattern, CASE WHEN completed_at IS NOT NULL THEN 'completed' ELSE status END AS status, version,
@@ -354,7 +360,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
   }
 
   const householdAccount = attachHouseholdAccount(db);
-  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, clinical, perio, problems, medications, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
-    audit, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
+  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, clinical, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
+    audit, apiTokens, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
     list, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }
