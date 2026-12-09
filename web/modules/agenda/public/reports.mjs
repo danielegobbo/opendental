@@ -1,4 +1,5 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { today as studioToday } from './studio-zone.mjs';
 
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const integer = new Intl.NumberFormat(locale);
@@ -71,7 +72,7 @@ export function mountReports({ request, container }) {
     <header class="schedule-head">
       <div>
         <h2 id="reports-title">Report operativi</h2>
-        <p class="muted">Dati aggregati per giorno UTC.</p>
+        <p class="muted">Dati aggregati per giorno nel fuso dello studio.</p>
       </div>
       <a id="reports-download" class="reports-download" download hidden>Scarica CSV</a>
     </header>
@@ -139,7 +140,7 @@ export function mountReports({ request, container }) {
           </figure>
           <div id="reports-table-wrap" class="reports-table-wrap" role="region" aria-labelledby="reports-days-title" tabindex="0">
             <table aria-labelledby="reports-days-title">
-              <thead><tr id="reports-columns"><th scope="col">Data UTC</th></tr></thead>
+              <thead><tr id="reports-columns"><th scope="col">Data</th></tr></thead>
               <tbody id="reports-days"></tbody>
             </table>
           </div>
@@ -174,7 +175,7 @@ export function mountReports({ request, container }) {
   const content = $('#reports-content');
   const table = $('#reports-table-wrap');
   const empty = $('#reports-empty');
-  const today = new Date().toISOString().slice(0, 10);
+  const today = studioToday();
   const type = $('#reports-type');
   const fromLabel = $('#reports-from-label');
   const toText = $('#reports-to-text');
@@ -188,7 +189,7 @@ export function mountReports({ request, container }) {
     operatories: 'Appuntamenti per poltrona e operatore con data di inizio nel periodo. I minuti contano solo gli appuntamenti non disdetti.',
     aging: 'Saldo aperto per paziente alla data indicata, per anzianità dell’addebito. Il credito non imputato copre prima gli addebiti più vecchi. I pazienti sono indicati solo con l’inizio dell’identificativo.',
     recalls: 'Richiami con scadenza nel periodo, raggruppati per mese. Il completamento esclude i richiami annullati.',
-    patients: 'Anagrafiche create per giorno UTC.',
+    patients: 'Anagrafiche create per giorno nel fuso dello studio.',
     claims: 'Pratiche assicurative con data delle prestazioni nel periodo, per stato.',
     treatment: 'Piani di cura per mese di proposta: accettati, rifiutati e in attesa, con valori e percentuale di accettazione sui piani decisi.',
     payments: 'Incassi del periodo per metodo di pagamento; i rimborsi riducono il netto, rettifiche e movimenti stornati sono esclusi.',

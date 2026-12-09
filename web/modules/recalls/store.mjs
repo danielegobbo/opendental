@@ -1,3 +1,4 @@
+import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
 
 const terminalStatuses = new Set(['completed', 'cancelled']);
@@ -54,6 +55,7 @@ function communicationNote(value = '') {
 }
 
 export function attachRecallStore(db) {
+  const clock = studioClock(db);
   db.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS patient_recalls (
@@ -232,7 +234,7 @@ export function attachRecallStore(db) {
     requireDate(throughDate);
     if (contact !== 'any' && contact !== 'uncontacted' && !outcomes.has(contact)) throw new TypeError('Scegli un filtro contatto valido.');
     if (!['any', 'scheduled', 'missing'].includes(appointment)) throw new TypeError('Scegli un filtro appuntamento valido.');
-    const today = new Date().toISOString().slice(0, 10);
+    const today = clock.today();
     if (!readQueue) {
       const withRegistry = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'patient_registration'").get();
       readQueue = db.prepare(`
@@ -285,7 +287,7 @@ export function attachRecallStore(db) {
       let reason = null;
       if (contactAfter !== null) {
         requireDate(contactAfter);
-        if (contactAfter <= new Date().toISOString().slice(0, 10)) throw new TypeError('Scegli una data di contatto futura.');
+        if (contactAfter <= clock.today()) throw new TypeError('Scegli una data di contatto futura.');
         reason = typeof body.reason === 'string' ? body.reason.trim() : '';
         if (!reason || reason.length > 300 || /[\u0000-\u001f\u007f]/.test(reason)) {
           throw new TypeError('Indica un motivo per la sospensione, massimo 300 caratteri.');
@@ -302,7 +304,7 @@ export function attachRecallStore(db) {
       if (rescheduleRecall.run(dueDate, patientId, recallId, version).changes === 1) return 'updated';
       return findRecall.get(patientId, recallId) ? 'stale' : 'missing';
     }
-    const completedOn = body.completedOn ?? new Date().toISOString().slice(0, 10);
+    const completedOn = body.completedOn ?? clock.today();
     if (status === 'completed') requireDate(completedOn);
     db.exec('BEGIN IMMEDIATE');
     try {

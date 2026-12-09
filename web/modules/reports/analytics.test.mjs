@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createAgendaServer } from '../agenda/server.mjs';
 import { createAgendaStore } from '../agenda/store.mjs';
 import { analyticsCsv } from './analytics.mjs';
+import { today as zoneToday } from '../agenda/public/studio-zone.mjs';
 
 function open(t) {
   const store = createAgendaStore();
@@ -148,7 +149,7 @@ test('counts operatory load, recalls, new patients and insurance claims', t => {
   assert.equal(recalls.rows[0].overdue + recalls.rows[0].pending, 2);
   assert.equal(recalls.totals.completedPercent, 0);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = zoneToday(store.studio.settings.get().timeZone);
   const patients = store.reports.run('patients', { from: today, to: today });
   assert.equal(patients.totals.created >= 0, true);
 
@@ -179,7 +180,7 @@ test('reports treatment acceptance by month and net payments by method excluding
   const declined = store.treatment.create(patient, { title: 'B', lines: [{ ...line, quantity: 1 }] });
   store.treatment.decline(patient, { planId: declined.id, version: 1, reason: 'Costo' });
   store.treatment.create(patient, { title: 'C', lines: [line] });
-  const today = new Date().toISOString().slice(0, 10);
+  const today = zoneToday(store.studio.settings.get().timeZone);
   const plans = store.reports.run('treatment', { from: today, to: today });
   assert.deepEqual([plans.totals.proposed, plans.totals.accepted, plans.totals.declined, plans.totals.open], [3, 1, 1, 1]);
   assert.deepEqual([plans.totals.proposedCents, plans.totals.acceptedCents, plans.totals.acceptedPercent], [25000, 10000, 50]);

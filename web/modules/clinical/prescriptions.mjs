@@ -1,3 +1,4 @@
+import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
 
 // Farmaci dimostrativi con le parole chiave di allergia da controllare nell'anamnesi.
@@ -46,6 +47,7 @@ export function allergyMatches(drugName, allergies) {
 }
 
 export function attachPrescriptionStore(db, { readAllergies }) {
+  const clock = studioClock(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS clinical_prescriptions (
       id TEXT PRIMARY KEY NOT NULL,
@@ -92,7 +94,7 @@ export function attachPrescriptionStore(db, { readAllergies }) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TypeError('Inserisci i dati della prescrizione.');
     const date = body.date;
     if (typeof date !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(date) || new Date(date + 'T00:00:00Z').toISOString().slice(0, 10) !== date
-      || date > new Date().toISOString().slice(0, 10)) {
+      || date > clock.today()) {
       throw new TypeError('Inserisci una data di prescrizione valida e non futura.');
     }
     const drug = text(body.drug, 'Farmaco', 160, true);

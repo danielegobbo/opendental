@@ -14,6 +14,8 @@ docker compose -f web/compose.yaml ps
 
 Apri **http://127.0.0.1:3085/**. Imposta `OPENDENTAL_WEB_PORT` prima dell’avvio per cambiare la porta. Il database è montato in `/data/agenda.sqlite` e rimane nel volume `opendental-web-app_web-data` dopo un riavvio del container. Gli account locali sono per il collaudo con dati fittizi.
 
+Il fuso si imposta in **Tabelle → Impostazioni dello studio**. Le date predefinite, i raggruppamenti dei report e gli intervalli delle esportazioni Agenda seguono quel fuso. `OPENDENTAL_TIMEZONE` imposta il valore iniziale quando si crea l’archivio.
+
 ## Pubblicazione con HTTPS
 
 - Configura un dominio che punti all’host Docker e rendi raggiungibili le porte TCP 80 e 443 dall’esterno. Se l’host è dietro NAT, configura l’inoltro sul router o usa un host pubblico. Caddy gestisce l’emissione e il rinnovo del certificato. Il servizio Node.js è raggiungibile soltanto dalla rete Docker.

@@ -1,4 +1,6 @@
 // Report analitici con forma comune: colonne tipizzate, righe e totali. Nessun nominativo dei pazienti.
+// Giorni e mesi seguono il fuso dello studio; le date inserite come testo (movimenti, prestazioni, scadenze) restano invariate.
+import { studioClock } from '../studio/clock.mjs';
 const dayMs = 86_400_000;
 
 export const reportTypes = ['production', 'operatories', 'aging', 'recalls', 'patients', 'claims', 'treatment', 'payments'];
@@ -27,6 +29,11 @@ const percent = (part, whole) => whole ? Math.round(part * 1000 / whole) / 10 : 
 const searchText = value => String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 export function attachAnalytics(db) {
+  const clock = studioClock(db);
+  // Limiti del periodo locale come istanti ISO, per confrontarli con i timestamp registrati in UTC.
+  const isoBounds = (from, to) => [
+    new Date(clock.dayRange(from).start * 60_000).toISOString(), new Date(clock.dayRange(to).end * 60_000).toISOString(),
+  ];
   // Preparate al primo uso: alcune tabelle appartengono a moduli collegati dopo i report.
   const lazy = sql => {
     let statement;
@@ -83,9 +90,8 @@ export function attachAnalytics(db) {
     SELECT status, due_date AS dueDate FROM patient_recalls WHERE due_date BETWEEN ? AND ?
   `);
   const registrations = lazy(`
-    SELECT substr(occurred_at, 1, 10) AS day, COUNT(DISTINCT patient_id) AS count
-    FROM patient_registration_events WHERE action LIKE 'created%' AND substr(occurred_at, 1, 10) BETWEEN ? AND ?
-    GROUP BY day
+    SELECT patient_id AS patientId, occurred_at AS occurredAt
+    FROM patient_registration_events WHERE action LIKE 'created%' AND occurred_at >= ? AND occurred_at < ?
   `);
   const hasClaims = () => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'insurance_claims'").get();
   let claimRows;
@@ -157,13 +163,13 @@ export function attachAnalytics(db) {
   }
 
   function operatories(range) {
-    const { from, to, first, last } = readRange(range);
+    const { from, to } = readRange(range);
     const { includeProviders = false } = range;
     const provider = selectedProvider(range.provider ?? '');
     const withoutProvider = provider === 'unassigned';
     const providerId = provider === '' || withoutProvider ? null : provider;
     const rows = operatoryRows.all({
-      $start: first / 60_000, $end: (last + dayMs) / 60_000,
+      $start: clock.dayRange(from).start, $end: clock.dayRange(to).end,
       $providerId: providerId, $withoutProvider: Number(withoutProvider),
     }).map(row => ({
       ...row, provider: row.provider || '—', brokenPercent: percent(row.broken, row.scheduled + row.completed + row.broken),
@@ -224,7 +230,7 @@ export function attachAnalytics(db) {
     };
   }
 
-  function recalls(range, today = new Date().toISOString().slice(0, 10)) {
+  function recalls(range, today = clock.today()) {
     const { from, to } = readRange(range);
     const months = new Map();
     for (const { status, dueDate } of recallRows.all(from, to)) {
@@ -254,15 +260,20 @@ export function attachAnalytics(db) {
 
   function patients(range) {
     const { from, to, first, last } = readRange(range);
-    const counts = new Map(registrations.all(from, to).map(row => [row.day, row.count]));
+    const patientsByDay = new Map();
+    for (const { patientId, occurredAt } of registrations.all(...isoBounds(from, to))) {
+      const day = clock.dateOfTime(Date.parse(occurredAt));
+      if (!patientsByDay.has(day)) patientsByDay.set(day, new Set());
+      patientsByDay.get(day).add(patientId);
+    }
     const rows = [];
     for (let timestamp = first; timestamp <= last; timestamp += dayMs) {
       const day = new Date(timestamp).toISOString().slice(0, 10);
-      rows.push({ day, created: counts.get(day) ?? 0 });
+      rows.push({ day, created: patientsByDay.get(day)?.size ?? 0 });
     }
     return {
       type: 'patients', from, to,
-      columns: [{ key: 'day', label: 'Data UTC', kind: 'text' }, { key: 'created', label: 'Nuove anagrafiche', kind: 'count' }],
+      columns: [{ key: 'day', label: 'Data', kind: 'text' }, { key: 'created', label: 'Nuove anagrafiche', kind: 'count' }],
       rows, totals: { created: rows.reduce((sum, row) => sum + row.created, 0) },
     };
   }
@@ -299,14 +310,15 @@ export function attachAnalytics(db) {
 
   // Accettazione dei piani di cura per mese di proposta (le alternative contano come piani distinti).
   const treatmentRows = lazy(`
-    SELECT substr(plan.created_at, 1, 7) AS month, plan.status, plan.declined_at AS declinedAt,
+    SELECT plan.created_at AS createdAt, plan.status, plan.declined_at AS declinedAt,
       COALESCE(SUM(line.quantity * line.unit_cents), 0) AS cents
     FROM treatment_plans plan LEFT JOIN treatment_plan_lines line ON line.plan_id = plan.id
-    WHERE substr(plan.created_at, 1, 10) BETWEEN ? AND ? GROUP BY plan.id`);
+    WHERE plan.created_at >= ? AND plan.created_at < ? GROUP BY plan.id`);
   function treatment(range) {
     const { from, to } = readRange(range);
     const months = new Map();
-    for (const plan of treatmentRows.all(from, to)) {
+    for (const plan of treatmentRows.all(...isoBounds(from, to))) {
+      plan.month = clock.dateOfTime(Date.parse(plan.createdAt)).slice(0, 7);
       if (!months.has(plan.month)) months.set(plan.month, { month: plan.month, proposed: 0, accepted: 0, declined: 0, open: 0, proposedCents: 0, acceptedCents: 0 });
       const row = months.get(plan.month);
       row.proposed++;

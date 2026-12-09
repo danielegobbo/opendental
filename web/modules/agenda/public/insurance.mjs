@@ -1,10 +1,10 @@
+import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { priceInputValue } from './account.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
-const todayUtc = () => new Date().toISOString().slice(0, 10);
 const formatDate = value => day.format(new Date(value + 'T00:00:00Z'));
 
 function element(tag, text, className) {
@@ -290,7 +290,7 @@ export function mountInsurance({ request, container, onPatient }) {
     editing = undefined;
     coverageForm.reset();
     ruleList.replaceChildren();
-    validityStart.value = todayUtc();
+    validityStart.value = studioToday();
     coverageSave.textContent = t('Registra copertura');
     cancelEdit.hidden = true;
   }
@@ -426,8 +426,8 @@ export function mountInsurance({ request, container, onPatient }) {
     const dueLabel = element('label', t('Scadenza sollecito'));
     const dueDate = element('input');
     dueDate.type = 'date';
-    dueDate.value = todayUtc();
-    dueDate.min = todayUtc();
+    dueDate.value = studioToday();
+    dueDate.min = studioToday();
     dueDate.required = true;
     dueLabel.append(dueDate);
     if (!pending) form.append(dueLabel);
@@ -482,8 +482,8 @@ export function mountInsurance({ request, container, onPatient }) {
       amount.setAttribute('aria-label', t('Importo pagato (EUR)'));
       const date = element('input');
       date.type = 'date';
-      date.value = todayUtc();
-      date.max = todayUtc();
+      date.value = studioToday();
+      date.max = studioToday();
       date.setAttribute('aria-label', t('Data del pagamento'));
       actions.append(amount, date);
       button('Registra pagamento', () => {
@@ -581,7 +581,7 @@ export function mountInsurance({ request, container, onPatient }) {
   }
   const age = savedFilters.get(filterNames.minAgeDays);
   if (/^\d{1,5}$/.test(age ?? '') && Number(age) <= 36_500) worklistFilters.elements.minAgeDays.value = age;
-  remittance.elements.date.value = todayUtc();
+  remittance.elements.date.value = studioToday();
   let worklistGeneration = 0;
 
   async function loadWorklist({ preserveAmounts = false } = {}) {
@@ -696,7 +696,7 @@ export function mountInsurance({ request, container, onPatient }) {
     estimateCoverage.replaceChildren();
     estimatePlan.replaceChildren();
     resetCoverage();
-    estimateDate.value = todayUtc();
+    estimateDate.value = studioToday();
     clearEstimate();
     notify(coverageFeedback);
     setBusy(false);

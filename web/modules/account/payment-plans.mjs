@@ -1,3 +1,4 @@
+import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
 
 function requireDate(date) {
@@ -36,7 +37,7 @@ export class PaymentPlanError extends Error {
   }
 }
 
-export function attachPaymentPlans(db, write) {
+export function attachPaymentPlans(db, write, { today: studioToday = studioClock(db).today } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS account_payment_plans (
       id TEXT PRIMARY KEY NOT NULL,
@@ -78,7 +79,7 @@ export function attachPaymentPlans(db, write) {
     WHERE patient_id = ? AND id = ? AND version = ? AND status = 'active'`);
   const exists = db.prepare('SELECT 1 FROM account_payment_plans WHERE patient_id = ? AND id = ?');
 
-  function list(patientId, today = new Date().toISOString().slice(0, 10)) {
+  function list(patientId, today = studioToday()) {
     return read.all(patientId).map(plan => {
       const installments = schedule(plan, paidSince.get(patientId, plan.startDate).total, today);
       const paidCents = installments.reduce((sum, item) => sum + item.paidCents, 0);

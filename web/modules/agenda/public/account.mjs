@@ -1,8 +1,8 @@
+import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
-const today = () => new Date().toISOString().slice(0, 10);
 const kinds = { debit: t('Addebito'), payment: t('Pagamento simulato'), adjustment: t('Rettifica a credito'), refund: t('Rimborso') };
 const methods = { cash: t('Contanti'), card: t('Carta'), transfer: t('Bonifico'), check: t('Assegno'), other: t('Altro') };
 const entryKind = entry => kinds[entry.subtype ?? entry.kind];
@@ -238,11 +238,11 @@ export function mountAccount({ request, container, onPatient }) {
   const householdBalances = find('account-household-balances');
   const householdForm = find('account-household-statement');
   const householdFeedback = find('account-household-feedback');
-  householdForm.elements.from.value = today().slice(0, 7) + '-01';
-  householdForm.elements.to.value = today();
+  householdForm.elements.from.value = studioToday().slice(0, 7) + '-01';
+  householdForm.elements.to.value = studioToday();
   for (const field of ['from', 'to']) {
     householdForm.elements[field].min = '2000-01-01';
-    householdForm.elements[field].max = today();
+    householdForm.elements[field].max = studioToday();
   }
   let householdRequest = 0;
   async function loadHousehold() {
@@ -290,7 +290,7 @@ export function mountAccount({ request, container, onPatient }) {
 
   function resetForm() {
     form.reset();
-    dateInput.max = today();
+    dateInput.max = studioToday();
     dateInput.value = dateInput.max;
     find('account-statement-to').value = dateInput.max;
     find('account-statement-from').value = dateInput.max.slice(0, 8) + '01';
@@ -347,9 +347,9 @@ export function mountAccount({ request, container, onPatient }) {
     syncAllocation();
     find('account-balance-value').textContent = formatAmount(account.balanceCents);
     find('account-plan-total').value = account.balanceCents > 0 ? priceInputValue(account.balanceCents) : '';
-    if (!find('account-plan-first').value) find('account-plan-first').value = today();
+    if (!find('account-plan-first').value) find('account-plan-first').value = studioToday();
     planRequest();
-    if (!find('account-invoice-date').value) find('account-invoice-date').value = today();
+    if (!find('account-invoice-date').value) find('account-invoice-date').value = studioToday();
     invoiceRequest();
     find('account-balance-context').textContent = account.balanceCents < 0 ? t('Credito del paziente')
       : account.balanceCents > 0 ? t('Addebiti residui') : t('Saldo in pari');

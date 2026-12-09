@@ -1,3 +1,4 @@
+import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
 
 function fold(value) {
@@ -15,19 +16,20 @@ function text(value, label, maxLength, { required = false } = {}) {
   return trimmed;
 }
 
-function validateBirthDate(value) {
+function validateBirthDate(value, today) {
   const date = text(value, 'Data di nascita', 10);
   if (!date) return '';
   const timestamp = Date.parse(date + 'T00:00:00.000Z');
   if (!/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(timestamp)
     || new Date(timestamp).toISOString().slice(0, 10) !== date
-    || date > new Date().toISOString().slice(0, 10)) {
+    || date > today) {
     throw new TypeError('Inserisci una data di nascita valida e non futura.');
   }
   return date;
 }
 
 export function attachPatientStore(db) {
+  const clock = studioClock(db);
   db.function('patient_fold', { deterministic: true }, fold);
   db.exec(`
     CREATE TABLE IF NOT EXISTS patients (
@@ -66,7 +68,7 @@ export function attachPatientStore(db) {
     }
     const firstName = text(data.firstName, 'Nome', 60, { required: true });
     const lastName = text(data.lastName, 'Cognome', 60, { required: true });
-    const birthDate = validateBirthDate(data.birthDate);
+    const birthDate = validateBirthDate(data.birthDate, clock.today());
     const phone = text(data.phone, 'Telefono', 40);
     return { firstName, lastName, birthDate, phone };
   }

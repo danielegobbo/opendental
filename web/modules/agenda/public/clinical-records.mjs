@@ -1,3 +1,4 @@
+import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 
 const permanentTeeth = [
@@ -7,7 +8,6 @@ const permanentTeeth = [
 const siteLabels = ['DV', 'V', 'MV', 'DL', 'L', 'ML'];
 const dayFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const decimal = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const utcDate = () => new Date().toISOString().slice(0, 10);
 
 function create(tag, text, className) {
   const node = document.createElement(tag);
@@ -214,8 +214,8 @@ export function mountClinicalRecords({ request, container, onProblemsChange }) {
 
   function resetPerio() {
     editingExam = null;
-    perioDate.value = utcDate();
-    perioDate.max = utcDate();
+    perioDate.value = studioToday();
+    perioDate.max = studioToday();
     perioNote.value = '';
     clearGrid();
     perioForm.querySelector('[type="submit"]').textContent = t('Salva esame');
@@ -322,8 +322,8 @@ export function mountClinicalRecords({ request, container, onProblemsChange }) {
     rxForm.reset();
     rxConfirm.checked = false;
     rxConfirmLabel.hidden = true;
-    $('#rx-date').value = utcDate();
-    $('#rx-date').max = utcDate();
+    $('#rx-date').value = studioToday();
+    $('#rx-date').max = studioToday();
   }
 
   function endpoint() {
@@ -377,10 +377,10 @@ export function mountClinicalRecords({ request, container, onProblemsChange }) {
     }, t('Problema registrato.'), data => {
       renderProblems(data.problems);
       $('#problem-form').reset();
-      $('#problem-onset').value = new Date().toISOString().slice(0, 10);
+      $('#problem-onset').value = studioToday();
     });
   });
-  $('#problem-onset').value = new Date().toISOString().slice(0, 10);
+  $('#problem-onset').value = studioToday();
 
   async function select(next) {
     const token = ++generation;

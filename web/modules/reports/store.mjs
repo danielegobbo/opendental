@@ -1,4 +1,5 @@
 import { attachAnalytics } from './analytics.mjs';
+import { studioClock } from '../studio/clock.mjs';
 
 const dayMs = 86_400_000;
 
@@ -22,11 +23,12 @@ function serialize({ receivedCents, billedCents, ...metrics }) {
 }
 
 export function attachReportStore(db) {
+  const clock = studioClock(db);
+  // Appuntamenti contati per giorno locale dello studio: i limiti dei giorni sono in minuti UTC.
   const countAppointments = db.prepare(`
-    SELECT date(start_minute * 60, 'unixepoch') AS day, status, COUNT(*) AS count
-    FROM appointments
+    SELECT start_minute AS minute, status FROM appointments
     WHERE start_minute >= ? AND start_minute < ? AND status IN ('scheduled', 'broken')
-    GROUP BY day, status
+    ORDER BY start_minute
   `);
   const countProcedures = db.prepare(`
     SELECT date AS day, SUM(quantity) AS count
@@ -65,9 +67,13 @@ export function attachReportStore(db) {
 
     db.exec('SAVEPOINT read_operational_report');
     try {
-      for (const { day, status, count } of countAppointments.all(firstDay / 60_000, (lastDay + dayMs) / 60_000)) {
-        days.get(day)[status] = count;
-        totals[status] += count;
+      const dates = [...days.keys()];
+      const bounds = dates.map(date => clock.dayRange(date));
+      let index = 0;
+      for (const { minute, status } of countAppointments.iterate(bounds[0].start, bounds.at(-1).end)) {
+        while (minute >= bounds[index].end) index += 1;
+        days.get(dates[index])[status] += 1;
+        totals[status] += 1;
       }
       for (const { day, count } of countProcedures.all(from, to)) {
         days.get(day).procedures = count;

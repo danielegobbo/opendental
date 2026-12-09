@@ -405,14 +405,15 @@ test('estimates a patient plan against active coverage using server totals and l
   })).status, 400);
 });
 
-test('returns operational aggregates and CSV for the same inclusive UTC range', async context => {
+test('returns operational aggregates and CSV for the same inclusive range of studio days', async context => {
   const request = await setup(context);
   const patient = await registerPatient(request);
   const path = '/api/patients/' + patient.id;
   const from = '2024-01-15';
   const to = '2024-01-16';
   const query = '?from=' + from + '&to=' + to;
-  const startMinute = Date.parse(from + 'T23:55:00Z') / 60_000;
+  // 23:55 a Roma: ancora il primo giorno dello studio, già il secondo in UTC.
+  const startMinute = Date.parse(from + 'T22:55:00Z') / 60_000;
   const scheduled = await request(agenda, { method: 'POST', body: { ...visit, patientId: patient.id, startMinute } });
   assert.equal(scheduled.status, 201);
   const procedure = { code: 'DEMO-VISITA', date: to };
@@ -439,7 +440,7 @@ test('returns operational aggregates and CSV for the same inclusive UTC range', 
   });
   assert.equal(spreadsheet.status, 200);
   assert.equal(spreadsheet.data.toString('utf8'), [
-    '\uFEFFData UTC;Marcações activas;Marcações canceladas;Actos clínicos;Recebido (EUR);Debitado (EUR)',
+    '\uFEFFData;Marcações activas;Marcações canceladas;Actos clínicos;Recebido (EUR);Debitado (EUR)',
     '2024-01-15;1;0;0;0,00;50,01',
     '2024-01-16;0;0;1;30,01;0,00',
     '',
@@ -693,9 +694,27 @@ test('declines a treatment plan with a reason through the API', async context =>
   assert.equal((await request(path, { method: 'PATCH', body: { planId: plan.id, version: 1 } })).status, 409);
 });
 
-test('exports the agenda as iCalendar and a patient as HL7 v2', async context => {
+test('exports the local agenda day with explicit UTC timestamps in CSV, iCalendar and HL7 v2', async context => {
   const request = await setup(context);
   const patient = await registerPatient(request);
+  for (const [iso, operatoryId] of [['2026-03-29T22:00:00Z', 'chair-a'], ['2026-03-30T22:00:00Z', 'chair-b']]) {
+    const visitExport = await request(agenda, { method: 'POST', body: {
+      ...visit, patientId: patient.id, startMinute: Date.parse(iso) / 60_000, operatoryId,
+    } });
+    assert.equal(visitExport.status, 201);
+  }
+  const range = '?from=2026-03-30&to=2026-03-30';
+  for (const [extension, included, excluded] of [
+    ['csv', '2026-03-29T22:00:00.000Z', '2026-03-30T22:00:00.000Z'],
+    ['ics', '20260329T220000Z', '20260330T220000Z'],
+    ['hl7', '20260329220000+0000', '20260330220000+0000'],
+  ]) {
+    const exported = await request('/api/exchange/agenda.' + extension + range);
+    assert.equal(exported.status, 200);
+    const content = exported.data.toString('utf8');
+    assert.ok(content.includes(included));
+    assert.ok(!content.includes(excluded));
+  }
   const ics = await request('/api/exchange/agenda.ics?from=2026-03-01&to=2026-03-02');
   assert.equal(ics.status, 200);
   assert.equal(ics.headers.get('content-type'), 'text/calendar; charset=utf-8');

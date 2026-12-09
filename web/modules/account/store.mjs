@@ -1,3 +1,4 @@
+import { studioClock } from '../studio/clock.mjs';
 import { attachInvoices } from './invoices.mjs';
 import { attachPaymentPlans } from './payment-plans.mjs';
 import { randomUUID } from 'node:crypto';
@@ -53,13 +54,13 @@ function requireVersion(version) {
   }
 }
 
-function requireDate(date) {
+function requireValidDate(date, today) {
   if (typeof date !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new TypeError('Inserisci una data di movimento valida.');
   }
   const timestamp = Date.parse(date + 'T00:00:00.000Z');
   if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== date
-    || date > new Date().toISOString().slice(0, 10)) {
+    || date > today) {
     throw new TypeError('Inserisci una data di movimento valida e non futura.');
   }
 }
@@ -84,6 +85,8 @@ export class AccountEntryError extends Error {
 }
 
 export function attachAccountStore(db) {
+  const clock = studioClock(db);
+  const requireDate = date => requireValidDate(date, clock.today());
   db.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS account_entries (
@@ -307,7 +310,7 @@ export function attachAccountStore(db) {
   function reverse(patientId, entryId, body) {
     const note = requireNote(body?.note);
     if (!note) throw new TypeError('Indica la motivazione dello storno.');
-    const date = body?.date ?? new Date().toISOString().slice(0, 10);
+    const date = body?.date ?? clock.today();
     requireDate(date);
     return write(() => {
       const original = readOne.get(patientId, entryId);
@@ -494,8 +497,8 @@ export function attachAccountStore(db) {
   }
 
   const allocations = attachAllocations(db, write, { lockDate });
-  const paymentPlans = attachPaymentPlans(db, write);
-  const invoices = attachInvoices(db, write, { lockDate });
+  const paymentPlans = attachPaymentPlans(db, write, { today: clock.today });
+  const invoices = attachInvoices(db, write, { lockDate, today: clock.today });
   return {
     get, add, reverse, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
     procedureHistory, restoreProcedureRevision,

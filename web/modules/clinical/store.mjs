@@ -1,3 +1,4 @@
+import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
 import { demoProcedure } from '../account/catalog.mjs';
 import { attachNoteTemplates } from './note-templates.mjs';
@@ -20,18 +21,19 @@ export function requireTooth(tooth) {
   }
 }
 
-function requireProcedureDate(date) {
+function requireProcedureDate(date, today) {
   if (typeof date !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new TypeError('Inserisci una data di procedura valida.');
   }
   const timestamp = Date.parse(date + 'T00:00:00.000Z');
   if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== date
-    || date > new Date().toISOString().slice(0, 10)) {
+    || date > today) {
     throw new TypeError('Inserisci una data di procedura valida e non futura.');
   }
 }
 
 export function attachClinicalStore(db, findProcedure = demoProcedure) {
+  const clock = studioClock(db);
   db.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS clinical_profiles (
@@ -226,7 +228,7 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       || (surfaces && !tooth)) {
       throw new TypeError('Superfici non valide: usa le lettere M, O, D, B, L, V, P senza ripetizioni e indica il dente.');
     }
-    requireProcedureDate(date);
+    requireProcedureDate(date, clock.today());
     const entry = {
       id: randomUUID(), code, tooth, date,
       note: clinicalText(note, 'Nota procedura', 1000),

@@ -1,3 +1,4 @@
+import { studioClock } from '../studio/clock.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
 const bytesPerMiB = 1024 ** 2;
@@ -49,12 +50,12 @@ function readDescription(value) {
   return value.trim();
 }
 
-function readAcquiredOn(value) {
+function readAcquiredOn(value, today) {
   if (value === '') return value;
   const validFormat = typeof value === 'string' && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value);
   const timestamp = validFormat ? Date.parse(value + 'T00:00:00Z') : NaN;
   if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== value
-    || value > new Date().toISOString().slice(0, 10)) {
+    || value > today) {
     throw new TypeError('Inserisci una data di acquisizione valida e non futura.');
   }
   return value;
@@ -103,7 +104,7 @@ function readName(originalName, format) {
   return name;
 }
 
-function readDocumentInput(body) {
+function readDocumentInput(body, today) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new TypeError('Inserisci i dati dell’allegato.');
   }
@@ -131,12 +132,13 @@ function readDocumentInput(body) {
   }
   const folder = body.folder === undefined ? 'altro' : readFolder(body.folder);
   const description = body.description === undefined ? '' : readDescription(body.description);
-  const acquiredOn = body.acquiredOn === undefined ? '' : readAcquiredOn(body.acquiredOn);
+  const acquiredOn = body.acquiredOn === undefined ? '' : readAcquiredOn(body.acquiredOn, today);
   const teeth = body.teeth === undefined ? [] : readTeeth(body.teeth);
   return { name, category, mimeType, content, folder, description, acquiredOn, teeth };
 }
 
 export function attachDocumentStore(db, { withAppointments = false } = {}) {
+  const clock = studioClock(db);
   db.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS patient_documents (
@@ -246,7 +248,7 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
   }
 
   function add(patientId, body) {
-    return store(patientId, [readDocumentInput(body)])[0];
+    return store(patientId, [readDocumentInput(body, clock.today())])[0];
   }
 
   function addBatch(patientId, files) {
@@ -256,7 +258,7 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     const entries = [];
     let bytes = 0;
     for (const file of files) {
-      const entry = readDocumentInput(file);
+      const entry = readDocumentInput(file, clock.today());
       bytes += entry.content.length;
       if (bytes > documentBatchBytes) throw new TypeError('L’acquisizione supera il limite complessivo di 10 MiB.');
       entries.push(entry);
@@ -321,7 +323,7 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
       const name = Object.hasOwn(body, 'name') ? readName(body.name, formats.get(current.mimeType)) : current.name;
       const folder = Object.hasOwn(body, 'folder') ? readFolder(body.folder) : current.folder;
       const description = Object.hasOwn(body, 'description') ? readDescription(body.description) : current.description;
-      const acquiredOn = Object.hasOwn(body, 'acquiredOn') ? readAcquiredOn(body.acquiredOn) : current.acquiredOn;
+      const acquiredOn = Object.hasOwn(body, 'acquiredOn') ? readAcquiredOn(body.acquiredOn, clock.today()) : current.acquiredOn;
       const teeth = Object.hasOwn(body, 'teeth') ? JSON.stringify(readTeeth(body.teeth)) : current.teeth;
       if (Object.hasOwn(body, 'archived') && typeof body.archived !== 'boolean') throw new TypeError('Indica se archiviare l’allegato.');
       const archivedAt = Object.hasOwn(body, 'archived')

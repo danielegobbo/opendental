@@ -1,3 +1,4 @@
+import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
 
 // Fatture dimostrative (non fiscali): numerazione progressiva per anno, addebiti fatturati una sola volta, annullamento motivato.
@@ -23,7 +24,7 @@ function text(value, label, maximum, pattern) {
   return result;
 }
 
-export function attachInvoices(db, write, { lockDate = () => null } = {}) {
+export function attachInvoices(db, write, { lockDate = () => null, today = studioClock(db).today } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS account_invoices (
       id TEXT PRIMARY KEY NOT NULL,
@@ -118,7 +119,7 @@ export function attachInvoices(db, write, { lockDate = () => null } = {}) {
     if (!body || typeof body !== 'object') throw new TypeError('Inserisci i dati della fattura.');
     const { entryIds, date } = body;
     requireDate(date);
-    if (date > new Date().toISOString().slice(0, 10)) throw new TypeError('La data della fattura non può essere futura.');
+    if (date > today()) throw new TypeError('La data della fattura non può essere futura.');
     if (!Array.isArray(entryIds) || entryIds.length < 1 || entryIds.length > 50 || new Set(entryIds).size !== entryIds.length
       || entryIds.some(id => typeof id !== 'string')) {
       throw new TypeError('Seleziona da 1 a 50 addebiti diversi da fatturare.');

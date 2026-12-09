@@ -4,14 +4,15 @@ import { createAgendaStore } from '../agenda/store.mjs';
 
 const zero = { scheduled: 0, broken: 0, procedures: 0, billedCents: '0', receivedCents: '0' };
 
-function openReports(t) {
-  const store = createAgendaStore();
+function openReports(t, defaultTimeZone) {
+  const store = createAgendaStore(':memory:', { defaultTimeZone });
   t.after(() => store.close());
   return store;
 }
 
-test('reports daily UTC start dates, legacy appointments, procedures and empty days without patient data', t => {
-  const store = openReports(t);
+// Studio con fuso UTC; i giorni locali di Europe/Rome sono provati in studio/clock.test.mjs.
+test('reports daily start dates in a UTC studio, legacy appointments, procedures and empty days without patient data', t => {
+  const store = openReports(t, 'UTC');
   const demo = store.patients.create({ firstName: 'Ana', lastName: 'Fittizia' });
   function schedule(utc, { patientId = null, status = 'scheduled' } = {}) {
     store.save({

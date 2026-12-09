@@ -1,15 +1,16 @@
+import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
 import { requireTooth } from './store.mjs';
 
 // Cartella parodontale: sei siti per dente (vestibolari D-M-Me, poi linguali/palatali D-M-Me).
 const sites = 6;
 
-function requireDate(date) {
+function requireDate(date, today) {
   if (typeof date !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(date)
     || new Date(date + 'T00:00:00Z').toISOString().slice(0, 10) !== date) {
     throw new TypeError('Inserisci una data valida per l’esame parodontale.');
   }
-  if (date > new Date().toISOString().slice(0, 10)) throw new TypeError('La data dell’esame non può essere futura.');
+  if (date > today) throw new TypeError('La data dell’esame non può essere futura.');
 }
 
 function millimetres(values, label, tooth, max) {
@@ -72,6 +73,7 @@ export function summarize(teeth) {
 }
 
 export function attachPerioStore(db) {
+  const clock = studioClock(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS perio_exams (
       id TEXT PRIMARY KEY NOT NULL,
@@ -99,7 +101,7 @@ export function attachPerioStore(db) {
 
   function input(body) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TypeError('Inserisci i dati dell’esame parodontale.');
-    requireDate(body.date);
+    requireDate(body.date, clock.today());
     const note = body.note ?? '';
     if (typeof note !== 'string' || note.trim().length > 1000 || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(note)) {
       throw new TypeError('Nota dell’esame: massimo 1000 caratteri.');

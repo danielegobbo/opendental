@@ -1,3 +1,4 @@
+import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
 
 // Elenco dei problemi clinici: diagnosi attive o risolte, con dente facoltativo e storico tramite versione.
@@ -14,15 +15,16 @@ function text(value, label, maximum, required) {
   return result;
 }
 
-function requireDate(date) {
+function requireDate(date, today) {
   if (typeof date !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(date)
     || new Date(Date.parse(date + 'T00:00:00Z')).toISOString().slice(0, 10) !== date
-    || date > new Date().toISOString().slice(0, 10)) {
+    || date > today) {
     throw new TypeError('Inserisci una data valida e non futura.');
   }
 }
 
 export function attachProblemStore(db) {
+  const clock = studioClock(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS clinical_problems (
       id TEXT PRIMARY KEY NOT NULL,
@@ -56,7 +58,7 @@ export function attachProblemStore(db) {
       const note = text(body.note ?? '', 'Nota', 500, false);
       const tooth = body.tooth ?? '';
       if (typeof tooth !== 'string' || (tooth && !fdi.test(tooth))) throw new TypeError('Scegli un dente con numerazione FDI valida.');
-      requireDate(body.onset);
+      requireDate(body.onset, clock.today());
       const id = randomUUID();
       insert.run(id, patientId, description, tooth, body.onset, note, actor, new Date().toISOString());
       return id;
@@ -67,8 +69,8 @@ export function attachProblemStore(db) {
       if (!Number.isSafeInteger(body.version) || body.version < 1) throw new TypeError('Versione del problema non valida.');
       let resolvedOn = null;
       if (body.action === 'resolve') {
-        resolvedOn = body.date ?? new Date().toISOString().slice(0, 10);
-        requireDate(resolvedOn);
+        resolvedOn = body.date ?? clock.today();
+        requireDate(resolvedOn, clock.today());
       }
       const [from, to] = body.action === 'resolve' ? ['active', 'resolved'] : ['resolved', 'active'];
       if (change.run(to, resolvedOn, patientId, id, body.version, from).changes) return 'updated';

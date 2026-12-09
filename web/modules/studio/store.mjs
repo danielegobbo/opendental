@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isTimeZone } from '../agenda/public/studio-zone.mjs';
+import { studioClock } from './clock.mjs';
 
 // Configurazione dello studio: poltrone, tipi di appuntamento, fuso orario e data di blocco contabile.
 export class StudioError extends Error {
@@ -195,7 +196,7 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
       return { ...row, ...(lockDate !== null && { lockDate }) };
     },
     lockDate: () => readSettings.get().lockDate,
-    save(body, { today = new Date().toISOString().slice(0, 10) } = {}) {
+    save(body, { today = studioClock(db).today() } = {}) {
       if (!body || typeof body !== 'object') throw new TypeError('Inserisci le impostazioni dello studio.');
       if (!isTimeZone(body.timeZone)) throw new TypeError('Indica un fuso orario IANA valido, per esempio Europe/Rome.');
       const lockDate = body.lockDate ?? null;

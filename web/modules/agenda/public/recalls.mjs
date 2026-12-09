@@ -1,3 +1,4 @@
+import { addDays, today as studioToday } from './studio-zone.mjs';
 import { locale, t, translate, translateMarkup } from './i18n.mjs';
 
 const statuses = { pending: t('Da fare'), completed: t('Completato'), cancelled: t('Annullato') };
@@ -5,7 +6,6 @@ const channels = { phone: t('Telefono'), email: 'E-mail', sms: 'SMS', 'in-person
 const outcomes = { reached: t('Raggiunto'), 'no-response': t('Nessuna risposta'), 'message-left': t('Messaggio lasciato'), other: t('Altro') };
 const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const timestampFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
-const todayUtc = () => new Date().toISOString().slice(0, 10);
 const formatDate = value => dateFormat.format(new Date(value + 'T00:00:00Z'));
 
 function element(tag, text, className) {
@@ -171,7 +171,7 @@ export function mountRecalls({ request, container, onPatient }) {
   let generation = 0;
   let queueGeneration = 0;
   let queueStarted = false;
-  let queueThrough = todayUtc();
+  let queueThrough = studioToday();
   let busy = false;
 
   through.value = queueThrough;
@@ -253,7 +253,7 @@ export function mountRecalls({ request, container, onPatient }) {
         ...(showDeferred.checked && { deferred: '1' }),
       }));
       if (token !== queueGeneration) return;
-      const today = todayUtc();
+      const today = studioToday();
       const rows = result.recalls.map(recall => {
         const row = element('li');
         const info = element('div', undefined, 'recall-info');
@@ -313,7 +313,7 @@ export function mountRecalls({ request, container, onPatient }) {
   }
 
   function appendContactDeferral(recall, info, actions) {
-    const active = recall.contactAfter > todayUtc();
+    const active = recall.contactAfter > studioToday();
     if (active) {
       info.append(element('p', t('Contatto sospeso fino al {0} · {1}', formatDate(recall.contactAfter), recall.deferralReason), 'muted'));
       actions.append(action(t('Riattiva contatto'), t('Riattiva contatto') + ' · ' + recall.title,
@@ -325,9 +325,7 @@ export function mountRecalls({ request, container, onPatient }) {
     const dateLabel = element('label', t('Sospendi contatto fino al'));
     const date = element('input');
     date.type = 'date';
-    const tomorrow = new Date();
-    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
-    date.min = tomorrow.toISOString().slice(0, 10);
+    date.min = addDays(studioToday(), 1);
     date.max = '2099-12-31';
     date.value = date.min;
     date.required = true;
@@ -442,7 +440,7 @@ export function mountRecalls({ request, container, onPatient }) {
     associatedRecall.replaceChildren(new Option(t('Nessun richiamo'), ''));
     recallForm.reset();
     communicationForm.reset();
-    dueDate.value = todayUtc();
+    dueDate.value = studioToday();
     notify(recallFeedback);
     notify(communicationFeedback);
     setBusy(false);
@@ -520,7 +518,7 @@ export function mountRecalls({ request, container, onPatient }) {
         ...(interval.value && { intervalMonths: Number(interval.value) }) },
       feedback: recallFeedback,
       message: t('Richiamo registrato.'),
-      reset() { recallForm.reset(); dueDate.value = todayUtc(); },
+      reset() { recallForm.reset(); dueDate.value = studioToday(); },
       changeQueue: true,
     });
   });

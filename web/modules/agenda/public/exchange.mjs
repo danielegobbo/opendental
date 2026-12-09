@@ -1,3 +1,4 @@
+import { today as studioToday } from './studio-zone.mjs';
 import { t, translateMarkup } from './i18n.mjs';
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -38,7 +39,6 @@ function setFeedback(node, text = '', error = false) {
   node.hidden = !text;
 }
 
-const todayUtc = () => new Date().toISOString().slice(0, 10);
 
 export function mountExchange({ request, container, canImport = true }) {
   container.classList.add('schedule');
@@ -345,8 +345,8 @@ export function mountExchange({ request, container, canImport = true }) {
   mapping.addEventListener('change', () => { importButton.disabled = !mapping.checked; });
   input.addEventListener('change', resetImport);
   options.addEventListener('change', () => { if (selected) download.href = exportUrl(); });
-  agendaForm.elements.from.value = todayUtc();
-  agendaForm.elements.to.value = todayUtc();
+  agendaForm.elements.from.value = studioToday();
+  agendaForm.elements.to.value = studioToday();
   agendaForm.addEventListener('submit', event => {
     event.preventDefault();
     const { from, to } = agendaForm.elements;

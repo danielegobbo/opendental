@@ -125,12 +125,14 @@ export function icalendar(rows, { now = new Date(), title = 'Appuntamento' } = {
 
 const hl7Escape = value => String(value ?? '').replace(/\\/g, '\\E\\').replace(/\|/g, '\\F\\').replace(/\^/g, '\\S\\')
   .replace(/&/g, '\\T\\').replace(/~/g, '\\R\\').replace(/[\r\n]/g, ' ');
-const hl7Time = date => date.toISOString().replace(/[-:T]/g, '').slice(0, 14);
+// Orari HL7 (DTM) in UTC con offset esplicito; l'identificativo del messaggio usa le sole cifre.
+const hl7Digits = date => date.toISOString().replace(/[-:T]/g, '').slice(0, 14);
+const hl7Time = date => hl7Digits(date) + '+0000';
 
 // Messaggio HL7 v2.5 ADT^A04 (registrazione paziente), segmenti separati da CR.
 export function hl7Adt(patient, { now = new Date(), controlId } = {}) {
   const segments = [
-    ['MSH', '^~\\&','OPENDENTAL-WEB', 'DEMO', '', '', hl7Time(now), '', 'ADT^A04^ADT_A01', controlId ?? hl7Time(now), 'P', '2.5'],
+    ['MSH', '^~\\&','OPENDENTAL-WEB', 'DEMO', '', '', hl7Time(now), '', 'ADT^A04^ADT_A01', controlId ?? hl7Digits(now), 'P', '2.5'],
     ['EVN', 'A04', hl7Time(now)],
     ['PID', '1', '', hl7Escape(patient.id) + '^^^OPENDENTAL-WEB^PI' + (patient.reference ? '~' + hl7Escape(patient.reference) + '^^^OPENDENTAL-WEB^MR' : ''),
       '', hl7Escape(patient.lastName) + '^' + hl7Escape(patient.firstName), '', (patient.birthDate ?? '').replace(/-/g, ''), '', '', '',
@@ -220,7 +222,7 @@ export function hl7Siu(rows, { now = new Date() } = {}) {
     const [event, status] = siuEvents[row.status] ?? siuEvents.scheduled;
     const start = new Date(row.beginsAt);
     const segments = [
-      ['MSH', '^~\\&', 'OPENDENTAL-WEB', 'DEMO', '', '', stamp, '', `SIU^${event}^SIU_S12`, stamp + String(index + 1).padStart(4, '0'), 'P', '2.5'],
+      ['MSH', '^~\\&', 'OPENDENTAL-WEB', 'DEMO', '', '', stamp, '', `SIU^${event}^SIU_S12`, hl7Digits(now) + String(index + 1).padStart(4, '0'), 'P', '2.5'],
       ['SCH', hl7Escape(row.id), '', '', '', '', '', '', '', String(row.durationMinutes), 'min',
         `^^${row.durationMinutes}^${hl7Time(start)}^${hl7Time(new Date(start.getTime() + row.durationMinutes * 60_000))}`,
         '', '', '', '', '', '', '', '', '', '', '', '', '', status],

@@ -171,7 +171,7 @@ async function parseBody(request, byteLimit = maxBodyBytes) {
   return body;
 }
 
-function requestDate(input = new Date().toISOString().slice(0, 10)) {
+function requestDate(input) {
   const ms = Date.parse(input + 'T00:00:00.000Z');
   const start = ms / 60_000;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input) || !Number.isFinite(start)
@@ -275,9 +275,9 @@ function csvEuro(value) {
 function reportCsv(days, language, spreadsheet, includeOutstanding = false) {
   const separator = spreadsheet ? ';' : ',';
   const headings = spreadsheet
-    ? ['Data UTC', 'Prenotati', 'Disdetti', 'Prestazioni'].map(label => translate(language, label))
+    ? ['Data', 'Prenotati', 'Disdetti', 'Prestazioni'].map(label => translate(language, label))
       .concat(['Incassato', 'Addebitato'].map(label => translate(language, label) + ' (EUR)'))
-    : ['data_utc', 'appuntamenti_attivi', 'appuntamenti_disdetti', 'prestazioni', 'incassi_centesimi', 'addebiti_centesimi'];
+    : ['data', 'appuntamenti_attivi', 'appuntamenti_disdetti', 'prestazioni', 'incassi_centesimi', 'addebiti_centesimi'];
   if (includeOutstanding) headings.push(spreadsheet ? translate(language, 'Residuo addebiti') + ' (EUR)' : 'residuo_addebiti_centesimi');
   const rows = [headings.join(separator)];
   for (const { date, scheduled, broken, procedures, receivedCents, billedCents, outstandingCents } of days) {
@@ -931,7 +931,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             if (url.searchParams.has('from') || url.searchParams.has('to')) {
               const { date: from } = requestDate(url.searchParams.get('from'));
               const { date: to } = requestDate(url.searchParams.get('to'));
-              if (to < from || to > new Date().toISOString().slice(0, 10)) throw new HttpError(400, 'Scegli un intervallo contabile valido.');
+              if (to < from || to > studioToday(timeZone)) throw new HttpError(400, 'Scegli un intervallo contabile valido.');
               range = { from, to };
             }
             json(response, 200, { household: store.householdAccount(id, range) });
@@ -1089,7 +1089,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
 
       if (url.pathname === '/api/recalls') {
         if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
-        const { date: through } = requestDate(url.searchParams.get('through') ?? undefined);
+        const { date: through } = requestDate(url.searchParams.get('through') ?? studioToday(timeZone));
         const recalls = applyInput(() => store.recalls.queue(through, {
           withDetails: url.searchParams.get('details') === '1', includeDeferred: url.searchParams.get('deferred') === '1',
           contact: url.searchParams.get('contact') ?? 'any', appointment: url.searchParams.get('appointment') ?? 'any',
@@ -1108,7 +1108,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (method !== 'GET' && method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
         const body = method === 'POST' ? await parseBody(request) : {
           through: url.searchParams.get('through'), channel: url.searchParams.get('channel') ?? 'sms' };
-        const today = new Date().toISOString().slice(0, 10);
+        const today = studioToday(timeZone);
         const plan = applyInput(() => planCampaign(store.recalls.queue(body?.through ?? '', { withDetails: true }),
           id => store.patientRegistry.get(id), {
             today, channel: body?.channel,
@@ -1408,10 +1408,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const start = Date.parse(from + 'T00:00:00.000Z');
         const end = Date.parse(to + 'T00:00:00.000Z');
         if (!/^\d{4}-\d\d-\d\d$/.test(from) || !/^\d{4}-\d\d-\d\d$/.test(to) || !Number.isFinite(start) || !Number.isFinite(end)
+          || new Date(start).toISOString().slice(0, 10) !== from || new Date(end).toISOString().slice(0, 10) !== to
           || end < start || end - start > 30 * 86_400_000) {
           throw new HttpError(400, 'Scegli un intervallo valido da 1 a 31 giorni.');
         }
-        const rows = store.exchange.agenda(start / 60_000, end / 60_000 + 1440);
+        const rows = store.exchange.agenda(dayRange(from, timeZone).start, dayRange(to, timeZone).end);
         if (url.pathname.endsWith('.hl7')) {
           response.writeHead(200, {
             'Content-Type': 'application/hl7-v2; charset=utf-8',
@@ -1450,7 +1451,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const extended = url.searchParams.get('include') === 'registration';
         const patient = extended ? store.patientRegistry.get(id) : store.patients.get(id);
         if (!patient) throw new HttpError(404, 'Paziente non trovato.');
-        const today = new Date().toISOString().slice(0, 10);
+        const today = studioToday(timeZone);
         json(response, 200, {
           patient, appointments: permissions.includes('agenda:read') ? store.listByPatient(id) : [],
           ...(extended && { relationships: store.patientRelationships.list(id), household: store.patientHouseholds.get(id),
@@ -1473,7 +1474,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (!patient) throw new HttpError(404, 'Paziente non trovato.');
         if (method !== 'GET' && method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
         const input = method === 'POST' ? await parseBody(request) : Object.fromEntries(url.searchParams);
-        const today = new Date().toISOString().slice(0, 10);
+        const today = studioToday(timeZone);
         const letter = applyInput(() => renderLetter(input?.template, {
           patient, date: today, recipient: input?.recipient, note: input?.note, author: user?.name ?? 'Demo locale' }));
         if (method === 'GET') {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { studioClock } from '../studio/clock.mjs';
 
 export class TreatmentWorkflowError extends Error {
   constructor(status, message) {
@@ -8,6 +9,7 @@ export class TreatmentWorkflowError extends Error {
 }
 
 export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, clinical, account }) {
+  const clock = studioClock(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS appointment_treatment_plans (
       appointment_id TEXT PRIMARY KEY REFERENCES appointments(id) ON DELETE CASCADE,
@@ -146,8 +148,9 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
     }
     return write(() => {
       const visit = requireOpenVisit(id, version);
-      const date = new Date(visit.startMinute * 60_000).toISOString().slice(0, 10);
-      if (date > new Date().toISOString().slice(0, 10)) {
+      // Giorno locale della visita: la prestazione eseguita porta la data dello studio.
+      const date = clock.dateOfMinute(visit.startMinute);
+      if (date > clock.today()) {
         throw new TreatmentWorkflowError(409, 'Non puoi completare un appuntamento con data futura.');
       }
       const planId = linked.get(id)?.planId;

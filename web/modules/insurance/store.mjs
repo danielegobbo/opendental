@@ -1,3 +1,4 @@
+import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
 import { coordinate, coverageShare } from './benefits.mjs';
 
@@ -618,7 +619,7 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     `);
     const now = Date.now();
     const oldest = Number(minAgeDays) ? new Date(now - Number(minAgeDays) * 86_400_000).toISOString() : null;
-    const today = new Date(now).toISOString().slice(0, 10);
+    const today = studioClock(db).today(now);
     return worklistQuery.all({ statuses: JSON.stringify(statuses), oldest, today, followup }).map(({ sentAt, followupDueDate, ...row }) => ({
       ...row, ...(sentAt !== null && { sentAt }),
       ...(followupDueDate !== null && { followupDueDate }),

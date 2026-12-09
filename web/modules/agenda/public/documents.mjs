@@ -1,3 +1,4 @@
+import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { zonedFormat } from './studio-zone.mjs';
 
@@ -638,7 +639,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     editForm.elements.name.value = attachment.name;
     editForm.elements.folder.value = attachment.folder ?? 'altro';
     editForm.elements.description.value = attachment.description ?? '';
-    editForm.elements.acquiredOn.max = new Date().toISOString().slice(0, 10);
+    editForm.elements.acquiredOn.max = studioToday();
     editForm.elements.acquiredOn.value = attachment.acquiredOn ?? '';
     editForm.elements.teeth.value = attachment.teeth?.join(', ') ?? '';
     visit.replaceChildren(new Option(t('Nessun appuntamento collegato'), ''));
@@ -683,7 +684,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
       </div>`);
     row.querySelector('strong').textContent = file.name + ' · ' + formatSize(file.size);
     row.querySelector('[name="folder"]').value = 'altro';
-    row.querySelector('[name="acquiredOn"]').max = new Date().toISOString().slice(0, 10);
+    row.querySelector('[name="acquiredOn"]').max = studioToday();
     const remove = row.querySelector('button');
     remove.setAttribute('aria-label', t('Rimuovi {0}', file.name));
     remove.addEventListener('click', () => {

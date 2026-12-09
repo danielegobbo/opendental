@@ -1,3 +1,4 @@
+import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { mountClinicalRecords } from './clinical-records.mjs';
 import { mountNoteTemplates } from './clinical-note-templates.mjs';
@@ -13,7 +14,6 @@ const toothLabels = { unrecorded: t('Non registrato'), present: 'Presente', miss
 const procedureLabels = { 'DEMO-VISITA': t('Visita'), 'DEMO-IGIENE': t('Igiene'), 'DEMO-RESTAURO': t('Restauro') };
 const dayFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const timestampFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
-const utcDate = () => new Date().toISOString().slice(0, 10);
 
 function create(tag, text, className) {
   const element = document.createElement(tag);
@@ -490,7 +490,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
       form.reset();
       setFeedback(form.querySelector('.feedback'));
     }
-    procedureDate.value = utcDate();
+    procedureDate.value = studioToday();
     updateControls();
     state.hidden = false;
     state.textContent = patient ? t('Caricamento cartella…') : t('Seleziona un paziente per aprire la cartella.');
