@@ -719,7 +719,7 @@ test('previews and records a simulated recall campaign once, then reports nothin
   const sent = await request('/api/recalls/campaign', { method: 'POST', body: { through: '2026-12-31', channel: 'sms' } });
   assert.equal(sent.status, 201);
   const { communications } = (await request('/api/patients/' + patient.id + '/recalls')).data;
-  assert.deepEqual(communications.map(item => [item.channel, item.outcome]), [['sms', 'message-left']]);
+  assert.deepEqual(communications.map(item => [item.channel, item.outcome]), [['sms', 'simulated']]);
   const again = await request('/api/recalls/campaign', { method: 'POST', body: { through: '2026-12-31', channel: 'sms' } });
   assert.equal(again.status, 409);
 });
@@ -749,7 +749,7 @@ test('adds the odontogram overlay to the chart and downloads FatturaPA XML for c
   const xml = await request(invoices + '/' + invoice.id + '/fatturapa.xml');
   assert.equal(xml.status, 200);
   assert.match(xml.headers.get('content-type'), /^application\/xml/);
-  assert.match(xml.headers.get('content-disposition'), /filename="IT01234567890_F6002[.]xml"/);
+  assert.match(xml.headers.get('content-disposition'), /filename="IT01234567890_9AD1E[.]xml"/);
   assert.match(xml.data.toString('utf8'), /<CAP>20100<\/CAP>.*<Numero>F-2026-00002<\/Numero>/s);
   assert.equal((await request(invoices + '/' + invoice.id + '/fatturapa.xml?nota=credito')).status, 409);
 });
@@ -796,4 +796,42 @@ test('broken visits stay in the unscheduled list until rescheduled or closed, an
   const refused = await request('/api/agenda/' + future.id + '/treatment/complete', { method: 'POST', body: { version: futureDetail.version, procedures: [{ code: 'DEMO-VISITA' }] } });
   assert.equal(refused.status, 409);
   assert.match(refused.data.error, /data futura/);
+});
+
+test('audits demo API calls and suspends changes while the audit log cannot be written', async context => {
+  const store = createAgendaStore();
+  const server = createAgendaServer(store);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  context.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    store.close();
+  });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  let created = 0;
+  const post = () => fetch(base + '/api/patients', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ firstName: 'Audit', lastName: 'Demo ' + 'ABCDEFG'[created++] }) });
+  assert.equal((await post()).status, 201);
+  const waitForAudit = async count => {
+    for (let attempt = 0; attempt < 50 && store.audit.export({}).events.length < count; attempt++) await new Promise(r => setTimeout(r, 10));
+  };
+  await waitForAudit(1);
+  assert.deepEqual(store.audit.export({}).events.map(event => [event.actor, event.operation, event.status]),
+    [['demo', 'patients:write', 201]]);
+  const add = store.audit.add;
+  store.audit.add = () => { throw Object.assign(new Error('disco pieno'), { code: 'SQLITE_FULL' }); };
+  const original = console.error;
+  console.error = () => {};
+  try {
+    assert.equal((await fetch(base + '/api/patients')).status, 200);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal((await post()).status, 503);
+  } finally {
+    console.error = original;
+    store.audit.add = add;
+  }
+  // La prima scrittura riuscita del registro riattiva le modifiche.
+  assert.equal((await fetch(base + '/api/patients')).status, 200);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal((await post()).status, 201);
 });

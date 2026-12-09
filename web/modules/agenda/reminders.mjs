@@ -134,7 +134,13 @@ export function attachReminders(db, { write, getAppointment, confirmations, getP
   return { status, configure, reschedule, confirm, deliver, invalidate: id => remove.run(id) };
 }
 
-export function createReminderSender({ endpoint, key, publicOrigin, fetchImpl = fetch }) {
+// L'orario nel messaggio al paziente usa il fuso dello studio (OPENDENTAL_TIMEZONE), non l'UTC dell'agenda.
+export function createReminderSender({ endpoint, key, publicOrigin, timeZone = 'Europe/Rome', fetchImpl = fetch }) {
+  try {
+    new Intl.DateTimeFormat('it-IT', { timeZone });
+  } catch {
+    throw new TypeError('Indica un fuso orario IANA valido per lo studio, per esempio Europe/Rome.');
+  }
   if (!endpoint && !key && !publicOrigin) return undefined;
   const receiver = new URL(endpoint);
   const publicUrl = new URL(publicOrigin);
@@ -146,11 +152,11 @@ export function createReminderSender({ endpoint, key, publicOrigin, fetchImpl = 
     const link = new URL('/confirm-appointment', publicUrl);
     link.searchParams.set('lang', language);
     link.hash = token;
-    const when = new Intl.DateTimeFormat(language, { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' })
-      .format(startMinute * 60_000);
+    const when = new Intl.DateTimeFormat(language, { dateStyle: 'short', timeStyle: 'short', timeZone })
+      .format(startMinute * 60_000) + (timeZone === 'UTC' ? ' UTC' : '');
     const text = language === 'it-IT'
-      ? `Promemoria appuntamento ${when} UTC. Conferma qui: ${link}`
-      : `Lembrete de marcação ${when} UTC. Confirme aqui: ${link}`;
+      ? `Promemoria appuntamento ${when}. Conferma qui: ${link}`
+      : `Lembrete de marcação ${when}. Confirme aqui: ${link}`;
     const response = await fetchImpl(receiver, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', 'Idempotency-Key': token },

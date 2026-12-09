@@ -198,7 +198,7 @@ export function mountRecalls({ request, container, onPatient }) {
   const campaignFeedback = $('#recall-campaign-feedback');
   const campaignSend = $('#recall-campaign-send');
   const skipReasons = {
-    'recent-contact': 'contattato negli ultimi 14 giorni', 'preferred-manual': 'preferisce telefono o visita',
+    'recent-contact': 'contattato negli ultimi 14 giorni', 'recent-campaign': 'campagna negli ultimi 14 giorni', 'preferred-manual': 'preferisce telefono o visita',
     'missing-phone': 'telefono mancante', 'missing-email': 'e-mail mancante', 'same-patient': 'incluso nel messaggio precedente',
   };
   function campaignMessage(text = '', error = false) {
@@ -413,7 +413,8 @@ export function mountRecalls({ request, container, onPatient }) {
       const row = element('li');
       const info = element('div', undefined, 'recall-info');
       info.append(
-        element('strong', (channels[entry.channel] ?? entry.channel) + ' · ' + (outcomes[entry.outcome] ?? entry.outcome)),
+        element('strong', (channels[entry.channel] ?? entry.channel) + ' · '
+          + (entry.outcome === 'simulated' ? t('Invio simulato') : outcomes[entry.outcome] ?? entry.outcome)),
         element('p', timestampFormat.format(new Date(entry.createdAt)) + ' UTC', 'muted'),
       );
       if (mappedRecalls.has(entry.recallId)) info.append(element('p', t('Richiamo · ') + mappedRecalls.get(entry.recallId), 'muted'));

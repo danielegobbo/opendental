@@ -9,7 +9,9 @@ import { AllocationError } from '../account/allocations.mjs';
 import { AccountEntryError } from '../account/store.mjs';
 import { PaymentPlanError } from '../account/payment-plans.mjs';
 import { InvoiceError } from '../account/invoices.mjs';
-import { FatturaPaError, fatturaPaFilename, fatturaPaXml, studioFromEnv, transmissionSequence } from '../account/fatturapa.mjs';
+import {
+  FatturaPaError, documentNumber, fatturaPaFilename, fatturaPaXml, requireStudio, studioFromEnv, transmissionSequence,
+} from '../account/fatturapa.mjs';
 import { createLocalAuth } from '../auth/local.mjs';
 import { createOidcAuth } from '../auth/oidc.mjs';
 import { AuthHttpError, idleTimeoutFrom } from '../auth/session.mjs';
@@ -319,13 +321,19 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   if (oidcOrigin && (oidcOrigin.protocol !== 'https:' || publicOrigin !== oidcOrigin.origin)) {
     throw new TypeError('L’origine pubblica deve essere un’origine HTTPS senza percorso.');
   }
+  // Dopo una scrittura dell'audit non riuscita le modifiche sono sospese finché il registro torna disponibile.
+  let auditAvailable = true;
   function audit(entry) {
     try {
       store.audit.add(entry);
+      auditAvailable = true;
     } catch (error) {
+      auditAvailable = false;
       console.error('Scrittura audit non riuscita:', error.code ?? error.name);
     }
   }
+  const attemptedUser = body => typeof body?.username === 'string'
+    ? body.username.replace(/\p{Cc}/gu, '').slice(0, 64) || null : null;
 
   const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
@@ -378,16 +386,19 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       const oidcCallback = oidc && url.pathname === '/auth/callback' && method === 'GET';
       const localLogin = localAuth && url.pathname === '/auth/login' && method === 'POST';
       if (oidcCallback || localLogin) {
+        let credentials;
         try {
           if (localLogin) {
             if (headers.origin !== origin) throw new HttpError(403, 'Origine della richiesta non autorizzata.');
-            user = await localAuth.login(request, response, await parseBody(request, 4096));
+            credentials = await parseBody(request, 4096);
+            user = await localAuth.login(request, response, credentials);
           } else {
             user = await oidc.callback(request, response, url);
           }
           audit({ actor: user?.sub, operation: 'auth:login', status: response.statusCode });
         } catch (error) {
-          audit({ operation: 'auth:login', status: error.status ?? 500 });
+          // Il tentativo fallito resta attribuito al nome utente indicato, senza la password.
+          audit({ actor: attemptedUser(credentials), operation: 'auth:login', status: error.status ?? 500 });
           throw error;
         }
         return;
@@ -434,17 +445,21 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
-      if (url.pathname.startsWith('/api/') && auth) {
+      if (url.pathname.startsWith('/api/')) {
+        // Ogni chiamata API è registrata, anche nella demo senza autenticazione (attore "demo").
         const rule = apiRule(url.pathname, method);
         response.once('finish', () => audit({
-          actor: user?.sub,
+          actor: auth ? user?.sub : 'demo',
           operation: rule?.permission ?? 'api:unknown',
           targetId: rule?.targetId,
           status: response.statusCode,
         }));
-        if (!user) throw new HttpError(401, 'Accedi per continuare.');
-        if (!rule || !permissions.includes(rule.permission)) {
+        if (auth && !user) throw new HttpError(401, 'Accedi per continuare.');
+        if (auth && (!rule || !permissions.includes(rule.permission))) {
           throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        }
+        if (method !== 'GET' && !auditAvailable) {
+          throw new HttpError(503, 'Il registro degli accessi non è disponibile: le modifiche sono sospese.');
         }
       }
 
@@ -779,17 +794,19 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const invoice = store.account.invoices.get(id, invoiceId);
         if (!invoice) throw new HttpError(404, 'Fattura non trovata.');
         const credit = url.searchParams.get('nota') === 'credito';
-        const studio = studioFromEnv(process.env);
         let xml;
+        let filename;
         try {
+          const studio = requireStudio(studioFromEnv(process.env), { demoAllowed: !auth });
           xml = fatturaPaXml(invoice, studio, { credit });
+          filename = fatturaPaFilename(studio, transmissionSequence(documentNumber(invoice, credit)));
         } catch (error) {
           if (error instanceof FatturaPaError) throw new HttpError(409, error.message);
           throw error;
         }
         response.writeHead(200, {
           'Content-Type': 'application/xml; charset=utf-8',
-          'Content-Disposition': 'attachment; filename="' + fatturaPaFilename(studio, transmissionSequence(invoice.number, credit)) + '"',
+          'Content-Disposition': 'attachment; filename="' + filename + '"',
           'Cache-Control': 'no-store',
         });
         response.end(xml);
@@ -1066,12 +1083,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (method === 'POST') {
           if (!plan.send.length) throw new HttpError(409, 'Nessun richiamo da inviare con questi criteri.');
           if (plan.send.length > 100) throw new HttpError(409, 'La campagna supera 100 messaggi: riduci la data limite.');
-          // Gli invii simulati entrano nello storico come messaggi lasciati, tutti o nessuno.
+          // Gli invii simulati entrano nello storico con esito "simulato", tutti o nessuno: non contano come contatti.
           store.recalls.addCommunications({
             entries: plan.send.map(item => ({ patientId: item.patientId, recallId: item.recallId, channel: item.channel })),
             channel: 'sms',
-            outcome: 'message-left', note: translate(language, 'Campagna automatica (invio simulato)'),
-          });
+            outcome: 'simulated', note: translate(language, 'Campagna automatica (invio simulato)'),
+          }, { simulated: true });
         }
         json(response, method === 'POST' ? 201 : 200, plan);
         return;
@@ -1245,6 +1262,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const include = (url.searchParams.get('include') ?? '').split(',').filter(item => item === 'plans' || item === 'recalls');
         const version = Number(url.searchParams.get('version') ?? 1);
         if (version !== 1 && version !== 2) throw new HttpError(400, 'Versione del formato di scambio non supportata.');
+        // Il file contiene appuntamenti e prestazioni, ed eventualmente piani e richiami: servono i rispettivi permessi di lettura.
+        const needs = ['agenda:read', 'clinical:read',
+          include.includes('plans') && 'treatment:read', include.includes('recalls') && 'recalls:read'].filter(Boolean);
+        if (needs.some(permission => !permissions.includes(permission))) {
+          throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        }
         const data = store.exchange.get(patientId, { include, version });
         response.setHeader('Content-Disposition', 'attachment; filename="opendental-web-v' + version + '.json"');
         json(response, 200, data);
@@ -1265,7 +1288,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
         const allergies = permissions.includes('clinical:read') ? store.clinical.get(patientId).profile.allergies : '';
         response.setHeader('Content-Disposition', 'attachment; filename="paziente-fhir-r4.json"');
-        json(response, 200, fhirBundle({ patient, exchange: store.exchange.get(patientId), allergies }));
+        // Appuntamenti e prestazioni entrano nel bundle solo se il ruolo può leggerli, come le allergie.
+        const exchange = store.exchange.get(patientId);
+        if (!permissions.includes('agenda:read')) exchange.appointments = [];
+        if (!permissions.includes('clinical:read')) exchange.procedures = [];
+        json(response, 200, fhirBundle({ patient, exchange, allergies }));
         return;
       }
 
@@ -1901,6 +1928,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const smsKeyPath = process.env.AGENDA_SMS_KEY_FILE;
   const reminderSender = smsEndpoint || smsKeyPath ? createReminderSender({
     endpoint: smsEndpoint, key: smsKeyPath ? (await readFile(smsKeyPath, 'utf8')).trim() : undefined, publicOrigin,
+    timeZone: process.env.OPENDENTAL_TIMEZONE || undefined,
   }) : undefined;
   const store = createAgendaStore(filename);
   const server = createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender });

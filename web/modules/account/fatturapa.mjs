@@ -19,6 +19,15 @@ export function studioFromEnv(env = {}) {
   };
 }
 
+// Fuori dalla demo senza autenticazione la fattura elettronica richiede i dati reali dello studio.
+export function requireStudio(studio, { demoAllowed }) {
+  if (studio.demo && !demoAllowed) {
+    throw new FatturaPaError('Configura i dati dello studio (OPENDENTAL_STUDIO_PIVA e seguenti) prima di generare la fattura elettronica.');
+  }
+  if (!/^\d{11}$/.test(studio.vatNumber)) throw new FatturaPaError('La partita IVA dello studio deve avere 11 cifre.');
+  return studio;
+}
+
 function escape(value) {
   return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[char]);
 }
@@ -59,11 +68,20 @@ export function fatturaPaFilename(studio, sequence) {
   return 'IT' + studio.vatNumber + '_' + sequence + '.xml';
 }
 
-// Progressivo di invio alfanumerico di 5 caratteri ricavato dal numero del documento.
-export function transmissionSequence(number, credit = false) {
-  const [, year, progressive] = /^F-(\d{4})-(\d{5,})$/.exec(number) ?? [];
-  if (!year) throw new FatturaPaError('Numero di fattura non valido.');
-  return (credit ? 'N' : 'F') + year.slice(3) + Number(progressive).toString(36).toUpperCase().padStart(3, '0');
+// Progressivo di invio alfanumerico di 5 caratteri ricavato dal numero del documento (F-AAAA-N o NC-AAAA-N):
+// anno 2000–2099, tipo e progressivo fino a 299.999 occupano valori distinti in base 36, senza ripetizioni tra gli anni.
+const sequenceSlots = 300000;
+export function transmissionSequence(number) {
+  const [, kind, year, progressive] = /^(F|NC)-(20\d\d)-(\d{5,})$/.exec(number ?? '') ?? [];
+  if (!kind || Number(progressive) < 1 || Number(progressive) >= sequenceSlots) throw new FatturaPaError('Numero di documento non valido.');
+  const slot = ((Number(year) - 2000) * 2 + (kind === 'NC' ? 1 : 0)) * sequenceSlots + Number(progressive);
+  return slot.toString(36).toUpperCase().padStart(5, '0');
+}
+
+export function documentNumber(invoice, credit = false) {
+  if (!credit) return invoice.number;
+  if (!invoice.creditNumber) throw new FatturaPaError('La nota di credito non ha ancora un numero.');
+  return invoice.creditNumber;
 }
 
 export function fatturaPaXml(invoice, studio, { credit = false } = {}) {
@@ -71,7 +89,7 @@ export function fatturaPaXml(invoice, studio, { credit = false } = {}) {
   if (!credit && invoice.voidedAt) throw new FatturaPaError('La fattura è annullata: scarica la nota di credito.');
   const customer = customerFor(invoice);
   const total = invoice.lines.reduce((sum, line) => sum + line.amountCents, 0);
-  const number = credit ? invoice.number + '-NC' : invoice.number;
+  const number = documentNumber(invoice, credit);
   const date = credit ? invoice.voidedAt.slice(0, 10) : invoice.date;
   const causale = credit ? 'Storno della fattura ' + invoice.number + ': ' + clean(invoice.voidReason, 150) : clean(invoice.note, 200);
   const general = [
@@ -92,7 +110,7 @@ export function fatturaPaXml(invoice, studio, { credit = false } = {}) {
     + tag('FatturaElettronicaHeader', [
       tag('DatiTrasmissione', [
         tag('IdTrasmittente', [tag('IdPaese', 'IT'), tag('IdCodice', studio.taxCode || studio.vatNumber)]),
-        tag('ProgressivoInvio', transmissionSequence(invoice.number, credit)), tag('FormatoTrasmissione', 'FPR12'),
+        tag('ProgressivoInvio', transmissionSequence(number)), tag('FormatoTrasmissione', 'FPR12'),
         tag('CodiceDestinatario', '0000000'),
       ]),
       tag('CedentePrestatore', [

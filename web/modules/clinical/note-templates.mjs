@@ -19,8 +19,9 @@ function readTemplate(body) {
   const name = templateText(body.name, 80);
   const text = templateText(body.text, 1800);
   const prompts = promptsIn(text);
-  if (prompts.length < 1 || prompts.length > 10 || /\[\[|\]\]/u.test(text.replace(promptPattern, ''))) {
-    throw new TypeError('Inserisci da 1 a 10 campi nel formato [[Campo]].');
+  // Un modello può essere testo fisso: i campi [[Campo]] sono facoltativi, fino a 10.
+  if (prompts.length > 10 || /\[\[|\]\]/u.test(text.replace(promptPattern, ''))) {
+    throw new TypeError('Inserisci al massimo 10 campi nel formato [[Campo]].');
   }
   if (typeof active !== 'boolean') throw new TypeError('Stato del modello non valido.');
   return { name, text, active };

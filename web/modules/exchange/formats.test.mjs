@@ -99,6 +99,8 @@ test('builds an anonymous HL7 SIU batch with event types following the appointme
   ], { now: new Date(Date.UTC(2026, 11, 8)) });
   const messages = batch.split('MSH|').filter(Boolean);
   assert.equal(messages.length, 2);
+  // MSH-2: caratteri di codifica standard, con la barra di escape.
+  for (const message of messages) assert.ok(message.startsWith('^~\\&|OPENDENTAL-WEB|'), message.slice(0, 20));
   assert.match(messages[0], /SIU\^S12\^SIU_S12/);
   assert.match(messages[0], /\^\^30\^20261208090000\^20261208093000/);
   assert.match(messages[0], /PID\|1\|\|p1\^\^\^OPENDENTAL-WEB\^PI/);

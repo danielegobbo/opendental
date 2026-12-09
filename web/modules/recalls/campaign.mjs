@@ -22,6 +22,11 @@ export function planCampaign(entries, patientFor, { today, channel = 'sms', minD
       skipped.push({ ...base, reason: 'recent-contact' });
       continue;
     }
+    // Un invio simulato non è un contatto, ma blocca un nuovo messaggio della campagna nello stesso intervallo.
+    if (entry.lastCampaignAt && Date.parse(today) - Date.parse(entry.lastCampaignAt.slice(0, 10)) < minDaysSinceContact * dayMs) {
+      skipped.push({ ...base, reason: 'recent-campaign' });
+      continue;
+    }
     const address = chosen === 'sms' ? patient.phone : patient.email;
     if (!address) {
       skipped.push({ ...base, reason: chosen === 'sms' ? 'missing-phone' : 'missing-email' });

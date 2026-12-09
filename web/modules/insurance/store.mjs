@@ -242,9 +242,12 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     let statement;
     return { get: (...args) => (statement ??= db.prepare(sql)).get(...args), all: (...args) => (statement ??= db.prepare(sql)).all(...args) };
   };
+  // Addebiti di prestazioni: esclusi rimborsi, storni e movimenti stornati, come per le fatture.
+  const claimableDebit = `e.kind = 'debit' AND e.subtype IS NULL AND e.reverses_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id)`;
   const readEntry = lazy(`
-    SELECT id, kind, amount_cents AS amountCents, date, label, procedure_code AS code
-    FROM account_entries WHERE patient_id = ? AND id = ?
+    SELECT id, kind, amount_cents AS amountCents, date, label, procedure_code AS code, (${claimableDebit}) AS claimable
+    FROM account_entries e WHERE patient_id = ? AND id = ?
   `);
   const entryClaimed = db.prepare(`
     SELECT 1 FROM insurance_claim_lines AS line JOIN insurance_claims AS claim ON claim.id = line.claim_id
@@ -302,7 +305,7 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
   `);
   const readDebits = lazy(`
     SELECT id, amount_cents AS amountCents, date, label, procedure_code AS code
-    FROM account_entries WHERE patient_id = ? AND kind = 'debit' ORDER BY date DESC, created_at DESC, rowid DESC
+    FROM account_entries e WHERE patient_id = ? AND ${claimableDebit} ORDER BY date DESC, created_at DESC, rowid DESC
   `);
   const readClaimedEntries = db.prepare(`
     SELECT line.entry_id AS entryId, claim.coverage_id AS coverageId
@@ -370,9 +373,13 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     if (date < coverage.validFrom || (coverage.validTo !== null && date > coverage.validTo)) {
       throw new TypeError('La copertura non è valida alla data selezionata.');
     }
-    const rounded = Number((BigInt(totalCents) * BigInt(coverage.coverageBps) + 5000n) / 10000n);
-    const insuranceCents = coverage.limitCents === null ? rounded : Math.min(rounded, coverage.limitCents);
-    return { totalCents, insuranceCents, patientCents: totalCents - insuranceCents };
+    // Stesso calcolo della stima coordinata: franchigia e massimale annuo residui dell'anno, limite della copertura.
+    const share = shareFor(coverage, [{ code: '', amountCents: totalCents }], date.slice(0, 4));
+    const { insuranceCents, deductibleCents, annualRemainingCents } = share;
+    return {
+      totalCents, insuranceCents, patientCents: totalCents - insuranceCents,
+      ...(deductibleCents > 0 && { deductibleCents }), ...(annualRemainingCents !== null && { annualRemainingCents }),
+    };
   }
 
   function linesInput(lines) {
@@ -458,6 +465,7 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
       const entries = entryIds.map(id => {
         const entry = readEntry.get(patientId, id);
         if (!entry || entry.kind !== 'debit') throw new ClaimError(404, 'Addebito non trovato per questo paziente.');
+        if (!entry.claimable) throw new ClaimError(409, `L’addebito “${entry.label}” è stornato o non è una prestazione.`);
         if (entryClaimed.get(id, coverageId)) throw new ClaimError(409, `L’addebito “${entry.label}” è già in una pratica di questa copertura.`);
         if (entry.date < coverage.validFrom || (coverage.validTo !== null && entry.date > coverage.validTo)) {
           throw new TypeError(`La copertura non è valida alla data dell’addebito “${entry.label}”.`);

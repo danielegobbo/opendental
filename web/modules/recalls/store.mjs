@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 const terminalStatuses = new Set(['completed', 'cancelled']);
 const channels = new Set(['phone', 'email', 'sms', 'in-person', 'other']);
 const outcomes = new Set(['reached', 'no-response', 'message-left', 'other']);
+// "simulated": messaggio della campagna non recapitato. Resta nello storico ma non conta come contatto.
+const communicationOutcomesSql = [...outcomes, 'simulated'].map(value => `'${value}'`).join(', ');
 
 function requireBody(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -70,7 +72,7 @@ export function attachRecallStore(db) {
       patient_id TEXT NOT NULL REFERENCES patients(id),
       recall_id TEXT,
       channel TEXT NOT NULL CHECK (channel IN ('phone', 'email', 'sms', 'in-person', 'other')),
-      outcome TEXT NOT NULL CHECK (outcome IN ('reached', 'no-response', 'message-left', 'other')),
+      outcome TEXT NOT NULL CHECK (outcome IN (${communicationOutcomesSql})),
       note TEXT NOT NULL,
       created_at TEXT NOT NULL,
       FOREIGN KEY (patient_id, recall_id) REFERENCES patient_recalls(patient_id, id)
@@ -80,6 +82,28 @@ export function attachRecallStore(db) {
 
   db.exec('BEGIN IMMEDIATE');
   try {
+    // L'esito "simulated" (invio della campagna non recapitato) richiede di ricreare la tabella con il nuovo vincolo.
+    const communicationsSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'patient_communications'").get().sql;
+    if (!communicationsSql.includes("'simulated'")) {
+      db.exec(`CREATE TABLE patient_communications_next (
+          id TEXT PRIMARY KEY NOT NULL,
+          patient_id TEXT NOT NULL REFERENCES patients(id),
+          recall_id TEXT,
+          channel TEXT NOT NULL CHECK (channel IN ('phone', 'email', 'sms', 'in-person', 'other')),
+          outcome TEXT NOT NULL CHECK (outcome IN (${communicationOutcomesSql})),
+          note TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (patient_id, recall_id) REFERENCES patient_recalls(patient_id, id)
+        ) STRICT;
+        INSERT INTO patient_communications_next (rowid, id, patient_id, recall_id, channel, outcome, note, created_at)
+          SELECT rowid, id, patient_id, recall_id, channel, outcome, note, created_at FROM patient_communications;
+        DROP TABLE patient_communications;
+        ALTER TABLE patient_communications_next RENAME TO patient_communications;
+        CREATE INDEX IF NOT EXISTS patient_communications_patient ON patient_communications (patient_id, created_at);`);
+      // Le campagne registrate in precedenza come messaggi lasciati erano invii simulati.
+      db.prepare("UPDATE patient_communications SET outcome = 'simulated' WHERE outcome = 'message-left' AND note LIKE ?")
+        .run('%(%simul%)%');
+    }
     const existing = db.prepare('PRAGMA table_info(patient_recalls)').all().map(column => column.name);
     if (!existing.includes('interval_months')) {
       db.exec('ALTER TABLE patient_recalls ADD COLUMN interval_months INTEGER CHECK (interval_months BETWEEN 1 AND 60)');
@@ -161,16 +185,21 @@ export function attachRecallStore(db) {
   function details(patientId, recallId) {
     queueDetails ??= {
       contact: db.prepare(`SELECT created_at AS at, outcome, COUNT(*) OVER () AS total FROM patient_communications
-        WHERE patient_id = ? AND (recall_id = ? OR recall_id IS NULL) ORDER BY created_at DESC, rowid DESC LIMIT 1`),
+        WHERE patient_id = ? AND (recall_id = ? OR recall_id IS NULL) AND outcome != 'simulated'
+        ORDER BY created_at DESC, rowid DESC LIMIT 1`),
+      campaign: db.prepare(`SELECT MAX(created_at) AS at FROM patient_communications
+        WHERE patient_id = ? AND (recall_id = ? OR recall_id IS NULL) AND outcome = 'simulated'`),
       visit: db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'appointments'").get()
         ? db.prepare(`SELECT MIN(start_minute) AS start FROM appointments WHERE patient_id = ? AND status = 'scheduled'
           AND completed_at IS NULL AND start_minute >= ?`)
         : null,
     };
     const contact = queueDetails.contact.get(patientId, recallId);
+    const campaignAt = queueDetails.campaign.get(patientId, recallId).at;
     const visit = queueDetails.visit?.get(patientId, Math.floor(Date.now() / 60_000))?.start ?? null;
     return {
       ...(contact && { lastContactAt: contact.at, lastOutcome: contact.outcome, contacts: contact.total }),
+      ...(campaignAt && { lastCampaignAt: campaignAt }),
       ...(visit !== null && { nextAppointmentAt: new Date(visit * 60_000).toISOString() }),
     };
   }
@@ -302,11 +331,11 @@ export function attachRecallStore(db) {
     }
   }
 
-  function addCommunication(patientId, body) {
+  function addCommunication(patientId, body, { simulated = false } = {}) {
     requireBody(body);
     const { channel, outcome, recallId = null } = body;
     if (!channels.has(channel)) throw new TypeError('Scegli un canale di comunicazione valido.');
-    if (!outcomes.has(outcome)) throw new TypeError('Scegli un esito della comunicazione valido.');
+    if (!(simulated ? outcome === 'simulated' : outcomes.has(outcome))) throw new TypeError('Scegli un esito della comunicazione valido.');
     const note = communicationNote(body.note);
     if (recallId !== null && (typeof recallId !== 'string' || !findRecall.get(patientId, recallId))) {
       throw new TypeError('Il richiamo selezionato non è disponibile per questo paziente.');
@@ -317,7 +346,7 @@ export function attachRecallStore(db) {
   }
 
   // Registra lo stesso contatto per più richiami della lista, tutto o niente.
-  function addCommunications(body) {
+  function addCommunications(body, { simulated = false } = {}) {
     requireBody(body);
     if (!Array.isArray(body.entries) || body.entries.length < 1 || body.entries.length > 100) {
       throw new TypeError('Seleziona da 1 a 100 richiami.');
@@ -326,7 +355,7 @@ export function attachRecallStore(db) {
     try {
       const saved = body.entries.map(entry => {
         if (!entry || typeof entry.patientId !== 'string') throw new TypeError('Richiamo selezionato non valido.');
-        return addCommunication(entry.patientId, { channel: entry.channel ?? body.channel, outcome: body.outcome, note: body.note, recallId: entry.recallId });
+        return addCommunication(entry.patientId, { channel: entry.channel ?? body.channel, outcome: body.outcome, note: body.note, recallId: entry.recallId }, { simulated });
       });
       db.exec('COMMIT');
       return saved.length;

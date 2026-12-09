@@ -234,6 +234,13 @@ test('queues an authorized SMS, retries through a fake gateway and accepts patie
   assert.equal(sent.length, 2);
   assert.equal(sent[1].key, sent[0].key);
   assert.equal(sent[1].to, '+12025550123');
+  // L'orario del promemoria è nel fuso dello studio (predefinito Europe/Rome), senza riferimento all'UTC.
+  const local = new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Rome' })
+    .format((now + 90) * 60_000);
+  assert.ok(sent[1].text.includes(local), sent[1].text);
+  assert.doesNotMatch(sent[1].text, /UTC/);
+  assert.throws(() => createReminderSender({ endpoint: 'https://gateway.example.test/send', key: 'k', publicOrigin: origin,
+    timeZone: 'Marte/Base' }), /fuso orario/);
   const token = new URL(sent[1].text.split(' ').at(-1)).hash.slice(1);
   assert.equal((await request('/confirm-appointment')).status, 200);
   const confirm = () => request('/confirm-appointment', { method: 'POST', body: { token } });
@@ -693,14 +700,18 @@ test('protects the app and every API, isolates roles and audits direct denials a
   assert.equal((await request(path + '/clinical', { role: 'clinico' })).status, 200);
   assert.equal((await request('/api/agenda', { role: 'clinico', method: 'POST', body: appointment })).status, 403);
   assert.equal((await request(path + '/exchange.json', { role: 'clinico' })).status, 403);
-  assert.equal((await request(path + '/exchange.json', { role: 'export' })).status, 200);
+  // Il file completo contiene appuntamenti e prestazioni: il solo ruolo di esportazione non basta.
+  assert.equal((await request(path + '/exchange.json', { role: 'export' })).status, 403);
+  const fhir = await request(path + '/exchange.fhir.json', { role: 'export' });
+  assert.equal(fhir.status, 200);
+  assert.deepEqual(fhir.data.entry.map(item => item.resource.resourceType), ['Patient']);
   assert.deepEqual((await request(path, { role: 'billing' })).data.appointments, []);
   assert.equal((await request('/api/audit', { role: 'clinico' })).status, 403);
   assert.equal((await request('/api/new-feature', { role: 'admin' })).status, 403);
   const audit = (await request('/api/audit', { role: 'admin' })).data.events;
   assert.ok(audit.some(entry => entry.actor === 'reception-subject' && entry.operation === 'clinical:read' && entry.status === 403));
   assert.ok(audit.some(entry => entry.actor === 'clinico-subject' && entry.operation === 'clinical:read' && entry.status === 200));
-  assert.ok(audit.some(entry => entry.actor === 'esportazione-subject' && entry.operation === 'exchange:read' && entry.status === 200));
+  assert.ok(audit.some(entry => entry.actor === 'esportazione-subject' && entry.operation === 'exchange:read' && entry.status === 403));
   assert.doesNotMatch(JSON.stringify(audit), /Ada|Demo|X-Roles/);
 });
 
@@ -1067,4 +1078,20 @@ test('flags actors opening many records in one hour, off-hours activity and repe
   assert.ok(kinds.includes('off-hours:notturno'));
   assert.equal(audit.alerts({ from: '2026-12-02T00:00:00.000Z', to: '2026-12-02T01:00:00.000Z' }).length, 0);
   db.close();
+});
+
+test('refuses FatturaPA with the fictitious studio data when the server is authenticated', async context => {
+  const request = await setup(context);
+  const { data: { patient } } = await request('/api/patients', { role: 'reception', method: 'POST',
+    body: { firstName: 'Ana', lastName: 'Demo' } });
+  const account = '/api/patients/' + patient.id + '/account';
+  const charge = await request(account, { role: 'billing', method: 'POST',
+    body: { kind: 'debit', amountCents: 9000, date: '2026-03-01', label: 'Corona' } });
+  assert.equal(charge.status, 201);
+  const issued = await request(account + '/invoices', { role: 'billing', method: 'POST',
+    body: { entryIds: [charge.data.entries[0].id], date: '2026-03-02', holderTaxCode: 'DMOANA90A01F205X' } });
+  assert.equal(issued.status, 201);
+  const xml = await request(account + '/invoices/' + issued.data.invoices[0].id + '/fatturapa.xml', { role: 'billing' });
+  assert.equal(xml.status, 409);
+  assert.match(xml.data.error, /Configura i dati dello studio/);
 });

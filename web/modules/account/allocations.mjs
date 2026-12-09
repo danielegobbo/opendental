@@ -15,7 +15,10 @@ export function attachAllocations(db, write) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS account_allocations_debit ON account_allocations(debit_id);
   `);
-  const entry = db.prepare(`SELECT kind, amount_cents AS amount FROM account_entries WHERE patient_id = ? AND id = ?`);
+  const entry = db.prepare(`SELECT e.kind, e.amount_cents AS amount, e.reverses_id AS reversesId,
+    EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id) AS reversed
+    FROM account_entries e WHERE e.patient_id = ? AND e.id = ?`);
+  const releaseEntry = db.prepare('DELETE FROM account_allocations WHERE payment_id = ? OR debit_id = ?');
   const current = db.prepare('SELECT amount_cents AS amount FROM account_allocations WHERE payment_id = ? AND debit_id = ?');
   const paid = db.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS total FROM account_allocations WHERE payment_id = ?');
   const received = db.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS total FROM account_allocations WHERE debit_id = ?');
@@ -39,6 +42,9 @@ export function attachAllocations(db, write) {
       if (payment?.kind !== 'payment' || debit?.kind !== 'debit') {
         throw new AllocationError(404, 'Pagamento o addebito non trovato nel conto del paziente.');
       }
+      if (amountCents > 0 && [payment, debit].some(row => row.reversesId !== null || row.reversed)) {
+        throw new AllocationError(409, 'Un movimento stornato o di storno non si può imputare.');
+      }
       const previous = current.get(paymentId, debitId)?.amount ?? 0;
       if (previous === amountCents) return;
       if (previous !== expectedCents) throw new AllocationError(409, 'L’imputazione è cambiata. Aggiorna il conto e riprova.');
@@ -51,5 +57,8 @@ export function attachAllocations(db, write) {
     });
   }
 
-  return { apply, list: patientId => list.all(patientId) };
+  // Chiamata nella transazione dello storno: il movimento stornato non copre più né riceve imputazioni.
+  const release = entryId => releaseEntry.run(entryId, entryId).changes;
+
+  return { apply, release, list: patientId => list.all(patientId) };
 }

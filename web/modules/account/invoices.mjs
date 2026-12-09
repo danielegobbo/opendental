@@ -56,6 +56,21 @@ export function attachInvoices(db, write) {
   for (const column of ['holder_street', 'holder_postal_code', 'holder_city', 'holder_country']) {
     if (!invoiceColumns.has(column)) db.exec(`ALTER TABLE account_invoices ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
   }
+  // Nota di credito: numerazione propria per anno (NC-AAAA-NNNNN), assegnata all'annullamento.
+  if (!invoiceColumns.has('credit_number')) {
+    write(() => {
+      db.exec('ALTER TABLE account_invoices ADD COLUMN credit_number TEXT');
+      const voided = db.prepare('SELECT id, voided_at AS voidedAt FROM account_invoices WHERE voided_at IS NOT NULL ORDER BY voided_at, rowid').all();
+      const counters = new Map();
+      const assign = db.prepare('UPDATE account_invoices SET credit_number = ? WHERE id = ?');
+      for (const { id, voidedAt } of voided) {
+        const year = voidedAt.slice(0, 4);
+        counters.set(year, (counters.get(year) ?? 0) + 1);
+        assign.run('NC-' + year + '-' + String(counters.get(year)).padStart(5, '0'), id);
+      }
+    });
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS account_invoices_credit ON account_invoices (credit_number) WHERE credit_number IS NOT NULL');
   const invoiceable = db.prepare(`
     SELECT e.id, e.date, e.label, e.amount_cents AS amountCents FROM account_entries e
     WHERE e.patient_id = ? AND e.kind = 'debit' AND e.subtype IS NULL AND e.reverses_id IS NULL
@@ -66,10 +81,14 @@ export function attachInvoices(db, write) {
   const readInvoices = db.prepare(`SELECT id, number, date, total_cents AS totalCents, holder_name AS holderName,
     holder_tax_code AS holderTaxCode, holder_address AS holderAddress, holder_street AS holderStreet,
     holder_postal_code AS holderPostalCode, holder_city AS holderCity, holder_country AS holderCountry, note, created_at AS createdAt, voided_at AS voidedAt,
-    void_reason AS voidReason, version FROM account_invoices WHERE patient_id = ? ORDER BY date DESC, number DESC`);
+    void_reason AS voidReason, credit_number AS creditNumber, version FROM account_invoices WHERE patient_id = ?
+    ORDER BY date DESC, LENGTH(number) DESC, number DESC`);
   const readLines = db.prepare(`SELECT entry_id AS entryId, date, label, amount_cents AS amountCents
     FROM account_invoice_lines WHERE invoice_id = ? ORDER BY position`);
-  const lastNumber = db.prepare('SELECT number FROM account_invoices WHERE number LIKE ? ORDER BY LENGTH(number) DESC, number DESC LIMIT 1');
+  const lastNumber = db.prepare('SELECT number, date FROM account_invoices WHERE number LIKE ? ORDER BY LENGTH(number) DESC, number DESC LIMIT 1');
+  const lastCredit = db.prepare(`SELECT credit_number AS number FROM account_invoices WHERE credit_number LIKE ?
+    ORDER BY LENGTH(credit_number) DESC, credit_number DESC LIMIT 1`);
+  const setCredit = db.prepare('UPDATE account_invoices SET credit_number = ? WHERE id = ?');
   let holder;
   const holderSql = `SELECT p.first_name || ' ' || p.last_name AS name,
     TRIM(COALESCE(r.address, '') || ' ' || COALESCE(r.postal_code, '') || ' ' || COALESCE(r.city, '')) AS address,
@@ -86,9 +105,10 @@ export function attachInvoices(db, write) {
 
   function list(patientId) {
     return {
-      invoices: readInvoices.all(patientId).map(({ voidedAt, voidReason, ...row }) => ({
+      invoices: readInvoices.all(patientId).map(({ voidedAt, voidReason, creditNumber, ...row }) => ({
         ...row, lines: readLines.all(row.id).map(line => ({ ...line })),
         ...(voidedAt !== null && { voidedAt, voidReason }),
+        ...(creditNumber !== null && { creditNumber }),
       })),
       invoiceable: invoiceable.all(patientId).map(row => ({ ...row })),
     };
@@ -98,6 +118,7 @@ export function attachInvoices(db, write) {
     if (!body || typeof body !== 'object') throw new TypeError('Inserisci i dati della fattura.');
     const { entryIds, date } = body;
     requireDate(date);
+    if (date > new Date().toISOString().slice(0, 10)) throw new TypeError('La data della fattura non può essere futura.');
     if (!Array.isArray(entryIds) || entryIds.length < 1 || entryIds.length > 50 || new Set(entryIds).size !== entryIds.length
       || entryIds.some(id => typeof id !== 'string')) {
       throw new TypeError('Seleziona da 1 a 50 addebiti diversi da fatturare.');
@@ -114,8 +135,12 @@ export function attachInvoices(db, write) {
       }).sort((a, b) => a.date.localeCompare(b.date));
       if (lines.some(line => line.date > date)) throw new TypeError('La data della fattura non può precedere gli addebiti.');
       const year = date.slice(0, 4);
-      const previous = lastNumber.get('F-' + year + '-%')?.number;
-      const number = 'F-' + year + '-' + String((previous ? Number(previous.slice(7)) : 0) + 1).padStart(5, '0');
+      const previous = lastNumber.get('F-' + year + '-%');
+      // La numerazione dell'anno segue l'ordine cronologico: nessuna fattura con data anteriore all'ultima emessa.
+      if (previous && date < previous.date) {
+        throw new InvoiceError(409, `La data non può precedere l’ultima fattura dell’anno (${previous.number} del ${previous.date}).`);
+      }
+      const number = 'F-' + year + '-' + String((previous ? Number(previous.number.slice(7)) : 0) + 1).padStart(5, '0');
       const owner = holder.get(patientId);
       const id = randomUUID();
       insert.run(id, patientId, number, date, lines.reduce((sum, line) => sum + line.amountCents, 0),
@@ -130,8 +155,16 @@ export function attachInvoices(db, write) {
     const reason = text(body?.reason, 'Motivo', 300);
     if (!reason) throw new TypeError('Indica il motivo dell’annullamento.');
     if (!Number.isSafeInteger(body.version)) throw new TypeError('Versione della fattura non valida.');
-    if (voidOne.run(new Date().toISOString(), reason, patientId, invoiceId, body.version).changes) return 'voided';
-    return exists.get(patientId, invoiceId) ? 'stale' : 'missing';
+    return write(() => {
+      const now = new Date().toISOString();
+      if (!voidOne.run(now, reason, patientId, invoiceId, body.version).changes) {
+        return exists.get(patientId, invoiceId) ? 'stale' : 'missing';
+      }
+      const prefix = 'NC-' + now.slice(0, 4) + '-';
+      const last = lastCredit.get(prefix + '%')?.number;
+      setCredit.run(prefix + String((last ? Number(last.slice(prefix.length)) : 0) + 1).padStart(5, '0'), invoiceId);
+      return 'voided';
+    });
   }
 
   function get(patientId, invoiceId) {

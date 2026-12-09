@@ -220,7 +220,7 @@ export function hl7Siu(rows, { now = new Date() } = {}) {
     const [event, status] = siuEvents[row.status] ?? siuEvents.scheduled;
     const start = new Date(row.beginsAt);
     const segments = [
-      ['MSH', '^~\&', 'OPENDENTAL-WEB', 'DEMO', '', '', stamp, '', `SIU^${event}^SIU_S12`, stamp + String(index + 1).padStart(4, '0'), 'P', '2.5'],
+      ['MSH', '^~\\&', 'OPENDENTAL-WEB', 'DEMO', '', '', stamp, '', `SIU^${event}^SIU_S12`, stamp + String(index + 1).padStart(4, '0'), 'P', '2.5'],
       ['SCH', hl7Escape(row.id), '', '', '', '', '', '', '', String(row.durationMinutes), 'min',
         `^^${row.durationMinutes}^${hl7Time(start)}^${hl7Time(new Date(start.getTime() + row.durationMinutes * 60_000))}`,
         '', '', '', '', '', '', '', '', '', '', '', '', '', status],

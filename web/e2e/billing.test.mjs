@@ -37,7 +37,7 @@ test('visit to invoice: complete a planned visit, charge it, issue the invoice a
   await page.locator('#account-invoice-form button[type="submit"]').click();
   await page.locator('#account-invoice-feedback').getByText('Fattura emessa.').waitFor();
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'FatturaPA XML' }).click()]);
-  assert.match(download.suggestedFilename(), /^IT01234567890_F\d{4}\.xml$/);
+  assert.match(download.suggestedFilename(), /^IT01234567890_[0-9A-Z]{5}\.xml$/);
   const xml = await (await download.createReadStream()).toArray().then(chunks => Buffer.concat(chunks).toString('utf8'));
   for (const fragment of ['<TipoDocumento>TD01</TipoDocumento>', '<CodiceFiscale>PRVNAA90A41F205X</CodiceFiscale>',
     '<CAP>20100</CAP>', '<ImportoTotaleDocumento>90.00</ImportoTotaleDocumento>', '<BolloVirtuale>SI</BolloVirtuale>']) {

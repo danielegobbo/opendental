@@ -43,6 +43,9 @@ test('accepts a proposal once with the expected version and scoped patient', t =
   }
   const [accepted] = store.list(patient.id);
   assert.equal(accepted.version, 2);
+  // Anche senza canale indicato l'accettazione registra chi l'ha eseguita.
+  assert.equal(accepted.acceptedBy, 'Demo locale');
+  assert.equal(accepted.acceptanceChannel, undefined);
   assert.equal(accepted.status, 'accepted');
   assert.ok(accepted.acceptedAt);
   assert.equal(accepted.totalCents, plan.totalCents);

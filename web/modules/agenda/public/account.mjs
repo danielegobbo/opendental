@@ -546,7 +546,8 @@ export function mountAccount({ request, container, onPatient }) {
       const item = document.createElement('li');
       if (invoice.voidedAt) item.classList.add('account-invoice-void');
       item.append(cell('span', invoice.number + ' · ' + day.format(new Date(invoice.date + 'T00:00:00Z')) + ' · ' + invoice.holderName
-        + ' · ' + formatAmount(invoice.totalCents) + (invoice.voidedAt ? ' · ' + t('Annullata: {0}', invoice.voidReason) : '')));
+        + ' · ' + formatAmount(invoice.totalCents) + (invoice.voidedAt ? ' · ' + t('Annullata: {0}', invoice.voidReason) : '')
+        + (invoice.creditNumber ? ' · ' + t('Nota di credito {0}', invoice.creditNumber) : '')));
       const print = cell('button', t('Stampa'));
       print.type = 'button';
       print.addEventListener('click', () => printInvoice(invoice));

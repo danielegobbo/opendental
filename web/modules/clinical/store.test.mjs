@@ -33,11 +33,17 @@ test('stores versioned, archivable note templates and fills the draft only after
   const { chart, first, second } = openChart(t);
   const { noteTemplates } = chart;
   const body = { name: 'Visita fittizia', text: 'Osservazione: [[Osservazione]]\nVerifica: [[Verifica]]\nRipresa: [[Osservazione]]' };
-  for (const text of ['nessun campo', 'manca [[Verifica]', '[[<tag>]]', '[[ ]]', '[[Campo]]\u0000']) {
+  for (const text of ['manca [[Verifica]', '[[<tag>]]', '[[ ]]', '[[Campo]]\u0000',
+    Array.from({ length: 11 }, (_, index) => `[[Campo ${index}]]`).join(' ')]) {
     assert.throws(() => noteTemplates.create({ ...body, text }), TypeError);
   }
   noteTemplates.create(body);
-  const [template] = noteTemplates.list();
+  // Un modello di solo testo fisso è ammesso e si inserisce senza risposte.
+  noteTemplates.create({ name: 'Testo fisso', text: 'Igiene eseguita senza complicanze.' });
+  const fixed = noteTemplates.list().find(item => item.name === 'Testo fisso');
+  assert.deepEqual(fixed.prompts, []);
+  assert.equal(fillNoteTemplate(fixed, new Map()), 'Igiene eseguita senza complicanze.');
+  const template = noteTemplates.list().find(item => item.name === body.name);
   assert.deepEqual(template, { ...body, id: template.id, active: true, version: 1, prompts: ['Osservazione', 'Verifica'] });
   assert.equal(fillNoteTemplate(template, new Map([['Osservazione', 'Fittizia']])), null);
   assert.equal(fillNoteTemplate(template, new Map([['Osservazione', ' '], ['Verifica', 'Sì']])), null);
@@ -48,9 +54,9 @@ test('stores versioned, archivable note templates and fills the draft only after
   assert.equal(noteTemplates.update(template.id, { ...body, active: false, version: 1 }), 'updated');
   assert.equal(noteTemplates.update(template.id, { ...body, version: 1 }), 'stale');
   assert.equal(noteTemplates.update('unknown', { ...body, version: 1 }), 'missing');
-  assert.equal(noteTemplates.list()[0].active, false);
+  assert.equal(noteTemplates.list().find(item => item.id === template.id).active, false);
   assert.equal(noteTemplates.update(template.id, { ...body, active: true, version: 2 }), 'updated');
-  assert.equal(noteTemplates.list()[0].version, 3);
+  assert.equal(noteTemplates.list().find(item => item.id === template.id).version, 3);
 });
 
 test('creates a profile once, updates matching versions and leaves other patients untouched', t => {

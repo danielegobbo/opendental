@@ -205,7 +205,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
       if (!plans.has(row.id)) {
         plans.set(row.id, {
           ...row, ...(declinedAt !== null && { status: 'declined', declinedAt, declineReason }),
-          ...(acceptedBy !== null && { acceptedBy, acceptanceChannel }),
+          ...(acceptedBy !== null && { acceptedBy }), ...(acceptanceChannel !== null && { acceptanceChannel }),
           ...(alternativeFor !== null && { alternativeFor }), ...(hasSignature && { hasSignature: true }), lines: [], totalCents: 0,
         });
       }
@@ -304,7 +304,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
       const accepted = acceptedInGroup.get(patientId, source, source);
       if (accepted && accepted.id !== planId) return 'alternative-accepted';
       const current = signed && list(patientId).find(plan => plan.id === planId);
-      const result = acceptProposed.run(new Date().toISOString(), channel ? actor : null, channel, patientId, planId, version);
+      const result = acceptProposed.run(new Date().toISOString(), actor, channel, patientId, planId, version);
       if (result.changes === 1) {
         if (signed) {
           const { id, title, lines, totalCents } = current;

@@ -314,3 +314,56 @@ test('maintains a carrier directory with versioned edits, unique active names an
   assert.equal(carriers.list({ archived: true })[0].archived, true);
   db.close();
 });
+
+test('the payment plan counts only the patient own net payments, without insurance payments, reversals or refunds', t => {
+  const { account, insurance, patient, charge } = open(t);
+  const today = new Date().toISOString().slice(0, 10);
+  const coverage = insurance.add(patient, { insurer: 'Demo', coverageBps: 8000, validFrom: '2020-01-01' });
+  const visit = account.add(patient, { kind: 'debit', amountCents: 10000, date: today, label: 'Piano di cure' });
+  account.paymentPlans.create(patient, { totalCents: 9000, installments: 3, firstDue: today });
+  const claim = insurance.createClaim(patient, { coverageId: coverage.id, entryIds: [visit.id] });
+  insurance.changeClaimStatus(patient, claim, { action: 'send', version: 1 });
+  insurance.changeClaimStatus(patient, claim, { action: 'pay', version: 2, paidCents: 5000, date: today });
+  const paid = () => account.paymentPlans.list(patient, today)[0].paidCents;
+  assert.equal(paid(), 0);
+  account.add(patient, { kind: 'payment', amountCents: 4000, date: today, label: 'Rata', method: 'cash' });
+  const wrong = account.add(patient, { kind: 'payment', amountCents: 2500, date: today, label: 'Rata errata', method: 'card' });
+  assert.equal(paid(), 6500);
+  account.reverse(patient, wrong.id, { note: 'Importo errato' });
+  assert.equal(paid(), 4000);
+  account.add(patient, { kind: 'refund', amountCents: 1000, date: today, label: 'Rimborso', method: 'cash', note: 'Anticipo restituito' });
+  assert.equal(paid(), 3000);
+  account.add(patient, { kind: 'refund', amountCents: 5000, date: today, label: 'Rimborso', method: 'cash', note: 'Eccedenza' });
+  assert.equal(paid(), 0);
+});
+
+test('claims refuse reversed charges, refunds and reversal entries', t => {
+  const { account, insurance, patient, charge } = open(t);
+  const coverage = insurance.add(patient, { insurer: 'Demo', coverageBps: 8000, validFrom: '2026-01-01' });
+  const kept = charge(4000);
+  const reversed = account.add(patient, { kind: 'debit', amountCents: 3000, date: '2026-03-10', label: 'Errato' });
+  account.reverse(patient, reversed.id, { note: 'Addebito errato', date: '2026-03-11' });
+  const payment = account.add(patient, { kind: 'payment', amountCents: 1000, date: '2026-03-10', label: 'Acconto' });
+  const reversal = account.reverse(patient, payment.id, { note: 'Pagamento errato', date: '2026-03-11' });
+  const refund = account.add(patient, { kind: 'refund', amountCents: 500, date: '2026-03-12', label: 'Rimborso', note: 'Rimborso' });
+  assert.deepEqual(insurance.claimable(patient).map(entry => entry.id), [kept.id]);
+  for (const id of [reversed.id, reversal.id, refund.id]) {
+    assert.throws(() => insurance.createClaim(patient, { coverageId: coverage.id, entryIds: [id] }), error => error.status === 409);
+  }
+  assert.ok(insurance.createClaim(patient, { coverageId: coverage.id, entryIds: [kept.id] }));
+});
+
+test('the simple estimate applies deductible, annual maximum already used and limit like the coordinated one', t => {
+  const { insurance, patient, charge } = open(t);
+  const coverage = insurance.add(patient, { insurer: 'Demo', coverageBps: 8000, validFrom: '2026-01-01',
+    deductibleCents: 1000, annualMaxCents: 5000 });
+  const body = { coverageId: coverage.id, date: '2026-06-01', totalCents: 6000 };
+  assert.deepEqual(insurance.estimate(patient, body),
+    { totalCents: 6000, insuranceCents: 4000, patientCents: 2000, deductibleCents: 1000, annualRemainingCents: 5000 });
+  assert.equal(insurance.estimate(patient, body).insuranceCents,
+    insurance.estimateCoordinated(patient, { date: '2026-06-01', lines: [{ code: 'DEMO-VISITA', amountCents: 6000 }] }).insuranceCents);
+  // La pratica in bozza impegna franchigia e 4.000 del massimale: restano 1.000 di beneficio.
+  insurance.createClaim(patient, { coverageId: coverage.id, entryIds: [charge(6000, '2026-03-10', 'DEMO-RESTAURO').id] });
+  assert.deepEqual(insurance.estimate(patient, body),
+    { totalCents: 6000, insuranceCents: 1000, patientCents: 5000, annualRemainingCents: 1000 });
+});

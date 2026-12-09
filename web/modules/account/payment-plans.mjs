@@ -57,8 +57,23 @@ export function attachPaymentPlans(db, write) {
   const read = db.prepare(`SELECT id, total_cents AS totalCents, installments, first_due AS firstDue, start_date AS startDate, note, status,
     created_at AS createdAt, version FROM account_payment_plans WHERE patient_id = ? ORDER BY created_at DESC, rowid DESC`);
   const activeCount = db.prepare("SELECT COUNT(*) AS total FROM account_payment_plans WHERE patient_id = ? AND status = 'active'");
-  const paidSince = db.prepare(`SELECT COALESCE(SUM(amount_cents), 0) AS total FROM account_entries
-    WHERE patient_id = ? AND kind = 'payment' AND subtype IS NULL AND date >= ?`);
+  // Versato dal paziente: pagamenti propri meno rimborsi. Esclusi storni, movimenti stornati e incassi delle pratiche assicurative.
+  const paidSql = insurance => `SELECT COALESCE(SUM(CASE e.kind WHEN 'payment' THEN e.amount_cents ELSE -e.amount_cents END), 0) AS total
+    FROM account_entries e
+    WHERE e.patient_id = ? AND e.date >= ? AND e.reverses_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id)
+      AND ((e.kind = 'payment' AND e.subtype IS NULL) OR (e.kind = 'debit' AND e.subtype = 'refund'))
+      ${insurance ? 'AND NOT EXISTS (SELECT 1 FROM insurance_claims c WHERE c.payment_entry_id = e.id)' : ''}`;
+  const insuranceTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'insurance_claims'");
+  let paidStatement;
+  const paidSince = {
+    // La tabella delle pratiche appartiene ad Assicurazioni, che può essere collegata dopo questo modulo.
+    get(...args) {
+      paidStatement ??= insuranceTable.get() ? db.prepare(paidSql(true)) : null;
+      const total = (paidStatement ?? db.prepare(paidSql(false))).get(...args).total;
+      return { total: Math.max(0, total) };
+    },
+  };
   const close = db.prepare(`UPDATE account_payment_plans SET status = 'closed', version = version + 1
     WHERE patient_id = ? AND id = ? AND version = ? AND status = 'active'`);
   const exists = db.prepare('SELECT 1 FROM account_payment_plans WHERE patient_id = ? AND id = ?');

@@ -213,6 +213,8 @@ export function mountTreatment({ request, container, onBook }) {
         if (plan.acceptanceChannel && plan.acceptedBy) {
           footer.append(node('p', t('Accettazione registrata da {0} · {1}', plan.acceptedBy,
             t(acceptanceLabels[plan.acceptanceChannel])), 'muted'));
+        } else if (plan.acceptedBy) {
+          footer.append(node('p', t('Accettazione registrata da {0}', plan.acceptedBy), 'muted'));
         }
         if (onBook && bookablePlans.has(plan.id)) {
           const book = node('button', t('Prenota appuntamento'));

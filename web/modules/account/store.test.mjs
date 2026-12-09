@@ -169,3 +169,46 @@ test('receipt numbers keep counting after 99999 in the same year', t => {
   assert.ok(accounts.get(first).entries.some(entry => entry.receiptNumber === 'R-2026-100001'));
   assert.ok(next);
 });
+
+test('a reversal releases its allocations and reversed entries cannot be allocated again', t => {
+  const { accounts, first } = openAccounts(t);
+  const charge = accounts.add(first, { ...debit, date: '2026-03-01' });
+  const payment = accounts.add(first, { kind: 'payment', amountCents: 500, date: '2026-03-02', label: 'Acconto' });
+  accounts.allocations.apply(first, { paymentId: payment.id, debitId: charge.id, amountCents: 500, expectedCents: 0 });
+  assert.equal(accounts.allocations.list(first).length, 1);
+  const reversal = accounts.reverse(first, payment.id, { note: 'Pagamento errato', date: '2026-03-03' });
+  assert.deepEqual(accounts.allocations.list(first), []);
+  for (const paymentId of [payment.id, reversal.id]) {
+    assert.throws(() => accounts.allocations.apply(first, { paymentId, debitId: charge.id, amountCents: 100, expectedCents: 0 }),
+      error => error.status === 409 || error.status === 404);
+  }
+  const other = accounts.add(first, { kind: 'payment', amountCents: 300, date: '2026-03-04', label: 'Saldo' });
+  accounts.reverse(first, charge.id, { note: 'Addebito errato', date: '2026-03-05' });
+  assert.throws(() => accounts.allocations.apply(first, { paymentId: other.id, debitId: charge.id, amountCents: 100, expectedCents: 0 }),
+    error => error.status === 409);
+});
+
+test('invoices keep the yearly numbering chronological and void them with their own credit note number', async t => {
+  const { createAgendaStore } = await import('../agenda/store.mjs');
+  const store = createAgendaStore();
+  t.after(() => store.close());
+  const patient = store.patientRegistry.register({ firstName: 'Ana', lastName: 'Demo' }).id;
+  for (const date of ['2026-01-10', '2026-01-11', '2026-01-12']) {
+    store.account.add(patient, { kind: 'debit', amountCents: 5000, date, label: 'Visita' });
+  }
+  const [one, two, three] = store.account.invoices.list(patient).invoiceable;
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  assert.throws(() => store.account.invoices.create(patient, { entryIds: [one.id], date: tomorrow }), /futura/);
+  assert.equal(store.account.invoices.create(patient, { entryIds: [two.id], date: '2026-02-10' }), 'F-2026-00001');
+  assert.throws(() => store.account.invoices.create(patient, { entryIds: [one.id], date: '2026-02-09' }),
+    error => error.status === 409 && /F-2026-00001/.test(error.message));
+  assert.equal(store.account.invoices.create(patient, { entryIds: [one.id], date: '2026-02-10' }), 'F-2026-00002');
+  assert.equal(store.account.invoices.create(patient, { entryIds: [three.id], date: '2026-02-11' }), 'F-2026-00003');
+  const year = new Date().toISOString().slice(0, 4);
+  for (const [number, credit] of [['F-2026-00001', 1], ['F-2026-00003', 2]]) {
+    const invoice = store.account.invoices.list(patient).invoices.find(item => item.number === number);
+    assert.equal(store.account.invoices.void(patient, invoice.id, { reason: 'Prova', version: invoice.version }), 'voided');
+    assert.equal(store.account.invoices.get(patient, invoice.id).creditNumber, `NC-${year}-0000${credit}`);
+  }
+  assert.equal(store.account.invoices.list(patient).invoices.find(item => item.number === 'F-2026-00002').creditNumber, undefined);
+});

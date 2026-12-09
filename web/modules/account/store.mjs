@@ -303,6 +303,7 @@ export function attachAccountStore(db) {
       if (original.reversedBy) throw new AccountEntryError(409, 'Il movimento è già stato stornato.');
       if (date < original.date) throw new TypeError('La data dello storno non può precedere il movimento.');
       const kind = original.kind === 'debit' ? 'payment' : 'debit';
+      allocations.release(original.id);
       const entry = record(patientId, { kind, amountCents: original.amountCents, date, label: 'Storno: ' + original.label.slice(0, 112) });
       return extras(entry, { subtype: kind === 'payment' ? 'adjustment' : 'refund', reversesId: original.id, note });
     });
