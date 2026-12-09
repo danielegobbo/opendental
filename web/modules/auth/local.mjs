@@ -9,7 +9,10 @@ const usernamePattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const hashPattern = /^([a-f0-9]{32}):([a-f0-9]{128})$/;
 const passwordLimit = 256;
 const attemptWindow = 5 * 60_000;
+// Il limite stretto vale per nome utente e indirizzo: da un altro indirizzo non si blocca l'utente legittimo.
+// Il limite per il solo nome utente è più largo e frena i tentativi distribuiti.
 const attemptLimit = 5;
+const accountAttemptLimit = 30;
 const attemptCapacity = 1024;
 const scryptOptions = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 
@@ -67,23 +70,30 @@ export function createLocalAuth(accounts, { now = Date.now, idleTimeout, require
     const { username, password, code } = credentials ?? {};
     const normalized = typeof username === 'string' ? username.trim().toLowerCase() : '';
     const account = users.get(normalized);
-    const key = usernamePattern.test(normalized) ? normalized : null;
+    const name = usernamePattern.test(normalized) ? normalized : null;
+    const key = name + '|' + (request.socket?.remoteAddress ?? '');
+    const accountKey = name + '|*';
     const startedAt = now();
-    let attempt = attempts.get(key);
-    if (inFlight >= 3 || (!attempt && attempts.size >= attemptCapacity)) {
+    const tracked = [[key, attemptLimit], [accountKey, accountAttemptLimit]];
+    if (inFlight >= 3 || (tracked.some(([item]) => !attempts.has(item)) && attempts.size >= attemptCapacity - 1)) {
       expires(attempts, startedAt);
-      if (inFlight >= 3 || attempts.size >= attemptCapacity) {
+      if (inFlight >= 3 || attempts.size >= attemptCapacity - 1) {
         throw new AuthHttpError(429, 'Troppi tentativi di accesso. Riprova tra qualche minuto.');
       }
     }
-    if (!attempt || attempt.expiresAt <= startedAt) {
-      attempt = { count: 0, expiresAt: startedAt + attemptWindow };
-      attempts.set(key, attempt);
-    }
-    if (attempt.count >= attemptLimit) {
+    const counters = tracked.map(([item, limit]) => {
+      let counter = attempts.get(item);
+      if (!counter || counter.expiresAt <= startedAt) {
+        counter = { count: 0, expiresAt: startedAt + attemptWindow };
+        attempts.set(item, counter);
+      }
+      return [item, counter, limit];
+    });
+    if (counters.some(([, counter, limit]) => counter.count >= limit)) {
       throw new AuthHttpError(429, 'Troppi tentativi di accesso. Riprova tra qualche minuto.');
     }
-    attempt.count += 1;
+    for (const [, counter] of counters) counter.count += 1;
+    const [[, attempt]] = counters;
     inFlight += 1;
     const record = account ?? unknownAccount;
     try {
@@ -102,6 +112,8 @@ export function createLocalAuth(accounts, { now = Date.now, idleTimeout, require
         usedSteps.set(normalized, step);
       }
       if (attempts.get(key) === attempt) attempts.delete(key);
+      const accountCounter = attempts.get(accountKey);
+      if (accountCounter) accountCounter.count = Math.max(0, accountCounter.count - 1);
       const issuedAt = now();
       sessions.start(request, response, account.user, issuedAt + sessionLifetime, issuedAt);
       response.writeHead(204).end();

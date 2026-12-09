@@ -471,7 +471,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         response.once('finish', () => audit({
           actor: auth ? user?.sub : 'demo',
           operation: rule?.permission ?? 'api:unknown',
-          targetId: rule?.targetId,
+          // Le creazioni senza identificativo nel percorso indicano il riferimento con response.auditTarget.
+          targetId: response.auditTarget ?? rule?.targetId ?? null,
           status: response.statusCode,
         }));
         if (auth && !user) throw new HttpError(401, 'Accedi per continuare.');
@@ -1229,6 +1230,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             if (!plan) throw new HttpError(404, 'Piano di cura non trovato per questo paziente.');
             const totals = applyInput(() => store.insurance.estimate(patientId, {
               coverageId: body.coverageId, date: body.date, totalCents: plan.totalCents,
+              lines: plan.lines.map(line => ({ code: line.code, amountCents: line.totalCents })),
             }));
             if (!totals) throw new HttpError(404, 'Copertura non trovata per questo paziente.');
             json(response, 200, totals);
@@ -1836,6 +1838,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const pattern = visitPattern(body.pattern);
           const patient = typeof body.patientId === 'string' && store.patients.get(body.patientId);
           if (!patient) throw new HttpError(400, 'Seleziona un paziente registrato.');
+          response.auditTarget = patient.id;
           const patientName = patient.firstName + ' ' + patient.lastName;
           const result = store.save({
             ...placement(body, operatoryIds), ...appointmentType(body, store.studio), patientId: patient.id, patientName, pattern, status: 'scheduled',
@@ -1893,6 +1896,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const body = await parseBody(request);
         const version = versionFrom(body);
         if (method === 'DELETE') {
+          // Dopo l'eliminazione l'appuntamento non esiste più: l'audit lo collega al paziente.
+          const deleting = store.get(id);
+          if (deleting?.patientId) response.auditTarget = deleting.patientId;
           json(response, 200, saved(store.remove(id, version)));
           return;
         }

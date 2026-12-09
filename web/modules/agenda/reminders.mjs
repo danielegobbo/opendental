@@ -145,11 +145,21 @@ export function createReminderSender({ endpoint, key, publicOrigin, timeZone = '
   }
   const zoneOf = typeof timeZone === 'function' ? timeZone : () => timeZone;
   if (!endpoint && !key && !publicOrigin) return undefined;
-  const receiver = new URL(endpoint);
-  const publicUrl = new URL(publicOrigin);
+  // Il link di conferma deve essere raggiungibile dal paziente: serve l'origine pubblica HTTPS, disponibile solo con l'accesso OIDC.
+  const message = 'Configura l’URL HTTPS del gateway SMS (AGENDA_SMS_ENDPOINT), la chiave (AGENDA_SMS_KEY_FILE) e l’origine pubblica HTTPS (OPENDENTAL_PUBLIC_ORIGIN, con accesso OIDC).';
+  const parse = value => {
+    try {
+      return new URL(value);
+    } catch {
+      throw new TypeError(message);
+    }
+  };
+  if (!endpoint || !publicOrigin) throw new TypeError(message);
+  const receiver = parse(endpoint);
+  const publicUrl = parse(publicOrigin);
   if (!key || [receiver, publicUrl].some(url => url.protocol !== 'https:' || url.username || url.password)
     || publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash) {
-    throw new TypeError('Configura l’URL HTTPS del gateway SMS, la chiave e l’origine pubblica HTTPS.');
+    throw new TypeError(message);
   }
   return async ({ token, phone, language, startMinute }) => {
     const link = new URL('/confirm-appointment', publicUrl);

@@ -25,6 +25,11 @@ export function attachAuditStore(db) {
       status INTEGER NOT NULL
     ) STRICT
   `);
+  // Con l'agenda nello stesso archivio, il filtro per paziente comprende anche gli eventi sui suoi appuntamenti.
+  const withAppointments = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'appointments'").get());
+  const targetFilter = withAppointments
+    ? '($targetId IS NULL OR target_id = $targetId OR target_id IN (SELECT id FROM appointments WHERE patient_id = $targetId))'
+    : '($targetId IS NULL OR target_id = $targetId)';
   const columns = `sequence, occurred_at AS occurredAt, actor, operation, target_id AS targetId, status`;
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -59,7 +64,7 @@ export function attachAuditStore(db) {
     WHERE ($before IS NULL OR sequence < $before)
       AND ($actor IS NULL OR actor = $actor)
       AND ($operation IS NULL OR operation = $operation)
-      AND ($targetId IS NULL OR target_id = $targetId)
+      AND ${targetFilter}
       AND ($from IS NULL OR occurred_at >= $from)
       AND ($to IS NULL OR occurred_at < $to)
       ${outcome ? 'AND ' + outcomes[outcome] : ''}`;
@@ -75,11 +80,11 @@ export function attachAuditStore(db) {
       SUM(CASE WHEN status IN (401, 403) THEN 1 ELSE 0 END) AS denied,
       SUM(CASE WHEN status >= 400 AND status NOT IN (401, 403) THEN 1 ELSE 0 END) AS errors
     FROM access_audit WHERE ($from IS NULL OR occurred_at >= $from) AND ($to IS NULL OR occurred_at < $to)
-      AND ($targetId IS NULL OR target_id = $targetId)
+      AND ${targetFilter}
     GROUP BY operation ORDER BY total DESC, operation`);
   const deniedByActor = db.prepare(`SELECT COALESCE(actor, '') AS actor, COUNT(*) AS denied, MAX(occurred_at) AS lastAt
     FROM access_audit WHERE status IN (401, 403) AND ($from IS NULL OR occurred_at >= $from) AND ($to IS NULL OR occurred_at < $to)
-      AND ($targetId IS NULL OR target_id = $targetId)
+      AND ${targetFilter}
     GROUP BY actor ORDER BY denied DESC, actor LIMIT 20`);
 
   // Segnalazioni: molte schede diverse in un'ora, attività notturna (UTC) e accessi negati ripetuti.

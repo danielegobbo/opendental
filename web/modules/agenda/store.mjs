@@ -307,6 +307,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
       AND a.patient_id IS NOT NULL AND r.archived_at IS NULL
     ORDER BY a.start_minute DESC LIMIT 200`);
   const markRescheduled = db.prepare('UPDATE appointments SET rescheduled_to = ?, version = version + 1 WHERE id = ? AND version = ?');
+  // Se l'appuntamento di riprogrammazione viene eliminato, la visita disdetta torna nell'elenco da riprogrammare.
+  const unlinkRescheduled = db.prepare('UPDATE appointments SET rescheduled_to = NULL, version = version + 1 WHERE rescheduled_to = ?');
   const closeUnscheduled = db.prepare(`UPDATE appointments SET unscheduled_closed_at = ?, version = version + 1
     WHERE id = ? AND version = ? AND status = 'broken' AND rescheduled_to IS NULL AND unscheduled_closed_at IS NULL`);
   const brokenState = db.prepare('SELECT status, version, rescheduled_to AS rescheduledTo, unscheduled_closed_at AS closedAt, patient_id AS patientId, pattern, provider_id AS providerId FROM appointments WHERE id = ?');
@@ -342,6 +344,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
       if (!existing) return { missing: true };
       if (existing.version !== version) return { stale: true };
       if (existing.status === 'completed') return { completed: true };
+      unlinkRescheduled.run(id);
       deleteById.run(id);
       return { removed: true };
     });
@@ -350,5 +353,5 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
   const householdAccount = attachHouseholdAccount(db);
   return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, clinical, perio, problems, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
     audit, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
-    list, listByPatient: id => byPatient.all(id).map(publicAppointment), save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
+    list, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

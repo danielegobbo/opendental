@@ -17,7 +17,8 @@ export function attachArrivals(db, { write, getAppointment }) {
     SELECT a.id, a.patient_name AS patientName, a.operatory_id AS operatoryId, a.provider_id AS providerId,
       a.start_minute AS startMinute, a.version, q.arrived_at AS arrivedAt, q.seated_at AS seatedAt
     FROM agenda_arrivals q JOIN appointments a ON a.id = q.appointment_id
-    WHERE a.status = 'scheduled' AND a.completed_at IS NULL AND a.start_minute >= ? AND a.start_minute < ?
+    WHERE a.status = 'scheduled' AND a.completed_at IS NULL AND a.start_minute < $end
+      AND (a.start_minute >= $start OR (a.start_minute >= $start - 720 AND q.seated_at IS NULL))
     ORDER BY q.seated_at IS NOT NULL, q.arrived_at, a.id
   `);
   const stage = row => row ? row.seatedAt ? 'seated' : 'arrived' : 'expected';
@@ -46,7 +47,7 @@ export function attachArrivals(db, { write, getAppointment }) {
   return {
     update,
     invalidate: id => remove.run(id),
-    list: (start, end) => queue.all(start, end).map(row => ({ ...row, arrivalStatus: stage(row) })),
+    list: (start, end) => queue.all({ start, end }).map(row => ({ ...row, arrivalStatus: stage(row) })),
     decorate: appointments => appointments.map(appointment => {
       if (appointment.status !== 'scheduled') return appointment;
       const row = current.get(appointment.id);

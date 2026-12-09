@@ -139,13 +139,17 @@ export function mountAccount({ request, container, onPatient }) {
       </section>
       <section class="account-ledger" aria-labelledby="account-invoices-title">
         <h3 id="account-invoices-title">Fatture</h3>
-        <p class="muted">Seleziona gli addebiti non ancora fatturati. La numerazione è progressiva per anno; un addebito compare in una sola fattura valida. Per l’XML FatturaPA servono codice fiscale e indirizzo completo del destinatario; i dati dello studio si configurano sul server.</p>
+        <p class="muted">Seleziona gli addebiti non ancora fatturati. La numerazione è progressiva per anno; un addebito compare in una sola fattura valida. Per l’XML FatturaPA servono codice fiscale e indirizzo completo del destinatario; se l’intestatario non è il paziente, indica il suo indirizzo. I dati dello studio si configurano sul server.</p>
         <form id="account-invoice-form">
           <ul id="account-invoiceable" class="account-invoiceable" role="list"></ul>
           <div class="account-form-grid">
             <label for="account-invoice-date">Data fattura<input id="account-invoice-date" type="date" required></label>
             <label for="account-invoice-holder">Intestatario<input id="account-invoice-holder" maxlength="120" placeholder="Paziente"></label>
             <label for="account-invoice-tax">Codice fiscale<input id="account-invoice-tax" maxlength="20"></label>
+            <label for="account-invoice-street">Indirizzo dell’intestatario<input id="account-invoice-street" maxlength="120" placeholder="Come nella scheda del paziente"></label>
+            <label for="account-invoice-postal">CAP<input id="account-invoice-postal" maxlength="10"></label>
+            <label for="account-invoice-city">Comune<input id="account-invoice-city" maxlength="80"></label>
+            <label for="account-invoice-country">Nazione<input id="account-invoice-country" maxlength="2" pattern="[A-Za-z]{2}" placeholder="IT"></label>
             <label for="account-invoice-note">Nota<input id="account-invoice-note" maxlength="300"></label>
             <button type="submit">Emetti fattura</button>
           </div>
@@ -591,9 +595,12 @@ export function mountAccount({ request, container, onPatient }) {
       return;
     }
     const done = await invoiceRequest('', { method: 'POST', body: { entryIds, date: find('account-invoice-date').value,
-      holderName: find('account-invoice-holder').value, holderTaxCode: find('account-invoice-tax').value, note: find('account-invoice-note').value } },
+      holderName: find('account-invoice-holder').value, holderTaxCode: find('account-invoice-tax').value, note: find('account-invoice-note').value,
+      holderStreet: find('account-invoice-street').value, holderPostalCode: find('account-invoice-postal').value,
+      holderCity: find('account-invoice-city').value, holderCountry: find('account-invoice-country').value } },
     t('Fattura emessa.'));
-    if (done) ['account-invoice-holder', 'account-invoice-tax', 'account-invoice-note'].forEach(name => { find(name).value = ''; });
+    if (done) ['account-invoice-holder', 'account-invoice-tax', 'account-invoice-note', 'account-invoice-street', 'account-invoice-postal',
+      'account-invoice-city', 'account-invoice-country'].forEach(name => { find(name).value = ''; });
   });
 
   function printWindow(title) {

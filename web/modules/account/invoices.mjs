@@ -146,10 +146,17 @@ export function attachInvoices(db, write, { lockDate = () => null } = {}) {
       }
       const number = 'F-' + year + '-' + String((previous ? Number(previous.number.slice(7)) : 0) + 1).padStart(5, '0');
       const owner = holder.get(patientId);
+      const holderName = text(body.holderName, 'Intestatario', 120) || owner.name;
+      // Un intestatario diverso dal paziente usa il proprio indirizzo; senza indirizzo l'XML FatturaPA segnala i dati mancanti.
+      const other = holderName.toLocaleLowerCase('it') !== owner.name.toLocaleLowerCase('it');
+      const given = { street: text(body.holderStreet, 'Indirizzo', 120), postalCode: text(body.holderPostalCode, 'CAP', 10),
+        city: text(body.holderCity, 'Comune', 80), country: text(body.holderCountry, 'Nazione', 2, /^[A-Za-z]{2}$/).toUpperCase() };
+      const place = Object.values(given).some(Boolean) || other ? given : owner;
+      const address = [place.street, place.postalCode, place.city].filter(Boolean).join(' ');
       const id = randomUUID();
       insert.run(id, patientId, number, date, lines.reduce((sum, line) => sum + line.amountCents, 0),
-        text(body.holderName, 'Intestatario', 120) || owner.name, taxCode, owner.address, note, new Date().toISOString(),
-        owner.street, owner.postalCode, owner.city, owner.country);
+        holderName, taxCode, address, note, new Date().toISOString(),
+        place.street, place.postalCode, place.city, place.country);
       lines.forEach((line, index) => insertLine.run(id, index, line.id, line.date, line.label, line.amountCents));
       return number;
     });

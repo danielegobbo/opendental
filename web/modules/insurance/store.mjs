@@ -364,7 +364,7 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
 
   function estimate(patientId, body) {
     requireBody(body);
-    const { coverageId, date, totalCents } = body;
+    const { coverageId, date, totalCents, lines } = body;
     if (typeof coverageId !== 'string' || !coverageId.trim()) throw new TypeError('Seleziona una copertura.');
     requireDate(date);
     if (!nonnegativeInteger(totalCents)) throw new TypeError('Il totale del piano deve essere valido in centesimi interi.');
@@ -373,8 +373,10 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     if (date < coverage.validFrom || (coverage.validTo !== null && date > coverage.validTo)) {
       throw new TypeError('La copertura non è valida alla data selezionata.');
     }
-    // Stesso calcolo della stima coordinata: franchigia e massimale annuo residui dell'anno, limite della copertura.
-    const share = shareFor(coverage, [{ code: '', amountCents: totalCents }], date.slice(0, 4));
+    // Stesso calcolo della stima coordinata: percentuali per codice, franchigia e massimale annuo residui, limite della copertura.
+    const planLines = lines === undefined ? [{ code: '', amountCents: totalCents }] : linesInput(lines);
+    if (planLines.reduce((sum, line) => sum + line.amountCents, 0) !== totalCents) throw new TypeError('Il totale del piano non corrisponde alle righe.');
+    const share = shareFor(coverage, planLines, date.slice(0, 4));
     const { insuranceCents, deductibleCents, annualRemainingCents } = share;
     return {
       totalCents, insuranceCents, patientCents: totalCents - insuranceCents,
