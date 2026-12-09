@@ -140,7 +140,7 @@
       <header class="schedule-head">
         <div>
           <h2 id="selected-day">Agenda del giorno</h2>
-          <p id="day-context">Orari in UTC</p>
+          <p id="day-context"></p>
         </div>
         <div class="day-controls" aria-label="Navigazione tra le date">
           <button id="previous-day" class="direction" type="button" aria-label="Giorno precedente">‹</button>
@@ -212,7 +212,7 @@
         <div id="table-wrap" class="table-wrap" hidden>
           <table>
             <thead>
-              <tr><th scope="col">Orario UTC</th><th scope="col">Paziente</th><th scope="col">Poltrona</th><th scope="col">Operatore</th><th scope="col">Stato</th><th scope="col">Azioni</th></tr>
+              <tr><th scope="col">Orario</th><th scope="col">Paziente</th><th scope="col">Poltrona</th><th scope="col">Operatore</th><th scope="col">Stato</th><th scope="col">Azioni</th></tr>
             </thead>
             <tbody id="appointment-list"></tbody>
           </table>
@@ -289,9 +289,11 @@
         <label>Poltrona <select id="operatory" required></select></label>
         <label>Operatore <select id="appointment-provider"></select></label>
         <div class="inline-fields">
-          <label>Data UTC <input id="appointment-date" type="date" min="2000-01-01" max="2099-12-31" required></label>
-          <label>Ora UTC <input id="appointment-time" type="time" required></label>
+          <label>Data <input id="appointment-date" type="date" min="2000-01-01" max="2099-12-31" required></label>
+          <label>Ora <input id="appointment-time" type="time" required></label>
         </div>
+        <p id="appointment-zone" class="muted"></p>
+        <label id="appointment-type-field">Tipo di appuntamento <select id="appointment-type"></select></label>
         <label id="duration-field">Durata (minuti) <input id="duration" type="number" min="5" max="540" step="5" value="30" required></label>
       </div>
       <p id="form-feedback" class="feedback" role="alert" hidden></p>

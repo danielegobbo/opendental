@@ -4,7 +4,7 @@ Riferimento pubblico: Open Dental 24.3.63.0, commit `d804c19546233593d8a66af0591
 
 ## Demo web locale
 
-La demo collega l’Anagrafica all’Agenda. Registra o cerca un paziente per nome, cognome o telefono, poi seleziona la scheda. Crea un appuntamento cliccando una fascia della griglia, usando il pulsante della poltrona o scegliendo orario e poltrona da Nuovo appuntamento. La visita compare sia nell’agenda giornaliera sia nella scheda paziente. Nella scheda paziente gli **avvisi** (informazione, attenzione, medico) restano in evidenza finché non vengono archiviati, fino a 10 attivi per paziente. Puoi poi spostarla, disdirla o eliminarla dall’Agenda. Tutti gli orari a schermo sono UTC. Usare soltanto dati fittizi.
+La demo collega l’Anagrafica all’Agenda. Registra o cerca un paziente per nome, cognome o telefono, poi seleziona la scheda. Crea un appuntamento cliccando una fascia della griglia, usando il pulsante della poltrona o scegliendo orario e poltrona da Nuovo appuntamento. La visita compare sia nell’agenda giornaliera sia nella scheda paziente. Nella scheda paziente gli **avvisi** (informazione, attenzione, medico) restano in evidenza finché non vengono archiviati, fino a 10 attivi per paziente. Puoi poi spostarla, disdirla o eliminarla dall’Agenda. Giorni e orari dell’agenda seguono il fuso dello studio (predefinito `Europe/Rome`); il database conserva gli istanti in UTC. Usare soltanto dati fittizi.
 
 L’archivio aggiunge automaticamente il collegamento al paziente al primo avvio. Gli appuntamenti delle versioni precedenti conservano il nome inserito e rimangono modificabili nella loro agenda. Il collegamento alla scheda richiede un identificativo paziente e gli omonimi restano separati.
 
@@ -16,13 +16,13 @@ node web/modules/agenda/server.mjs
 
 Aprire [127.0.0.1:3080](http://127.0.0.1:3080). Il server ascolta sulla sola interfaccia locale. Per impostazione predefinita salva il database SQLite in `~/.opendental-web-demo/agenda.sqlite`. Le variabili `AGENDA_DB` e `AGENDA_PORT` impostano rispettivamente percorso e porta. Il valore `:memory:` crea una demo che riparte vuota.
 
-Il selettore **Lingua** è disponibile nell’Agenda e nella pagina di accesso. Scegli **Português (Angola)** o **Português (Portugal)**, oppure apri l’indirizzo della demo con `?lang=pt_AO` o `?lang=pt_PT`. La scelta viene salvata nel browser. In assenza di una scelta viene usata una lingua supportata fra le preferenze del browser, con l’italiano come ripiego. Gli orari sono in UTC e gli importi in EUR.
+Il selettore **Lingua** è disponibile nell’Agenda e nella pagina di accesso. Scegli **Português (Angola)** o **Português (Portugal)**, oppure apri l’indirizzo della demo con `?lang=pt_AO` o `?lang=pt_PT`. La scelta viene salvata nel browser. In assenza di una scelta viene usata una lingua supportata fra le preferenze del browser, con l’italiano come ripiego. Gli orari dell’agenda seguono il fuso dello studio, report e audit restano in UTC e gli importi sono in EUR.
 
 Il progetto ha moduli distinti per regole di collocamento, mappa dei permessi, archivio, API e interfaccia. Per il pilota l’interfaccia usa i componenti nativi del browser e JavaScript senza dipendenze esterne. La modalità OIDC usa openid-client sul server. In SQLite il controllo di sovrapposizione e la scrittura avvengono nella stessa transazione. Una versione per appuntamento permette di rifiutare aggiornamenti basati su dati obsoleti.
 
 Per il container locale e il profilo HTTPS, consulta [OpenDental Web su Docker Desktop](../../README.Docker.md).
 
-La demo usa tre poltrone fittizie, appuntamenti di durata da 5 a 540 minuti e disdette con elenco da riprogrammare. Il database storico MariaDB, i ruoli effettivi, i blocchi di agenda configurabili, la ricerca per operatore e le notifiche automatiche richiedono altre tappe prima dell’uso clinico.
+La demo parte con tre poltrone fittizie (configurabili in **Tabelle → Poltrone**), appuntamenti di durata da 5 a 540 minuti e disdette con elenco da riprogrammare. Il database storico MariaDB, i ruoli effettivi, i blocchi di agenda configurabili, la ricerca per operatore e le notifiche automatiche richiedono altre tappe prima dell’uso clinico.
 
 In **Agenda → Lista conferme**, filtra gli appuntamenti in programma per intervallo, poltrona e stato. La reception può registrare **Da confermare**, **Confermato** oppure **Nessuna risposta**. Lo storico mostra chi ha registrato ogni cambio e a che ora. Se cambia la data o l’orario, lo stato torna **Da confermare**.
 
@@ -75,6 +75,16 @@ Completare un richiamo ricorrente crea il successivo a partire dalla data di com
 Seleziona un paziente e apri **Assicurazioni**. Registra coperture fittizie con priorità primaria o secondaria, percentuale, franchigia annua, massimale annuo, periodo di validità e percentuali specifiche per prestazione. La stima coordinata su un piano applica prima la copertura primaria e poi la secondaria sul residuo del paziente, con franchigia e massimale già consumati dalle pratiche dell’anno.
 
 In **Tabelle → Compagnie assicurative** un amministratore gestisce l’anagrafica delle compagnie con contatti, identificativo pagatore e percentuale predefinita; nel modulo della copertura le compagnie attive compaiono come suggerimenti.
+
+### Configurazione dello studio
+
+In **Tabelle** un amministratore configura anche lo studio:
+
+- **Poltrone**: nome e ordine, fino a 30 attive. Le tre poltrone iniziali mantengono gli identificativi `chair-a`, `chair-b` e `chair-c`. Una poltrona disattivata non accetta nuove prenotazioni e compare in agenda, con la dicitura «disattivata», solo nei giorni in cui ha appuntamenti. Non si può disattivare l’ultima poltrona attiva né una poltrona con appuntamenti futuri prenotati.
+- **Tipi di appuntamento**: nome, durata da 5 a 540 minuti e colore, fino a 60. Nel dialogo **Nuovo appuntamento** il tipo propone la durata; in griglia e in settimana la scheda mostra nome e colore del tipo. Un tipo disattivato non si propone per le nuove visite ma resta sugli appuntamenti che lo usano.
+- **Impostazioni dello studio**: fuso orario IANA e data di blocco contabile. Il fuso vale per giorni e orari di agenda, disponibilità, ricerca di fasce, sala d’attesa, conferme e promemoria SMS. Turni e blocchi devono stare in un solo giorno dello studio e possono terminare alla mezzanotte locale (24:00). Nei giorni del cambio d’ora un orario inesistente passa all’ora successiva e uno ripetuto indica la seconda occorrenza. `OPENDENTAL_TIMEZONE` imposta solo il fuso iniziale di un archivio nuovo. Cambiare il fuso chiede conferma: gli appuntamenti restano allo stesso istante e cambia la loro ora locale. Con la data di blocco vengono rifiutati addebiti, pagamenti, storni, incassi assicurativi e fatture con data fino a quel giorno compreso, e non si modificano le imputazioni dei pagamenti del periodo chiuso; un pagamento nuovo può coprire addebiti vecchi. La data deve precedere la data odierna.
+
+Limiti noti: report, audit, esportazioni e date contabili (compresa la data «oggi» di fatture e completamento della visita) restano giornate UTC. **Copia settimana** mantiene l’ora locale dei turni anche nel cambio d’ora. Nella griglia l’ora ripetuta del ritorno all’ora solare occupa la stessa fascia e le schede si affiancano.
 
 **Pratiche assicurative** raccoglie gli addebiti in una pratica con ciclo bozza, inviata, pagata, respinta o annullata. Il pagamento della pratica registra l’incasso in Contabilità. Una pratica respinta conserva il motivo del rifiuto e si può **ripresentare** una volta come nuova bozza con gli stessi addebiti. **Stampa modulo** produce il riepilogo della pratica con assicurazione, polizza, righe e stime. **Pratiche aperte di tutti i pazienti** elenca bozze e pratiche inviate dalla più vecchia; per una rimessa indica gli importi ricevuti e registra tutti i pagamenti insieme, oppure nessuno in caso di errore. Le regole contrattuali e l’invio elettronico agli assicuratori vanno definiti per il mercato di destinazione.
 
@@ -214,7 +224,7 @@ npm --prefix web ci
 node --test web/modules/*/*.test.mjs
 ```
 
-Le funzioni di dominio ricevono intervalli e prenotazioni già normalizzati. La demo conserva gli orari UTC. I filtri per operatore, poltrona e stato si applicano a griglia, elenco e settimana. Gli utenti con scrittura sull'Agenda possono salvare fino a 12 configurazioni personali.
+Le funzioni di dominio ricevono intervalli e prenotazioni già normalizzati. La demo conserva gli istanti in UTC e li mostra nel fuso dello studio. I filtri per operatore, poltrona e stato si applicano a griglia, elenco e settimana. Gli utenti con scrittura sull'Agenda possono salvare fino a 12 configurazioni personali.
 
 La ricerca di disponibilità può considerare più poltrone e più operatori, e propone fino a 12 fasce in ordine cronologico. Dalla fascia liberata dopo una disdetta si possono individuare candidati della lista d'attesa. Il nuovo orario viene ricontrollato prima di salvare l'anticipo. La sala d'attesa raccoglie gli arrivi con il tempo trascorso e l'accomodamento alla poltrona.
 
@@ -222,7 +232,7 @@ I turni e le fasce di blocco si possono ripetere in giorni della settimana selez
 
 ## Promemoria e conferma via SMS
 
-La demo locale apre la schermata del promemoria con l'invio disattivato. Per abilitarlo, il deployment OIDC con origine pubblica HTTPS richiede `AGENDA_SMS_ENDPOINT` (URL HTTPS del gateway) e `AGENDA_SMS_KEY_FILE` (file con la chiave Bearer). L’orario nel messaggio usa il fuso dello studio `OPENDENTAL_TIMEZONE` (predefinito `Europe/Rome`).
+La demo locale apre la schermata del promemoria con l'invio disattivato. Per abilitarlo, il deployment OIDC con origine pubblica HTTPS richiede `AGENDA_SMS_ENDPOINT` (URL HTTPS del gateway) e `AGENDA_SMS_KEY_FILE` (file con la chiave Bearer). L’orario nel messaggio usa il fuso salvato in **Tabelle → Impostazioni dello studio** (iniziale da `OPENDENTAL_TIMEZONE`, predefinito `Europe/Rome`).
 
 Il gateway riceve una richiesta POST JSON con `to` in formato internazionale e `text`. Deve trattare `Idempotency-Key` come identificatore univoco di invio, così un tentativo ripetuto dopo un timeout non genera un secondo SMS. Una risposta 2xx indica che il gateway ha accettato il messaggio.
 

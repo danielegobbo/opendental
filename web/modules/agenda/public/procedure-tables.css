@@ -34,3 +34,4 @@
 
 .recall-rules-list { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .35rem; }
 .recall-rules-list li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }
+.studio-type-swatch { display: inline-block; width: .9rem; height: .9rem; margin-right: .4rem; border-radius: .2rem; vertical-align: -.1rem; border: 1px solid #0003; }

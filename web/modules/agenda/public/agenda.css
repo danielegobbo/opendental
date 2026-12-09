@@ -264,6 +264,7 @@ dialog .feedback { margin-top: .8rem; }
 .week-columns section { min-height: 10rem; border: 1px solid var(--border); border-radius: .5rem; padding: .5rem; }
 .week-columns p { font-size: .82rem; padding: .4rem; margin: .4rem 0; background: #e8f3ed; border-radius: .25rem; overflow-wrap: anywhere; }
 .week-columns .week-window { background: #f7ebd8; }
+.week-columns .week-typed { border-left: 5px solid var(--event-type-color); padding-left: .35rem; }
 .fields .planning-consent { display: flex; align-items: center; }
 .fields .planning-consent input { width: auto; min-height: auto; }
 .availability-weekdays { display: flex; flex-wrap: wrap; gap: .55rem; margin-block: .55rem; }

@@ -216,9 +216,22 @@ export function attachAccountStore(db) {
     }
   }
 
+  // Data di blocco contabile (impostazioni dello studio): nessun movimento nei periodi chiusi, da qualunque modulo arrivi.
+  let lockQuery;
+  function lockDate() {
+    lockQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_settings'").get()
+      ? db.prepare('SELECT lock_date AS lockDate FROM studio_settings WHERE id = 1')
+      : false;
+    return lockQuery ? lockQuery.get()?.lockDate ?? null : null;
+  }
+
   function record(patientId, { kind, amountCents, date, label, procedureCode }) {
     if (!label || label.length > 120 || /[\u0000-\u001f\u007f]/.test(label)) {
       throw new TypeError('Inserisci una descrizione del movimento di massimo 120 caratteri.');
+    }
+    const locked = lockDate();
+    if (locked && date <= locked) {
+      throw new AccountEntryError(409, `Il periodo contabile è chiuso fino al ${locked}: registra il movimento con una data successiva.`);
     }
     const entry = { id: randomUUID(), kind, amountCents, date, label, createdAt: new Date().toISOString() };
     const balance = netAmount(readAmounts.iterate(patientId)) + signedAmount(entry);
@@ -480,9 +493,9 @@ export function attachAccountStore(db) {
     return apply ? write(run) : run();
   }
 
-  const allocations = attachAllocations(db, write);
+  const allocations = attachAllocations(db, write, { lockDate });
   const paymentPlans = attachPaymentPlans(db, write);
-  const invoices = attachInvoices(db, write);
+  const invoices = attachInvoices(db, write, { lockDate });
   return {
     get, add, reverse, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
     procedureHistory, restoreProcedureRevision,

@@ -49,7 +49,7 @@ const resourceRules = [
   [/^\/api\/audit(?:\.csv|\/summary|\/verify)?$/, 'audit'],
   [procedureCatalogPath, 'tables'],
   [procedureHistoryPath, 'tables'],
-  [/^\/api\/tables\/(?:carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
+  [/^\/api\/tables\/(?:operatories|appointment-types|studio|carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
   [agendaAvailabilityPath, 'tables'],
 ];
 const firstId = new RegExp('/(' + id + ')(?:/|$)');

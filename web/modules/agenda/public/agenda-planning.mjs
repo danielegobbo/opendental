@@ -1,16 +1,15 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { availabilityLabel } from './agenda-availability.mjs';
 import { smsLabel } from './agenda-confirmations.mjs';
+import { addDays, clockMinute, dayRange, localDate, studioTimeZone, today as studioToday, zonedFormat } from './studio-zone.mjs';
 
 const minuteMs = 60_000;
 const dayMs = 1440 * minuteMs;
-const dayFormat = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-const timeFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+// Le date di calendario si formattano in UTC (sono già locali); gli istanti nel fuso dello studio.
+const calendarDay = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+const dayFormat = { format: time => zonedFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' }).format(time) };
+const timeFormat = { format: time => zonedFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(time) };
 const dateOf = time => new Date(time).toISOString().slice(0, 10);
-const clockMinute = value => {
-  const [hours, minutes] = value.split(':').map(Number);
-  return hours * 60 + minutes;
-};
 
 export function weekStart(date) {
   const value = new Date(date + 'T00:00:00Z');
@@ -34,28 +33,34 @@ function button(text, click) {
   return action;
 }
 
-export function renderWeek(container, { start, appointments, providers, operatories, windows, providerId, operatoryId, onDay }) {
-  const first = Date.parse(start + 'T00:00:00Z');
+export function renderWeek(container, {
+  start, appointments, providers, operatories, windows, appointmentTypes = [], providerId, operatoryId, onDay,
+}) {
+  const types = new Map(appointmentTypes.map(type => [type.id, type]));
   const columns = [];
   for (let index = 0; index < 7; index++) {
-    const time = first + index * dayMs;
-    const date = dateOf(time);
+    const date = addDays(start, index);
     if (date < '2000-01-01' || date > '2099-12-31') continue;
-    const startMinute = time / minuteMs;
-    const endMinute = startMinute + 1440;
+    const { start: startMinute, end: endMinute } = dayRange(date);
     const column = node('section', '');
     const heading = node('h3', '');
-    heading.append(button(dayFormat.format(time), () => onDay(date)));
+    heading.append(button(calendarDay.format(Date.parse(date + 'T00:00:00Z')), () => onDay(date)));
     column.append(heading);
     for (const appointment of appointments) {
       if (appointment.startMinute >= endMinute || appointment.startMinute + appointment.pattern.length * 5 <= startMinute
         || (providerId && appointment.providerId !== providerId) || (operatoryId && appointment.operatoryId !== operatoryId)) continue;
       const chair = operatories.find(item => item.id === appointment.operatoryId)?.name;
       const provider = providers.find(item => item.id === appointment.providerId)?.name;
-      const label = [timeFormat.format(appointment.startMinute * minuteMs), appointment.patientName, chair, provider,
+      const type = types.get(appointment.typeId);
+      const label = [timeFormat.format(appointment.startMinute * minuteMs), appointment.patientName, type?.name, chair, provider,
         appointment.status === 'broken' ? t('Annullato') : appointment.status === 'completed' ? t('Appuntamento completato') : '',
         appointment.arrivalStatus && arrivalLabel(appointment.arrivalStatus)];
-      column.append(node('p', label.filter(Boolean).join(' · ')));
+      const entry = node('p', label.filter(Boolean).join(' · '));
+      if (type) {
+        entry.className = 'week-typed';
+        entry.style.setProperty('--event-type-color', type.color);
+      }
+      column.append(entry);
     }
     for (const window of windows) {
       if (window.startMinute < startMinute || window.startMinute >= endMinute
@@ -80,8 +85,8 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
           <label>A <input name="to" type="date" required></label>
         </div>
         <div class="inline-fields">
-          <label>Inizio UTC <input name="start" type="time" value="08:00" required></label>
-          <label>Fine UTC <input name="end" type="time" value="18:00" required></label>
+          <label>Inizio <input name="start" type="time" value="08:00" required></label>
+          <label>Fine <input name="end" type="time" value="18:00" required></label>
         </div>
         <div class="inline-fields">
           <label>Operatore <select name="providerId"></select></label>
@@ -167,9 +172,10 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
     providerId.replaceChildren(new Option(t('Nessun operatore assegnato'), ''),
       new Option(t('Qualsiasi operatore disponibile'), '*'), ...available.providers.map(item => new Option(item.name, item.id)));
     operatoryId.replaceChildren(new Option(t('Qualsiasi poltrona'), ''), ...available.operatories.map(item => new Option(item.name, item.id)));
-    const today = dateOf(Date.now());
-    from.value = waiting ? dateOf(Math.max(waiting.fromMinute * minuteMs, Date.parse(today))) : (date < today ? today : date);
-    to.value = waiting ? dateOf(waiting.toMinute * minuteMs - 1) : dateOf(Date.parse(from.value) + 6 * dayMs);
+    const today = studioToday();
+    const waitingFrom = waiting && localDate(waiting.fromMinute);
+    from.value = waiting ? (waitingFrom > today ? waitingFrom : today) : (date < today ? today : date);
+    to.value = waiting ? localDate(waiting.toMinute - 1) : addDays(from.value, 6);
     from.min = to.min = waiting ? from.value : today;
     from.max = to.max = waiting ? to.value : '2099-12-31';
     providerId.value = waiting?.providerId ?? visit?.providerId ?? '';
@@ -261,9 +267,9 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
     reminderForm.elements.keepOnMove.checked = Boolean(state.keepOnMove);
     const label = state.enabled ? smsLabel(state.state) : t('Gateway SMS non configurato.');
     const schedule = state.enabled && state.state === 'pending' && Number.isSafeInteger(state.dueMinute)
-      ? ' ' + t('Invio previsto dal {0} UTC.', new Intl.DateTimeFormat(locale, {
-        dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC',
-      }).format(Math.max(Date.now(), state.dueMinute * minuteMs))) : '';
+      ? ' ' + t('Invio previsto dal {0} ({1}).', zonedFormat(locale, {
+        dateStyle: 'short', timeStyle: 'short',
+      }).format(Math.max(Date.now(), state.dueMinute * minuteMs)), studioTimeZone()) : '';
     message(label + schedule);
   }
 
@@ -306,8 +312,8 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
     addWaitlist(visit) {
       appointment = visit;
       waitForm.querySelector('[data-patient]').textContent = visit.patientName;
-      waitForm.elements.from.value = dateOf(Date.now());
-      waitForm.elements.to.value = dateOf(visit.startMinute * minuteMs);
+      waitForm.elements.from.value = studioToday();
+      waitForm.elements.to.value = localDate(visit.startMinute);
       show('Aggiungi alla lista d’attesa', waitForm);
     },
     openReminder(visit) {

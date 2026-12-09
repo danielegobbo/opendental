@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { addDays, localDate, localMinuteOfDay, zonedMinute } from './public/studio-zone.mjs';
 
 export class AvailabilityError extends Error {
   constructor(status, message) {
@@ -134,14 +135,20 @@ export function attachAvailability(db, write) {
     return byId.get(id);
   }
 
-  function addSeries(window, until, weekdays) {
+  // Ripetizione per giorno locale nel fuso dello studio: l'orario resta lo stesso anche dopo il cambio dell'ora.
+  function addSeries(window, until, weekdays, timeZone = 'UTC') {
     const { startMinute, endMinute, kind, providerId, operatoryId, reason, blocking } = window;
+    const firstDate = localDate(startMinute, timeZone);
+    const clock = localMinuteOfDay(startMinute, timeZone);
+    const length = endMinute - startMinute;
     return write(() => {
       let created = 0;
-      for (let offset = 0; startMinute + offset < until; offset += 1440) {
-        const start = startMinute + offset;
-        const end = endMinute + offset;
-        if (!weekdays.includes(new Date(start * 60_000).getUTCDay())) continue;
+      for (let day = 0; ; day++) {
+        const date = addDays(firstDate, day);
+        const start = zonedMinute(date, clock, timeZone);
+        if (start >= until) break;
+        const end = start + length;
+        if (!weekdays.includes(new Date(date + 'T00:00:00Z').getUTCDay())) continue;
         if (identicalWindow.get(kind, providerId, operatoryId, start, end, reason, blocking)) continue;
         insert({ ...window, startMinute: start, endMinute: end });
         created++;
@@ -169,15 +176,18 @@ export function attachAvailability(db, write) {
     });
   }
 
-  function repeatWeek(start, count) {
-    const week = 7 * 1440;
+  // Copia i turni della settimana mantenendo l'ora locale: nella settimana del cambio d'ora non si spostano di un'ora.
+  function repeatWeek(monday, count, timeZone = 'UTC') {
+    const start = zonedMinute(monday, 0, timeZone);
+    const weekEnd = zonedMinute(addDays(monday, 7), 0, timeZone);
+    const shifted = (minute, offset) => zonedMinute(addDays(localDate(minute, timeZone), 7 * offset), localMinuteOfDay(minute, timeZone), timeZone);
     return write(() => {
-      const source = windows.all(start + week, start).filter(window => window.kind === 'shift');
+      const source = windows.all(weekEnd, start).filter(window => window.kind === 'shift' && window.startMinute >= start);
       let created = 0;
       for (let offset = 1; offset <= count; offset++) {
         for (const shift of source) {
-          const begin = shift.startMinute + offset * week;
-          const end = shift.endMinute + offset * week;
+          const begin = shifted(shift.startMinute, offset);
+          const end = shifted(shift.endMinute, offset);
           if (identicalShift.get(shift.providerId, begin, end)) continue;
           insertWindow.run(randomUUID(), 'shift', shift.providerId, null, begin, end, '', 1);
           created++;

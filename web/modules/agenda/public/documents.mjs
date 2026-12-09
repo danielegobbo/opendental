@@ -1,4 +1,5 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { zonedFormat } from './studio-zone.mjs';
 
 const maxBytes = 5 * 1024 * 1024;
 const maxBatchBytes = 2 * maxBytes;
@@ -651,8 +652,8 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
       const { appointments } = await request('/api/patients/' + encodeURIComponent(selected.id));
       if (token !== generation || editing !== attachment || !editor.open) return;
       visit.append(...appointments.map(appointment => {
-        const start = new Date(appointment.startMinute * 60_000).toISOString();
-        return new Option(dates.format(new Date(start)) + ' · ' + start.slice(11, 16) + ' UTC', appointment.id);
+        const when = zonedFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(appointment.startMinute * 60_000);
+        return new Option(when, appointment.id);
       }));
       visit.value = attachment.appointmentId ?? '';
       visit.disabled = false;

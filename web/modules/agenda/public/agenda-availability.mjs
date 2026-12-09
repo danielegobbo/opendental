@@ -1,12 +1,12 @@
 import { t, translateMarkup } from './i18n.mjs';
+import { addDays, clockMinute, localDate, localMinuteOfDay, timeOfDay, zonedMinute } from './studio-zone.mjs';
 
 const endpoint = '/api/tables/agenda';
-const minuteMs = 60_000;
 
 export function availabilityLabel(window, providers, operatories) {
-  const start = new Date(window.startMinute * minuteMs).toISOString();
-  const end = new Date(window.endMinute * minuteMs).toISOString();
-  const range = start.slice(11, 16) + '–' + (end.slice(0, 10) !== start.slice(0, 10) ? '24:00' : end.slice(11, 16));
+  // Orari nel fuso dello studio; una fascia che arriva alla mezzanotte locale termina alle 24:00.
+  const sameDay = localDate(window.endMinute) === localDate(window.startMinute);
+  const range = timeOfDay(localMinuteOfDay(window.startMinute)) + '–' + (sameDay ? timeOfDay(localMinuteOfDay(window.endMinute)) : '24:00');
   const resources = window.providerId ? providers : operatories;
   const name = resources.find(item => item.id === (window.providerId ?? window.operatoryId))?.name;
   const type = window.kind === 'shift' ? 'Turno' : window.blocking === 0 ? 'Fascia informativa' : 'Blocco';
@@ -23,14 +23,14 @@ export function mountAgendaAvailability({ request, container, onChanged }) {
       </form>
       <form id="availability-window" class="fields">
         <h3 id="availability-window-title">Nuova fascia</h3>
-        <label>Data UTC <input name="date" type="date" min="2000-01-01" max="2099-12-31" required></label>
+        <label>Data <input name="date" type="date" min="2000-01-01" max="2099-12-31" required></label>
         <div class="inline-fields">
           <label>Tipo <select name="kind"><option value="shift">Turno</option><option value="block">Blocco</option></select></label>
           <label>Risorsa <select name="resource" required></select></label>
         </div>
         <div class="inline-fields">
-          <label>Inizio UTC <input name="start" type="time" value="09:00" required></label>
-          <label>Fine UTC <input name="end" type="time" value="17:00" required></label>
+          <label>Inizio <input name="start" type="time" value="09:00" required></label>
+          <label>Fine <input name="end" type="time" value="17:00" required></label>
         </div>
         <label id="availability-reason" hidden>Motivo del blocco <input name="reason" maxlength="120"></label>
         <label id="availability-blocking" class="planning-consent" hidden><input name="blocking" type="checkbox" checked> Impedisci le prenotazioni</label>
@@ -113,10 +113,10 @@ export function mountAgendaAvailability({ request, container, onChanged }) {
     series.hidden = Boolean(window);
     series.open = false;
     if (window) {
-      date.value = new Date(window.startMinute * minuteMs).toISOString().slice(0, 10);
+      date.value = localDate(window.startMinute);
       kind.value = window.kind;
-      start.value = new Date(window.startMinute * minuteMs).toISOString().slice(11, 16);
-      end.value = new Date(window.endMinute * minuteMs).toISOString().slice(11, 16);
+      start.value = timeOfDay(localMinuteOfDay(window.startMinute));
+      end.value = timeOfDay(localMinuteOfDay(window.endMinute));
       reason.value = window.reason;
       blocking.checked = window.blocking !== 0;
       renderResources();
@@ -210,7 +210,7 @@ export function mountAgendaAvailability({ request, container, onChanged }) {
   });
   cancelEdit.addEventListener('click', () => {
     if (busy) return;
-    if (editing) date.value = new Date(editing.startMinute * minuteMs).toISOString().slice(0, 10);
+    if (editing) date.value = localDate(editing.startMinute);
     showEditor();
     perform();
   });
@@ -225,8 +225,8 @@ export function mountAgendaAvailability({ request, container, onChanged }) {
   windowForm.addEventListener('submit', event => {
     event.preventDefault();
     const [target, id] = resource.value.split(':');
-    const startMinute = Date.parse(date.value + 'T' + start.value + ':00Z') / minuteMs;
-    const endMinute = Date.parse(date.value + 'T' + end.value + ':00Z') / minuteMs + (end.value === '00:00' ? 1440 : 0);
+    const startMinute = zonedMinute(date.value, clockMinute(start.value));
+    const endMinute = end.value === '00:00' ? zonedMinute(addDays(date.value, 1), 0) : zonedMinute(date.value, clockMinute(end.value));
     const body = {
       kind: kind.value, startMinute, endMinute, ...(target === 'provider' ? { providerId: id } : { operatoryId: id }),
       ...(kind.value === 'block' && { reason: reason.value, blocking: blocking.checked }),

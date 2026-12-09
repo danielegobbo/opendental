@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { selectPatient, startDemo, today } from './harness.mjs';
+import { localMinuteOfDay, timeOfDay } from '../modules/agenda/public/studio-zone.mjs';
 
 test('visit without a plan, chart procedure void and broken visit rescheduling from the unscheduled list', async context => {
   const { page, api, errors } = await startDemo(context);
@@ -52,6 +53,6 @@ test('visit without a plan, chart procedure void and broken visit rescheduling f
   assert.deepEqual(unscheduled.appointments, []);
   const day = await api('/api/agenda?date=' + today());
   assert.ok(day.appointments.some(item => item.status === 'scheduled' && item.pattern === 'XXXXXX'
-    && new Date(item.startMinute * 60_000).toISOString().slice(11, 16) === '16:00'));
+    && timeOfDay(localMinuteOfDay(item.startMinute, 'Europe/Rome')) === '16:00'));
   assert.deepEqual(errors, []);
 });

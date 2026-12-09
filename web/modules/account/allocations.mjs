@@ -5,7 +5,7 @@ export class AllocationError extends Error {
   }
 }
 
-export function attachAllocations(db, write) {
+export function attachAllocations(db, write, { lockDate = () => null } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS account_allocations (
       payment_id TEXT NOT NULL REFERENCES account_entries(id),
@@ -15,7 +15,7 @@ export function attachAllocations(db, write) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS account_allocations_debit ON account_allocations(debit_id);
   `);
-  const entry = db.prepare(`SELECT e.kind, e.amount_cents AS amount, e.reverses_id AS reversesId,
+  const entry = db.prepare(`SELECT e.kind, e.amount_cents AS amount, e.reverses_id AS reversesId, e.date,
     EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id) AS reversed
     FROM account_entries e WHERE e.patient_id = ? AND e.id = ?`);
   const releaseEntry = db.prepare('DELETE FROM account_allocations WHERE payment_id = ? OR debit_id = ?');
@@ -47,6 +47,11 @@ export function attachAllocations(db, write) {
       }
       const previous = current.get(paymentId, debitId)?.amount ?? 0;
       if (previous === amountCents) return;
+      // Nel periodo chiuso l'imputazione di un pagamento non cambia; un pagamento nuovo può coprire addebiti vecchi.
+      const locked = lockDate();
+      if (locked && payment.date <= locked) {
+        throw new AllocationError(409, `Il pagamento è nel periodo contabile chiuso fino al ${locked}: l’imputazione non si può modificare.`);
+      }
       if (previous !== expectedCents) throw new AllocationError(409, 'L’imputazione è cambiata. Aggiorna il conto e riprova.');
       if (amountCents > payment.amount - (paid.get(paymentId).total - previous)
         || amountCents > debit.amount - (received.get(debitId).total - previous)) {

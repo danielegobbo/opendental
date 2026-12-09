@@ -7,6 +7,7 @@ import { createAgendaStore } from '../agenda/store.mjs';
 import { createReminderSender } from '../agenda/reminders.mjs';
 import { readExchange } from '../agenda/public/exchange.mjs';
 import { OidcHttpError } from './oidc.mjs';
+import { addDays, localDate, localMinuteOfDay, today as studioToday, zonedMinute } from '../agenda/public/studio-zone.mjs';
 
 const origin = 'https://studio.example.test';
 const actor = (role) => ({ sub: role + '-subject', name: 'Operatore demo', roles: [role] });
@@ -121,17 +122,17 @@ test('repeats a week once and anticipates a waiting visit into an available slot
 
 test('creates recurring availability atomically and distinguishes informational and blocking windows', async context => {
   const request = await setup(context);
-  const date = new Date(Date.now() + 14 * 86400_000);
-  date.setUTCHours(0, 0, 0, 0);
-  const day = date.valueOf() / 60_000;
-  const dateAt = minute => new Date(minute * 60_000).toISOString().slice(0, 10);
-  const weekday = date.getUTCDay();
+  // Giorni e orari seguono il fuso dello studio (Europe/Rome), anche nei giorni del cambio d'ora.
+  const firstDate = addDays(studioToday('Europe/Rome'), 14);
+  const day = zonedMinute(firstDate, 0, 'Europe/Rome');
+  const dateAt = minute => localDate(minute, 'Europe/Rome');
+  const weekday = new Date(firstDate + 'T00:00:00Z').getUTCDay();
   const admin = { role: 'admin', method: 'POST' };
   const reception = { role: 'reception' };
   const post = { ...reception, method: 'POST' };
   const windows = '/api/tables/agenda/windows';
   const { data: { provider } } = await request('/api/tables/agenda/providers', { ...admin, body: { name: 'Equipe Demo' } });
-  const dayLater = day + 10080;
+  const dayLater = zonedMinute(addDays(firstDate, 7), 0, 'Europe/Rome');
   const recurrence = { repeatUntil: dateAt(dayLater), weekdays: [weekday] };
   const base = { startMinute: day + 540, endMinute: day + 720 };
   const shift = { ...base, ...recurrence, kind: 'shift', providerId: provider.id };
@@ -1094,4 +1095,126 @@ test('refuses FatturaPA with the fictitious studio data when the server is authe
   const xml = await request(account + '/invoices/' + issued.data.invoices[0].id + '/fatturapa.xml', { role: 'billing' });
   assert.equal(xml.status, 409);
   assert.match(xml.data.error, /Configura i dati dello studio/);
+});
+
+test('configures chairs, appointment types, studio zone and accounting lock date from the tables', async context => {
+  const request = await setup(context);
+  const admin = { role: 'admin', method: 'PUT' };
+  assert.equal((await request('/api/tables/operatories', { role: 'reception' })).status, 403);
+  assert.equal((await request('/api/tables/studio', { role: 'reception', method: 'PUT', body: {} })).status, 403);
+  const created = await request('/api/tables/operatories', { ...admin, body: { name: 'Chirurgia', position: 4 } });
+  assert.equal(created.status, 200);
+  const chair = created.data.operatories.find(item => item.name === 'Chirurgia');
+  assert.equal(chair.active, true);
+  const types = await request('/api/tables/appointment-types', { ...admin, body: { name: 'Igiene', minutes: 45, color: '#3a7bd5' } });
+  const [type] = types.data.appointmentTypes;
+  assert.equal((await request('/api/tables/appointment-types', { ...admin, body: { name: 'igiene', minutes: 30, color: '#000000' } })).status, 409);
+
+  const { data: { settings } } = await request('/api/tables/studio', { role: 'admin' });
+  assert.equal(settings.timeZone, 'Europe/Rome');
+  assert.equal((await request('/api/tables/studio', { ...admin, body: { timeZone: 'Mars/Base', version: settings.version } })).status, 400);
+  const date = addDays(studioToday('Europe/Rome'), 21);
+  const startMinute = zonedMinute(date, 9 * 60, 'Europe/Rome');
+  const post = { role: 'reception', method: 'POST' };
+  const { data: { patient } } = await request('/api/patients', { ...post, body: { firstName: 'Lia', lastName: 'Demo' } });
+  const visit = { patientId: patient.id, operatoryId: chair.id, startMinute, pattern: 'X'.repeat(9), typeId: type.id };
+  const booked = await request('/api/agenda', { ...post, body: visit });
+  assert.equal(booked.status, 201);
+  assert.equal(booked.data.appointment.typeId, type.id);
+  assert.equal((await request('/api/agenda', { ...post, body: { ...visit, startMinute: startMinute + 60, typeId: 'missing' } })).status, 400);
+  const day = await request('/api/agenda?date=' + date, { role: 'reception' });
+  assert.equal(day.data.timeZone, 'Europe/Rome');
+  assert.ok(day.data.operatories.some(item => item.id === chair.id && item.name === 'Chirurgia'));
+  assert.deepEqual(day.data.appointmentTypes.map(item => item.id), [type.id]);
+  assert.deepEqual(day.data.appointments.map(item => item.id), [booked.data.appointment.id]);
+  const deactivate = { id: chair.id, name: 'Chirurgia', position: 4, active: false, version: chair.version };
+  assert.equal((await request('/api/tables/operatories', { ...admin, body: deactivate })).status, 409);
+  assert.equal((await request('/api/session', { role: 'reception' })).data.studio.timeZone, 'Europe/Rome');
+
+  // Con il fuso UTC lo stesso giorno locale inizia un'ora dopo: la visita delle 09:00 di Roma diventa le 08:00.
+  const utc = await request('/api/tables/studio', { ...admin, body: { timeZone: 'UTC', version: settings.version } });
+  assert.equal(utc.data.settings.timeZone, 'UTC');
+  assert.equal((await request('/api/agenda?date=' + date, { role: 'reception' })).data.timeZone, 'UTC');
+
+  const lockDate = addDays(studioToday('UTC'), -1);
+  const locked = await request('/api/tables/studio', { ...admin, body: { timeZone: 'UTC', lockDate, version: utc.data.settings.version } });
+  assert.equal(locked.data.settings.lockDate, lockDate);
+  assert.equal((await request('/api/tables/studio', { ...admin, body: { timeZone: 'UTC', lockDate: studioToday('UTC'), version: locked.data.settings.version } })).status, 400);
+  const account = '/api/patients/' + patient.id + '/account';
+  const refused = await request(account, { role: 'billing', method: 'POST', body: { kind: 'debit', amountCents: 5000, date: lockDate, label: 'Visita' } });
+  assert.equal(refused.status, 409);
+  assert.match(refused.data.error, /periodo contabile è chiuso/);
+  const accepted = await request(account, { role: 'billing', method: 'POST', body: { kind: 'debit', amountCents: 5000, date: studioToday('UTC'), label: 'Visita' } });
+  assert.equal(accepted.status, 201);
+});
+
+test('keeps studio local days for windows and copied weeks, inactive types and chairs, and the lock on invoices and allocations', async context => {
+  const store = createAgendaStore();
+  const request = await setup(context, { store });
+  const admin = { role: 'admin', method: 'POST' };
+  const zone = 'Europe/Rome';
+  const { data: { provider } } = await request('/api/tables/agenda/providers', { ...admin, body: { name: 'Turni Roma' } });
+  // Blocco di giornata intera a Roma: inizia il giorno UTC precedente e finisce alla mezzanotte locale.
+  const day = '2027-03-23';
+  const fullDay = { kind: 'block', operatoryId: 'chair-a', startMinute: zonedMinute(day, 0, zone), endMinute: zonedMinute(addDays(day, 1), 0, zone) };
+  assert.equal((await request('/api/tables/agenda/windows', { ...admin, body: fullDay })).status, 201);
+  const overnight = { ...fullDay, endMinute: zonedMinute(addDays(day, 1), 60, zone) };
+  assert.equal((await request('/api/tables/agenda/windows', { ...admin, body: overnight })).status, 400);
+  // Copia della settimana prima del cambio d'ora del 28 marzo 2027: il turno resta alle 09:00 locali.
+  const shift = { kind: 'shift', providerId: provider.id, startMinute: zonedMinute('2027-03-22', 540, zone), endMinute: zonedMinute('2027-03-22', 780, zone) };
+  assert.equal((await request('/api/tables/agenda/windows', { ...admin, body: shift })).status, 201);
+  assert.equal((await request('/api/tables/agenda/repeat', { ...admin, body: { date: '2027-03-22', count: 1 } })).data.created, 1);
+  const copied = await request('/api/agenda?date=2027-03-29&include=availability', { role: 'reception' });
+  const [moved] = copied.data.windows.filter(window => window.kind === 'shift');
+  assert.equal(localMinuteOfDay(moved.startMinute, zone), 540);
+  assert.equal(localMinuteOfDay(moved.endMinute, zone), 780);
+
+  // Un tipo disattivato resta nell'agenda per gli appuntamenti che lo usano.
+  const types = await request('/api/tables/appointment-types', { role: 'admin', method: 'PUT', body: { name: 'Igiene', minutes: 30, color: '#3a7bd5' } });
+  const [type] = types.data.appointmentTypes;
+  const post = { role: 'reception', method: 'POST' };
+  const { data: { patient } } = await request('/api/patients', { ...post, body: { firstName: 'Ivo', lastName: 'Demo' } });
+  const visitDay = addDays(studioToday(zone), 30);
+  const created = await request('/api/tables/operatories', { role: 'admin', method: 'PUT', body: { name: 'Esterna', position: 9 } });
+  const chair = created.data.operatories.find(item => item.name === 'Esterna');
+  const booked = await request('/api/agenda', { ...post, body: {
+    patientId: patient.id, operatoryId: chair.id, startMinute: zonedMinute(visitDay, 600, zone), pattern: 'XXXXXX', typeId: type.id } });
+  assert.equal(booked.status, 201);
+  await request('/api/tables/appointment-types', { role: 'admin', method: 'PUT', body: { ...type, active: false } });
+  const agenda = await request('/api/agenda?date=' + visitDay, { role: 'reception' });
+  assert.equal(agenda.data.appointmentTypes.find(item => item.id === type.id).active, false);
+  // Una poltrona disattivata con appuntamenti (qui spostati nel passato) resta visibile nel giorno della visita.
+  const pastDay = addDays(studioToday(zone), -3);
+  const past = await request('/api/agenda', { ...post, body: {
+    patientId: patient.id, operatoryId: 'chair-b', startMinute: zonedMinute(pastDay, 600, zone), pattern: 'XXXX' } });
+  assert.equal(past.status, 201);
+  await request('/api/agenda/' + booked.data.appointment.id, { role: 'reception', method: 'PATCH',
+    body: { operatoryId: 'chair-a', startMinute: booked.data.appointment.startMinute, version: booked.data.appointment.version } });
+  const operatories = (await request('/api/tables/operatories', { role: 'admin' })).data.operatories;
+  const chairB = operatories.find(item => item.id === 'chair-b');
+  assert.equal((await request('/api/tables/operatories', { role: 'admin', method: 'PUT',
+    body: { id: 'chair-b', name: '', position: chairB.position, active: false, version: chairB.version } })).status, 200);
+  const history = await request('/api/agenda?date=' + pastDay, { role: 'reception' });
+  assert.deepEqual(history.data.operatories.filter(item => item.inactive).map(item => item.id), ['chair-b']);
+
+  // Data di blocco: niente fatture né modifiche alle imputazioni dei pagamenti nel periodo chiuso.
+  const account = '/api/patients/' + patient.id + '/account';
+  const billing = { role: 'billing', method: 'POST' };
+  const debit = await request(account, { ...billing, body: { kind: 'debit', amountCents: 9000, date: '2026-03-01', label: 'Visita' } });
+  const payment = await request(account, { ...billing, body: { kind: 'payment', amountCents: 5000, date: '2026-03-02', label: 'Contanti' } });
+  const debitId = debit.data.entries.find(entry => entry.kind === 'debit').id;
+  const paymentId = payment.data.entries.find(entry => entry.kind === 'payment').id;
+  const settings = (await request('/api/tables/studio', { role: 'admin' })).data.settings;
+  assert.equal((await request('/api/tables/studio', { role: 'admin', method: 'PUT',
+    body: { timeZone: zone, lockDate: '2026-03-31', version: settings.version } })).status, 200);
+  const invoice = await request(account + '/invoices', { ...billing, body: { entryIds: [debitId], date: '2026-03-15', holderTaxCode: 'DMOIVO90A01F205X' } });
+  assert.equal(invoice.status, 409);
+  const allocation = await request(account + '/allocations', { role: 'billing', method: 'PUT',
+    body: { paymentId, debitId, amountCents: 5000, expectedCents: 0 } });
+  assert.equal(allocation.status, 409);
+  assert.match(allocation.data.error, /periodo contabile chiuso fino al 2026-03-31/);
+  const later = await request(account, { ...billing, body: { kind: 'payment', amountCents: 1000, date: studioToday(zone), label: 'Carta' } });
+  const laterId = later.data.entries.find(entry => entry.kind === 'payment' && entry.amountCents === 1000).id;
+  assert.equal((await request(account + '/allocations', { role: 'billing', method: 'PUT',
+    body: { paymentId: laterId, debitId, amountCents: 1000, expectedCents: 0 } })).status, 200);
 });

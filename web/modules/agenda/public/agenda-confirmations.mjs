@@ -1,4 +1,5 @@
 import { locale, t } from './i18n.mjs';
+import { addDays, zonedFormat } from './studio-zone.mjs';
 
 const labels = new Map([
   ['pending', 'Da confermare'], ['confirmed', 'Confermato'], ['no-answer', 'Nessuna risposta'],
@@ -8,7 +9,8 @@ const smsLabels = new Map([
   ['sent', 'SMS inviato.'], ['failed', 'Invio SMS non riuscito.'], ['confirmed', 'Conferma da SMS'],
   ['expired', 'Promemoria scaduto.'], ['suppressed', 'Visita già confermata.'],
 ]);
-const timestamp = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
+// Orari nel fuso dello studio.
+const timestamp = { format: value => zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(value) };
 
 export function confirmationLabel(status) {
   return t(labels.get(status) ?? 'Da confermare');
@@ -105,12 +107,12 @@ export function mountAgendaConfirmations({ dialog, request, onChanged }) {
   function renderDetail({ appointment, events }) {
     current = appointment;
     find('confirmation-patient').textContent = appointment.patientName;
-    find('confirmation-time').textContent = timestamp.format(appointment.startMinute * 60_000) + ' UTC';
+    find('confirmation-time').textContent = timestamp.format(appointment.startMinute * 60_000);
     find('confirmation-current').textContent = confirmationLabel(appointment.confirmationStatus);
     const historyList = find('confirmation-history');
     historyList.replaceChildren(...events.map(event => node('li', [
       confirmationLabel(event.status), event.actor === 'patient-reminder' ? t('Conferma da SMS') : event.actorName,
-      timestamp.format(new Date(event.occurredAt)) + ' UTC',
+      timestamp.format(new Date(event.occurredAt)),
       ...(event.source === 'rescheduled' ? [t('Orario modificato')] : []),
     ].join(' · '))));
     find('confirmation-no-history').hidden = events.length > 0;
@@ -167,7 +169,7 @@ export function mountAgendaConfirmations({ dialog, request, onChanged }) {
       if (dialog.open) return;
       editable = canEdit;
       from.value = date;
-      const next = new Date(Date.parse(date + 'T00:00:00Z') + 86_400_000).toISOString().slice(0, 10);
+      const next = addDays(date, 1);
       to.value = next <= to.max ? next : date;
       chair.value = '';
       filterStatus.value = 'pending';

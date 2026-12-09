@@ -18,6 +18,10 @@ import { mountProcedureTables } from './procedure-tables.mjs';
 import { availabilityLabel } from './agenda-availability.mjs';
 import { arrivalLabel, mountAgendaPlanning, renderWeek, weekStart } from './agenda-planning.mjs';
 import { mountSavedViews } from './agenda-views.mjs';
+import {
+  addDays, clockMinute, localDate, localMinuteOfDay, setStudioTimeZone, studioTimeZone, timeOfDay, today as studioToday,
+  zonedFormat, zonedMinute,
+} from './studio-zone.mjs';
 
 const date = document.querySelector('#date');
 const previous = document.querySelector('#previous-day');
@@ -55,13 +59,16 @@ const dayAvailability = document.querySelector('#day-availability');
 const appointmentDate = document.querySelector('#appointment-date');
 const appointmentTime = document.querySelector('#appointment-time');
 const duration = document.querySelector('#duration');
+const appointmentType = document.querySelector('#appointment-type');
+const appointmentZone = document.querySelector('#appointment-zone');
 const submit = document.querySelector('#save-appointment');
 const close = document.querySelector('#close-dialog');
 
 const minuteMs = 60_000;
-const dayMs = 24 * 60 * minuteMs;
+// Le date di calendario restano stringhe AAAA-MM-GG; gli istanti si mostrano nel fuso dello studio.
 const dayFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeZone: 'UTC' });
-const timeFormat = new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone: 'UTC' });
+const zonedDay = () => zonedFormat(locale, { dateStyle: 'full' });
+const timeFormat = () => zonedFormat(locale, { timeStyle: 'short' });
 const auditDate = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC' });
 const formModes = {
   create: { title: t('Nuovo appuntamento'), button: t('Crea appuntamento'), success: t('Appuntamento creato.') },
@@ -76,18 +83,19 @@ let accessMode = 'demo';
 let patientPanel;
 let operatories = [];
 let providers = [];
+let appointmentTypes = [];
 let windows = [];
 let appointments;
 let selectedPatient;
 let view = 'grid';
-let lastDate = todayUtc();
+let lastDate;
 let loadId = 0;
 let edit;
 let saving = false;
 let vacancy;
 
-function todayUtc() {
-  return new Date().toISOString().slice(0, 10);
+function useStudioZone(timeZone) {
+  if (typeof timeZone === 'string' && timeZone !== studioTimeZone()) setStudioTimeZone(timeZone);
 }
 
 function showMessage(element, message, error = false) {
@@ -166,7 +174,7 @@ function renderList(appointments) {
     const row = list.insertRow();
     const start = appointment.startMinute * minuteMs;
     const end = start + appointment.pattern.length * 5 * minuteMs;
-    appendCell(row, timeFormat.format(start) + '–' + timeFormat.format(end), 'time-cell');
+    appendCell(row, timeFormat().format(start) + '–' + timeFormat().format(end), 'time-cell');
     appendCell(row, appointment.patientName, 'patient-cell');
     appendCell(row, names.get(appointment.operatoryId) ?? appointment.operatoryId);
     appendCell(row, providerNames.get(appointment.providerId) ?? '—');
@@ -219,7 +227,7 @@ function renderAgenda() {
   presets.hidden = !allowed.has('agenda:write');
   clearFilters.disabled = !(providerId || operatoryId || status);
   const count = shown.length;
-  dayContext.textContent = (count === 1 ? t('1 appuntamento') : count + t(' appuntamenti')) + t(' · orari in UTC');
+  dayContext.textContent = (count === 1 ? t('1 appuntamento') : count + t(' appuntamenti')) + t(' · fuso orario {0}', studioTimeZone());
   gridButton.setAttribute('aria-pressed', String(view === 'grid'));
   listButton.setAttribute('aria-pressed', String(view === 'list'));
   weekButton.setAttribute('aria-pressed', String(view === 'week'));
@@ -237,7 +245,7 @@ function renderAgenda() {
   if (view === 'grid') {
     const editable = allowed.has('agenda:write');
     renderAgendaGrid(grid, {
-      appointments: shown, operatories: visibleChairs, providers, windows: visibleWindows,
+      appointments: shown, operatories: visibleChairs, providers, windows: visibleWindows, appointmentTypes,
       date: lastDate, actionsFor: appointmentActions, onAction: openDialog,
       onSlot: editable ? slot => {
         if (!selectedPatient) {
@@ -250,7 +258,7 @@ function renderAgenda() {
     });
   } else if (view === 'week') {
     renderWeek(week.querySelector('#week-columns'), {
-      start: weekStart(lastDate), appointments: shown, providers, operatories, windows: visibleWindows,
+      start: weekStart(lastDate), appointments: shown, providers, operatories, windows: visibleWindows, appointmentTypes,
       onDay(day) { view = 'grid'; loadAgenda(day); },
     });
   } else {
@@ -270,7 +278,7 @@ async function loadAgenda(selectedDate) {
   const start = view === 'week' && startOfWeek >= date.min ? startOfWeek : selectedDate;
   heading.textContent = view === 'week' ? t('Settimana del {0}', dayFormat.format(new Date(start + 'T00:00:00Z')))
     : dayFormat.format(new Date(selectedDate + 'T00:00:00Z'));
-  dayContext.textContent = t('Orari in UTC');
+  dayContext.textContent = t('Fuso orario {0}', studioTimeZone());
   results.setAttribute('aria-busy', 'true');
   appointments = undefined;
   updateCreateButton();
@@ -287,8 +295,10 @@ async function loadAgenda(selectedDate) {
       date: start, include: 'confirmations,availability,arrivals', ...(view === 'week' && { days: 7 }),
     }));
     if (id !== loadId) return false;
+    useStudioZone(agenda.timeZone);
     operatories = agenda.operatories;
     providers = agenda.providers;
+    appointmentTypes = agenda.appointmentTypes ?? [];
     windows = agenda.windows;
     appointments = agenda.appointments;
     renderAgenda();
@@ -334,15 +344,23 @@ function openDialog(mode, appointment, slot, plan) {
   submit.className = mode === 'delete' ? 'danger' : 'primary';
   showMessage(formFeedback, '');
   if (editing) {
-    operatory.replaceChildren(...operatories.map(({ id, name }) => new Option(name, id)));
+    operatory.replaceChildren(...operatories.filter(chair => !chair.inactive).map(({ id, name }) => new Option(name, id)));
     providerSelect.replaceChildren(new Option(t('Nessun operatore assegnato'), ''),
       ...providers.map(({ id, name }) => new Option(name, id)));
     const booking = slot ?? appointment;
-    const start = booking ? new Date(booking.startMinute * minuteMs).toISOString() : '';
     operatory.value = booking?.operatoryId ?? (chairFilter.value || operatories[0]?.id || '');
+    if (!operatory.value) operatory.selectedIndex = -1;
     providerSelect.value = booking ? booking.providerId ?? '' : providerFilter.value;
-    appointmentDate.value = start ? start.slice(0, 10) : date.value;
-    appointmentTime.value = start ? start.slice(11, 16) : '09:00';
+    appointmentDate.value = booking ? localDate(booking.startMinute) : date.value;
+    appointmentTime.value = booking ? timeOfDay(localMinuteOfDay(booking.startMinute)) : '09:00';
+    appointmentZone.textContent = t('Data e ora nel fuso dello studio: {0}', studioTimeZone());
+    // Il tipo propone durata e colore; i tipi disattivati restano visibili solo sugli appuntamenti che li usano già.
+    const currentType = appointment?.typeId;
+    const offered = appointmentTypes.filter(type => type.active !== false || type.id === currentType);
+    appointmentType.replaceChildren(new Option(t('Nessun tipo'), ''), ...offered.map(type => new Option(type.name + ' · ' + t('{0} min', type.minutes), type.id)));
+    appointmentType.value = offered.some(type => type.id === currentType) ? currentType : '';
+    appointmentType.disabled = mode === 'reschedule';
+    document.querySelector('#appointment-type-field').hidden = mode === 'reschedule' || offered.length === 0;
     if (slot?.duration) duration.value = slot.duration;
     else if (appointment?.pattern) duration.value = appointment.pattern.length * 5;
   }
@@ -362,7 +380,7 @@ async function openUnscheduled() {
       const item = document.createElement('li');
       const start = appointment.startMinute * minuteMs;
       const text = document.createElement('span');
-      text.textContent = appointment.patientName + ' · ' + dayFormat.format(start) + ' ' + timeFormat.format(start) + ' UTC · '
+      text.textContent = appointment.patientName + ' · ' + zonedDay().format(start) + ' ' + timeFormat().format(start) + ' · '
         + t('{0} min', appointment.pattern.length * 5);
       const again = document.createElement('button');
       again.type = 'button';
@@ -417,8 +435,9 @@ async function saveAppointment(event) {
   const targetDate = ['create', 'move', 'reschedule'].includes(mode) ? appointmentDate.value : lastDate;
   const slot = {
     operatoryId: operatory.value, providerId: providerSelect.value || null,
-    startMinute: Date.parse(appointmentDate.value + 'T' + appointmentTime.value + ':00Z') / minuteMs,
+    startMinute: zonedMinute(appointmentDate.value, clockMinute(appointmentTime.value)),
   };
+  const typeChoice = appointmentType.value || null;
   let updatedVisit;
 
   saving = true;
@@ -430,12 +449,13 @@ async function saveAppointment(event) {
       case 'create':
         await request(path, { method: 'POST', body: {
           ...slot, patientId: patient.id, pattern: 'X'.repeat(duration.valueAsNumber / 5),
-          ...(plan && { planId: plan.id }),
+          ...(plan && { planId: plan.id }), ...(typeChoice && { typeId: typeChoice }),
         } });
         break;
       case 'move':
         ({ appointment: updatedVisit } = await request(path, { method: 'PATCH', body: {
           ...slot, version: appointment.version, waitlistId,
+          ...((appointment.typeId ?? null) !== typeChoice && { typeId: typeChoice }),
           ...(appointment.pattern && appointment.pattern.length !== duration.valueAsNumber / 5 && {
             pattern: appointment.pattern.padEnd(duration.valueAsNumber / 5, 'X').slice(0, duration.valueAsNumber / 5),
           }),
@@ -489,7 +509,7 @@ function releasedPart(before, after) {
 }
 
 function dayOf(minute) {
-  return new Date(minute * minuteMs).toISOString().slice(0, 10);
+  return localDate(minute);
 }
 
 async function changeArrival(appointment, status) {
@@ -505,8 +525,7 @@ async function changeArrival(appointment, status) {
 }
 
 function moveDay(days) {
-  const start = new Date(lastDate + 'T00:00:00Z');
-  const adjacentDate = new Date(start.valueOf() + dayMs * days * (view === 'week' ? 7 : 1)).toISOString().slice(0, 10);
+  const adjacentDate = addDays(lastDate, days * (view === 'week' ? 7 : 1));
   if (adjacentDate >= date.min && adjacentDate <= date.max) loadAgenda(adjacentDate);
 }
 
@@ -701,6 +720,8 @@ function showModule(module) {
 }
 
 function startAgenda(session) {
+  useStudioZone(session.studio?.timeZone);
+  lastDate = studioToday();
   allowed = new Set(session.permissions);
   accessMode = session.mode;
   watchSession(session.session);
@@ -746,7 +767,7 @@ function startAgenda(session) {
       if (activeModule && !modules[activeModule].global) modules[activeModule].panel?.select(patient);
     },
     onAppointment(appointment) {
-      const targetDate = new Date(appointment.startMinute * minuteMs).toISOString().slice(0, 10);
+      const targetDate = localDate(appointment.startMinute);
       showModule('agenda');
       loadAgenda(targetDate);
       heading.scrollIntoView({ block: 'center' });
@@ -788,6 +809,10 @@ function startAgenda(session) {
   document.querySelector('#unscheduled-close').addEventListener('click', () => document.querySelector('#unscheduled-dialog').close());
 
   form.addEventListener('submit', saveAppointment);
+  appointmentType.addEventListener('change', () => {
+    const type = appointmentTypes.find(item => item.id === appointmentType.value);
+    if (type && !duration.readOnly) duration.value = type.minutes;
+  });
   dialog.addEventListener('cancel', (event) => {
     if (saving) event.preventDefault();
   });
@@ -797,12 +822,12 @@ function startAgenda(session) {
     () => confirmations.openList(lastDate, allowed.has('agenda:write')));
   previous.addEventListener('click', () => moveDay(-1));
   next.addEventListener('click', () => moveDay(1));
-  document.querySelector('#today').addEventListener('click', () => loadAgenda(todayUtc()));
+  document.querySelector('#today').addEventListener('click', () => loadAgenda(studioToday()));
   date.addEventListener('change', () => {
     if (date.value && date.validity.valid) loadAgenda(date.value);
     else date.value = lastDate;
   });
-  if (allowed.has('agenda:read')) loadAgenda(todayUtc());
+  if (allowed.has('agenda:read')) loadAgenda(studioToday());
 }
 
 function applyAgendaView(selectedView) {

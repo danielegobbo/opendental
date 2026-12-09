@@ -97,6 +97,42 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       <ul id="recall-rules-list" class="recall-rules-list" role="list"></ul>
       <p id="recall-rules-feedback" class="feedback" role="status" hidden></p>
     </details>
+    <details class="price-tools" id="studio-operatories">
+      <summary>Poltrone</summary>
+      <p class="muted">Le poltrone attive compaiono in agenda nell’ordine indicato. Una poltrona con appuntamenti futuri si può disattivare solo dopo averli spostati.</p>
+      <form id="studio-operatories-form" class="agenda-views">
+        <label>Nome <input id="studio-operatory-name" maxlength="40" placeholder="Poltrona"></label>
+        <label>Ordine <input id="studio-operatory-position" type="number" min="1" max="999" step="1" required value="1"></label>
+        <button type="submit">Salva poltrona</button>
+        <button id="studio-operatory-new" type="button">Nuova poltrona</button>
+      </form>
+      <ul id="studio-operatories-list" class="recall-rules-list" role="list"></ul>
+      <p id="studio-operatories-feedback" class="feedback" role="status" hidden></p>
+    </details>
+    <details class="price-tools" id="studio-types">
+      <summary>Tipi di appuntamento</summary>
+      <p class="muted">Il tipo propone la durata nel dialogo dell’appuntamento e colora la scheda in agenda.</p>
+      <form id="studio-types-form" class="agenda-views">
+        <label>Nome <input id="studio-type-name" maxlength="60" required></label>
+        <label>Durata (minuti) <input id="studio-type-minutes" type="number" min="5" max="540" step="5" required value="30"></label>
+        <label>Colore <input id="studio-type-color" type="color" value="#267758" required></label>
+        <button type="submit">Salva tipo</button>
+        <button id="studio-type-new" type="button">Nuovo tipo</button>
+      </form>
+      <ul id="studio-types-list" class="recall-rules-list" role="list"></ul>
+      <p id="studio-types-feedback" class="feedback" role="status" hidden></p>
+    </details>
+    <details class="price-tools" id="studio-settings">
+      <summary>Impostazioni dello studio</summary>
+      <p class="muted">Giorni e orari dell’agenda e dei promemoria seguono il fuso dello studio. Con la data di blocco non si registrano movimenti contabili fino a quel giorno compreso.</p>
+      <form id="studio-settings-form" class="agenda-views">
+        <label>Fuso orario <input id="studio-time-zone" list="studio-time-zones" maxlength="64" required></label>
+        <datalist id="studio-time-zones"></datalist>
+        <label>Data di blocco contabile <input id="studio-lock-date" type="date" min="2000-01-01" max="2099-12-31"></label>
+        <button type="submit">Salva impostazioni</button>
+      </form>
+      <p id="studio-settings-feedback" class="feedback" role="status" hidden></p>
+    </details>
     <details class="price-tools" id="carriers">
       <summary>Compagnie assicurative</summary>
       <p class="muted">Le compagnie attive compaiono come suggerimenti nelle coperture; la percentuale predefinita compila la copertura. L’identificativo pagatore serve per un futuro invio elettronico.</p>
@@ -606,6 +642,135 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       ...(existing && { version: existing.version }),
     } }, t('Compagnia salvata.'));
     if (saved) event.target.reset();
+  });
+
+  // Configurazione dello studio: poltrone, tipi di appuntamento, fuso orario e data di blocco contabile.
+  function studioSection({ name, path, key, feedbackId, render }) {
+    const feedback = find(feedbackId);
+    let items = [];
+    async function call(options, message) {
+      try {
+        const data = await request(path, options);
+        items = data[key];
+        render(items);
+        showMessage(feedback, message ?? '');
+        if (options) onAvailabilityChange?.();
+        return true;
+      } catch (error) {
+        showMessage(feedback, error.message, true);
+        return false;
+      }
+    }
+    find(name).addEventListener('toggle', event => { if (event.target.open) call(); });
+    return { call, items: () => items };
+  }
+
+  let editingChair = null;
+  const chairName = find('studio-operatory-name');
+  const chairPosition = find('studio-operatory-position');
+  const chairs = studioSection({
+    name: 'studio-operatories', path: '/api/tables/operatories', key: 'operatories', feedbackId: 'studio-operatories-feedback',
+    render(list) {
+      find('studio-operatories-list').replaceChildren(...list.map((chair, index) => {
+        const item = document.createElement('li');
+        const label = chair.name || t('Poltrona {0}', index + 1);
+        item.append(element('span', [chair.position + '. ' + label, chair.id, !chair.active && t('Disattivata')].filter(Boolean).join(' · ')),
+          action(t('Modifica'), t('Modifica poltrona {0}', label), () => {
+            editingChair = chair;
+            chairName.value = chair.name;
+            chairPosition.value = chair.position;
+            chairName.focus();
+          }),
+          action(t(chair.active ? 'Disattiva' : 'Riattiva'), t(chair.active ? 'Disattiva poltrona {0}' : 'Riattiva poltrona {0}', label),
+            () => chairs.call({ method: 'PUT', body: { id: chair.id, name: chair.name, position: chair.position, active: !chair.active, version: chair.version } },
+              t('Poltrona aggiornata.'))));
+        return item;
+      }));
+    },
+  });
+  find('studio-operatory-new').addEventListener('click', () => {
+    editingChair = null;
+    chairName.value = '';
+    chairPosition.value = String(Math.min(999, Math.max(0, ...chairs.items().map(chair => chair.position)) + 1));
+    chairName.focus();
+  });
+  find('studio-operatories-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const body = { name: chairName.value, position: chairPosition.valueAsNumber,
+      ...(editingChair && { id: editingChair.id, active: editingChair.active, version: editingChair.version }) };
+    if (await chairs.call({ method: 'PUT', body }, t('Poltrona salvata.'))) {
+      editingChair = null;
+      chairName.value = '';
+    }
+  });
+
+  let editingType = null;
+  const typeName = find('studio-type-name');
+  const typeMinutes = find('studio-type-minutes');
+  const typeColor = find('studio-type-color');
+  const types = studioSection({
+    name: 'studio-types', path: '/api/tables/appointment-types', key: 'appointmentTypes', feedbackId: 'studio-types-feedback',
+    render(list) {
+      find('studio-types-list').replaceChildren(...list.map(type => {
+        const item = document.createElement('li');
+        const swatch = element('span', '');
+        swatch.className = 'studio-type-swatch';
+        swatch.style.background = type.color;
+        swatch.setAttribute('aria-hidden', 'true');
+        const text = element('span', [type.name, t('{0} min', type.minutes), !type.active && t('Disattivato')].filter(Boolean).join(' · '));
+        text.prepend(swatch);
+        item.append(text,
+          action(t('Modifica'), t('Modifica tipo {0}', type.name), () => {
+            editingType = type;
+            typeName.value = type.name;
+            typeMinutes.value = type.minutes;
+            typeColor.value = type.color;
+            typeName.focus();
+          }),
+          action(t(type.active ? 'Disattiva' : 'Riattiva'), t(type.active ? 'Disattiva tipo {0}' : 'Riattiva tipo {0}', type.name),
+            () => types.call({ method: 'PUT', body: { ...type, active: !type.active } }, t('Tipo di appuntamento aggiornato.'))));
+        return item;
+      }));
+    },
+  });
+  find('studio-type-new').addEventListener('click', () => {
+    editingType = null;
+    find('studio-types-form').reset();
+    typeName.focus();
+  });
+  find('studio-types-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const body = { name: typeName.value, minutes: typeMinutes.valueAsNumber, color: typeColor.value,
+      ...(editingType && { id: editingType.id, active: editingType.active, version: editingType.version }) };
+    if (await types.call({ method: 'PUT', body }, t('Tipo di appuntamento salvato.'))) {
+      editingType = null;
+      event.target.reset();
+    }
+  });
+
+  let settings = null;
+  const timeZone = find('studio-time-zone');
+  const lockDate = find('studio-lock-date');
+  const settingsSection = studioSection({
+    name: 'studio-settings', path: '/api/tables/studio', key: 'settings', feedbackId: 'studio-settings-feedback',
+    render(value) {
+      settings = value;
+      timeZone.value = value.timeZone;
+      lockDate.value = value.lockDate ?? '';
+    },
+  });
+  find('studio-settings').addEventListener('toggle', event => {
+    if (!event.target.open || find('studio-time-zones').childElementCount) return;
+    const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : ['Europe/Rome', 'UTC'];
+    find('studio-time-zones').replaceChildren(...zones.map(zone => new Option(zone)));
+  });
+  find('studio-settings-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (!settings) return;
+    const zone = timeZone.value.trim();
+    if (zone !== settings.timeZone && !window.confirm(t('Attenzione: cambiando il fuso orario gli appuntamenti già registrati restano allo stesso istante e cambia la loro ora locale. Confermi il nuovo fuso {0}?', zone))) return;
+    settingsSection.call({ method: 'PUT', body: { timeZone: timeZone.value.trim(), lockDate: lockDate.value || null, version: settings.version } },
+      t('Impostazioni salvate. Ricarica la pagina per applicare il nuovo fuso in tutte le schermate.'));
   });
 
   return { select, openAvailability };

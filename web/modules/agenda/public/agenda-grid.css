@@ -185,3 +185,6 @@
   color: #23375a;
   border-inline-start-color: #5370a4;
 }
+
+/* Colore del tipo di appuntamento sul bordo sinistro; gli annullati mantengono il colore di stato. */
+.agenda-grid__event--typed:not(.agenda-grid__event--broken) { border-left: 6px solid var(--event-type-color); }

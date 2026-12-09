@@ -1,12 +1,10 @@
 import { locale, t } from './i18n.mjs';
 import { mountPatientHouseholds, mountPatientRelationships } from './patient-relationships.mjs';
 import { mountPatientAlerts } from './patient-alerts.mjs';
+import { zonedFormat } from './studio-zone.mjs';
 
-const dateTime = new Intl.DateTimeFormat(locale, {
-  dateStyle: 'short',
-  timeStyle: 'short',
-  timeZone: 'UTC',
-});
+// Appuntamenti nel fuso dello studio.
+const dateTime = { format: value => zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(value) };
 const birthDate = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const formatBirthDate = value => birthDate.format(new Date(value + 'T00:00:00Z'));
 
@@ -223,7 +221,7 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
         const row = document.createElement('li');
         const button = document.createElement('button');
         button.type = 'button';
-        button.textContent = dateTime.format(appointment.startMinute * 60_000) + ' UTC'
+        button.textContent = dateTime.format(appointment.startMinute * 60_000)
           + (appointment.status === 'completed' ? t(' · Completato')
             : appointment.status === 'broken' ? t(' · Disdetto') : t(' · Prenotato'));
         button.addEventListener('click', () => onAppointment(appointment));

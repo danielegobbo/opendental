@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { AccountPriceChangedError, ProcedureCatalogError } from '../account/store.mjs';
 import { AllocationError } from '../account/allocations.mjs';
 import { AccountEntryError } from '../account/store.mjs';
+import { StudioError } from '../studio/store.mjs';
+import { addDays, dayRange, localDate, today as studioToday } from './public/studio-zone.mjs';
 import { PaymentPlanError } from '../account/payment-plans.mjs';
 import { InvoiceError } from '../account/invoices.mjs';
 import {
@@ -33,7 +35,6 @@ import { TreatmentWorkflowError } from './treatment-workflow.mjs';
 import { odontogramOverlay } from '../clinical/odontogram.mjs';
 
 const bindAddress = '127.0.0.1';
-const operatoryIds = ['chair-a', 'chair-b', 'chair-c'];
 const staticFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/login', ['login.html', 'text/html; charset=utf-8']],
@@ -48,6 +49,7 @@ const staticFiles = new Map([
   ['/agenda-confirmations.mjs', ['agenda-confirmations.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-availability.mjs', ['agenda-availability.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-planning.mjs', ['agenda-planning.mjs', 'text/javascript; charset=utf-8']],
+  ['/studio-zone.mjs', ['studio-zone.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-views.mjs', ['agenda-views.mjs', 'text/javascript; charset=utf-8']],
   ['/confirm-appointment', ['reminder-confirm.html', 'text/html; charset=utf-8']],
   ['/reminder-confirm.mjs', ['reminder-confirm.mjs', 'text/javascript; charset=utf-8']],
@@ -179,11 +181,13 @@ function requestDate(input = new Date().toISOString().slice(0, 10)) {
   return { date: input, start, end: start + 24 * 60 };
 }
 
-function agendaOperatories(language) {
-  return operatoryIds.map((id, index) => ({ id, name: translate(language, 'Poltrona {0}', index + 1) }));
+// Giorno dell'agenda nel fuso dello studio: inizio e fine in minuti UTC.
+function agendaDay(input, timeZone) {
+  const { date } = requestDate(input ?? studioToday(timeZone));
+  return { date, ...dayRange(date, timeZone) };
 }
 
-function placement(body) {
+function placement(body, operatoryIds) {
   const { startMinute, operatoryId } = body;
   if (!Number.isSafeInteger(startMinute) || startMinute < firstMinute
     || startMinute >= lastMinute || !operatoryIds.includes(operatoryId)) {
@@ -199,14 +203,15 @@ function placement(body) {
   return { startMinute, operatoryId };
 }
 
-function availabilityWindow(body) {
+// La fascia deve stare nello stesso giorno dello studio; può terminare alla mezzanotte locale successiva.
+function availabilityWindow(body, operatoryIds, timeZone) {
   const { kind, providerId = null, operatoryId = null, startMinute, endMinute, reason = '', blocking = true } = body;
   const operator = typeof providerId === 'string' && recordId.test(providerId) && operatoryId === null;
   const chair = operatoryIds.includes(operatoryId) && providerId === null;
   if ((kind !== 'shift' && kind !== 'block') || !(operator || (kind === 'block' && chair))
     || !Number.isSafeInteger(startMinute) || !Number.isSafeInteger(endMinute)
     || startMinute < firstMinute || endMinute > lastMinute || endMinute <= startMinute
-    || Math.floor(startMinute / 1440) !== Math.floor((endMinute - 1) / 1440)) {
+    || localDate(startMinute, timeZone) !== localDate(endMinute - 1, timeZone)) {
     throw new HttpError(400, 'Scegli una risorsa e una fascia valida nello stesso giorno.');
   }
   if (typeof reason !== 'string' || reason.trim().length > 120 || /\p{Cc}/u.test(reason) || (kind === 'shift' && reason.trim())) {
@@ -233,6 +238,16 @@ function visitPattern(value) {
     throw new HttpError(400, 'Inserisci una durata valida, da 5 a 540 minuti.');
   }
   return value;
+}
+
+// Tipo di appuntamento facoltativo: deve esistere ed essere attivo; null lo rimuove.
+function appointmentType(body, studio) {
+  if (!Object.hasOwn(body, 'typeId')) return {};
+  const { typeId } = body;
+  if (typeId === null) return { typeId: null };
+  const type = studio.appointmentTypes.get(typeId);
+  if (!type || !type.active) throw new HttpError(400, 'Tipo di appuntamento non disponibile.');
+  return { typeId };
 }
 
 function versionFrom(body) {
@@ -379,6 +394,10 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       const permissions = auth
         ? permissionsFor(user?.roles ?? [])
         : permissionsFor(['reception', 'clinico', 'contabilita', 'esportazione']);
+      const chairs = store.studio.operatories.list();
+      const operatoryIds = chairs.map(chair => chair.id);
+      const agendaOperatories = () => chairs.map(({ id, name }, index) => ({ id, name: name || translate(language, 'Poltrona {0}', index + 1) }));
+      const { timeZone } = store.studio.settings.get();
 
       if (oidc && url.pathname === '/auth/login' && method === 'GET') {
         return await oidc.begin(request, response);
@@ -436,6 +455,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           mode,
           user: { name: user?.name ?? translate(language, 'Demo locale'), roles: user?.roles ?? [] },
           permissions,
+          studio: { timeZone },
           ...(timing && { session: {
             idleTimeoutSeconds: timing.idleTimeout / 1000,
             expiresAt: new Date(timing.expiresAt).toISOString(),
@@ -514,6 +534,24 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         json(response, 200, store.audit.page({ before, actor, operation, targetId, from, to, outcome }));
         return;
       }
+      const studioTable = /^\/api\/tables\/(operatories|appointment-types|studio)$/.exec(url.pathname);
+      if (studioTable) {
+        if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        const [, table] = studioTable;
+        if (method === 'PUT') {
+          const body = await parseBody(request);
+          if (table === 'operatories') applyInput(() => store.studio.operatories.save(body));
+          else if (table === 'appointment-types') applyInput(() => store.studio.appointmentTypes.save(body));
+          else applyInput(() => store.studio.settings.save(body, { today: studioToday(timeZone) }));
+        } else if (method !== 'GET') {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        if (table === 'operatories') json(response, 200, { operatories: store.studio.operatories.list({ includeInactive: true }) });
+        else if (table === 'appointment-types') json(response, 200, { appointmentTypes: store.studio.appointmentTypes.list({ includeInactive: true }) });
+        else json(response, 200, { settings: store.studio.settings.get() });
+        return;
+      }
+
       const carrierTable = /^\/api\/tables\/carriers(?:\/([A-Z0-9][A-Z0-9._-]{0,31}))?$/.exec(url.pathname);
       if (carrierTable) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
@@ -1537,8 +1575,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       }
 
       if (url.pathname === '/api/agenda/confirmations' && method === 'GET') {
-        const from = requestDate(url.searchParams.get('from'));
-        const to = requestDate(url.searchParams.get('to'));
+        const from = agendaDay(url.searchParams.get('from'), timeZone);
+        const to = agendaDay(url.searchParams.get('to'), timeZone);
         const status = url.searchParams.get('status');
         const operatoryId = url.searchParams.get('operatoryId');
         if (to.start < from.start || to.end - from.start > 31 * 24 * 60) {
@@ -1600,7 +1638,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         throw new HttpError(405, 'Metodo non supportato.');
       }
       if (url.pathname === '/api/agenda/arrivals' && method === 'GET') {
-        const { start, end } = requestDate(url.searchParams.get('date') ?? undefined);
+        const { start, end } = agendaDay(url.searchParams.get('date') ?? undefined, timeZone);
         json(response, 200, { entries: store.arrivals.list(start, end), operatories: agendaOperatories(language) });
         return;
       }
@@ -1615,7 +1653,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (availabilityMatch) {
         const [, resource, id] = availabilityMatch;
         if (!resource && method === 'GET') {
-          const { start, end } = requestDate(url.searchParams.get('date') ?? undefined);
+          const { start, end } = agendaDay(url.searchParams.get('date') ?? undefined, timeZone);
           json(response, 200, { ...store.availability.list(start, end), operatories: agendaOperatories(language) });
           return;
         }
@@ -1629,24 +1667,24 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
         if (resource === 'windows' && !id && method === 'POST') {
           const body = await parseBody(request);
-          const window = availabilityWindow(body);
+          const window = availabilityWindow(body, operatoryIds, timeZone);
           if (body.repeatUntil === undefined) {
             json(response, 201, { window: store.availability.addWindow(window) });
             return;
           }
           const { weekdays, repeatUntil } = body;
-          const { end: until } = typeof repeatUntil === 'string' ? requestDate(repeatUntil) : {};
+          const { end: until } = typeof repeatUntil === 'string' ? agendaDay(repeatUntil, timeZone) : {};
           if (!until || until <= window.startMinute || until - window.startMinute > 183 * 1440
             || !Array.isArray(weekdays) || !weekdays.length || weekdays.length > 7
             || weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)) {
             throw new HttpError(400, 'Scegli i giorni e una data finale entro 183 giorni.');
           }
-          json(response, 201, { created: store.availability.addSeries(window, until, weekdays) });
+          json(response, 201, { created: store.availability.addSeries(window, until, weekdays, timeZone) });
           return;
         }
         if (resource === 'windows' && id && method === 'PATCH') {
           const body = await parseBody(request);
-          json(response, 200, { window: store.availability.editWindow(id, availabilityVersion(body.version), availabilityWindow(body)) });
+          json(response, 200, { window: store.availability.editWindow(id, availabilityVersion(body.version), availabilityWindow(body, operatoryIds, timeZone)) });
           return;
         }
         if (resource === 'windows' && id && method === 'DELETE') {
@@ -1658,12 +1696,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (resource === 'repeat' && !id && method === 'POST') {
           const { date, count } = await parseBody(request);
           if (typeof date !== 'string') throw new HttpError(400, 'Scegli il lunedì della settimana da copiare.');
-          const { start } = requestDate(date);
-          if (new Date(start * 60_000).getUTCDay() !== 1) throw new HttpError(400, 'Scegli il lunedì della settimana da copiare.');
+          const { start, date: monday } = agendaDay(date, timeZone);
+          if (new Date(monday + 'T00:00:00Z').getUTCDay() !== 1) throw new HttpError(400, 'Scegli il lunedì della settimana da copiare.');
           if (!Number.isInteger(count) || count < 1 || count > 12 || start + (count + 1) * 10080 > lastMinute) {
             throw new HttpError(400, 'Scegli da 1 a 12 settimane valide.');
           }
-          json(response, 201, { created: store.availability.repeatWeek(start, count) });
+          json(response, 201, { created: store.availability.repeatWeek(monday, count, timeZone) });
           return;
         }
         throw new HttpError(405, 'Metodo non supportato.');
@@ -1680,8 +1718,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const body = await parseBody(request);
           if (typeof body.appointmentId !== 'string' || !recordId.test(body.appointmentId)
             || typeof body.from !== 'string' || typeof body.to !== 'string') throw new HttpError(400, 'Dati della lista d’attesa non validi.');
-          const { start: from } = requestDate(body.from);
-          const { end: to } = requestDate(body.to);
+          const { start: from } = agendaDay(body.from, timeZone);
+          const { end: to } = agendaDay(body.to, timeZone);
           const now = Math.ceil(Date.now() / 60_000);
           if (from >= to || to - from > 31 * 1440 || to <= now) {
             throw new HttpError(400, 'Scegli un periodo di massimo 31 giorni con date future.');
@@ -1727,7 +1765,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
 
       if (url.pathname === '/api/agenda/waitlist-matches' && method === 'GET') {
         const params = url.searchParams;
-        const slot = placement({ operatoryId: params.get('operatoryId'), startMinute: Number(params.get('startMinute')) });
+        const slot = placement({ operatoryId: params.get('operatoryId'), startMinute: Number(params.get('startMinute')) }, operatoryIds);
         const duration = Number(params.get('duration'));
         if (!Number.isInteger(duration) || duration < 5 || duration > 540 || duration % 5) {
           throw new HttpError(400, 'Inserisci una durata valida, da 5 a 540 minuti.');
@@ -1738,8 +1776,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
 
       if (url.pathname === '/api/agenda/openings' && method === 'GET') {
         const params = url.searchParams;
-        const { start: from } = requestDate(params.get('from') ?? undefined);
-        const { end: to } = requestDate(params.get('to') ?? undefined);
+        const { start: from, date: firstDate } = agendaDay(params.get('from') ?? undefined, timeZone);
+        const { end: to } = agendaDay(params.get('to') ?? undefined, timeZone);
         const providerId = params.get('providerId') || null;
         const anyProvider = params.get('providerMode') === 'any';
         const appointmentId = params.get('appointmentId') || undefined;
@@ -1758,7 +1796,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
         const slots = store.findOpenings({
           from, to, providerId, anyProvider, appointmentId, duration, dailyStart, dailyEnd, notBefore, notAfter,
-          operatoryIds: chair ? [chair] : operatoryIds,
+          operatoryIds: chair ? [chair] : operatoryIds, firstDate, timeZone,
         });
         json(response, 200, { slots });
         return;
@@ -1766,17 +1804,24 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
 
       if (url.pathname === '/api/agenda') {
         if (method === 'GET') {
-          const { date, start, end } = requestDate(url.searchParams.get('date') ?? undefined);
+          const { date, start, end } = agendaDay(url.searchParams.get('date') ?? undefined, timeZone);
           const days = url.searchParams.get('days');
           if (days !== null && days !== '7') throw new HttpError(400, 'Periodo agenda non valido.');
-          const until = days ? Math.min(lastMinute, start + 10080) : end;
+          const until = days ? Math.min(lastMinute, agendaDay(addDays(date, 7), timeZone).start) : end;
           let appointments = store.list(start, until);
           const include = (url.searchParams.get('include') ?? '').split(',');
           if (include.includes('confirmations')) appointments = store.confirmations.decorate(appointments);
           if (include.includes('arrivals')) appointments = store.arrivals.decorate(appointments);
+          // Le poltrone disattivate compaiono solo se hanno appuntamenti nel periodo, così lo storico resta visibile.
+          const shownChairs = agendaOperatories(language);
+          const extraChairs = new Set(appointments.map(item => item.operatoryId).filter(id => !operatoryIds.includes(id)));
+          const inactiveChairs = store.studio.operatories.list({ includeInactive: true })
+            .filter(chair => extraChairs.has(chair.id))
+            .map(chair => ({ id: chair.id, name: translate(language, '{0} (disattivata)', chair.name || chair.id), inactive: true }));
           json(response, 200, {
             appointments,
-            operatories: agendaOperatories(language), date,
+            operatories: [...shownChairs, ...inactiveChairs], date, timeZone,
+            appointmentTypes: store.studio.appointmentTypes.list({ includeInactive: true }),
             ...(include.includes('availability') && store.availability.list(start, until)),
           });
           return;
@@ -1793,7 +1838,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           if (!patient) throw new HttpError(400, 'Seleziona un paziente registrato.');
           const patientName = patient.firstName + ' ' + patient.lastName;
           const result = store.save({
-            ...placement(body), patientId: patient.id, patientName, pattern, status: 'scheduled',
+            ...placement(body, operatoryIds), ...appointmentType(body, store.studio), patientId: patient.id, patientName, pattern, status: 'scheduled',
           }, { planId });
           json(response, 201, saved(result));
           return;
@@ -1835,7 +1880,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           json(response, 200, { appointments: store.unscheduled() });
           return;
         }
-        const change = placement(body);
+        const change = placement(body, operatoryIds);
         if (Object.hasOwn(body, 'pattern')) change.pattern = visitPattern(body.pattern);
         const result = store.reschedule(id, version, change, { actor: user });
         if (result.notUnscheduled) throw new HttpError(409, 'La visita non è disdetta o è già stata riprogrammata.');
@@ -1853,12 +1898,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
         let change;
         if (Object.hasOwn(body, 'status')) {
-          if (body.status !== 'broken' || ['startMinute', 'operatoryId', 'providerId', 'pattern'].some(key => Object.hasOwn(body, key))) {
+          if (body.status !== 'broken' || ['startMinute', 'operatoryId', 'providerId', 'pattern', 'typeId'].some(key => Object.hasOwn(body, key))) {
             throw new HttpError(400, 'La disdetta deve essere inviata separatamente dallo spostamento.');
           }
           change = { status: 'broken' };
         } else {
-          change = placement(body);
+          change = { ...placement(body, operatoryIds), ...appointmentType(body, store.studio) };
           if (Object.hasOwn(body, 'pattern')) change.pattern = visitPattern(body.pattern);
         }
         const { waitlistId } = body;
@@ -1873,7 +1918,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (error instanceof HttpError || error instanceof AuthHttpError || error instanceof AccountPriceChangedError
         || error instanceof ProcedureCatalogError || error instanceof TreatmentWorkflowError
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
-        || error instanceof AccountEntryError) {
+        || error instanceof AccountEntryError || error instanceof StudioError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);
@@ -1926,11 +1971,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (filename !== ':memory:') mkdirSync(dirname(resolve(filename)), { recursive: true, mode: 0o700 });
   const smsEndpoint = process.env.AGENDA_SMS_ENDPOINT;
   const smsKeyPath = process.env.AGENDA_SMS_KEY_FILE;
+  // OPENDENTAL_TIMEZONE imposta il fuso iniziale; poi vale quello salvato in Tabelle → Impostazioni dello studio.
+  const store = createAgendaStore(filename, { defaultTimeZone: process.env.OPENDENTAL_TIMEZONE || undefined });
   const reminderSender = smsEndpoint || smsKeyPath ? createReminderSender({
     endpoint: smsEndpoint, key: smsKeyPath ? (await readFile(smsKeyPath, 'utf8')).trim() : undefined, publicOrigin,
-    timeZone: process.env.OPENDENTAL_TIMEZONE || undefined,
+    timeZone: () => store.studio.settings.get().timeZone,
   }) : undefined;
-  const store = createAgendaStore(filename);
   const server = createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender });
   let dispatch;
   const reminderTimer = reminderSender && setInterval(() => {

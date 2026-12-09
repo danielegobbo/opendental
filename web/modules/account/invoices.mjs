@@ -23,7 +23,7 @@ function text(value, label, maximum, pattern) {
   return result;
 }
 
-export function attachInvoices(db, write) {
+export function attachInvoices(db, write, { lockDate = () => null } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS account_invoices (
       id TEXT PRIMARY KEY NOT NULL,
@@ -126,6 +126,10 @@ export function attachInvoices(db, write) {
     const taxCode = text(body.holderTaxCode, 'Codice fiscale', 20, /^[A-Za-z0-9]+$/).toUpperCase();
     const note = text(body.note, 'Nota', 300);
     return write(() => {
+      const locked = lockDate();
+      if (locked && date <= locked) {
+        throw new InvoiceError(409, `Il periodo contabile è chiuso fino al ${locked}: registra il movimento con una data successiva.`);
+      }
       holder ??= db.prepare(holderSql);
       const available = new Map(invoiceable.all(patientId).map(row => [row.id, row]));
       const lines = entryIds.map(id => {

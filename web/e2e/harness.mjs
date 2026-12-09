@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { chromium } from 'playwright-core';
 import { createAgendaServer } from '../modules/agenda/server.mjs';
 import { createAgendaStore } from '../modules/agenda/store.mjs';
+import { today as studioToday } from '../modules/agenda/public/studio-zone.mjs';
 
 // Avvia la demo in memoria e un Chrome senza interfaccia. Usa il Chrome installato (canale 'chrome')
 // oppure l'eseguibile indicato in OPENDENTAL_E2E_BROWSER.
@@ -31,8 +32,9 @@ export async function startDemo(context, serverOptions = {}) {
   return { origin, page, api, errors, store };
 }
 
+// Data odierna nel fuso dello studio della demo (Europe/Rome).
 export function today() {
-  return new Date().toISOString().slice(0, 10);
+  return studioToday('Europe/Rome');
 }
 
 export async function selectPatient(page, query) {
