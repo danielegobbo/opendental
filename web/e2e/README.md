@@ -15,7 +15,8 @@ Il comando esegue `node --test --test-isolation=none e2e/*.test.mjs`. Per usare 
 | `billing.test.mjs` | Piano accettato e appuntamento, completamento della visita dall’agenda, addebito, fattura, download dell’XML FatturaPA e prestazione sull’odontogramma |
 | `insurance-recalls.test.mjs` | Copertura, pratica, invio, pagamento e incasso in Contabilità; richiamo dall’interfaccia, anteprima della campagna, invio simulato ed esclusione al secondo passaggio |
 | `visits.test.mjs` | Visita completata senza piano con prestazione dal listino, annullamento motivato di una prestazione della Cartella, una sola prestazione da addebitare, riprogrammazione della visita disdetta da **Da riprogrammare** |
-| `studio.test.mjs` | Accesso locale con ruoli amministratore e reception, tipo di appuntamento e poltrona da **Tabelle**, fuso dello studio, prenotazione con tipo alle 10:00 ora di Roma e scheda colorata in griglia |
+| `studio.test.mjs` | Accesso locale con ruoli amministratore e reception, tipo di appuntamento e poltrona da **Tabelle**, fuso e orari di apertura dello studio, prenotazione con tipo e tempo dell’assistente alle 10:00 ora di Roma, scheda colorata e ore di chiusura in griglia |
+| `patients.test.mjs` | Unione di due schede duplicate da **Verifica duplicati** con anteprima dei dati spostati; avvisi della scheda con icona ed etichetta per Medico, Attenzione e Informazione |
 | `access.test.mjs` | Account locale con TOTP: codice dopo la password, codice errato, accesso, avviso di inattività, **Resta connesso** e ritorno all’accesso alla scadenza. Usa un orologio simulato nel browser e nel server |
 
 ## Prova di carico

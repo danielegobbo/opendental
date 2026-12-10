@@ -1,6 +1,6 @@
 # OpenDental Web su Docker Desktop
 
-Il pilota gira in un container Linux Node.js 24. SQLite risiede in un volume Docker dedicato. Il progetto MariaDB del client desktop è indipendente.
+Il pilota gira in un container Linux Node.js 24 e salva i dati in un file SQLite, in un volume Docker dedicato. Non usa il database MariaDB del client desktop.
 
 ## Istanza locale
 
@@ -18,9 +18,10 @@ Il fuso si imposta in **Tabelle → Impostazioni dello studio**. Le date predefi
 
 ## Pubblicazione con HTTPS
 
-- Configura un dominio che punti all’host Docker e rendi raggiungibili le porte TCP 80 e 443 dall’esterno. Se l’host è dietro NAT, configura l’inoltro sul router o usa un host pubblico. Caddy gestisce l’emissione e il rinnovo del certificato. Il servizio Node.js è raggiungibile soltanto dalla rete Docker.
-- Configura un provider OIDC con MFA, ruoli e callback `https://<dominio>/auth/callback` seguendo [Accesso con Keycloak](modules/agenda/README.md#accesso-con-keycloak). Conserva il segreto del client in un file esterno al clone. Compose lo monta come secret.
-- Usa un volume dedicato per la pubblicazione. Pianifica le copie SQLite fuori dall’host Docker e verifica il ripristino. Il pilota usa una singola istanza dell’app e sessioni in memoria.
+- Configura un dominio che punti all’host Docker e rendi raggiungibili le porte TCP 80 e 443 dall’esterno; se l’host è dietro NAT, configura l’inoltro sul router o usa un host pubblico. Caddy emette e rinnova il certificato, mentre il servizio Node.js resta raggiungibile soltanto dalla rete Docker.
+- Configura un provider OIDC con MFA, ruoli e callback `https://<dominio>/auth/callback` seguendo [Accesso con Keycloak](modules/agenda/README.md#accesso-con-keycloak). Conserva il segreto del client in un file esterno al clone, che Compose monta come secret.
+- Usa un volume dedicato per la pubblicazione, pianifica le copie SQLite fuori dall’host Docker e verifica il ripristino. Il pilota usa una singola istanza dell’app. Le sessioni sono salvate nello stesso database SQLite, quindi restano valide dopo un riavvio del container.
+- La pubblicazione del pilota è destinata al collaudo con dati fittizi.
 
 ```powershell
 $env:OPENDENTAL_DOMAIN = 'agenda.example.org'
@@ -62,4 +63,4 @@ docker compose -f web/compose.yaml up -d --wait
 
 Fuori da Docker: `node web/modules/maintenance/restore.mjs <copia.sqlite> <database.sqlite>` con il server fermo.
 
-Per il volume pubblico usa `web/compose.public.yaml`. La pubblicazione del pilota è destinata al collaudo con dati fittizi.
+Per il volume pubblico usa `web/compose.public.yaml`.
