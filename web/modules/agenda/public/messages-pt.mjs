@@ -1973,4 +1973,7 @@ export const portuguese = {
   "Una delle schede è cambiata. Ricarica e riprova.": "Uma das fichas foi alterada. Recarregue e tente novamente.",
   "La scheda è stata unita a un’altra e non può essere riattivata.": "A ficha foi fundida noutra e não pode ser reativada.",
   "Seleziona la scheda di destinazione.": "Selecione a ficha de destino.",
+  "Rifiutato il {0} (registrato da {1}): {2}": "Recusado em {0} (registado por {1}): {2}",
+  "L’operatore non è attivo: scegli un altro operatore.": "O profissional não está ativo: escolha outro profissional.",
+  "Il paziente ha già un appuntamento in questa fascia.": "O paciente já tem uma marcação neste horário.",
 };

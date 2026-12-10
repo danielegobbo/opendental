@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { localMinuteOfDay } from '../agenda/public/studio-zone.mjs';
+import { studioClock } from '../studio/clock.mjs';
 
 const genesis = '0'.repeat(64);
 const outcomes = {
@@ -105,17 +107,22 @@ export function attachAuditStore(db) {
       AND ${targetFilter}
     GROUP BY actor ORDER BY denied DESC, actor LIMIT 20`);
 
-  // Segnalazioni: molte schede diverse in un'ora, attività notturna (UTC) e accessi negati ripetuti.
+  // Ora locale dello studio di un evento: il fuso è letto una volta per ogni calcolo delle segnalazioni.
+  const clock = studioClock(db);
+  let alertZone = 'UTC';
+  db.function('audit_local_hour', iso => Math.floor(localMinuteOfDay(Math.floor(Date.parse(iso) / 60_000), alertZone) / 60));
+  // Segnalazioni: molte schede diverse in un'ora, attività fuori dalle 6-22 locali e accessi negati ripetuti.
   const range = `($from IS NULL OR occurred_at >= $from) AND ($to IS NULL OR occurred_at < $to)`;
   const manyTargets = db.prepare(`SELECT actor, substr(occurred_at, 1, 13) AS hour, COUNT(DISTINCT target_id) AS total
     FROM access_audit WHERE actor IS NOT NULL AND target_id IS NOT NULL AND status < 400 AND ${range}
     GROUP BY actor, hour HAVING total >= $threshold ORDER BY total DESC, hour DESC LIMIT 20`);
   const offHours = db.prepare(`SELECT actor, COUNT(*) AS total, MAX(occurred_at) AS lastAt
-    FROM access_audit WHERE actor IS NOT NULL AND CAST(substr(occurred_at, 12, 2) AS INTEGER) NOT BETWEEN 6 AND 21 AND ${range}
+    FROM access_audit WHERE actor IS NOT NULL AND audit_local_hour(occurred_at) NOT BETWEEN 6 AND 21 AND ${range}
     GROUP BY actor ORDER BY total DESC LIMIT 20`);
   const deniedBurst = db.prepare(`SELECT COALESCE(actor, '') AS actor, COUNT(*) AS total, MAX(occurred_at) AS lastAt
     FROM access_audit WHERE status IN (401, 403) AND ${range} GROUP BY actor HAVING total >= $threshold ORDER BY total DESC LIMIT 20`);
   function alerts({ from = null, to = null, targetThreshold = 20, deniedThreshold = 5 } = {}) {
+    alertZone = clock.timeZone();
     return [
       ...manyTargets.all({ from, to, threshold: targetThreshold }).map(row => ({ kind: 'many-targets', actor: row.actor, total: row.total, at: row.hour + ':00:00.000Z' })),
       ...offHours.all({ from, to }).map(row => ({ kind: 'off-hours', actor: row.actor, total: row.total, at: row.lastAt })),

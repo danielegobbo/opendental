@@ -88,7 +88,9 @@ test('converts FHIR and HL7 patients into import rows and exports a safe CSV', a
   assert.throws(() => patientsFromHl7('PID|1'), /MSH/);
   const csv = patientsCsv([{ firstName: '=cmd', lastName: 'Rossi; jr', birthDate: '', phone: '', email: '', address: '', city: '', postalCode: '', country: '', reference: '' }]);
   const [row] = parseCsv(csv);
-  assert.deepEqual([row.values.firstName, row.values.lastName], ["'=cmd", 'Rossi; jr']);
+  // Il file protegge dalle formule; la reimportazione restituisce il valore originale.
+  assert.match(csv, /;?'=cmd;/);
+  assert.deepEqual([row.values.firstName, row.values.lastName], ['=cmd', 'Rossi; jr']);
 });
 
 test('builds an anonymous HL7 SIU batch with event types following the appointment status', async () => {

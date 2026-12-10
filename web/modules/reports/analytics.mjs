@@ -55,6 +55,14 @@ export function attachAnalytics(db) {
       AND ($withoutProvider = 0 OR visit.provider_id IS NULL)
     GROUP BY done.code
   `);
+  // Prestazioni registrate in Cartella con l'operatore: contano per lui anche senza una visita completata.
+  const chartProviderCounts = lazy(`
+    SELECT p.code, COALESCE(MAX(p.label), MAX(c.label), p.code) AS label, SUM(p.quantity) AS count
+    FROM clinical_procedures p LEFT JOIN account_procedure_prices c ON c.code = p.code
+    WHERE p.date BETWEEN $from AND $to AND p.voided_at IS NULL AND p.status = 'done' AND p.source = 'chart'
+      AND p.provider_id IS NOT NULL AND ($providerId IS NULL OR p.provider_id = $providerId)
+    GROUP BY p.code
+  `);
   const billedByCode = lazy(`
     SELECT COALESCE(e.procedure_code, '') AS code, MAX(e.label) AS label, COUNT(*) AS entries, SUM(e.amount_cents) AS cents
     FROM account_entries e WHERE e.kind = 'debit' AND e.subtype IS NULL AND e.reverses_id IS NULL
@@ -106,10 +114,15 @@ export function attachAnalytics(db) {
 
   function productionCounts(from, to, provider) {
     if (!provider) return procedureCounts.all(from, to);
-    const tracked = completedProcedureCounts.all({
-      $from: from, $to: to, $providerId: provider === 'unassigned' || provider === 'untracked' ? null : provider,
-      $withoutProvider: Number(provider === 'unassigned'),
-    });
+    const providerId = provider === 'unassigned' || provider === 'untracked' ? null : provider;
+    const visits = completedProcedureCounts.all({ $from: from, $to: to, $providerId: providerId, $withoutProvider: Number(provider === 'unassigned') });
+    const chart = provider === 'unassigned' ? [] : chartProviderCounts.all({ $from: from, $to: to, $providerId: providerId });
+    const merged = new Map();
+    for (const row of [...visits, ...chart]) {
+      const current = merged.get(row.code);
+      merged.set(row.code, current ? { ...current, count: current.count + row.count } : { ...row });
+    }
+    const tracked = [...merged.values()].sort((a, b) => a.code.localeCompare(b.code));
     if (provider !== 'untracked') return tracked;
     // Il completamento salva la stessa quantità nei due registri, nella stessa transazione.
     // Il residuo aggregato non identifica le singole prestazioni né attribuisce loro un operatore.

@@ -76,7 +76,9 @@ test('filters chair utilization by operator ID and unassigned visits with matchi
   store.save({ ...visit, providerId: ana.id, operatoryId: 'chair-a', startMinute: start, pattern: 'XXXX' });
   store.save({ ...visit, providerId: ana.id, operatoryId: 'chair-b', startMinute: start + 30, pattern: 'XXXXXX' });
   store.save({ ...visit, providerId: ana.id, operatoryId: 'chair-b', startMinute: start + 60, status: 'broken', pattern: 'XXX' });
-  store.save({ ...visit, providerId: bia.id, operatoryId: 'chair-a', startMinute: start + 30, pattern: 'XX' });
+  // Un altro paziente: lo stesso non può avere due visite sovrapposte.
+  const other = store.patients.create({ firstName: 'Bea', lastName: 'Demo' }).id;
+  store.save({ ...visit, patientId: other, patientName: 'Bea Demo', providerId: bia.id, operatoryId: 'chair-a', startMinute: start + 30, pattern: 'XX' });
   store.save({ ...visit, operatoryId: 'chair-a', startMinute: start + 70, pattern: 'XXX' });
   store.save({ ...visit, operatoryId: 'chair-a', startMinute: start + 1440, pattern: 'XXXX' });
 
@@ -211,8 +213,9 @@ test('reversed charges and payments count nowhere: daily summary, outstanding, p
   }
   assert.equal(store.account.get(patient).balanceCents, 3700);
   const summary = store.reports.get({ from: '2026-06-01', to: '2026-06-03' }, { includeOutstanding: true });
-  assert.deepEqual([summary.totals.billedCents, summary.totals.receivedCents, summary.totals.outstandingCents], ['3000', '0', '3000']);
-  assert.deepEqual(summary.days.map(day => [day.billedCents, day.receivedCents]), [['0', '0'], ['3000', '0'], ['0', '0']]);
+  // Il rimborso non è produzione ma riduce l'incassato del giorno.
+  assert.deepEqual([summary.totals.billedCents, summary.totals.receivedCents, summary.totals.outstandingCents], ['3000', '-700', '3000']);
+  assert.deepEqual(summary.days.map(day => [day.billedCents, day.receivedCents]), [['0', '0'], ['3000', '-700'], ['0', '0']]);
   const production = store.reports.run('production', { from: '2026-06-01', to: '2026-06-03' });
   assert.equal(production.totals.billedCents ?? production.totals.chargedCents ?? production.totals.amountCents, 3000);
   assert.equal(store.reports.run('payments', { from: '2026-06-01', to: '2026-06-03' }).totals.netCents, -700);

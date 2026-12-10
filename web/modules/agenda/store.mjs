@@ -119,6 +119,13 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
     SELECT ${columns} FROM appointments WHERE patient_id = ?
     ORDER BY start_minute DESC, id
   `);
+  // Lo stesso paziente non può avere due visite sovrapposte, anche su poltrone diverse.
+  const patientOverlap = db.prepare(`
+    SELECT id FROM appointments
+    WHERE patient_id = $patientId AND status = 'scheduled' AND completed_at IS NULL AND id <> $id
+      AND start_minute < $end AND start_minute + length(pattern) * 5 > $start
+    ORDER BY start_minute LIMIT 1
+  `);
   const scheduledForOperatory = db.prepare(`
     SELECT ${columns} FROM appointments
     WHERE operatory_id = ? AND status = 'scheduled' AND start_minute < ? + length(?) * 5
@@ -182,14 +189,14 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
   // Giorni e fascia giornaliera nel fuso dello studio (firstDate è il primo giorno locale); senza fuso, giorni UTC.
   function findOpenings({ from, to, providerId, anyProvider, operatoryIds, duration, dailyStart, dailyEnd,
     notBefore = from, notAfter = to, appointmentId, firstDate, timeZone }) {
-    if (providerId) availability.requireProvider(providerId);
+    if (providerId) availability.requireActiveProvider(providerId);
     if (appointmentId && byId.get(appointmentId)?.status !== 'scheduled') {
       throw new AvailabilityError(404, 'Appuntamento non trovato.');
     }
     const pattern = 'X'.repeat(duration / 5);
     const reservations = list(from, to).filter(booking => booking.status === 'scheduled' || booking.status === 'completed');
     const { windows, providers } = availability.list(from, to);
-    const providerIds = anyProvider ? providers.map(provider => provider.id) : [providerId];
+    const providerIds = anyProvider ? providers.filter(provider => provider.active).map(provider => provider.id) : [providerId];
     const blocks = windows
       .filter(window => window.kind === 'block' && window.blocking && window.operatoryId)
       .map(window => ({ ...window, noSchedule: true }));
@@ -284,11 +291,16 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
           allowOverlap,
         });
         if (conflicts.length > 0) return { conflicts };
+        if (providerId && (id === undefined || existing.providerId !== providerId)) availability.requireActiveProvider(providerId);
         availability.checkProvider(proposed, allowOverlap);
+        // Dopo poltrona e operatore: il paziente occupato in un'altra poltrona nella stessa fascia.
+        const busy = patientId && !allowOverlap && patientOverlap.get({ patientId, id: id ?? '', start: startMinute, end: startMinute + pattern.length * 5 });
+        if (busy) return { conflicts: [{ kind: 'patient', id: busy.id }] };
       }
 
       const appointmentId = id ?? randomUUID();
-      if (waitlistId) waitlist.fulfill(waitlistId, proposed, existing.startMinute);
+      // La lista d'attesa riguarda visite esistenti: in creazione la richiesta non corrisponde e il modulo risponde 409.
+      if (waitlistId) waitlist.fulfill(waitlistId, proposed, existing?.startMinute);
       if (id === undefined) {
         insert.run(appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, note);
         if (planId !== undefined) workflow.linkBookablePlan({ id: appointmentId, patientId }, planId);

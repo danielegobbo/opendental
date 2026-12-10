@@ -37,8 +37,8 @@ export function attachReportStore(db) {
   // Gli storni annullano il movimento originale: nei report non contano né l'uno né l'altro.
   const notReversed = 'e.reverses_id IS NULL AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id)';
   const readMovements = db.prepare(`
-    SELECT e.date AS day, e.kind, e.amount_cents AS amount FROM account_entries e
-    WHERE e.date BETWEEN ? AND ? AND e.subtype IS NULL AND ${notReversed}
+    SELECT e.date AS day, e.kind, e.subtype, e.amount_cents AS amount FROM account_entries e
+    WHERE e.date BETWEEN ? AND ? AND (e.subtype IS NULL OR e.subtype = 'refund') AND ${notReversed}
   `);
   readMovements.setReadBigInts(true);
   const unpaidDebits = db.prepare(`
@@ -79,10 +79,12 @@ export function attachReportStore(db) {
         days.get(day).procedures = count;
         totals.procedures += count;
       }
-      for (const { day, kind, amount } of readMovements.iterate(from, to)) {
-        const key = kind === 'payment' ? 'receivedCents' : 'billedCents';
-        days.get(day)[key] += amount;
-        totals[key] += amount;
+      // Incassato al netto dei rimborsi, come nel report degli incassi per metodo; le rettifiche non sono incassi né addebiti.
+      for (const { day, kind, subtype, amount } of readMovements.iterate(from, to)) {
+        const key = kind === 'payment' || subtype === 'refund' ? 'receivedCents' : 'billedCents';
+        const value = subtype === 'refund' ? -amount : amount;
+        days.get(day)[key] += value;
+        totals[key] += value;
       }
       if (includeOutstanding) for (const { day, amount } of unpaidDebits.iterate(from, to)) {
         outstanding.set(day, outstanding.get(day) + amount);

@@ -887,8 +887,9 @@ test('books from an eligible plan atomically and releases it after cancellation'
   assert.equal((await submit(booking, 'clinico')).status, 403);
   assert.deepEqual(await listBookings(), []);
 
+  // La poltrona A è occupata da un altro paziente: lo stesso paziente non può avere visite sovrapposte.
   const { planId, ...ordinary } = booking;
-  assert.equal((await submit(ordinary)).status, 201);
+  assert.equal((await submit({ ...ordinary, patientId: other.id })).status, 201);
   assert.equal((await submit(booking)).status, 409);
   assert.deepEqual((await request(treatment + '?include=catalog', { role })).data.bookablePlanIds, [plan.id]);
 

@@ -106,7 +106,7 @@ test('records payment methods, receipts, adjustments, refunds, reversals and sta
   assert.equal(statement.openingCents + statement.chargesCents - statement.creditsCents, statement.closingCents);
 
   const daily = store.reports.get({ from: '2026-03-01', to: '2026-03-06' });
-  assert.equal(String(daily.totals.receivedCents), '5000', 'adjustments are not receipts');
+  assert.equal(String(daily.totals.receivedCents), '4800', 'adjustments are not receipts, refunds reduce them');
   assert.equal(String(daily.totals.billedCents), '0', 'refunds and reversed charges are not production');
 });
 

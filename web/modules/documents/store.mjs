@@ -211,7 +211,7 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     FROM patient_documents WHERE patient_id = ? AND (archived_at IS NULL OR ?)
     ORDER BY created_at DESC, rowid DESC`);
   const editable = db.prepare(`SELECT name, version, mime_type AS mimeType, folder, description, archived_at AS archivedAt,
-      acquired_on AS acquiredOn, teeth
+      acquired_on AS acquiredOn, teeth, size_bytes AS sizeBytes
     FROM patient_documents WHERE patient_id = ? AND id = ?`);
   const update = db.prepare(`UPDATE patient_documents SET name = ?, folder = ?, description = ?, archived_at = ?,
     acquired_on = ?, teeth = ?, version = version + 1 WHERE patient_id = ? AND id = ?`);
@@ -230,9 +230,10 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
   const annotationsFor = db.prepare(`SELECT version, category, annotations FROM patient_documents WHERE patient_id = ? AND id = ?`);
   const updateAnnotations = db.prepare(`UPDATE patient_documents SET annotations = ?, version = version + 1
     WHERE patient_id = ? AND id = ? AND version = ? AND category = 'image' RETURNING version`);
+  // Quota sui documenti attivi: archiviare libera spazio, perché i documenti non si eliminano.
   const usage = db.prepare(`
     SELECT COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes
-    FROM patient_documents WHERE patient_id = ?
+    FROM patient_documents WHERE patient_id = ? AND archived_at IS NULL
   `);
   const insert = db.prepare(`
     INSERT INTO patient_documents (id, patient_id, name, category, mime_type, size_bytes, created_at, content, folder, description,
@@ -329,6 +330,13 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
       const archivedAt = Object.hasOwn(body, 'archived')
         ? (body.archived ? current.archivedAt ?? new Date().toISOString() : null)
         : current.archivedAt;
+      // Il ripristino rientra nella quota dei documenti attivi.
+      if (current.archivedAt && !archivedAt) {
+        const { count, bytes } = usage.get(patientId);
+        if (count + 1 > maxPatientDocuments || bytes + current.sizeBytes > maxPatientBytes) {
+          throw new TypeError('Hai raggiunto il limite per paziente di 50 allegati o 25 MiB complessivi.');
+        }
+      }
       if (Object.hasOwn(body, 'appointmentId')) {
         const { appointmentId } = body;
         if (!withAppointments || (appointmentId !== null

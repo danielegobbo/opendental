@@ -110,6 +110,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
     // Il rifiuto lascia lo stato SQL "proposed" (vincolo storico) e si riconosce da declined_at.
     if (!planColumns.includes('declined_at')) db.exec('ALTER TABLE treatment_plans ADD COLUMN declined_at TEXT');
     if (!planColumns.includes('decline_reason')) db.exec('ALTER TABLE treatment_plans ADD COLUMN decline_reason TEXT');
+    if (!planColumns.includes('declined_by')) db.exec('ALTER TABLE treatment_plans ADD COLUMN declined_by TEXT');
     if (!planColumns.includes('revision')) {
       db.exec('ALTER TABLE treatment_plans ADD COLUMN revision INTEGER NOT NULL DEFAULT 1; UPDATE treatment_plans SET revision = version');
     }
@@ -125,7 +126,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
       plan.accepted_by AS acceptedBy, plan.acceptance_channel AS acceptanceChannel,
       plan.alternative_for AS alternativeFor,
       EXISTS (SELECT 1 FROM treatment_plan_signatures s WHERE s.plan_id = plan.id) AS hasSignature,
-      plan.created_at AS createdAt, plan.accepted_at AS acceptedAt, plan.declined_at AS declinedAt, plan.decline_reason AS declineReason,
+      plan.created_at AS createdAt, plan.accepted_at AS acceptedAt, plan.declined_at AS declinedAt, plan.decline_reason AS declineReason, plan.declined_by AS declinedBy,
       line.position, line.code, line.label, line.tooth, line.priority, line.quantity, line.unit_cents AS unitCents, line.phase
     FROM treatment_plans AS plan
     JOIN treatment_plan_lines AS line ON line.plan_id = plan.id
@@ -161,7 +162,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
     WHERE patient_id = ? AND id = ? AND revision = ? AND status = 'proposed' AND declined_at IS NULL
   `);
   const declineProposed = db.prepare(`
-    UPDATE treatment_plans SET version = 2, revision = revision + 1, declined_at = ?, decline_reason = ?
+    UPDATE treatment_plans SET version = 2, revision = revision + 1, declined_at = ?, decline_reason = ?, declined_by = ?
     WHERE patient_id = ? AND id = ? AND revision = ? AND status = 'proposed' AND declined_at IS NULL
   `);
   const reviseProposed = db.prepare(`
@@ -201,10 +202,10 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
   function list(patientId) {
     const plans = new Map();
     const done = completedFor(patientId);
-    for (const { position, code, label, tooth, priority, quantity, unitCents, phase, declinedAt, declineReason, acceptedBy, acceptanceChannel, alternativeFor, hasSignature, ...row } of readRows.all(patientId)) {
+    for (const { position, code, label, tooth, priority, quantity, unitCents, phase, declinedAt, declineReason, declinedBy, acceptedBy, acceptanceChannel, alternativeFor, hasSignature, ...row } of readRows.all(patientId)) {
       if (!plans.has(row.id)) {
         plans.set(row.id, {
-          ...row, ...(declinedAt !== null && { status: 'declined', declinedAt, declineReason }),
+          ...row, ...(declinedAt !== null && { status: 'declined', declinedAt, declineReason, ...(declinedBy !== null && { declinedBy }) }),
           ...(acceptedBy !== null && { acceptedBy }), ...(acceptanceChannel !== null && { acceptanceChannel }),
           ...(alternativeFor !== null && { alternativeFor }), ...(hasSignature && { hasSignature: true }), lines: [], totalCents: 0,
         });
@@ -317,14 +318,14 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
     });
   }
 
-  function decline(patientId, body) {
+  function decline(patientId, body, actor = 'Demo locale') {
     const { planId, version } = readReference(body);
     const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
     if (!reason || reason.length > 300 || /[\u0000-\u001f\u007f]/.test(reason)) {
       throw new TypeError('Indica il motivo del rifiuto, massimo 300 caratteri.');
     }
     return write(() => {
-      const result = declineProposed.run(new Date().toISOString(), reason, patientId, planId, version);
+      const result = declineProposed.run(new Date().toISOString(), reason, actor, patientId, planId, version);
       if (result.changes === 1) return 'declined';
       return exists.get(patientId, planId) ? 'stale' : 'missing';
     });

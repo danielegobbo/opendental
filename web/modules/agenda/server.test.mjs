@@ -691,6 +691,7 @@ test('declines a treatment plan with a reason through the API', async context =>
   const declined = await request(path, { method: 'PATCH', body: { action: 'decline', planId: plan.id, version: 1, reason: 'Preferisce rimandare' } });
   assert.equal(declined.status, 200);
   assert.equal(declined.data.plans[0].status, 'declined');
+  assert.equal(declined.data.plans[0].declinedBy, 'Demo locale');
   assert.equal((await request(path, { method: 'PATCH', body: { planId: plan.id, version: 1 } })).status, 409);
 });
 

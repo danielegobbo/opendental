@@ -39,7 +39,8 @@ export function parseCsv(text) {
   if (filled.length - 1 > 500) throw new TypeError('Importa al massimo 500 pazienti per file.');
   return filled.slice(1).map((cells, index) => ({
     line: index + 2,
-    values: Object.fromEntries(header.map((name, column) => [name, (cells[column] ?? '').trim()])),
+    // L'apostrofo aggiunto in esportazione davanti a = + - @ (protezione dalle formule) si toglie in lettura.
+    values: Object.fromEntries(header.map((name, column) => [name, (cells[column] ?? '').trim().replace(/^'(?=[=+\-@])/, '')])),
   }));
 }
 

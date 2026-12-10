@@ -207,7 +207,9 @@ export function mountTreatment({ request, container, onBook }) {
         footer.append(progress);
       }
       if (declined) {
-        footer.append(node('p', t('Rifiutato il {0}: {1}', dates.format(new Date(plan.declinedAt)), plan.declineReason), 'muted'));
+        footer.append(node('p', plan.declinedBy
+          ? t('Rifiutato il {0} (registrato da {1}): {2}', dates.format(new Date(plan.declinedAt)), plan.declinedBy, plan.declineReason)
+          : t('Rifiutato il {0}: {1}', dates.format(new Date(plan.declinedAt)), plan.declineReason), 'muted'));
       } else if (accepted) {
         footer.append(node('p', t('Accettato il ') + dates.format(new Date(plan.acceptedAt)), 'muted'));
         if (plan.acceptanceChannel && plan.acceptedBy) {

@@ -93,6 +93,13 @@ export function attachAvailability(db, write) {
     if (!provider.get(id)) throw new AvailabilityError(400, 'Operatore non disponibile.');
   }
 
+  // Nuove assegnazioni solo a operatori attivi; le visite già assegnate a un operatore disattivato restano modificabili.
+  function requireActiveProvider(id) {
+    const row = providerById.get(id);
+    if (!row) throw new AvailabilityError(400, 'Operatore non disponibile.');
+    if (row.active !== 1) throw new AvailabilityError(409, 'L’operatore non è attivo: scegli un altro operatore.');
+  }
+
   function checkProvider({ id, providerId, startMinute, pattern }, allowOverlap) {
     if (!providerId) return;
     requireProvider(providerId);
@@ -244,7 +251,7 @@ export function attachAvailability(db, write) {
     chairBlocks: ({ operatoryId, startMinute, pattern }) => windows.all(startMinute + pattern.length * 5, startMinute)
       .filter(window => window.kind === 'block' && window.blocking && window.operatoryId === operatoryId)
       .map(window => ({ ...window, noSchedule: true })),
-    requireProvider, checkProvider, addProvider, saveProvider, providers: () => providers.all(), addWindow: window => write(() => insert(window)), addSeries,
+    requireProvider, requireActiveProvider, checkProvider, addProvider, saveProvider, providers: () => providers.all(), addWindow: window => write(() => insert(window)), addSeries,
     editWindow, removeWindow, repeatWeek,
   };
 }

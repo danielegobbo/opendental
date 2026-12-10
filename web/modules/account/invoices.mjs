@@ -172,7 +172,8 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
       if (!voidOne.run(now, reason, patientId, invoiceId, body.version).changes) {
         return exists.get(patientId, invoiceId) ? 'stale' : 'missing';
       }
-      const prefix = 'NC-' + now.slice(0, 4) + '-';
+      // Numerazione delle note di credito per anno della data dello studio, non dell'istante UTC.
+      const prefix = 'NC-' + today().slice(0, 4) + '-';
       const last = lastCredit.get(prefix + '%')?.number;
       setCredit.run(prefix + String((last ? Number(last.slice(prefix.length)) : 0) + 1).padStart(5, '0'), invoiceId);
       return 'voided';

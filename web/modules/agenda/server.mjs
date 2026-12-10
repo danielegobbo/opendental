@@ -351,6 +351,9 @@ function saved(result) {
     if (result.conflicts.some(conflict => conflict.kind === 'blockout')) {
       throw new HttpError(409, 'La poltrona ha un blocco in questa fascia.', { conflicts: result.conflicts });
     }
+    if (result.conflicts.every(conflict => conflict.kind === 'patient')) {
+      throw new HttpError(409, 'Il paziente ha già un appuntamento in questa fascia.', { conflicts: result.conflicts });
+    }
     throw new HttpError(409, 'La poltrona è già occupata in questa fascia.', { conflicts: result.conflicts });
   }
   return result;
@@ -547,14 +550,16 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const operation = params.get('operation')?.trim() || null;
         const targetId = params.get('targetId')?.trim().toLowerCase() || null;
         const outcome = params.get('outcome') || null;
-        const from = params.get('from') ? requestDate(params.get('from')).date : null;
+        const start = params.get('from') ? requestDate(params.get('from')).date : null;
         const end = params.get('to') ? requestDate(params.get('to')) : null;
         if ((before !== null && (!Number.isSafeInteger(before) || before < 1))
           || [actor, operation].some(value => value && (value.length > 200 || /\p{Cc}/u.test(value)))
           || (targetId !== null && !new RegExp('^' + uuid + '$').test(targetId))
           || (outcome !== null && !['ok', 'denied', 'error'].includes(outcome))
-          || (from && end && from > end.date)) throw new HttpError(400, 'Filtri del registro non validi.');
-        const to = end ? new Date(end.end * 60_000).toISOString() : null;
+          || (start && end && start > end.date)) throw new HttpError(400, 'Filtri del registro non validi.');
+        // Giorni del filtro nel fuso dello studio, confrontati con gli istanti UTC registrati.
+        const from = start ? new Date(dayRange(start, timeZone).start * 60_000).toISOString() : null;
+        const to = end ? new Date(dayRange(end.date, timeZone).end * 60_000).toISOString() : null;
         if (url.pathname === '/api/audit/summary') {
           json(response, 200, store.audit.summary({ targetId, from, to }));
           return;
@@ -1102,7 +1107,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const actor = user?.name ?? 'Demo locale';
           const outcome = applyInput(() => {
             if (body?.action === 'revise') return store.treatment.revise(id, body, actor);
-            if (body?.action === 'decline') return store.treatment.decline(id, body);
+            if (body?.action === 'decline') return store.treatment.decline(id, body, actor);
             return store.treatment.accept(id, body, actor);
           });
           if (outcome === 'missing') throw new HttpError(404, 'Piano di cura non trovato.');
@@ -1749,7 +1754,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const to = agendaDay(url.searchParams.get('to'), timeZone);
         const status = url.searchParams.get('status');
         const operatoryId = url.searchParams.get('operatoryId');
-        if (to.start < from.start || to.end - from.start > 31 * 24 * 60) {
+        // Giorni di calendario, non minuti: un giorno con il cambio d'ora dura 23 o 25 ore.
+        if (to.date < from.date || to.date > addDays(from.date, 30)) {
           throw new HttpError(400, 'Scegli un intervallo valido da 1 a 31 giorni.');
         }
         if (status !== null && !confirmationStatuses.includes(status)) {

@@ -38,11 +38,32 @@ function text(value, label, max, required = false) {
 
 const fold = value => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 
+// Nomi commerciali comuni ricondotti al farmaco dell'elenco con le stesse parole chiave di allergia.
+const brandNames = new Map([
+  ['augmentin', 'amoxi-clav'], ['clavulin', 'amoxi-clav'], ['zimox', 'amoxicillina-1g'], ['velamox', 'amoxicillina-1g'],
+  ['amoxil', 'amoxicillina-1g'], ['dalacin', 'clindamicina-300'], ['brufen', 'ibuprofene-600'], ['moment', 'ibuprofene-600'],
+  ['nurofen', 'ibuprofene-600'], ['aspirina', 'ibuprofene-600'], ['tachipirina', 'paracetamolo-1000'], ['efferalgan', 'paracetamolo-1000'],
+  ['flagyl', 'metronidazolo-250'], ['corsodyl', 'clorexidina-012'], ['dentosan', 'clorexidina-012'],
+]);
+
+// Farmaco fuori elenco: parole del nome più le parole chiave dei farmaci dell'elenco riconosciuti nel nome
+// (principio attivo o nome commerciale), così un'allergia di classe è segnalata anche per i nomi liberi.
+function freeTextKeywords(drugName) {
+  const words = fold(drugName).split(/[^a-z]+/).filter(word => word.length >= 4);
+  const keywords = words.filter(word => word.length >= 6).map(word => word.slice(0, 8));
+  for (const drug of demoDrugs) {
+    const ingredients = drug.allergyKeywords.map(fold);
+    const named = words.some(word => brandNames.get(word) === drug.id || ingredients.some(keyword => word.startsWith(keyword)));
+    if (named) keywords.push(...drug.allergyKeywords);
+  }
+  return keywords;
+}
+
 export function allergyMatches(drugName, allergies) {
   const allergyText = fold(allergies ?? '');
   if (!allergyText.trim()) return [];
   const known = demoDrugs.find(drug => drug.name === drugName);
-  const keywords = known ? known.allergyKeywords : fold(drugName).split(/[^a-z]+/).filter(word => word.length >= 6).map(word => word.slice(0, 8));
+  const keywords = known ? known.allergyKeywords : freeTextKeywords(drugName);
   return [...new Set(keywords.filter(keyword => allergyText.includes(fold(keyword))))];
 }
 
