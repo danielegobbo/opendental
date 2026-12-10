@@ -20,7 +20,8 @@ function action(label, accessibleLabel, handle) {
   return button;
 }
 
-export function mountProcedureTables({ request, container, onCatalogChange, agendaDate, availabilityContainer, onAvailabilityChange }) {
+export function mountProcedureTables({ request, container, onCatalogChange, agendaDate, availabilityContainer, onAvailabilityChange,
+  onDocumentTemplatesChange }) {
   container.innerHTML = translateMarkup(`
     <header class="schedule-head">
       <h2 id="tables-title">Prestazioni</h2>
@@ -133,6 +134,40 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       </form>
       <ul id="message-templates-list" class="recall-rules-list" role="list"></ul>
       <p id="message-templates-feedback" class="feedback" role="status" hidden></p>
+    </details>
+    <details class="price-tools" id="document-templates">
+      <summary>Modelli di consenso e lettera</summary>
+      <form id="document-template-form" class="clinical-fields">
+        <label>Tipo <select name="kind"><option value="consent">Consenso</option><option value="letter">Lettera</option></select></label>
+        <label>Titolo <input name="title" maxlength="120" required></label>
+        <label id="document-template-folder" hidden>Cartella <select name="folder">
+          <option value="referti">Referti</option><option value="amministrativi">Amministrativi</option><option value="altro">Altro</option>
+        </select></label>
+        <label>Testo <textarea name="text" rows="6" maxlength="5000" required aria-describedby="document-template-help"></textarea></label>
+        <p id="document-template-help" class="muted"></p>
+        <button type="submit">Salva modello</button>
+        <button id="document-template-new" type="button">Nuovo modello</button>
+      </form>
+      <ul id="document-templates-list" class="recall-rules-list" role="list"></ul>
+      <p id="document-templates-feedback" class="feedback" role="status" hidden></p>
+    </details>
+    <details class="price-tools" id="prescription-templates">
+      <summary>Modelli di prescrizione</summary>
+      <p class="muted">I modelli attivi compaiono tra i farmaci proposti in Cartella › Prescrizioni. Le parole chiave si aggiungono al controllo delle allergie per lo stesso farmaco.</p>
+      <form id="prescription-template-form" class="clinical-fields">
+        <label>Titolo del modello <input name="title" maxlength="120" required></label>
+        <label>Farmaco <input name="drug" maxlength="160" required></label>
+        <label>Posologia <input name="sig" maxlength="400" required></label>
+        <label>Quantità <input name="quantity" maxlength="80" required></label>
+        <label>Ripetizioni <input name="refills" type="number" min="0" max="11" step="1" value="0" required></label>
+        <label>Note <input name="note" maxlength="500"></label>
+        <label>Parole chiave per le allergie <input name="keywords" maxlength="900" aria-describedby="prescription-template-help"></label>
+        <p id="prescription-template-help" class="muted">Separate da virgola, da 3 a 40 caratteri ciascuna, al massimo 20.</p>
+        <button type="submit">Salva modello di prescrizione</button>
+        <button id="prescription-template-new" type="button">Nuovo modello di prescrizione</button>
+      </form>
+      <ul id="prescription-templates-list" class="recall-rules-list" role="list"></ul>
+      <p id="prescription-templates-feedback" class="feedback" role="status" hidden></p>
     </details>
     <details class="price-tools" id="studio-providers">
       <summary>Operatori</summary>
@@ -746,9 +781,9 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   function studioSection({ name, path, key, feedbackId, render }) {
     const feedback = find(feedbackId);
     let items = [];
-    async function call(options, message) {
+    async function call(options, message, resourceId) {
       try {
-        const data = await request(path, options);
+        const data = await request(resourceId ? path + '/' + encodeURIComponent(resourceId) : path, options);
         items = data[key];
         render(items);
         showMessage(feedback, message ?? '');
@@ -885,6 +920,121 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       templateName.value = '';
       templateBody.value = '';
     }
+  });
+
+  const documentTemplateForm = find('document-template-form');
+  const { kind: documentKind, title: documentTitle, text: documentText, folder: documentFolder } = documentTemplateForm.elements;
+  const documentTemplatePath = '/api/tables/document-templates';
+  let editingDocumentTemplate = null;
+  function showDocumentTemplateFields() {
+    const isLetter = documentKind.value === 'letter';
+    find('document-template-folder').hidden = !isLetter;
+    find('document-template-help').textContent = isLetter
+      ? t('Segnaposto disponibili: {paziente}, {destinatario}, {nota}, {data}, {autore}, {studio}.')
+      : t('Segnaposto disponibili: {paziente}, {firmatario}, {data}.');
+  }
+  function loadDocumentTemplate(template = null) {
+    editingDocumentTemplate = template;
+    documentKind.value = template?.kind ?? 'consent';
+    documentKind.disabled = template !== null;
+    documentTitle.value = template?.title ?? '';
+    documentText.value = template?.text ?? '';
+    documentFolder.value = template?.kind === 'letter' ? template.folder : 'referti';
+    showDocumentTemplateFields();
+  }
+  const documentTemplates = studioSection({
+    name: 'document-templates', path: documentTemplatePath, key: 'templates', feedbackId: 'document-templates-feedback',
+    render(list) {
+      find('document-templates-list').replaceChildren(...list.map(template => {
+        const item = element('li');
+        const name = [template.title, t(template.kind === 'consent' ? 'Consenso' : 'Lettera')].join(' · ');
+        item.append(element('span', template.archived ? t('{0} (archiviato)', name) : name));
+        if (!template.archived) {
+          item.append(action(t('Modifica'), t('Modifica modello {0}', template.title), () => {
+            loadDocumentTemplate(template);
+            documentTitle.focus();
+          }));
+        }
+        const state = template.archived ? 'Riattiva' : 'Archivia';
+        item.append(action(t(state), t(template.archived ? 'Riattiva modello {0}' : 'Archivia modello {0}', template.title), async () => {
+          if (await documentTemplates.call({ method: 'PATCH', body: { archived: !template.archived, version: template.version } },
+            t('Modello aggiornato.'), template.id)) {
+            if (editingDocumentTemplate?.id === template.id) loadDocumentTemplate();
+            onDocumentTemplatesChange?.();
+          }
+        }));
+        return item;
+      }));
+    },
+  });
+  documentKind.addEventListener('change', showDocumentTemplateFields);
+  showDocumentTemplateFields();
+  find('document-template-new').addEventListener('click', () => {
+    loadDocumentTemplate();
+    documentTitle.focus();
+  });
+  documentTemplateForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const template = editingDocumentTemplate;
+    const body = { kind: documentKind.value, title: documentTitle.value, text: documentText.value, folder: documentFolder.value };
+    const options = template ? { method: 'PATCH', body: { ...body, version: template.version } }
+      : { method: 'POST', body };
+    if (await documentTemplates.call(options, t('Modello salvato.'), template?.id)) {
+      loadDocumentTemplate();
+      onDocumentTemplatesChange?.();
+    }
+  });
+
+  // Modelli di prescrizione: farmaco, posologia e parole chiave aggiuntive per il controllo delle allergie.
+  const prescriptionForm = find('prescription-template-form');
+  const prescriptionFields = prescriptionForm.elements;
+  let editingPrescription = null;
+  function loadPrescriptionTemplate(template = null) {
+    editingPrescription = template;
+    prescriptionFields.title.value = template?.title ?? '';
+    prescriptionFields.drug.value = template?.name ?? '';
+    prescriptionFields.sig.value = template?.sig ?? '';
+    prescriptionFields.quantity.value = template?.quantity ?? '';
+    prescriptionFields.refills.value = String(template?.refills ?? 0);
+    prescriptionFields.note.value = template?.note ?? '';
+    prescriptionFields.keywords.value = (template?.allergyKeywords ?? []).join(', ');
+  }
+  const prescriptionTemplates = studioSection({
+    name: 'prescription-templates', path: '/api/tables/prescription-templates', key: 'templates', feedbackId: 'prescription-templates-feedback',
+    render(list) {
+      find('prescription-templates-list').replaceChildren(...list.map(template => {
+        const item = element('li');
+        const name = [template.title, template.name, template.sig].join(' · ');
+        item.append(element('span', template.archived ? t('{0} (archiviato)', name) : name));
+        if (!template.archived) {
+          item.append(action(t('Modifica'), t('Modifica modello {0}', template.title), () => {
+            loadPrescriptionTemplate(template);
+            prescriptionFields.title.focus();
+          }));
+        }
+        const state = template.archived ? 'Riattiva' : 'Archivia';
+        item.append(action(t(state), t(template.archived ? 'Riattiva modello {0}' : 'Archivia modello {0}', template.title), async () => {
+          if (await prescriptionTemplates.call({ method: 'PATCH', body: { archived: !template.archived, version: template.version } },
+            t('Modello aggiornato.'), template.id) && editingPrescription?.id === template.id) loadPrescriptionTemplate();
+        }));
+        return item;
+      }));
+    },
+  });
+  find('prescription-template-new').addEventListener('click', () => {
+    loadPrescriptionTemplate();
+    prescriptionFields.title.focus();
+  });
+  prescriptionForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const template = editingPrescription;
+    const body = {
+      title: prescriptionFields.title.value, drug: prescriptionFields.drug.value, sig: prescriptionFields.sig.value,
+      quantity: prescriptionFields.quantity.value, refills: Number(prescriptionFields.refills.value), note: prescriptionFields.note.value,
+      allergyKeywords: prescriptionFields.keywords.value.split(',').map(keyword => keyword.trim()).filter(Boolean),
+    };
+    const options = template ? { method: 'PATCH', body: { ...body, version: template.version } } : { method: 'POST', body };
+    if (await prescriptionTemplates.call(options, t('Modello salvato.'), template?.id)) loadPrescriptionTemplate();
   });
 
   let editingProvider = null;

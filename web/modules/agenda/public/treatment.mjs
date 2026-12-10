@@ -7,6 +7,7 @@ const acceptanceLabels = { in_person: 'Di persona', phone: 'Per telefono', writt
 const currency = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const dates = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const limit = 30;
+const templatesPath = '/api/treatment/templates';
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -55,6 +56,11 @@ export function mountTreatment({ request, container, onBook }) {
     <p id="treatment-feedback" class="feedback" role="status" hidden></p>
     <button id="treatment-retry" type="button" hidden>Riprova</button>
     <div id="treatment-workspace" class="treatment-workspace" hidden>
+      <details id="treatment-templates">
+        <summary>Modelli di piano</summary>
+        <button id="treatment-template-new" type="button">Nuovo modello di piano</button>
+        <ul id="treatment-template-list"></ul>
+      </details>
       <form id="treatment-form" class="treatment-editor" hidden>
         <fieldset id="treatment-fields">
           <legend id="treatment-editor-title">Nuova proposta</legend>
@@ -63,11 +69,11 @@ export function mountTreatment({ request, container, onBook }) {
           <div id="treatment-draft-lines"></div>
           <div class="treatment-editor-actions">
             <button id="treatment-add" type="button">Aggiungi voce</button>
-            <span>Totale proposto <output id="treatment-draft-total"></output></span>
+            <span id="treatment-totals">Totale proposto <output id="treatment-draft-total"></output></span>
           </div>
           <p id="treatment-form-feedback" class="feedback" role="status" hidden></p>
           <div class="treatment-editor-actions">
-            <button class="primary" type="submit">Salva proposta</button>
+            <button id="treatment-save" class="primary" type="submit">Salva proposta</button>
             <button id="treatment-abandon" type="button">Scarta bozza</button>
           </div>
         </fieldset>
@@ -119,6 +125,7 @@ export function mountTreatment({ request, container, onBook }) {
   const editor = $('#treatment-form');
   const editorFields = $('#treatment-fields');
   const editorTitle = $('#treatment-editor-title');
+  const editorSave = $('#treatment-save');
   const formFeedback = $('#treatment-form-feedback');
   const title = $('#treatment-name');
   const draft = $('#treatment-draft-lines');
@@ -135,6 +142,8 @@ export function mountTreatment({ request, container, onBook }) {
   const signer = $('#treatment-signer');
   const signaturePad = $('#treatment-signature-pad');
   const confirmFeedback = $('#treatment-confirm-feedback');
+  const templateList = $('#treatment-template-list');
+  const newTemplate = $('#treatment-template-new');
   let strokes = [];
   let pointCount = 0;
   let activeStroke = null;
@@ -145,6 +154,7 @@ export function mountTreatment({ request, container, onBook }) {
   let pendingPlan = null;
   let editingPlan = null;
   let alternativeSource = null;
+  let templateEditor = null;
   let visiblePlans = [];
   let catalog = new Map();
   let bookablePlans = new Set();
@@ -157,12 +167,14 @@ export function mountTreatment({ request, container, onBook }) {
     busy = value;
     editorFields.disabled = busy;
     newPlan.disabled = busy || workspace.hidden || catalog.size === 0;
+    newTemplate.disabled = newPlan.disabled;
     acceptButton.disabled = busy;
     cancelAcceptance.disabled = busy;
     channel.disabled = busy;
     signer.disabled = busy;
     $('#treatment-signature-clear').disabled = busy;
     allPlans.querySelectorAll('button').forEach(button => { button.disabled = busy; });
+    templateList.querySelectorAll('button').forEach(button => { button.disabled = busy; });
   }
 
   function render(plans) {
@@ -465,6 +477,8 @@ export function mountTreatment({ request, container, onBook }) {
     const code = line.querySelector('[name="code"]');
     code.append(...[...catalog.values()].map(item => new Option(t(item.label), item.code)));
     const price = line.querySelector('[name="price"]');
+    price.disabled = templateEditor !== null;
+    price.closest('label').hidden = price.disabled;
     const applyCatalogPrice = () => {
       const item = catalog.get(code.value);
       price.value = item && item.priceCents <= 100_000_000 ? priceInputValue(item.priceCents) : '';
@@ -491,12 +505,13 @@ export function mountTreatment({ request, container, onBook }) {
       priority.value = values.priority;
       phase.value = values.phase ? String(values.phase) : '';
       line.querySelector('[name="quantity"]').value = values.quantity;
-      price.value = code.value ? priceInputValue(values.unitCents) : '';
+      if (code.value && values.unitCents === undefined) applyCatalogPrice();
+      else price.value = code.value ? priceInputValue(values.unitCents) : '';
     }
     if (focus) code.focus();
   }
 
-  function openProposal(plan, { revise = false, alternative = false } = {}) {
+  function openProposal(plan, { revise = false, alternative = false, template = false } = {}) {
     if (busy) return;
     if (!editor.hidden) {
       notify(formFeedback, t('Completa o chiudi la proposta aperta.'), true);
@@ -504,11 +519,19 @@ export function mountTreatment({ request, container, onBook }) {
       return;
     }
     editor.hidden = false;
+    templateEditor = template ? plan : null;
     editingPlan = revise ? plan : null;
     alternativeSource = alternative ? plan : null;
-    editorTitle.textContent = alternative ? t('Crea alternativa') : revise ? t('Modifica proposta') : t('Nuova proposta');
+    if (template) {
+      editorTitle.textContent = plan.id ? t('Modifica modello di piano') : t('Nuovo modello di piano');
+      editorSave.textContent = t('Salva modello di piano');
+      $('#treatment-totals').hidden = true;
+    } else {
+      editorTitle.textContent = alternative ? t('Crea alternativa') : revise ? t('Modifica proposta') : t('Nuova proposta');
+    }
     title.value = plan.title;
     for (const values of plan.lines) addLine({ values });
+    if (plan.lines.length === 0) addLine();
     updateDraft();
     if (plan.lines.some(line => !catalog.has(line.code))) {
       notify(formFeedback, t('Sostituisci le prestazioni che non sono più nel listino.'), true);
@@ -519,7 +542,10 @@ export function mountTreatment({ request, container, onBook }) {
   function clearDraft() {
     editingPlan = null;
     alternativeSource = null;
+    templateEditor = null;
     editorTitle.textContent = t('Nuova proposta');
+    editorSave.textContent = t('Salva proposta');
+    $('#treatment-totals').hidden = false;
     editor.reset();
     draft.replaceChildren();
     editor.hidden = true;
@@ -536,6 +562,48 @@ export function mountTreatment({ request, container, onBook }) {
     }
   }
 
+  function renderTemplates(templates) {
+    templateList.replaceChildren(...templates.map(template => {
+      const item = node('li');
+      item.append(node('strong', template.title), ' ');
+      if (!template.archived) {
+        const use = node('button', t('Usa modello'));
+        const edit = node('button', t('Modifica'));
+        use.type = edit.type = 'button';
+        use.addEventListener('click', () => openProposal(template));
+        edit.addEventListener('click', () => openProposal(template, { template: true }));
+        item.append(use, ' ', edit, ' ');
+      }
+      const archive = node('button', template.archived ? t('Riattiva') : t('Archivia'));
+      archive.type = 'button';
+      archive.addEventListener('click', () => changeTemplate(template, { archived: !template.archived }, feedback));
+      item.append(archive);
+      return item;
+    }));
+  }
+
+  async function changeTemplate(template, body, message) {
+    if (busy) return;
+    const token = generation;
+    setBusy(true);
+    try {
+      const { templates } = template.id
+        ? await request(templatesPath + '/' + encodeURIComponent(template.id), { method: 'PATCH',
+          body: { ...body, version: template.version } })
+        : await request(templatesPath, { method: 'POST', body });
+      if (token !== generation) return;
+      if (message === formFeedback) clearDraft();
+      renderTemplates(templates);
+      notify(feedback, t('Modello di piano aggiornato.'));
+      setBusy(false);
+      newTemplate.focus();
+    } catch (error) {
+      if (token === generation) notify(message, error.message, true);
+    } finally {
+      if (token === generation) setBusy(false);
+    }
+  }
+
   async function select(patient, { force = false } = {}) {
     if (!force && patient?.id === current?.id) return;
     const token = ++generation;
@@ -546,6 +614,7 @@ export function mountTreatment({ request, container, onBook }) {
     workspace.hidden = true;
     visiblePlans = [];
     allPlans.replaceChildren();
+    templateList.replaceChildren();
     subject.textContent = patient ? patient.firstName + ' ' + patient.lastName : '';
     retry.hidden = true;
     notify(feedback);
@@ -555,8 +624,9 @@ export function mountTreatment({ request, container, onBook }) {
     state.textContent = patient ? t('Caricamento dei piani…') : t('Seleziona un paziente per consultare i piani.');
     if (!patient) return;
     try {
-      await refresh();
+      const [, { templates }] = await Promise.all([refresh(), request(templatesPath)]);
       if (token !== generation) return;
+      renderTemplates(templates);
       workspace.hidden = false;
       state.hidden = true;
       setBusy(false);
@@ -576,6 +646,7 @@ export function mountTreatment({ request, container, onBook }) {
     addLine();
     title.focus();
   });
+  newTemplate.addEventListener('click', () => openProposal({ title: '', lines: [] }, { template: true }));
   retry.addEventListener('click', () => select(current, { force: true }));
   add.addEventListener('click', () => addLine({ focus: true }));
   editor.addEventListener('input', updateDraft);
@@ -588,6 +659,10 @@ export function mountTreatment({ request, container, onBook }) {
     if (busy) return;
     const token = generation;
     const body = { title: title.value, lines: collect() };
+    if (templateEditor) {
+      await changeTemplate(templateEditor, body, formFeedback);
+      return;
+    }
     if (alternativeSource) body.alternativeFor = alternativeSource.id;
     const source = editingPlan;
     const invalid = body.lines.findIndex(line => line.unitCents === null);

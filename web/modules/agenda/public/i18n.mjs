@@ -97,8 +97,6 @@ const dynamicErrors = [
     (language, [date]) => translate(language, 'Il pagamento è nel periodo contabile chiuso fino al {0}: l’imputazione non si può modificare.', date)],
   [/^Il periodo contabile è chiuso fino al (\d{4}-\d{2}-\d{2}): registra il movimento con una data successiva\.$/,
     (language, [date]) => translate(language, 'Il periodo contabile è chiuso fino al {0}: registra il movimento con una data successiva.', date)],
-  [/^Le prestazioni importate creano o spostano in avanti questi richiami: (.+)\.$/,
-    (language, [titles]) => translate(language, 'Le prestazioni importate creano o spostano in avanti questi richiami: {0}.', titles)],
   [/^Voce (\d+): (dati non validi\.|scegli prestazione e priorità valide\.|scegli un dente con numerazione FDI valida\.|superfici non valide, usa le lettere M, O, D, B, L, V, P senza ripetizioni e indica il dente\.|inserisci una quantità e un prezzo unitario validi\.)$/,
     (language, [number, detail]) => translate(language, 'Voce {0}: ' + detail, number)],
   [/^([^:]+): (inserisci un testo valido\.|campo obbligatorio\.)$/,

@@ -2,6 +2,50 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { selectPatient, startDemo, today } from './harness.mjs';
 
+test('print a saved batch of patient statements and close the day with a deposit', async context => {
+  const { page, api, errors } = await startDemo(context);
+  const date = today();
+  for (const [firstName, amountCents] of [['Ada', 4500], ['Bia', 3000]]) {
+    const { patient } = await api('/api/patients', { method: 'POST', body: { firstName, lastName: 'Lotto' } });
+    await api('/api/patients/' + patient.id + '/account', {
+      method: 'POST', body: { kind: 'payment', date, amountCents, method: 'cash', label: 'Incasso di prova' },
+    });
+  }
+  await page.goto('/');
+  await page.locator('#account-module').click();
+  await page.evaluate(() => {
+    const open = window.open.bind(window);
+    window.open = (...args) => {
+      const popup = open(...args);
+      popup.print = () => { popup.document.body.dataset.printed = 'yes'; };
+      return popup;
+    };
+  });
+  const batches = page.locator('#account-batches');
+  await batches.getByText('Estratti conto in serie').click();
+  await batches.getByRole('button', { name: 'Cerca conti' }).click();
+  await batches.getByRole('checkbox', { name: 'Lotto Ada' }).check();
+  await batches.getByRole('checkbox', { name: 'Lotto Bia' }).check();
+  const [popup] = await Promise.all([
+    page.waitForEvent('popup'), batches.getByRole('button', { name: 'Salva e stampa il lotto (2)' }).click(),
+  ]);
+  await popup.locator('body[data-printed="yes"]').waitFor();
+  assert.equal(await popup.getByRole('heading', { name: 'Estratto conto' }).count(), 2);
+  assert.ok(await popup.getByText('Paziente: Ada Lotto').isVisible());
+  assert.ok(await popup.getByText('Paziente: Bia Lotto').isVisible());
+  await popup.close();
+  await batches.getByRole('button', { name: 'Ristampa' }).waitFor();
+
+  const daily = page.locator('#account-daily-close');
+  await daily.getByText('Chiusura giornaliera e versamenti').click();
+  await daily.getByLabel('Versamento Contanti (EUR)').fill('60,00');
+  await daily.getByLabel('Riferimento Contanti').fill('Distinta demo');
+  await daily.getByRole('button', { name: 'Registra versamenti e chiudi giornata' }).click();
+  await daily.getByText('Chiusura registrata.').waitFor();
+  assert.equal((await api('/api/account/daily-close?date=' + date)).day.deposits[0].amountCents, 6000);
+  assert.deepEqual(errors, []);
+});
+
 test('visit to invoice: complete a planned visit, charge it, issue the invoice and download FatturaPA XML', async context => {
   const { page, api, errors } = await startDemo(context);
   const { patient } = await api('/api/patients', { method: 'POST', body: {
@@ -47,5 +91,34 @@ test('visit to invoice: complete a planned visit, charge it, issue the invoice a
   await page.locator('#clinical-module').click();
   await page.locator('button[data-tooth="16"]').waitFor();
   assert.match(await page.locator('button[data-tooth="16"]').getAttribute('aria-label'), /prestazioni registrate: 1/);
+  assert.deepEqual(errors, []);
+});
+
+test('household payment: one payment split between two members, then reversed with a reason', async context => {
+  const { page, api, errors } = await startDemo(context);
+  const { patient: payer } = await api('/api/patients', { method: 'POST', body: { firstName: 'Ugo', lastName: 'Nucleo' } });
+  const { patient: member } = await api('/api/patients', { method: 'POST', body: { firstName: 'Lia', lastName: 'Nucleo' } });
+  const { household } = await api('/api/patients/' + payer.id + '/household', { method: 'POST', body: {} });
+  await api('/api/patients/' + payer.id + '/household', { method: 'PATCH', body: { action: 'add', memberId: member.id, version: household.version } });
+
+  await page.goto('/');
+  await selectPatient(page, 'Ugo');
+  await page.locator('#account-module').click();
+  await page.locator('#account-household summary').click();
+  const form = page.locator('#account-household-payment');
+  await form.getByLabel('Quota di Ugo Nucleo').fill('30');
+  await form.getByLabel('Quota di Lia Nucleo').fill('20,50');
+  await page.locator('#account-household-total').getByText(/50,50/).waitFor();
+  await form.getByRole('button', { name: 'Registra pagamento del nucleo' }).click();
+  await page.locator('#account-household-feedback').getByText('Pagamento del nucleo registrato.').waitFor();
+  const row = page.locator('#account-household-payments li').first();
+  await row.getByText(/Quote: Ugo Nucleo 30,00.*Lia Nucleo 20,50/).waitFor();
+  const shares = await api('/api/patients/' + member.id + '/account');
+  assert.ok(shares.entries.some(entry => entry.kind === 'payment' && entry.amountCents === 2050));
+
+  await row.getByRole('textbox').fill('Importo errato');
+  await row.getByRole('button', { name: /^Storna pagamento RF-/ }).click();
+  await page.locator('#account-household-feedback').getByText('Pagamento del nucleo stornato.').waitFor();
+  await page.locator('#account-household-payments li').first().getByText(/Stornato il .*: Importo errato/).waitFor();
   assert.deepEqual(errors, []);
 });

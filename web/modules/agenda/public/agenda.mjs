@@ -622,7 +622,8 @@ const modules = {
     mount: options => mountTreatment({ ...options, onBook: allowed.has('agenda:write') && allowed.has('workflow:write')
       ? bookFromPlan : undefined }),
   },
-  account: { button: document.querySelector('#account-module'), section: document.querySelector('#account-section'), mount: mountAccount },
+  account: { button: document.querySelector('#account-module'), section: document.querySelector('#account-section'),
+    mount: options => mountAccount({ ...options, canWrite: allowed.has('account:write') }) },
   documents: {
     button: document.querySelector('#documents-module'), section: document.querySelector('#documents-section'),
     mount: options => mountDocuments({ ...options, canEdit: allowed.has('documents:write'), canLink: allowed.has('agenda:read') }),
@@ -640,6 +641,7 @@ const modules = {
     mount: options => mountProcedureTables({
       ...options,
       onCatalogChange: () => ['clinical', 'treatment', 'account'].forEach(name => stalePatientModules.add(name)),
+      onDocumentTemplatesChange: () => stalePatientModules.add('documents'),
       agendaDate: () => lastDate,
       availabilityContainer: document.querySelector('#tables-availability-editor'),
       onAvailabilityChange: () => { if (allowed.has('agenda:read')) loadAgenda(lastDate); },

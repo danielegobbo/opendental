@@ -85,9 +85,9 @@ export function mountClinicalRecords({ request, container, onProblemsChange }) {
     </section>
     <section class="clinical-card clinical-rx" aria-labelledby="clinical-rx-title">
       <h3 id="clinical-rx-title">Prescrizioni</h3>
-      <p class="muted">Farmaci dimostrativi. Il sistema confronta il farmaco con le allergie dell’anamnesi e chiede conferma in caso di possibile allergia.</p>
+      <p class="muted">Il sistema confronta il farmaco con le allergie dell’anamnesi e chiede conferma in caso di possibile allergia.</p>
       <form id="rx-form" class="clinical-fields">
-        <label for="rx-preset">Farmaco frequente
+        <label for="rx-preset">Modello di prescrizione
           <select id="rx-preset"></select>
         </label>
         <label for="rx-drug">Farmaco e dosaggio
@@ -451,7 +451,7 @@ export function mountClinicalRecords({ request, container, onProblemsChange }) {
     renderMedications(medications.medications);
     renderExams(perio.exams);
     drugs = rx.drugs;
-    rxPreset.replaceChildren(new Option(t('Scrivi il farmaco a mano'), ''), ...drugs.map(drug => new Option(drug.name, drug.id)));
+    rxPreset.replaceChildren(new Option(t('Scrivi il farmaco a mano'), ''), ...drugs.map(drug => new Option(drug.title ?? drug.name, drug.id)));
     renderPrescriptions(rx.prescriptions);
   }
 
@@ -480,6 +480,8 @@ export function mountClinicalRecords({ request, container, onProblemsChange }) {
     $('#rx-drug').value = drug.name;
     $('#rx-sig').value = drug.sig;
     $('#rx-quantity').value = drug.quantity;
+    $('#rx-refills').value = drug.refills ?? 0;
+    $('#rx-note').value = drug.note ?? '';
     rxConfirm.checked = false;
     rxConfirmLabel.hidden = true;
   });

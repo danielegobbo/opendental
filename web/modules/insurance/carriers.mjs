@@ -9,7 +9,7 @@ function text(value, label, maximum, { required = false, pattern } = {}) {
   return result;
 }
 
-export function attachCarriers(db) {
+export function createCarrierTable(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS insurance_carriers (
       code TEXT PRIMARY KEY NOT NULL,
@@ -23,6 +23,10 @@ export function attachCarriers(db) {
       version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)
     ) STRICT;
   `);
+}
+
+export function attachCarriers(db) {
+  createCarrierTable(db);
   const read = db.prepare(`SELECT code, name, phone, email, address, payer_id AS payerId, default_coverage_bps AS defaultCoverageBps,
     archived, version FROM insurance_carriers WHERE (? = 1 OR archived = 0) ORDER BY archived, name COLLATE NOCASE`);
   const current = db.prepare('SELECT version FROM insurance_carriers WHERE code = ?');

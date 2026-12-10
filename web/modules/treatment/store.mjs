@@ -39,7 +39,7 @@ function readTitle(value) {
   return title;
 }
 
-function readLine(line, index, findProcedure) {
+function readLine(line, index, findProcedure, template) {
   if (!line || typeof line !== 'object' || Array.isArray(line)) {
     throw new TypeError(`Voce ${index + 1}: dati non validi.`);
   }
@@ -57,19 +57,30 @@ function readLine(line, index, findProcedure) {
   if (typeof surfaces !== 'string' || !/^[MODBLVP]{0,5}$/.test(surfaces) || new Set(surfaces).size !== surfaces.length || (surfaces && !tooth)) {
     throw new TypeError(`Voce ${index + 1}: superfici non valide, usa le lettere M, O, D, B, L, V, P senza ripetizioni e indica il dente.`);
   }
-  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000
-    || !Number.isSafeInteger(unitCents) || unitCents < 1 || unitCents > 100_000_000) {
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000) {
+    throw new TypeError(`Voce ${index + 1}: inserisci una quantità valida.`);
+  }
+  if (!template && (!Number.isSafeInteger(unitCents) || unitCents < 1 || unitCents > 100_000_000)) {
     throw new TypeError(`Voce ${index + 1}: inserisci una quantità e un prezzo unitario validi.`);
   }
   const phase = line.phase ?? null;
   if (phase !== null && (!Number.isInteger(phase) || phase < 1 || phase > 9)) {
     throw new TypeError(`Voce ${index + 1}: scegli una fase da 1 a 9.`);
   }
-  return { code, label: procedure.label, tooth, ...(surfaces && { surfaces }), priority, quantity, unitCents, totalCents: quantity * unitCents, ...(phase !== null && { phase }) };
+  const details = { code, tooth, ...(surfaces && { surfaces }), priority, quantity, ...(phase !== null && { phase }) };
+  return template ? details : { ...details, label: procedure.label, unitCents, totalCents: quantity * unitCents };
 }
 
 export function attachTreatmentStore(db, findProcedure = demoProcedure) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS treatment_plan_templates (
+      id TEXT PRIMARY KEY NOT NULL,
+      title TEXT NOT NULL,
+      lines TEXT NOT NULL,
+      archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+      version INTEGER NOT NULL DEFAULT 1
+    ) STRICT;
+
     CREATE TABLE IF NOT EXISTS treatment_plans (
       id TEXT PRIMARY KEY NOT NULL,
       patient_id TEXT NOT NULL REFERENCES patients(id),
@@ -227,12 +238,13 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
     return [...plans.values()];
   }
 
-  function readProposal(body) {
+  function readProposal(body, { template = false } = {}) {
     const title = readTitle(body?.title);
     if (!Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > 30) {
       throw new TypeError('Aggiungi da 1 a 30 prestazioni al piano.');
     }
-    const lines = Array.from(body.lines, (line, index) => readLine(line, index, findProcedure));
+    const lines = Array.from(body.lines, (line, index) => readLine(line, index, findProcedure, template));
+    if (template) return { title, lines };
     const totalCents = lines.reduce((total, line) => total + line.totalCents, 0);
     return { title, lines, totalCents };
   }
@@ -337,5 +349,38 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
     });
   }
 
-  return { list, create, revise, history, signature, accept, decline };
+  const readTemplates = db.prepare('SELECT * FROM treatment_plan_templates ORDER BY archived, title COLLATE NOCASE, id');
+  const templateExists = db.prepare('SELECT 1 FROM treatment_plan_templates WHERE id = ?');
+  const insertTemplate = db.prepare('INSERT INTO treatment_plan_templates (id, title, lines) VALUES (?, ?, ?)');
+  const updateTemplate = db.prepare(`UPDATE treatment_plan_templates SET title = ?, lines = ?, version = version + 1
+    WHERE id = ? AND version = ? AND archived = 0`);
+  const toggleTemplate = db.prepare(`UPDATE treatment_plan_templates SET archived = ?, version = version + 1
+    WHERE id = ? AND version = ?`);
+
+  const templates = {
+    list() {
+      return readTemplates.all().map(({ archived, lines, ...row }) => ({ ...row, archived: Boolean(archived), lines: JSON.parse(lines) }));
+    },
+    create(body) {
+      const { title, lines } = readProposal(body, { template: true });
+      const id = randomUUID();
+      insertTemplate.run(id, title, JSON.stringify(lines));
+      return id;
+    },
+    update(id, body) {
+      if (!Number.isSafeInteger(body?.version) || body.version < 1) throw new TypeError('Versione del modello non valida.');
+      let result;
+      if (Object.hasOwn(body, 'archived')) {
+        if (typeof body.archived !== 'boolean') throw new TypeError('Stato del modello non valido.');
+        result = toggleTemplate.run(Number(body.archived), id, body.version);
+      } else {
+        const { title, lines } = readProposal(body, { template: true });
+        result = updateTemplate.run(title, JSON.stringify(lines), id, body.version);
+      }
+      if (result.changes > 0) return 'saved';
+      return templateExists.get(id) ? 'stale' : 'missing';
+    },
+  };
+
+  return { list, create, revise, history, signature, accept, decline, templates };
 }

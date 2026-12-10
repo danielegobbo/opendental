@@ -1,6 +1,7 @@
 import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
 import { coordinate, coverageShare } from './benefits.mjs';
+import { attachInsurancePlans } from './plans.mjs';
 
 const claimStatuses = ['draft', 'sent', 'paid', 'denied', 'cancelled'];
 const claimTransitions = new Map([
@@ -71,7 +72,7 @@ function codeRulesInput(rules, findProcedure) {
 
 function coverageInput(body, findProcedure) {
   requireBody(body);
-  const insurer = insuranceText(body.insurer, 'Assicuratore', 100, true);
+  const insurer = insuranceText(body.insurer, 'Assicuratore', 120, true);
   const {
     policy: policyText = '', coverageBps, limitCents = null, validFrom, validTo = null,
     ordinal = 1, annualMaxCents = null, deductibleCents = 0,
@@ -188,6 +189,7 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     }
   }
 
+  const plans = attachInsurancePlans(db, write, findProcedure);
   write(() => {
     const columns = db.prepare('PRAGMA table_info(patient_insurance)').all().map(column => column.name);
     if (!columns.includes('version')) db.exec('ALTER TABLE patient_insurance ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
@@ -200,14 +202,22 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     if (!columns.includes('deductible_cents')) {
       db.exec('ALTER TABLE patient_insurance ADD COLUMN deductible_cents INTEGER NOT NULL DEFAULT 0 CHECK (deductible_cents BETWEEN 0 AND 9007199254740991)');
     }
+    if (!columns.includes('shared_plan_id')) {
+      db.exec('ALTER TABLE patient_insurance ADD COLUMN shared_plan_id TEXT REFERENCES insurance_plans(id)');
+    }
     const claimColumns = db.prepare('PRAGMA table_info(insurance_claims)').all().map(column => column.name);
     if (!claimColumns.includes('denial_reason')) db.exec('ALTER TABLE insurance_claims ADD COLUMN denial_reason TEXT');
     if (!claimColumns.includes('resubmitted_as')) db.exec('ALTER TABLE insurance_claims ADD COLUMN resubmitted_as TEXT');
+    if (!claimColumns.includes('shared_plan_id')) db.exec('ALTER TABLE insurance_claims ADD COLUMN shared_plan_id TEXT REFERENCES insurance_plans(id)');
+    const lineColumns = db.prepare('PRAGMA table_info(insurance_claim_lines)').all().map(column => column.name);
+    if (!lineColumns.includes('covered_quantity')) {
+      db.exec('ALTER TABLE insurance_claim_lines ADD COLUMN covered_quantity INTEGER NOT NULL DEFAULT 1 CHECK (covered_quantity >= 0)');
+    }
   });
 
   const columns = `id, insurer, policy, coverage_bps AS coverageBps, limit_cents AS limitCents,
     valid_from AS validFrom, valid_to AS validTo, created_at AS createdAt,
-    ordinal, annual_max_cents AS annualMaxCents, deductible_cents AS deductibleCents`;
+    ordinal, annual_max_cents AS annualMaxCents, deductible_cents AS deductibleCents, shared_plan_id AS sharedPlanId`;
   const readAll = db.prepare(`
     SELECT ${columns}, version FROM patient_insurance WHERE patient_id = ?
     ORDER BY valid_from DESC, created_at DESC, rowid DESC
@@ -223,13 +233,13 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
   const insertRule = db.prepare('INSERT INTO insurance_code_rules (coverage_id, code, coverage_bps) VALUES (?, ?, ?)');
   const insert = db.prepare(`
     INSERT INTO patient_insurance (id, patient_id, insurer, policy, coverage_bps, limit_cents, valid_from, valid_to, created_at,
-      ordinal, annual_max_cents, deductible_cents)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ordinal, annual_max_cents, deductible_cents, shared_plan_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const update = db.prepare(`
     UPDATE patient_insurance
     SET insurer = ?, policy = ?, coverage_bps = ?, limit_cents = ?, valid_from = ?, valid_to = ?,
-      ordinal = ?, annual_max_cents = ?, deductible_cents = ?, version = version + 1
+      ordinal = ?, annual_max_cents = ?, deductible_cents = ?, shared_plan_id = ?, version = version + 1
     WHERE patient_id = ? AND id = ? AND version = ?
   `);
   const usage = db.prepare(`
@@ -243,6 +253,15 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     let statement;
     return { get: (...args) => (statement ??= db.prepare(sql)).get(...args), all: (...args) => (statement ??= db.prepare(sql)).all(...args) };
   };
+  const procedureCategory = lazy('SELECT category FROM account_procedure_prices WHERE code = ?');
+  const patientBirth = db.prepare('SELECT birth_date AS date FROM patients WHERE id = ?');
+  const usedQuantity = db.prepare(`SELECT COALESCE(SUM(line.covered_quantity), 0) AS quantity
+    FROM insurance_claim_lines line JOIN insurance_claims claim ON claim.id = line.claim_id
+    WHERE claim.patient_id = ? AND claim.shared_plan_id = ? AND line.code = ?
+      AND line.date BETWEEN ? AND ? AND claim.status IN ('draft', 'sent', 'paid')`);
+  const hasTable = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table'");
+  const chartQuantity = lazy('SELECT quantity FROM clinical_procedures WHERE charge_id = ? LIMIT 1');
+  const appointmentQuantity = lazy('SELECT quantity FROM completed_appointment_procedures WHERE charge_id = ? LIMIT 1');
   // Addebiti di prestazioni: esclusi rimborsi, storni e movimenti stornati, come per le fatture.
   const claimableDebit = `e.kind = 'debit' AND e.subtype IS NULL AND e.reverses_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id)`;
@@ -261,12 +280,14 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     WHERE line.entry_id = ? AND coverage.ordinal < ? AND claim.status IN ('draft', 'sent', 'paid')
   `);
   const insertClaim = db.prepare(`
-    INSERT INTO insurance_claims (id, patient_id, coverage_id, status, service_date, fee_cents, estimate_cents, deductible_cents, created_at)
-    VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?)
+    INSERT INTO insurance_claims (id, patient_id, coverage_id, status, service_date, fee_cents, estimate_cents, deductible_cents, created_at,
+      shared_plan_id)
+    VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)
   `);
   const insertClaimLine = db.prepare(`
-    INSERT INTO insurance_claim_lines (claim_id, entry_id, position, code, label, date, fee_cents, estimate_cents, deductible_cents)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO insurance_claim_lines (claim_id, entry_id, position, code, label, date, fee_cents, estimate_cents, deductible_cents,
+      covered_quantity)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const readClaims = db.prepare(`
     SELECT claim.id, claim.coverage_id AS coverageId, coverage.insurer, coverage.ordinal, claim.status,
@@ -318,8 +339,17 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     return readRules.all(coverageId).map(row => ({ ...row }));
   }
 
-  function present({ ordinal, annualMaxCents, deductibleCents, ...row }, codeRules) {
-    return { ...row, ...benefitFields({ ordinal, annualMaxCents, deductibleCents }, codeRules) };
+  function applyPlan(row, plan) {
+    if (!plan) return row;
+    const { insurer, coverageBps, limitCents, annualMaxCents, deductibleCents } = plan;
+    return { ...row, insurer, coverageBps, limitCents, annualMaxCents, deductibleCents };
+  }
+
+  function present(row, codeRules) {
+    const plan = row.sharedPlanId ? plans.get(row.sharedPlanId) : null;
+    const { ordinal, annualMaxCents, deductibleCents, sharedPlanId, ...entry } = applyPlan(row, plan);
+    return { ...entry, ...benefitFields({ ordinal, annualMaxCents, deductibleCents }, codeRules),
+      ...(plan && { sharedPlanId, sharedPlanName: plan.name }) };
   }
 
   function list(patientId, { editable = false } = {}) {
@@ -334,32 +364,46 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     for (const rule of codeRules) insertRule.run(id, rule.code, rule.coverageBps);
   }
 
+  function coverageFrom(body, existingPlanId = null) {
+    requireBody(body);
+    const sharedPlanId = body.sharedPlanId === undefined ? existingPlanId : body.sharedPlanId;
+    let plan = null;
+    if (sharedPlanId !== null) {
+      plan = typeof sharedPlanId === 'string' ? plans.get(sharedPlanId) : null;
+      if (!plan || (sharedPlanId !== existingPlanId && (plan.archived || plan.carrierArchived))) {
+        throw new TypeError('Seleziona un piano assicurativo attivo.');
+      }
+    }
+    return { ...coverageInput(applyPlan(body, plan), findProcedure), sharedPlanId };
+  }
+
   function add(patientId, body) {
-    const input = coverageInput(body, findProcedure);
-    const { insurer, policy, coverageBps, limitCents, validFrom, validTo, ordinal, annualMaxCents, deductibleCents, codeRules } = input;
-    const entry = {
-      id: randomUUID(), insurer, policy, coverageBps, limitCents, validFrom, validTo, createdAt: new Date().toISOString(),
-      ...benefitFields(input, codeRules),
-    };
-    write(() => {
-      insert.run(entry.id, patientId, insurer, policy, coverageBps, limitCents, validFrom, validTo, entry.createdAt,
-        ordinal, annualMaxCents, deductibleCents);
-      saveRules(entry.id, codeRules);
+    return write(() => {
+      const { insurer, policy, coverageBps, limitCents, validFrom, validTo, ordinal, annualMaxCents, deductibleCents,
+        codeRules, sharedPlanId } = coverageFrom(body);
+      const id = randomUUID();
+      const createdAt = new Date().toISOString();
+      insert.run(id, patientId, insurer, policy, coverageBps, limitCents, validFrom, validTo, createdAt,
+        ordinal, annualMaxCents, deductibleCents, sharedPlanId);
+      saveRules(id, codeRules);
+      return present(readOne.get(patientId, id), codeRules);
     });
-    return entry;
   }
 
   function edit(patientId, id, body) {
-    const input = coverageInput(body, findProcedure);
+    requireBody(body);
     if (!Number.isSafeInteger(body.version) || body.version < 1) throw new TypeError('Versione della copertura non valida.');
     return write(() => {
-      const { insurer, policy, coverageBps, limitCents, validFrom, validTo, ordinal, annualMaxCents, deductibleCents } = input;
+      const current = readOne.get(patientId, id);
+      if (!current) return 'missing';
+      const { insurer, policy, coverageBps, limitCents, validFrom, validTo, ordinal, annualMaxCents, deductibleCents,
+        sharedPlanId, codeRules } = coverageFrom(body, current.sharedPlanId);
       if (update.run(insurer, policy, coverageBps, limitCents, validFrom, validTo, ordinal, annualMaxCents, deductibleCents,
-        patientId, id, body.version).changes) {
-        saveRules(id, input.codeRules);
+        sharedPlanId, patientId, id, body.version).changes) {
+        if (body.codeRules !== undefined) saveRules(id, codeRules);
         return 'updated';
       }
-      return readOne.get(patientId, id) ? 'stale' : 'missing';
+      return 'stale';
     });
   }
 
@@ -377,11 +421,12 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     // Stesso calcolo della stima coordinata: percentuali per codice, franchigia e massimale annuo residui, limite della copertura.
     const planLines = lines === undefined ? [{ code: '', amountCents: totalCents }] : linesInput(lines);
     if (planLines.reduce((sum, line) => sum + line.amountCents, 0) !== totalCents) throw new TypeError('Il totale del piano non corrisponde alle righe.');
-    const share = shareFor(coverage, planLines, date.slice(0, 4));
+    const share = shareFor(patientId, coverage, planLines, date);
     const { insuranceCents, deductibleCents, annualRemainingCents } = share;
     return {
       totalCents, insuranceCents, patientCents: totalCents - insuranceCents,
       ...(deductibleCents > 0 && { deductibleCents }), ...(annualRemainingCents !== null && { annualRemainingCents }),
+      ...(share.restrictions.length > 0 && { restrictions: share.restrictions }),
     };
   }
 
@@ -390,17 +435,58 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
       throw new TypeError('Il piano deve contenere da 1 a 60 righe.');
     }
     return lines.map(line => {
-      if (!line || typeof line.code !== 'string' || !nonnegativeInteger(line.amountCents)) {
+      const quantity = line?.quantity ?? 1;
+      if (!line || typeof line.code !== 'string' || !nonnegativeInteger(line.amountCents)
+        || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 999) {
         throw new TypeError('Righe del piano non valide.');
       }
-      return { code: line.code, amountCents: line.amountCents };
+      return { code: line.code, amountCents: line.amountCents, quantity };
     });
   }
 
-  function shareFor(coverage, lines, year, excludeClaimId = '') {
+  function shareFor(patientId, coverage, lines, date) {
     const rules = new Map(rulesOf(coverage.id).map(rule => [rule.code, rule.coverageBps]));
-    const used = usage.get(coverage.id, year, excludeClaimId);
-    return coverageShare(coverage, rules, lines, used);
+    const year = date.slice(0, 4);
+    const used = usage.get(coverage.id, year, '');
+    const plan = coverage.sharedPlanId ? plans.get(coverage.sharedPlanId) : null;
+    if (!plan) return { ...coverageShare(coverage, rules, lines, used), insurer: coverage.insurer, restrictions: [] };
+    const ineligible = new Map(plan.eligibilityRules.map(rule => [rule.code, rule]));
+    const categoryRates = new Map(plan.categoryRules.map(rule => [rule.category, rule.coverageBps]));
+    const useCategories = categoryRates.size && hasTable.get('account_procedure_prices');
+    const codeRates = new Map(plan.codeRules.map(rule => [rule.code, rule.coverageBps]));
+    const tariffs = plans.prices(plan.carrierCode);
+    const remaining = new Map();
+    const birth = patientBirth.get(patientId)?.date;
+    const detail = lines.map(({ code, amountCents, quantity = 1, date: serviceDate = date }) => {
+      const term = ineligible.get(code);
+      const category = useCategories ? procedureCategory.get(code)?.category : '';
+      const coverageBps = rules.get(code) ?? codeRates.get(code) ?? categoryRates.get(category) ?? plan.coverageBps;
+      const age = birth && birth <= serviceDate
+        ? Number(serviceDate.slice(0, 4)) - Number(birth.slice(0, 4)) - Number(serviceDate.slice(5) < birth.slice(5)) : null;
+      let coveredQuantity = quantity;
+      let restriction;
+      if (term && (term.minAge !== null || term.maxAge !== null)
+        && (age === null || (term.minAge !== null && age < term.minAge) || (term.maxAge !== null && age > term.maxAge))) {
+        coveredQuantity = 0;
+        restriction = age === null ? 'birthDate' : 'age';
+      }
+      if (term?.annualQuantity != null && coveredQuantity > 0 && coverageBps > 0) {
+        const available = remaining.get(code) ?? Math.max(0,
+          term.annualQuantity - usedQuantity.get(patientId, plan.id, code, year + '-01-01', year + '-12-31').quantity);
+        coveredQuantity = Math.min(available, quantity);
+        remaining.set(code, available - coveredQuantity);
+        if (coveredQuantity < quantity) restriction = 'frequency';
+      }
+      const prorated = BigInt(amountCents) * BigInt(coveredQuantity) / BigInt(quantity);
+      const tariff = tariffs.get(code);
+      const coveredCents = tariff === undefined ? Number(prorated)
+        : Math.min(Number(prorated), Number(BigInt(tariff) * BigInt(coveredQuantity)));
+      return { code, amountCents, quantity, coveredQuantity, coveredCents, coverageBps, restriction };
+    });
+    const restrictions = detail.filter(line => line.restriction).map(({ code, restriction, coveredQuantity, quantity }) => ({
+      code, reason: restriction, coveredQuantity, quantity,
+    }));
+    return { ...coverageShare(applyPlan(coverage, plan), rules, detail, used), insurer: plan.insurer, restrictions };
   }
 
   // Stima coordinata: primaria e secondaria valide alla data, con franchigia e massimale annuo residui.
@@ -413,13 +499,13 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     const valid = readValid.all(patientId, body.date, body.date);
     const chosen = [1, 2].map(ordinal => valid.find(coverage => coverage.ordinal === ordinal)).filter(Boolean);
     if (chosen.length === 0) throw new TypeError('Nessuna copertura valida alla data selezionata.');
-    const year = body.date.slice(0, 4);
     const shares = chosen.map(coverage => {
-      const share = shareFor(coverage, lines, year);
+      const share = shareFor(patientId, coverage, lines, body.date);
       return {
-        coverageId: coverage.id, insurer: coverage.insurer, ordinal: coverage.ordinal,
+        coverageId: coverage.id, insurer: share.insurer, ordinal: coverage.ordinal,
         insuranceCents: share.insuranceCents, deductibleCents: share.deductibleCents,
         annualRemainingCents: share.annualRemainingCents,
+        ...(share.restrictions.length > 0 && { restrictions: share.restrictions }),
       };
     });
     return coordinate(totalCents, shares);
@@ -478,23 +564,29 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
       const years = new Set(entries.map(entry => entry.date.slice(0, 4)));
       if (years.size > 1) throw new TypeError('Gli addebiti di una pratica devono appartenere allo stesso anno di beneficio.');
       // Per la secondaria la base è la parte non coperta dalle pratiche della primaria.
+      const readChart = hasTable.get('clinical_procedures');
+      const readCompleted = hasTable.get('completed_appointment_procedures');
       const lines = entries.map(entry => ({
         code: entry.code ?? '',
+        date: entry.date,
+        quantity: (readChart && chartQuantity.get(entry.id)?.quantity)
+          || (readCompleted && appointmentQuantity.get(entry.id)?.quantity) || 1,
         amountCents: Math.max(0, entry.amountCents - (coverage.ordinal > 1 ? otherCoverageShare.get(entry.id, coverage.ordinal).cents : 0)),
       }));
-      const share = shareFor(coverage, lines, [...years][0]);
+      const share = shareFor(patientId, coverage, lines, entries[0].date);
       // Ripartisce l'eventuale taglio da massimale sulle righe, in ordine.
       let left = share.insuranceCents;
       const id = randomUUID();
       const createdAt = new Date().toISOString();
       const serviceDate = entries.reduce((last, entry) => entry.date > last ? entry.date : last, entries[0].date);
       const feeCents = entries.reduce((total, entry) => total + entry.amountCents, 0);
-      insertClaim.run(id, patientId, coverageId, serviceDate, feeCents, share.insuranceCents, share.deductibleCents, createdAt);
+      insertClaim.run(id, patientId, coverageId, serviceDate, feeCents, share.insuranceCents, share.deductibleCents, createdAt, coverage.sharedPlanId);
       entries.forEach((entry, index) => {
         const estimateCents = Math.min(share.lines[index].insuranceCents, left);
         left -= estimateCents;
         insertClaimLine.run(id, entry.id, index, entry.code, entry.label, entry.date, entry.amountCents, estimateCents,
-          share.lines[index].deductibleCents);
+          share.lines[index].deductibleCents, share.lines[index].coverageBps > 0
+            ? share.lines[index].coveredQuantity ?? lines[index].quantity : 0);
       });
       return id;
     };
@@ -654,5 +746,6 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     });
   }
 
-  return { worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, claimable, listClaims, createClaim, changeClaimStatus, claimStatuses };
+  return { plans, worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, claimable, listClaims, createClaim,
+    changeClaimStatus, claimStatuses };
 }

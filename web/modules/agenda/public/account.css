@@ -22,6 +22,21 @@
   padding: clamp(1rem, 3vw, 1.6rem);
 }
 
+.account-operations {
+  display: grid;
+  gap: .75rem;
+  padding: clamp(1rem, 3vw, 1.6rem) clamp(1rem, 3vw, 1.6rem) 0;
+}
+
+.account-operations summary { cursor: pointer; font-weight: 650; }
+.account-operations form, .account-operations form > button, .account-operations form > .account-form-grid + .account-form-grid {
+  margin-top: .75rem;
+}
+.account-operation-list { list-style: none; padding: 0; }
+.account-operation-list li, .account-operation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.account-operation-list li + li { margin-top: .35rem; }
+.account-operations caption { padding: .5rem; text-align: left; }
+
 .account-overview {
   display: grid;
   grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr);
@@ -129,3 +144,8 @@
 .account-invoices li { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .35rem 0; border-bottom: 1px solid #e3e9e6; }
 .account-invoices li > span { flex: 1 1 20rem; }
 .account-invoice-void > span { color: #6b7a72; text-decoration: line-through; }
+
+.account-household-payment fieldset { display: grid; gap: .5rem; margin-block: .6rem; padding: .6rem; border: 1px solid #d5ddd8; border-radius: .4rem; }
+.account-household-payments { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: none; }
+.account-household-payments li { padding: .4rem .6rem; border: 1px solid #d5ddd8; border-radius: .4rem; overflow-wrap: anywhere; }
+.account-household-payments input { margin-inline-end: .3rem; }

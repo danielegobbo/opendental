@@ -1,4 +1,5 @@
 import { attachCarriers } from '../insurance/carriers.mjs';
+import { attachLaboratory } from '../clinical/laboratory.mjs';
 import { attachPatientAlerts } from '../patients/alerts.mjs';
 import { attachProblemStore } from '../clinical/problems.mjs';
 import { attachMedicationStore } from '../clinical/medications.mjs';
@@ -94,6 +95,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
     db.exec('CREATE INDEX IF NOT EXISTS appointments_patient ON appointments(patient_id, start_minute)');
     db.exec('CREATE INDEX IF NOT EXISTS appointments_provider ON appointments(provider_id, status, start_minute)');
   });
+  const laboratory = attachLaboratory(db, write);
   const availability = attachAvailability(db, write);
   const waitlist = attachWaitlist(db, write);
   const savedViews = attachSavedViews(db, write);
@@ -383,7 +385,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
   const householdAccount = attachHouseholdAccount(db);
   // Dopo tutti i moduli: l'unione dei pazienti legge dallo schema le tabelle collegate ai pazienti.
   const patientMerge = attachPatientMerge(db, { write, registry: patientRegistry, clinical });
-  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
+  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
     audit, apiTokens, sessions, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
     list, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

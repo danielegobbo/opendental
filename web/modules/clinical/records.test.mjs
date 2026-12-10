@@ -126,3 +126,18 @@ test('keeps a problem list with resolution and reactivation by version', async t
   assert.equal(store.problems.setStatus(patient, id, { action: 'reactivate', version: 2 }), 'updated');
   assert.equal(store.problems.list(patient).find(item => item.id === id).status, 'active');
 });
+
+test('prescription templates feed the drug list and add allergy keywords for the same drug', t => {
+  const { prescriptions, clinical, patient } = open(t);
+  clinical.updateProfile(patient, { medicalHistory: '', allergies: 'Reazione alla fittizina', version: 0 });
+  const template = { title: 'Analgesico sintetico', drug: 'Farmaco Fittizio 500 mg', sig: '1 cp al bisogno', quantity: '10 cp',
+    refills: 0, note: '', allergyKeywords: ['Fittizina'] };
+  assert.throws(() => prescriptions.templates.create({ ...template, allergyKeywords: ['ab'] }), TypeError);
+  const id = prescriptions.templates.create(template);
+  assert.ok(prescriptions.drugs().some(drug => drug.id === id && drug.title === 'Analgesico sintetico'));
+  const rx = { date: '2026-06-01', drug: 'farmaco fittizio 500 MG', sig: '1 cp', quantity: '10 cp' };
+  assert.throws(() => prescriptions.add(patient, rx), error => error instanceof AllergyWarning && error.matches.includes('fittizina'));
+  assert.equal(prescriptions.templates.update(id, { archived: true, version: 2 }), 'stale');
+  assert.equal(prescriptions.templates.update(id, { archived: true, version: 1 }), 'saved');
+  assert.ok(prescriptions.drugs().every(drug => drug.id !== id), 'archived templates are not proposed');
+});

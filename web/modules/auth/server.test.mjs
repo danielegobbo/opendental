@@ -947,8 +947,10 @@ test('filters appointment confirmations and records manual outcomes and time cha
   });
   assert.equal((await move(4, startMinute)).status, 200);
   assert.equal((await request(confirmation, reception)).data.appointment.confirmationStatus, 'confirmed');
-  assert.equal((await move(5, startMinute + 60)).status, 200);
+  const moved = await move(5, startMinute + 60);
+  assert.equal(moved.status, 200);
   const reset = (await request(confirmation, reception)).data;
+  assert.equal(moved.data.appointment.version, reset.appointment.version);
   assert.equal(reset.appointment.confirmationStatus, 'pending');
   assert.equal(reset.events[0].source, 'rescheduled');
   assert.equal(reset.events[0].actor, 'reception-subject');
@@ -956,9 +958,7 @@ test('filters appointment confirmations and records manual outcomes and time cha
   assert.deepEqual((await request(list + '&status=confirmed', reception)).data.appointments, []);
   assert.equal((await request(list + '&status=pending&operatoryId=chair-b', reception)).data.appointments.length, 1);
   // La versione restituita dopo lo spostamento di una visita confermata vale per la modifica successiva.
-  const again = await move(6, startMinute + 120);
-  assert.equal(again.status, 200);
-  assert.equal((await move(again.data.appointment.version, startMinute + 180)).status, 200);
+  assert.equal((await move(moved.data.appointment.version, startMinute + 120)).status, 200);
 });
 
 test('chains audit hashes, detects tampering, filters by outcome, summarizes and exports CSV', async context => {

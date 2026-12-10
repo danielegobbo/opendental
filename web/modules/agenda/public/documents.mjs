@@ -9,9 +9,11 @@ const fileTypes = new Map([
   ['application/pdf', { category: 'document', label: 'Documento PDF' }],
   ['image/png', { category: 'image', label: t('Immagine PNG') }],
   ['image/jpeg', { category: 'image', label: t('Immagine JPEG') }],
+  ['application/dicom', { category: 'image', label: 'DICOM' }],
 ]);
 const mimeByExtension = new Map([
   ['pdf', 'application/pdf'], ['png', 'image/png'], ['jpeg', 'image/jpeg'], ['jpg', 'image/jpeg'],
+  ['dcm', 'application/dicom'], ['dicom', 'application/dicom'],
 ]);
 const folderLabels = new Map([
   ['radiografie', 'Radiografie'], ['foto', 'Foto cliniche'], ['consensi', 'Consensi'],
@@ -48,9 +50,9 @@ function detailsFor(file) {
   const name = file.name.trim();
   const dot = name.lastIndexOf('.');
   const suffixMime = dot > 0 ? mimeByExtension.get(name.slice(dot + 1).toLowerCase()) : undefined;
-  const mimeType = file.type || suffixMime;
+  const mimeType = !file.type || file.type === 'application/octet-stream' ? suffixMime : file.type;
   const type = fileTypes.get(mimeType);
-  if (!type || mimeType !== suffixMime) throw new Error(t('Scegli un file PDF, PNG o JPEG con l’estensione corretta.'));
+  if (!type || mimeType !== suffixMime) throw new Error(t('Scegli un file PDF, PNG, JPEG o DICOM con l’estensione corretta.'));
   if (file.size < 1 || file.size > maxBytes) throw new Error(t('Scegli un file non vuoto di massimo 5 MiB.'));
   return { name: file.name, category: type.category, mimeType };
 }
@@ -85,9 +87,9 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     <div id="documents-workspace" class="documents-workspace" hidden>
       <form id="documents-form" class="documents-upload">
         <h3>Acquisisci allegati</h3>
-        <p id="documents-upload-hint" class="muted">Usa file dimostrativi PDF, PNG o JPEG. Fino a 10 file, 5 MiB per file e 10 MiB complessivi.</p>
+        <p id="documents-upload-hint" class="muted">PDF, PNG, JPEG o DICOM. Fino a 10 file, 5 MiB per file e 10 MiB complessivi. Per DICOM, usa immagini monocromatiche a singolo fotogramma, non compresse, Little Endian.</p>
         <label for="documents-file">File dimostrativi
-          <input id="documents-file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+          <input id="documents-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.dcm,.dicom,application/pdf,image/png,image/jpeg,application/dicom"
             aria-describedby="documents-upload-hint" multiple>
         </label>
         <fieldset id="documents-queue" hidden>
@@ -137,11 +139,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
         <form id="documents-letter-form">
           <div class="documents-controls">
             <label>Modello
-              <select id="documents-letter-template">
-                <option value="referral">Lettera di invio a specialista</option>
-                <option value="attendance">Certificato di presenza</option>
-                <option value="postop">Istruzioni post-intervento</option>
-              </select>
+              <select id="documents-letter-template" required></select>
             </label>
             <label>Destinatario <input id="documents-letter-recipient" maxlength="120"></label>
             <label>Testo aggiuntivo <input id="documents-letter-note" maxlength="1500"></label>
@@ -166,12 +164,16 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
               <input id="documents-consent-signer" maxlength="120" required>
             </label>
           </div>
-          <p class="muted" id="documents-consent-hint">Firma nel riquadro con il mouse, la penna o il dito.</p>
-          <canvas id="documents-signature" class="documents-signature" width="600" height="180"
-            aria-label="Riquadro per la firma" aria-describedby="documents-consent-hint"></canvas>
-          <div class="documents-actions">
-            <button type="button" id="documents-signature-clear">Cancella firma</button>
-            <button type="submit" class="primary">Salva consenso firmato</button>
+          <button type="button" id="documents-consent-prepare">Anteprima consenso</button>
+          <div id="documents-consent-signing" hidden>
+            <pre id="documents-consent-text" class="documents-letter-preview"></pre>
+            <p class="muted" id="documents-consent-hint">Firma nel riquadro con il mouse, la penna o il dito.</p>
+            <canvas id="documents-signature" class="documents-signature" width="600" height="180"
+              aria-label="Riquadro per la firma" aria-describedby="documents-consent-hint"></canvas>
+            <div class="documents-actions">
+              <button type="button" id="documents-signature-clear">Cancella firma</button>
+              <button type="submit" class="primary">Salva consenso firmato</button>
+            </div>
           </div>
         </form>
         <p id="documents-consent-feedback" class="feedback" role="status" hidden></p>
@@ -274,10 +276,15 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   const consentFeedback = $('#documents-consent-feedback');
   const consentList = $('#documents-consent-list');
   const consentEmpty = $('#documents-consent-empty');
+  const consentSigning = $('#documents-consent-signing');
+  const consentText = $('#documents-consent-text');
+  const letterTemplate = $('#documents-letter-template');
   const signature = $('#documents-signature');
   const signatureClear = $('#documents-signature-clear');
   let view = { rotation: 0, zoom: 1, brightness: 100, contrast: 100, invert: false };
   let signed = false;
+  let preparedConsent = null;
+  let preparedLetter = null;
 
   let selected = null;
   let generation = 0;
@@ -613,10 +620,14 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     signed = false;
   }
 
-  function renderConsents({ templates, consents }) {
-    const current = consentTemplate.value;
-    consentTemplate.replaceChildren(...templates.map(template => new Option(t(template.title), template.id)));
-    if (templates.some(template => template.id === current)) consentTemplate.value = current;
+  function renderConsents({ templates, consents, letterTemplates }) {
+    function renderOptions(select, options) {
+      const current = select.value;
+      select.replaceChildren(...options.map(template => new Option(t(template.title), template.id)));
+      if (options.some(template => template.id === current)) select.value = current;
+    }
+    renderOptions(consentTemplate, templates);
+    renderOptions(letterTemplate, letterTemplates);
     consentList.replaceChildren(...consents.map(consent => {
       const row = element('li');
       const information = element('div', undefined, 'documents-file-info');
@@ -730,7 +741,9 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     pending.clear();
     entries.replaceChildren();
     consentForm.reset();
-    clearSignature();
+    resetConsentPreview();
+    $('#documents-letter-form').reset();
+    resetLetter();
     consentList.replaceChildren();
     feedback(consentFeedback);
     mountSection.open = false;
@@ -989,9 +1002,33 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   });
   for (const type of ['pointerup', 'pointercancel']) signature.addEventListener(type, () => { drawing = false; });
   signatureClear.addEventListener('click', clearSignature);
+  const consentBody = () => ({ template: consentTemplate.value, signer: consentSigner.value });
+  function resetConsentPreview() {
+    preparedConsent = null;
+    consentSigning.hidden = true;
+    consentText.textContent = '';
+    clearSignature();
+  }
+  for (const input of [consentTemplate, consentSigner]) input.addEventListener('input', resetConsentPreview);
+  $('#documents-consent-prepare').addEventListener('click', async () => {
+    if (!selected || !consentForm.reportValidity()) return;
+    const token = generation;
+    const body = consentBody();
+    resetConsentPreview();
+    try {
+      const result = await request(endpoint() + '/consents', { method: 'POST', body: { ...body, action: 'preview' } });
+      if (token !== generation || JSON.stringify(body) !== JSON.stringify(consentBody())) return;
+      preparedConsent = result;
+      consentText.textContent = [result.title, '', result.text].join('\n');
+      consentSigning.hidden = false;
+      feedback(consentFeedback);
+    } catch (error) {
+      if (token === generation) feedback(consentFeedback, error.message, true);
+    }
+  });
   consentForm.addEventListener('submit', async event => {
     event.preventDefault();
-    if (!selected) return;
+    if (!selected || !preparedConsent) return;
     if (!signed) {
       feedback(consentFeedback, t('Aggiungi la firma prima di salvare il consenso.'), true);
       return;
@@ -1001,12 +1038,13 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     submit.disabled = true;
     try {
       const signatureBase64 = signature.toDataURL('image/png').split(',')[1];
+      const { version, textSha256 } = preparedConsent;
       const data = await request(endpoint() + '/consents', {
-        method: 'POST', body: { template: consentTemplate.value, signer: consentSigner.value, signatureBase64 },
+        method: 'POST', body: { ...consentBody(), signatureBase64, version, textSha256 },
       });
       if (token !== generation) return;
       renderConsents(data);
-      clearSignature();
+      resetConsentPreview();
       consentSigner.value = '';
       feedback(consentFeedback, t('Consenso firmato salvato.'));
       const { documents } = await request(listUrl());
@@ -1021,9 +1059,10 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   const letterFeedback = $('#documents-letter-feedback');
   const letterPreview = $('#documents-letter-preview');
   const letterSave = $('#documents-letter-save');
-  const letterBody = () => ({ template: $('#documents-letter-template').value,
+  const letterBody = () => ({ template: letterTemplate.value,
     recipient: $('#documents-letter-recipient').value, note: $('#documents-letter-note').value });
   const resetLetter = () => {
+    preparedLetter = null;
     letterPreview.hidden = true;
     letterSave.disabled = true;
     feedback(letterFeedback);
@@ -1033,9 +1072,12 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     event.preventDefault();
     if (!selected) return;
     const token = generation;
+    const body = letterBody();
+    resetLetter();
     try {
-      const letter = await request('/api/patients/' + encodeURIComponent(selected.id) + '/letters?' + new URLSearchParams(letterBody()));
-      if (token !== generation) return;
+      const letter = await request('/api/patients/' + encodeURIComponent(selected.id) + '/letters?' + new URLSearchParams(body));
+      if (token !== generation || JSON.stringify(body) !== JSON.stringify(letterBody())) return;
+      preparedLetter = { ...body, version: letter.version };
       letterPreview.textContent = [letter.title, '', ...letter.paragraphs].join('\n');
       letterPreview.hidden = false;
       letterSave.disabled = !canEdit;
@@ -1045,11 +1087,11 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     }
   });
   letterSave.addEventListener('click', async () => {
-    if (!selected || letterSave.disabled) return;
+    if (!selected || letterSave.disabled || !preparedLetter) return;
     const token = generation;
     letterSave.disabled = true;
     try {
-      const { documents } = await request('/api/patients/' + encodeURIComponent(selected.id) + '/letters', { method: 'POST', body: letterBody() });
+      const { documents } = await request('/api/patients/' + encodeURIComponent(selected.id) + '/letters', { method: 'POST', body: preparedLetter });
       if (token !== generation) return;
       render(documents);
       feedback(letterFeedback, t('Lettera salvata negli allegati.'));

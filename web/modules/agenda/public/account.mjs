@@ -1,5 +1,6 @@
 import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { mountAccountOperations } from './account-operations.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -8,6 +9,7 @@ const kinds = { debit: t('Addebito'), payment: t('Pagamento simulato'), adjustme
 const methods = { cash: t('Contanti'), card: t('Carta'), transfer: t('Bonifico'), check: t('Assegno'), other: t('Altro') };
 const adjustmentTypes = {};
 const entryKind = entry => kinds[entry.subtype ?? entry.kind];
+const dateLabel = date => day.format(new Date(date + 'T00:00:00Z'));
 
 export function formatAmount(amountCents) {
   const cents = BigInt(amountCents);
@@ -36,7 +38,7 @@ function cell(tag, text, className) {
   return element;
 }
 
-export function mountAccount({ request, container, onPatient }) {
+export function mountAccount({ request, container, onPatient, canWrite }) {
   container.classList.add('account-panel');
   container.setAttribute('aria-labelledby', 'account-title');
   container.innerHTML = translateMarkup(`
@@ -47,6 +49,7 @@ export function mountAccount({ request, container, onPatient }) {
       </div>
       <button id="account-refresh" type="button" hidden>Aggiorna conto</button>
     </header>
+    <div id="account-operations" class="account-operations"></div>
     <p id="account-state" class="account-state" role="status">Seleziona un paziente per consultare i movimenti.</p>
     <div id="account-content" class="account-content" hidden>
       <div class="account-overview">
@@ -118,6 +121,23 @@ export function mountAccount({ request, container, onPatient }) {
           <label>Al <input name="to" type="date" required></label>
           <button type="submit">Stampa estratto del nucleo</button>
         </form>
+        <form id="account-household-payment" class="account-household-payment" hidden>
+          <fieldset>
+            <legend>Pagamento del nucleo ripartito</legend>
+            <div class="account-form-grid">
+              <label>Pagante <select name="payer" required></select></label>
+              <label>Data <input name="date" type="date" required></label>
+              <label>Metodo <select name="method" required></select></label>
+            </div>
+            <div id="account-household-shares" class="account-form-grid"></div>
+            <p id="account-household-total" class="account-meta" aria-live="polite"></p>
+            <button type="submit">Registra pagamento del nucleo</button>
+          </fieldset>
+        </form>
+        <section id="account-household-history" hidden>
+          <h4>Pagamenti del nucleo</h4>
+          <ul id="account-household-payments" class="account-household-payments" role="list"></ul>
+        </section>
         <p id="account-household-feedback" class="feedback" role="status" hidden></p>
       </details>
       <section id="account-pending-section" class="account-ledger" aria-labelledby="account-pending-title" hidden>
@@ -191,6 +211,10 @@ export function mountAccount({ request, container, onPatient }) {
     </div>`);
 
   const find = id => container.querySelector('#' + id);
+  mountAccountOperations(find('account-operations'), {
+    request, canWrite, formatAmount, parseAmount, dateLabel, printBatch,
+    methodName: method => methods[method] ?? (method || t('Non indicato')),
+  });
   const patientName = find('account-patient');
   const state = find('account-state');
   const content = find('account-content');
@@ -260,6 +284,109 @@ export function mountAccount({ request, container, onPatient }) {
     householdForm.elements[field].min = '2000-01-01';
     householdForm.elements[field].max = studioToday();
   }
+  // Pagamento unico del nucleo ripartito tra i membri: ogni quota diventa un pagamento nel conto del membro.
+  const householdPayment = find('account-household-payment');
+  const householdShares = find('account-household-shares');
+  const householdTotal = find('account-household-total');
+  const householdHistory = find('account-household-history');
+  const householdPayments = find('account-household-payments');
+  let householdVersion = null;
+  let householdRequestId = crypto.randomUUID();
+  function householdMessage(message = '', error = false) {
+    householdFeedback.textContent = message;
+    householdFeedback.classList.toggle('error', error);
+    householdFeedback.hidden = !message;
+  }
+  function householdShareValues() {
+    return [...householdShares.querySelectorAll('input')].filter(input => input.value.trim())
+      .map(input => ({ patientId: input.dataset.patient, amountCents: parseAmount(input.value) }));
+  }
+  function updateHouseholdTotal() {
+    const shares = householdShareValues();
+    householdTotal.textContent = shares.some(share => share.amountCents === null)
+      ? t('Correggi gli importi delle quote.')
+      : t('Totale del pagamento {0}', formatAmount(shares.reduce((sum, share) => sum + share.amountCents, 0)));
+  }
+  householdShares.addEventListener('input', updateHouseholdTotal);
+  function renderHouseholdPayments(patient, payments) {
+    householdHistory.hidden = payments.length === 0;
+    householdPayments.replaceChildren(...payments.map(payment => {
+      const row = cell('li', [payment.number, t('Pagante {0}', payment.payerName), dateLabel(payment.date),
+        methods[payment.method] ?? payment.method, formatAmount(payment.amountCents)].join(' · '));
+      row.append(cell('p', t('Quote: {0}', payment.shares.map(share => share.patientName + ' ' + formatAmount(share.amountCents)).join(', ')), 'account-meta'));
+      if (payment.reversedAt) {
+        row.append(cell('p', t('Stornato il {0}: {1}', dateLabel(payment.reverseDate), payment.reverseReason), 'account-meta'));
+      } else if (canWrite) {
+        const reason = document.createElement('input');
+        reason.maxLength = 300;
+        reason.setAttribute('aria-label', t('Motivo dello storno di {0}', payment.number));
+        reason.placeholder = t('Motivo dello storno');
+        const reverse = cell('button', t('Storna'));
+        reverse.type = 'button';
+        reverse.setAttribute('aria-label', t('Storna pagamento {0}', payment.number));
+        reverse.addEventListener('click', () => householdWrite(patient, '/' + payment.id + '/reverse',
+          { note: reason.value }, t('Pagamento del nucleo stornato.')));
+        row.append(reason, ' ', reverse);
+      }
+      return row;
+    }));
+  }
+  async function householdWrite(patient, suffix, body, message) {
+    householdMessage();
+    householdPayment.querySelector('fieldset').disabled = true;
+    try {
+      await request(path(patient) + '/household-payments' + suffix, { method: 'POST', body });
+      if (patient !== selectedPatient) return;
+      if (!suffix) householdRequestId = crypto.randomUUID();
+      await select(patient, { force: true });
+      householdDetails.open = true;
+      householdMessage(message);
+    } catch (error) {
+      if (patient === selectedPatient) householdMessage(error.message, true);
+    } finally {
+      householdPayment.querySelector('fieldset').disabled = false;
+    }
+  }
+  householdPayment.addEventListener('submit', event => {
+    event.preventDefault();
+    const shares = householdShareValues();
+    if (shares.length < 2 || shares.some(share => share.amountCents === null)) {
+      householdMessage(t('Indica un importo valido per almeno due membri.'), true);
+      return;
+    }
+    const { payer, date, method } = householdPayment.elements;
+    householdWrite(selectedPatient, '', {
+      requestId: householdRequestId, householdVersion, payerId: payer.value, date: date.value, method: method.value,
+      amountCents: shares.reduce((sum, share) => sum + share.amountCents, 0), shares,
+    }, t('Pagamento del nucleo registrato.'));
+  });
+  async function loadHouseholdPayments(patient, members) {
+    const { householdVersion: version, payments } = await request(path(patient) + '/household-payments');
+    if (patient !== selectedPatient) return;
+    householdVersion = version;
+    renderHouseholdPayments(patient, payments);
+    const active = members.filter(member => !member.archived);
+    householdPayment.hidden = !canWrite || version === null || active.length < 2;
+    if (householdPayment.hidden) return;
+    const { payer, date, method } = householdPayment.elements;
+    const label = member => member.firstName + ' ' + member.lastName;
+    payer.replaceChildren(...active.map(member => new Option(label(member), member.id)));
+    payer.value = (active.find(member => member.isContact) ?? active.find(member => member.id === patient.id)).id;
+    date.value = studioToday();
+    date.max = studioToday();
+    method.replaceChildren(...[...methodInput.options].filter(option => option.value).map(option => new Option(option.text, option.value)));
+    householdShares.replaceChildren(...active.map(member => {
+      const field = cell('label', t('Quota di {0}', label(member)) + ' ');
+      const input = document.createElement('input');
+      input.inputMode = 'decimal';
+      input.dataset.patient = member.id;
+      input.placeholder = '0,00';
+      field.append(input);
+      return field;
+    }));
+    updateHouseholdTotal();
+  }
+
   let householdRequest = 0;
   async function loadHousehold() {
     if (!selectedPatient || !householdDetails.open) return;
@@ -267,6 +394,8 @@ export function mountAccount({ request, container, onPatient }) {
     const patient = selectedPatient;
     householdBalances.replaceChildren();
     householdForm.hidden = true;
+    householdPayment.hidden = true;
+    householdHistory.hidden = true;
     householdState.textContent = t('Caricamento dei saldi del nucleo…');
     try {
       const { household } = await request(path(patient) + '?view=household');
@@ -292,6 +421,7 @@ export function mountAccount({ request, container, onPatient }) {
         list.append(row);
       }
       householdBalances.append(list);
+      await loadHouseholdPayments(patient, household.members);
     } catch (error) {
       if (token === householdRequest && patient === selectedPatient) householdState.textContent = error.message;
     }
@@ -651,6 +781,26 @@ export function mountAccount({ request, container, onPatient }) {
     page.view.print();
   }
 
+  async function printBatch(load, onError) {
+    const page = printWindow(t('Estratti conto in serie'));
+    if (!page) {
+      onError(new Error(t('Consenti l’apertura della finestra di stampa.')));
+      return;
+    }
+    try {
+      const { statements } = await load();
+      statements.forEach(({ patient, statement }, index) => {
+        const section = page.add('section');
+        if (index > 0) section.style.breakBefore = 'page';
+        printStatement(page, section, patient.firstName + ' ' + patient.lastName, statement);
+      });
+      page.view.print();
+    } catch (error) {
+      page.view.close();
+      onError(error);
+    }
+  }
+
   householdForm.addEventListener('submit', async event => {
     event.preventDefault();
     const patient = selectedPatient;
@@ -701,22 +851,32 @@ export function mountAccount({ request, container, onPatient }) {
     const from = find('account-statement-from').value;
     const to = find('account-statement-to').value;
     statementFeedback.hidden = true;
-    let statement;
+    const page = printWindow(t('Estratto conto'));
+    if (!page) return;
     try {
-      statement = await request(path(patient) + '/statement?' + new URLSearchParams({ from, to }));
+      const statement = await request(path(patient) + '/statement?' + new URLSearchParams({ from, to }));
+      if (patient !== selectedPatient) {
+        page.view.close();
+        return;
+      }
+      printStatement(page, page.add('section'), patient.firstName + ' ' + patient.lastName, statement);
+      page.view.print();
     } catch (error) {
+      page.view.close();
+      if (patient !== selectedPatient) return;
       statementFeedback.textContent = error.message;
       statementFeedback.classList.add('error');
       statementFeedback.hidden = false;
       return;
     }
-    const range = day.format(new Date(from + 'T00:00:00Z')) + ' – ' + day.format(new Date(to + 'T00:00:00Z'));
-    const page = printWindow(t('Estratto conto'));
-    if (!page) return;
-    page.add('h1', t('Estratto conto'));
-    page.add('p', t('Paziente: {0}', patientName.textContent));
-    page.add('p', t('Periodo: {0}', range));
-    const table = page.add('table');
+  });
+
+  function printStatement(page, section, name, statement) {
+    const range = dateLabel(statement.from) + ' – ' + dateLabel(statement.to);
+    page.add('h1', t('Estratto conto'), section);
+    page.add('p', t('Paziente: {0}', name), section);
+    page.add('p', t('Periodo: {0}', range), section);
+    const table = page.add('table', undefined, section);
     table.style.borderCollapse = 'collapse';
     table.style.width = '100%';
     const row = (cells, tag = 'td') => {
@@ -731,15 +891,14 @@ export function mountAccount({ request, container, onPatient }) {
     row([t('Data'), t('Descrizione'), t('Tipo'), t('Importo'), t('Saldo')], 'th');
     row(['', t('Saldo iniziale'), '', '', formatAmount(statement.openingCents)]);
     for (const entry of statement.entries) {
-      row([day.format(new Date(entry.date + 'T00:00:00Z')), entry.label,
+      row([dateLabel(entry.date), entry.label,
         [entryKind(entry), entry.receiptNumber].filter(Boolean).join(' · '),
         formatAmount(entry.kind === 'payment' ? -entry.amountCents : entry.amountCents), formatAmount(entry.balanceCents)]);
     }
     page.add('p', t('Addebiti {0} · Accrediti {1} · Saldo finale {2}', formatAmount(statement.chargesCents),
-      formatAmount(statement.creditsCents), formatAmount(statement.closingCents)));
-    page.add('p', t('Documento dimostrativo con dati fittizi, senza valore fiscale.'));
-    page.view.print();
-  });
+      formatAmount(statement.creditsCents), formatAmount(statement.closingCents)), section);
+    page.add('p', t('Documento dimostrativo con dati fittizi, senza valore fiscale.'), section);
+  }
 
   function showChargeFeedback(message = '', error = false) {
     chargeFeedback.textContent = message;

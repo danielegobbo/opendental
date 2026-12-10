@@ -90,6 +90,7 @@ export function mountReports({ request, container }) {
             <option value="treatment">Accettazione piani di cura</option>
             <option value="payments">Incassi per metodo</option>
             <option value="providers">Produzione e incassi per operatore</option>
+            <option value="custom">Report personalizzato</option>
           </select>
         </label>
         <label for="reports-from" id="reports-from-label">Dal
@@ -108,6 +109,18 @@ export function mountReports({ request, container }) {
           </select>
         </label>
         <label id="reports-compare-label" class="reports-check"><input id="reports-compare" type="checkbox"> Confronta con il periodo precedente</label>
+        <fieldset id="reports-custom" hidden>
+          <legend>Impostazioni del report personalizzato</legend>
+          <label>Raggruppa per <select id="reports-group">
+            <option value="day">Giorno</option><option value="week">Settimana</option><option value="month">Mese</option>
+          </select></label>
+          <label class="reports-check"><input type="checkbox" name="metric" value="scheduled" checked> In programma</label>
+          <label class="reports-check"><input type="checkbox" name="metric" value="broken"> Disdetti</label>
+          <label class="reports-check"><input type="checkbox" name="metric" value="procedures"> Prestazioni registrate</label>
+          <label class="reports-check"><input type="checkbox" name="metric" value="billedCents" checked> Addebitato</label>
+          <label class="reports-check"><input type="checkbox" name="metric" value="receivedCents" checked> Incassato</label>
+          <label class="reports-check"><input type="checkbox" name="metric" value="outstandingCents"> Residuo</label>
+        </fieldset>
         <button type="submit" class="primary">Aggiorna report</button>
       </form>
       <p class="feedback" id="reports-feedback" role="status" hidden></p>
@@ -195,6 +208,13 @@ export function mountReports({ request, container }) {
     treatment: 'Piani di cura per mese di proposta: accettati, rifiutati e in attesa, con valori e percentuale di accettazione sui piani decisi.',
     payments: 'Incassi del periodo per metodo di pagamento; i rimborsi riducono il netto, rettifiche e movimenti stornati sono esclusi.',
     providers: 'Produzione: addebiti del periodo attribuiti all’operatore della visita o della prestazione. Incassato: pagamenti del periodo imputati a quegli addebiti; la parte non imputata è indicata a parte.',
+    custom: 'I totali includono solo i giorni selezionati, anche quando il report raggruppa per settimana o mese.',
+  };
+  const reportQuery = (params, type, format) => {
+    const { metrics, ...filters } = params;
+    const query = new URLSearchParams({ ...filters, type, ...(format && { format }) });
+    for (const metric of metrics ?? []) query.append('metric', metric);
+    return query;
   };
   const formatValue = (kind, value) => value === null || value === undefined ? '—'
     : kind === 'cents' ? formatCents(value) : kind === 'count' ? integer.format(value)
@@ -319,7 +339,7 @@ export function mountReports({ request, container }) {
       : params.provider ? 'Nessun appuntamento corrisponde al filtro.' : 'Nessun dato nel periodo selezionato.';
     emptyResult.textContent = t(emptyMessage);
     emptyResult.hidden = report.rows.length > 0;
-    download.href = '/api/reports.csv?' + new URLSearchParams({ ...params, type: report.type, format: 'spreadsheet' });
+    download.href = '/api/reports.csv?' + reportQuery(params, report.type, 'spreadsheet');
     download.hidden = false;
     content.hidden = true;
     analytic.hidden = false;
@@ -336,9 +356,13 @@ export function mountReports({ request, container }) {
       if (providerFilter.value) params.provider = providerFilter.value;
       params.include = 'providers';
     }
+    if (type.value === 'custom') {
+      params.group = $('#reports-group').value;
+      params.metrics = [...new FormData(form).getAll('metric')];
+    }
     notify(t('Caricamento del report…'));
     try {
-      const report = await request('/api/reports?' + new URLSearchParams({ ...params, type: type.value }));
+      const report = await request('/api/reports?' + reportQuery(params, type.value));
       if (token !== generation) return;
       currentRange = range;
       if (report.providers) {
@@ -467,6 +491,7 @@ export function mountReports({ request, container }) {
   type.addEventListener('change', () => {
     const aging = type.value === 'aging';
     $('#reports-compare-label').hidden = type.value !== 'daily';
+    $('#reports-custom').hidden = type.value !== 'custom';
     $('#reports-procedure-label').hidden = type.value !== 'production';
     $('#reports-provider-label').hidden = type.value !== 'operatories' && type.value !== 'production';
     if (type.value !== 'production' && providerFilter.value === 'untracked') providerFilter.value = '';

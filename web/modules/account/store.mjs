@@ -6,6 +6,9 @@ import { demoProcedures } from './catalog.mjs';
 import { attachAllocations } from './allocations.mjs';
 import { readProcedureCsv } from './procedure-import.mjs';
 import { attachProcedureRevisions } from './procedure-revisions.mjs';
+import { attachStatementBatches } from './batches.mjs';
+import { attachDailyClose } from './daily-close.mjs';
+import { attachHouseholdPayments } from './household-payments.mjs';
 
 const maxBalance = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -182,9 +185,17 @@ export function attachAccountStore(db) {
     UPDATE account_procedure_prices SET label = ?, price_cents = ?, active = ?, category = ?, version = version + 1 WHERE code = ?
   `);
   const revisionLog = attachProcedureRevisions(db, write);
+  const householdPayments = attachHouseholdPayments(db, {
+    write, requireDate, requireNote, AccountEntryError,
+    activeMethod: method => activeDefinition('payment-method', method),
+    addShare: (patientId, { amountCents, date, method, number }) =>
+      extras(record(patientId, { kind: 'payment', amountCents, date, label: 'Quota ' + number }), { method, issueReceipt: false }),
+    reverseShare: (patientId, entryId, details) => reverseEntry(patientId, entryId, details, true),
+  });
   const entryColumns = `id, kind, amount_cents AS amountCents, date, label, created_at AS createdAt,
       procedure_code AS procedureCode, subtype, method, adjustment_type AS adjustmentType, receipt_number AS receiptNumber, reverses_id AS reversesId, note,
-      (SELECT r.id FROM account_entries r WHERE r.reverses_id = account_entries.id) AS reversedBy`;
+      (SELECT r.id FROM account_entries r WHERE r.reverses_id = account_entries.id) AS reversedBy,
+      (SELECT s.payment_id FROM account_household_payment_shares s WHERE s.entry_id = account_entries.id) AS householdPaymentId`;
   const read = db.prepare(`
     SELECT ${entryColumns}
     FROM account_entries WHERE patient_id = ? ORDER BY date DESC, created_at DESC, rowid DESC
@@ -246,6 +257,7 @@ export function attachAccountStore(db) {
     if (locked && date <= locked) {
       throw new AccountEntryError(409, `Il periodo contabile è chiuso fino al ${locked}: registra il movimento con una data successiva.`);
     }
+    if (dailyClose.isClosed(date)) throw new AccountEntryError(409, 'La giornata contabile è chiusa. Scegli un’altra data.');
     const entry = { id: randomUUID(), kind, amountCents, date, label, createdAt: new Date().toISOString() };
     const balance = netAmount(readAmounts.iterate(patientId)) + signedAmount(entry);
     if (balance > maxBalance || balance < -maxBalance) {
@@ -262,8 +274,8 @@ export function attachAccountStore(db) {
     return prefix + String((last ? Number(last.slice(prefix.length)) : 0) + 1).padStart(5, '0');
   }
 
-  function extras(entry, { subtype = null, method = null, reversesId = null, note = null, adjustmentType = null }) {
-    const receiptNumber = entry.kind === 'payment' && subtype === null ? nextReceipt(entry.date) : null;
+  function extras(entry, { subtype = null, method = null, reversesId = null, note = null, adjustmentType = null, issueReceipt = true }) {
+    const receiptNumber = issueReceipt && entry.kind === 'payment' && subtype === null ? nextReceipt(entry.date) : null;
     if (subtype || method || receiptNumber || reversesId || note || adjustmentType) {
       setExtras.run(subtype, method, receiptNumber, reversesId, note, adjustmentType, entry.id);
     }
@@ -326,26 +338,32 @@ export function attachAccountStore(db) {
     if (!note) throw new TypeError('Indica la motivazione dello storno.');
     const date = body?.date ?? clock.today();
     requireDate(date);
-    return write(() => {
-      const original = readOne.get(patientId, entryId);
-      if (!original) throw new AccountEntryError(404, 'Movimento non trovato nel conto del paziente.');
-      if (original.reversesId) throw new AccountEntryError(409, 'Uno storno non può essere stornato.');
-      if (original.reversedBy) throw new AccountEntryError(409, 'Il movimento è già stato stornato.');
-      if (date < original.date) throw new TypeError('La data dello storno non può precedere il movimento.');
-      const kind = original.kind === 'debit' ? 'payment' : 'debit';
-      allocations.release(original.id);
-      const entry = record(patientId, { kind, amountCents: original.amountCents, date, label: 'Storno: ' + original.label.slice(0, 112) });
-      return extras(entry, { subtype: kind === 'payment' ? 'adjustment' : 'refund', reversesId: original.id, note });
-    });
+    return write(() => reverseEntry(patientId, entryId, { date, note }));
+  }
+
+  function reverseEntry(patientId, entryId, { date, note }, allowShared = false) {
+    const original = readOne.get(patientId, entryId);
+    if (!original) throw new AccountEntryError(404, 'Movimento non trovato nel conto del paziente.');
+    if (!allowShared && householdPayments.isShare(entryId)) {
+      throw new AccountEntryError(409, 'Storna il pagamento completo dal riepilogo del nucleo.');
+    }
+    if (original.reversesId) throw new AccountEntryError(409, 'Uno storno non può essere stornato.');
+    if (original.reversedBy) throw new AccountEntryError(409, 'Il movimento è già stato stornato.');
+    if (date < original.date) throw new TypeError('La data dello storno non può precedere il movimento.');
+    const kind = original.kind === 'debit' ? 'payment' : 'debit';
+    allocations.release(original.id);
+    const entry = record(patientId, { kind, amountCents: original.amountCents, date, label: 'Storno: ' + original.label.slice(0, 112) });
+    return extras(entry, { subtype: kind === 'payment' ? 'adjustment' : 'refund', reversesId: original.id, note });
   }
 
   // Estratto conto del periodo: saldo iniziale, movimenti in ordine con saldo progressivo e saldo finale.
-  function statement(patientId, { from, to }) {
+  function statement(patientId, { from, to, exact = false }) {
     requireDate(from);
     requireDate(to);
     if (to < from) throw new TypeError('La data finale precede quella iniziale.');
     db.exec('SAVEPOINT read_statement');
     try {
+      const amount = exact ? String : Number;
       const opening = netAmount(readBefore.all(patientId, from));
       let running = opening;
       let charges = 0n;
@@ -354,10 +372,10 @@ export function attachAccountStore(db) {
         const signed = signedAmount(row);
         running += signed;
         if (signed > 0n) charges += signed; else credits -= signed;
-        return { ...publicEntry(row), balanceCents: Number(running) };
+        return { ...publicEntry(row), balanceCents: amount(running) };
       });
-      return { from, to, openingCents: Number(opening), chargesCents: Number(charges), creditsCents: Number(credits),
-        closingCents: Number(running), entries };
+      return { from, to, openingCents: amount(opening), chargesCents: amount(charges), creditsCents: amount(credits),
+        closingCents: amount(running), entries };
     } finally {
       db.exec('RELEASE read_statement');
     }
@@ -513,10 +531,12 @@ export function attachAccountStore(db) {
   const allocations = attachAllocations(db, write, { lockDate });
   const paymentPlans = attachPaymentPlans(db, write, { today: clock.today });
   const invoices = attachInvoices(db, write, { lockDate, today: clock.today });
+  const dailyClose = attachDailyClose(db, { write, requireDate, AccountEntryError });
+  const statementBatches = attachStatementBatches(db, { write, requireDate, statement, AccountEntryError });
   return {
     get, add, reverse, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
     procedureHistory, restoreProcedureRevision,
-    allocations, paymentPlans, invoices,
+    allocations, paymentPlans, invoices, dailyClose, statementBatches, householdPayments,
     findActiveProcedure: code => typeof code === 'string' ? findProcedure.get(code) : undefined,
     // Called within the insurance claim write transaction.
     recordInsurancePayment(patientId, { amountCents, date, label }) {

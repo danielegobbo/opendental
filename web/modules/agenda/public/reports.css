@@ -32,6 +32,13 @@
 .reports-filter .reports-check { display: inline-flex; align-items: center; min-height: 2.4rem; }
 .reports-filter .reports-check input { min-width: auto; }
 .reports-filter label[hidden] { display: none; }
+#reports-custom:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: .3rem .6rem;
+  flex-basis: 100%;
+}
 .reports-download {
   display: inline-flex;
   align-items: center;

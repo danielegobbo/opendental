@@ -1,3 +1,5 @@
+import { fillDocumentFields } from './templates.mjs';
+
 // Lettere da modello (invio a specialista, certificato di presenza, istruzioni post-intervento) e PDF di solo testo.
 export const letterTemplates = {
   referral: { title: 'Lettera di invio a specialista', folder: 'referti' },
@@ -14,15 +16,17 @@ function field(value, label, maximum, required = false) {
 }
 
 // Restituisce titolo e paragrafi già compilati; il testo è in italiano come il resto dei documenti clinici della demo.
-export function renderLetter(template, { patient, date, recipient, note, author, clinic = 'Studio odontoiatrico dimostrativo' }) {
-  const definition = letterTemplates[template];
+export function renderLetter(template, { patient, date, recipient, note, author, clinic = 'Studio odontoiatrico dimostrativo', custom }) {
+  const definition = custom ?? (Object.hasOwn(letterTemplates, template) ? letterTemplates[template] : undefined);
   if (!definition) throw new TypeError('Scegli un modello di lettera valido.');
   const to = field(recipient, 'Destinatario', 120, template === 'referral');
   const text = field(note, 'Testo aggiuntivo', 1500, template === 'referral');
   const name = patient.firstName + ' ' + patient.lastName;
   const born = patient.birthDate ? ', nato/a il ' + patient.birthDate.split('-').reverse().join('/') : '';
   const day = date.split('-').reverse().join('/');
-  const body = {
+  const body = custom ? fillDocumentFields(custom.text, {
+    paziente: name, destinatario: to, nota: text, data: day, autore: author, studio: clinic,
+  }).split('\n') : {
     referral: [`Gentile ${to},`, `le invio ${name}${born} per una valutazione specialistica.`, `Motivo dell’invio: ${text}`,
       'Resto a disposizione per ogni chiarimento e la ringrazio per la collaborazione.'],
     attendance: [`Si certifica che ${name}${born} è stato/a presente presso questo studio in data ${day} per prestazioni odontoiatriche.`,
@@ -33,7 +37,7 @@ export function renderLetter(template, { patient, date, recipient, note, author,
       ...(text ? ['Note: ' + text] : [])],
   }[template];
   return {
-    title: definition.title, folder: definition.folder,
+    title: definition.title, folder: definition.folder, ...(custom && { version: custom.version }),
     paragraphs: [clinic, day, ...(to && template !== 'referral' ? ['Alla c.a. di ' + to] : []), '', ...body, '', author,
       'Documento dimostrativo con dati fittizi.'],
   };

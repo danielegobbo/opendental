@@ -31,6 +31,8 @@ test('voiding the procedure that moved a recall restores the earlier due date or
   const first = store.clinical.addProcedure(patient, { code: 'DEMO-IGIENE', date: '2026-02-01' });
   const second = store.clinical.addProcedure(patient, { code: 'DEMO-IGIENE', date: '2026-04-01' });
   assert.deepEqual(pending(store, patient).map(item => item.dueDate), ['2026-10-01']);
+  const [rule] = store.recalls.rules.list();
+  store.recalls.rules.save({ ...rule, title: 'Nuova igiene', intervalMonths: 12 });
   store.clinical.voidProcedure(patient, second.id, { reason: 'Data sbagliata' });
   assert.deepEqual(pending(store, patient).map(item => item.dueDate), ['2026-08-01'], 'falls back to the remaining procedure');
   store.clinical.voidProcedure(patient, first.id, { reason: 'Paziente sbagliato' });
@@ -42,7 +44,10 @@ test('a manual reschedule is kept when a procedure is voided later', t => {
   store.recalls.rules.save({ code: 'DEMO-IGIENE', title: 'Igiene', intervalMonths: 6 });
   const procedure = store.clinical.addProcedure(patient, { code: 'DEMO-IGIENE', date: '2026-03-10' });
   const [recall] = pending(store, patient);
-  store.recalls.transitionRecall(patient, recall.id, { action: 'reschedule', dueDate: '2026-12-01', version: recall.version });
+  store.recalls.transitionRecall(patient, recall.id, { dueDate: '2026-12-01', version: recall.version });
+  const later = store.clinical.addProcedure(patient, { code: 'DEMO-IGIENE', date: '2026-08-01' });
+  store.clinical.voidProcedure(patient, later.id, { reason: 'Inserita per errore' });
+  assert.deepEqual(pending(store, patient).map(item => item.dueDate), ['2026-12-01']);
   store.clinical.voidProcedure(patient, procedure.id, { reason: 'Inserita per errore' });
   assert.deepEqual(pending(store, patient).map(item => item.dueDate), ['2026-12-01']);
 });
@@ -58,8 +63,9 @@ test('aging at a past date keeps credit later applied to newer charges', t => {
 });
 
 test('the payment plan start date is the studio day', t => {
-  const { store, patient } = open(t, { defaultTimeZone: 'Pacific/Kiritimati' });
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Kiritimati' }).format(new Date());
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-09T23:30:00Z') });
+  const { store, patient } = open(t, { defaultTimeZone: 'Europe/Rome' });
+  const today = '2026-12-10';
   store.account.paymentPlans.create(patient, { totalCents: 30000, installments: 3, firstDue: today });
   assert.equal(store.account.paymentPlans.list(patient)[0].startDate, today);
 });
@@ -72,7 +78,8 @@ test('importing a procedure with a recall rule warns in the preview', t => {
     schema: 'opendental-web.patient-exchange', version: 1, exportedAt: '2026-06-01T08:00:00.000Z', subjectId: patient,
     appointments: [], procedures: [{ id: '00000000-0000-4000-8000-000000000001', code: 'DEMO-VISITA', tooth: '', date: '2026-05-02' }],
   }, options);
-  assert.ok(preview.warnings.includes('Le prestazioni importate creano o spostano in avanti questi richiami: Controllo.'));
+  assert.ok(preview.warnings.includes('Le prestazioni importate possono creare o posticipare richiami automatici.'));
+  assert.equal('recallRules' in preview, false);
 });
 
 test('invalid plan actions, recall-rule paths and unversioned deletions answer 400', async t => {

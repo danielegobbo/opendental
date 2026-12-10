@@ -222,7 +222,7 @@ export function attachExchangeStore(db, { availability } = {}) {
   }
 
   function planDigest(result) {
-    return createHash('sha256').update(JSON.stringify([result.summary, result.create])).digest('hex');
+    return createHash('sha256').update(JSON.stringify([result.summary, result.create, result.recallRules])).digest('hex');
   }
 
   function sign(patientId, file, claims) {
@@ -432,11 +432,10 @@ export function attachExchangeStore(db, { availability } = {}) {
     }
     // Le regole di richiamo valgono anche per le prestazioni importate: l’anteprima lo segnala.
     recallRuleCodes ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'recall_rules'").get()
-      ? db.prepare('SELECT title FROM recall_rules WHERE code = ?') : null;
-    const ruleTitles = new Set(create.procedures.map(entry => recallRuleCodes?.get(entry.code)?.title).filter(Boolean));
-    if (ruleTitles.size) {
-      warnings.push('Le prestazioni importate creano o spostano in avanti questi richiami: ' + [...ruleTitles].sort().join(', ') + '.');
-    }
+      ? db.prepare('SELECT code, title, interval_months AS intervalMonths, version FROM recall_rules WHERE code = ?') : null;
+    const codes = [...new Set(create.procedures.map(entry => entry.code))].sort();
+    const recallRules = codes.map(code => recallRuleCodes?.get(code)).filter(Boolean);
+    if (recallRules.length) warnings.push('Le prestazioni importate possono creare o posticipare richiami automatici.');
     return {
       ok: errors.length === 0,
       summary: {
@@ -444,7 +443,7 @@ export function attachExchangeStore(db, { availability } = {}) {
         existingAppointments: existing.appointments, existingProcedures: existing.procedures,
         ...(includeRecalls && { createRecalls: create.recalls.length, existingRecalls: existing.recalls }),
       },
-      errors, warnings, create, requiresPatientMapping, schedulingMapping,
+      errors, warnings, create, requiresPatientMapping, schedulingMapping, recallRules,
     };
   }
 
@@ -498,7 +497,7 @@ export function attachExchangeStore(db, { availability } = {}) {
     } finally {
       db.exec('RELEASE preview_patient_exchange');
     }
-    const { create, requiresPatientMapping, schedulingMapping, ...publicResult } = result;
+    const { create, requiresPatientMapping, schedulingMapping, recallRules: _recallRules, ...publicResult } = result;
     if (file.version === 1) return publicResult;
     const claims = Date.now() + confirmationLifetime + '.' + planDigest(result);
     const confirmationToken = result.ok ? claims + '.' + sign(patientId, file, claims).toString('hex') : undefined;

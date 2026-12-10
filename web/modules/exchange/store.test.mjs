@@ -243,7 +243,11 @@ test('imports selected recall dates once and leaves an entire bundle untouched o
   const proposal = store.exchange.preview(patient, source, allowed);
   assert.equal(proposal.summary.createRecalls, 1);
   store.recalls.rules.save({ code: 'DEMO-VISITA', title: 'Richiamo periodico', intervalMonths: 6 });
-  const confirmed = { ...source, confirmation: { token: proposal.confirmationToken } };
+  assert.throws(() => store.exchange.apply(patient, { ...source, confirmation: { token: proposal.confirmationToken } }, allowed),
+    error => error.status === 409 && /Anteprima scaduta o modificata/.test(error.message));
+  const refreshed = store.exchange.preview(patient, source, allowed);
+  assert.ok(refreshed.warnings.includes('Le prestazioni importate possono creare o posticipare richiami automatici.'));
+  const confirmed = { ...source, confirmation: { token: refreshed.confirmationToken } };
   assert.throws(() => store.exchange.apply(patient, confirmed, allowed),
     error => error.status === 409 && /stessa scadenza/.test(error.message));
   assert.deepEqual(store.exchange.get(patient, { include: ['recalls'] }).recalls, []);

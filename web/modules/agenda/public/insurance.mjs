@@ -1,6 +1,7 @@
 import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { priceInputValue } from './account.mjs';
+import { mountInsurancePlans } from './insurance-plans.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 });
@@ -46,12 +47,16 @@ export function mountInsurance({ request, container, onPatient }) {
     </header>
     <p id="insurance-state" class="insurance-state" role="status">Seleziona un paziente per consultare le coperture.</p>
     <button id="insurance-retry" type="button" hidden>Riprova</button>
+    <details id="insurance-configuration" class="insurance-card"></details>
     <div id="insurance-workspace" class="insurance-workspace" hidden>
       <section class="insurance-card" aria-labelledby="insurance-coverages-title">
         <h3 id="insurance-coverages-title">Coperture del paziente</h3>
         <p class="muted">Registra soltanto coperture fittizie.</p>
         <form id="insurance-coverage-form">
           <fieldset class="insurance-fields">
+            <label for="insurance-shared-plan">Piano assicurativo condiviso
+              <select id="insurance-shared-plan"></select>
+            </label>
             <label for="insurance-provider">Assicuratore
               <input id="insurance-provider" maxlength="100" list="insurance-carriers" autocomplete="off" required>
               <datalist id="insurance-carriers"></datalist>
@@ -190,14 +195,12 @@ export function mountInsurance({ request, container, onPatient }) {
   const coverageSave = coverageForm.querySelector('[type="submit"]');
   const cancelEdit = $('#insurance-cancel-edit');
   const insurer = $('#insurance-provider');
+  const sharedPlan = $('#insurance-shared-plan');
   const policy = $('#insurance-policy');
   const rate = $('#insurance-rate');
   // Suggerimenti dall'anagrafica delle compagnie: la percentuale predefinita compila il campo se è vuoto.
   let carrierList = [];
-  request('/api/insurance/carriers').then(({ carriers }) => {
-    carrierList = carriers;
-    $('#insurance-carriers').replaceChildren(...carriers.map(carrier => new Option(carrier.name)));
-  }).catch(() => {});
+  let sharedPlans = [];
   insurer.addEventListener('change', () => {
     const carrier = carrierList.find(item => item.name.toLowerCase() === insurer.value.trim().toLowerCase());
     if (carrier?.defaultCoverageBps !== undefined && !rate.value) rate.value = priceInputValue(carrier.defaultCoverageBps);
@@ -286,9 +289,32 @@ export function mountInsurance({ request, container, onPatient }) {
     return value === null ? { error: true } : { value };
   }
 
+  function showPlanOptions(value = sharedPlan.value) {
+    const selectable = sharedPlans.filter(plan => (!plan.archived && !plan.carrierArchived) || plan.id === editing?.sharedPlanId);
+    sharedPlan.replaceChildren(new Option(t('Copertura manuale'), ''), ...selectable.map(plan =>
+      new Option(plan.insurer + ' · ' + plan.name, plan.id)));
+    if (value && !selectable.some(plan => plan.id === value)) {
+      sharedPlan.append(new Option(editing?.sharedPlanName ?? value, value));
+    }
+    sharedPlan.value = value;
+  }
+
+  function applySharedPlan({ updateFields = false } = {}) {
+    const plan = sharedPlans.find(item => item.id === sharedPlan.value);
+    for (const field of [insurer, rate, cap, deductible, annualMax]) field.disabled = Boolean(sharedPlan.value);
+    if (!plan || !updateFields) return;
+    insurer.value = plan.insurer;
+    rate.value = priceInputValue(plan.coverageBps);
+    cap.value = plan.limitCents === null ? '' : priceInputValue(plan.limitCents);
+    deductible.value = plan.deductibleCents ? priceInputValue(plan.deductibleCents) : '';
+    annualMax.value = plan.annualMaxCents === null ? '' : priceInputValue(plan.annualMaxCents);
+  }
+
   function resetCoverage() {
     editing = undefined;
     coverageForm.reset();
+    showPlanOptions('');
+    applySharedPlan();
     ruleList.replaceChildren();
     validityStart.value = studioToday();
     coverageSave.textContent = t('Registra copertura');
@@ -307,6 +333,8 @@ export function mountInsurance({ request, container, onPatient }) {
     ordinal.value = String(coverage.ordinal ?? 1);
     deductible.value = coverage.deductibleCents ? priceInputValue(coverage.deductibleCents) : '';
     annualMax.value = coverage.annualMaxCents === undefined ? '' : priceInputValue(coverage.annualMaxCents);
+    showPlanOptions(coverage.sharedPlanId ?? '');
+    applySharedPlan();
     ruleList.replaceChildren(...(coverage.codeRules ?? []).map(rule => ruleRow(rule)));
     coverageSave.textContent = t('Salva modifica');
     cancelEdit.hidden = false;
@@ -328,6 +356,7 @@ export function mountInsurance({ request, container, onPatient }) {
       const row = element('li');
       const heading = element('strong', coverage.insurer);
       const details = [
+        coverage.sharedPlanName,
         t(coverage.ordinal === 2 ? 'Secondaria' : 'Primaria'),
         coverage.policy && t('Polizza ') + coverage.policy,
         percent.format(coverage.coverageBps / 10_000),
@@ -731,6 +760,7 @@ export function mountInsurance({ request, container, onPatient }) {
   }
 
   retry.addEventListener('click', () => select(selected, { force: true }));
+  sharedPlan.addEventListener('change', () => applySharedPlan({ updateFields: true }));
   cancelEdit.addEventListener('click', () => { resetCoverage(); notify(coverageFeedback); });
   coverageForm.addEventListener('submit', event => {
     event.preventDefault();
@@ -764,6 +794,7 @@ export function mountInsurance({ request, container, onPatient }) {
       insurer: insurer.value.trim(), policy: policy.value.trim(), coverageBps, limitCents,
       validFrom: validityStart.value, validTo: validityEnd.value || null,
       ordinal: Number(ordinal.value), deductibleCents: deductibleInput.value ?? 0, annualMaxCents: annualInput.value, codeRules,
+      sharedPlanId: sharedPlan.value || null,
     };
     if (body.validTo && body.validTo < body.validFrom) {
       notify(coverageFeedback, t('La fine della validità deve coincidere o seguire la data di inizio.'), true);
@@ -782,6 +813,11 @@ export function mountInsurance({ request, container, onPatient }) {
     }, coverage ? 'PATCH' : 'POST');
   });
   estimateForm.addEventListener('change', clearEstimate);
+  const restrictionText = {
+    birthDate: 'Data di nascita necessaria per verificare la copertura di {0}.',
+    age: '{0} fuori dai limiti di età.',
+    frequency: '{0}: copertura per {1} prestazioni su {2} per il limite annuo.',
+  };
   estimateForm.addEventListener('submit', event => {
     event.preventDefault();
     if (busy || !selected) return;
@@ -792,13 +828,16 @@ export function mountInsurance({ request, container, onPatient }) {
       $('#insurance-total').textContent = formatCents(data.totalCents);
       $('#insurance-share').textContent = formatCents(data.insuranceCents);
       $('#insurance-patient-share').textContent = formatCents(data.patientCents);
-      breakdown.replaceChildren(...(data.coverages ?? []).map(item => element('li', [
+      const restrictionRows = restrictions => (restrictions ?? []).map(({ code, reason, coveredQuantity, quantity }) =>
+        element('li', t(restrictionText[reason], code, coveredQuantity, quantity)));
+      const details = (data.coverages ?? []).flatMap(item => [element('li', [
         item.insurer + ' (' + t(item.ordinal === 2 ? 'Secondaria' : 'Primaria') + ')',
         formatCents(item.insuranceCents),
         item.deductibleCents > 0 && t('franchigia {0}', formatCents(item.deductibleCents)),
         item.annualRemainingCents !== null && t('massimale annuo residuo {0}', formatCents(item.annualRemainingCents)),
-      ].filter(Boolean).join(' · '))));
-      breakdown.hidden = !data.coverages;
+      ].filter(Boolean).join(' · ')), ...restrictionRows(item.restrictions)]);
+      breakdown.replaceChildren(...details, ...restrictionRows(data.restrictions));
+      breakdown.hidden = breakdown.childElementCount === 0;
       result.hidden = false;
     });
   });
@@ -823,6 +862,17 @@ export function mountInsurance({ request, container, onPatient }) {
       notify(claimFeedback, t('Pratica creata.'));
       loadWorklist({ preserveAmounts: true });
     });
+  });
+
+  mountInsurancePlans({
+    request, container: $('#insurance-configuration'), formatCents, twoDecimals,
+    onChange({ carriers, plans }) {
+      carrierList = carriers;
+      sharedPlans = plans;
+      $('#insurance-carriers').replaceChildren(...carriers.map(carrier => new Option(carrier.name)));
+      showPlanOptions();
+      applySharedPlan({ updateFields: true });
+    },
   });
 
   return { select };

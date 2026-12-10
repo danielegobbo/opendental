@@ -2,6 +2,47 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { selectPatient, startDemo, today } from './harness.mjs';
 
+test('configures a shared insurance plan and carrier tariff, assigns the plan and estimates the insured amount', async context => {
+  const { page, api, errors, store } = await startDemo(context);
+  store.carriers.save({ code: 'FONDO', name: 'Fondo sintetico' });
+  const { patient } = await api('/api/patients', { method: 'POST', body: { firstName: 'Ada', lastName: 'Prova' } });
+  store.treatment.create(patient.id, {
+    title: 'Preventivo fittizio',
+    lines: [{ code: 'DEMO-IGIENE', priority: 'normal', quantity: 2, unitCents: 10000 }],
+  });
+  await page.goto('/');
+  await selectPatient(page, 'Ada');
+  await page.locator('#insurance-module').click();
+  await page.getByText('Piani assicurativi e listini per compagnia', { exact: true }).click();
+  const plan = page.locator('[data-plan-form]');
+  await plan.getByLabel('Compagnia assicurativa').selectOption('FONDO');
+  await plan.getByLabel('Nome del piano assicurativo').fill('Piano prevenzione');
+  await plan.getByLabel('Percentuale di copertura').fill('80');
+  await plan.getByRole('button', { name: 'Aggiungi limite assicurativo' }).click();
+  await plan.getByLabel('Prestazione').selectOption('DEMO-IGIENE');
+  await plan.getByLabel('Quantità annua').fill('1');
+  await plan.getByRole('button', { name: 'Salva piano assicurativo' }).click();
+  await page.locator('[data-plan-list]').getByText('Fondo sintetico · Piano prevenzione').waitFor();
+
+  const tariff = page.locator('[data-tariff-form]');
+  await tariff.getByLabel('Compagnia del listino').selectOption('FONDO');
+  await tariff.getByLabel('Prestazione').selectOption('DEMO-IGIENE');
+  await tariff.getByLabel('Tariffa (EUR)').fill('50');
+  await tariff.getByRole('button', { name: 'Salva tariffa' }).click();
+  await page.locator('[data-tariff-list]').getByText(/DEMO-IGIENE.*50,00/).waitFor();
+
+  await page.locator('#insurance-shared-plan').selectOption({ label: 'Fondo sintetico · Piano prevenzione' });
+  await page.locator('#insurance-start').fill('2026-01-01');
+  await page.getByRole('button', { name: 'Registra copertura' }).click();
+  await page.locator('#insurance-coverages').getByText('Piano prevenzione', { exact: false }).waitFor();
+  await page.locator('#insurance-plan').selectOption({ index: 0 });
+  await page.locator('#insurance-estimate-date').fill('2026-08-01');
+  await page.locator('#insurance-estimate-form button[type=submit]').click();
+  await page.locator('#insurance-share').getByText(/40,00/).waitFor();
+  await page.locator('#insurance-breakdown').getByText(/copertura per 1 prestazioni su 2/).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('insurance claim to remittance: coverage, claim, sent, paid and posted to the account', async context => {
   const { page, api, errors } = await startDemo(context);
   const { patient } = await api('/api/patients', { method: 'POST', body: { firstName: 'Bia', lastName: 'Prova', birthDate: '1985-05-05', phone: '5550002' } });

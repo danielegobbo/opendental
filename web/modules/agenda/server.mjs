@@ -66,18 +66,21 @@ const staticFiles = new Map([
   ['/clinical-note-templates.mjs', ['clinical-note-templates.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical.css', ['clinical.css', 'text/css; charset=utf-8']],
   ['/clinical-records.mjs', ['clinical-records.mjs', 'text/javascript; charset=utf-8']],
+  ['/clinical-laboratory.mjs', ['clinical-laboratory.mjs', 'text/javascript; charset=utf-8']],
   ['/treatment.mjs', ['treatment.mjs', 'text/javascript; charset=utf-8']],
   ['/session-idle.mjs', ['session-idle.mjs', 'text/javascript; charset=utf-8']],
   ['/treatment.css', ['treatment.css', 'text/css; charset=utf-8']],
   ['/procedure-tables.mjs', ['procedure-tables.mjs', 'text/javascript; charset=utf-8']],
   ['/procedure-tables.css', ['procedure-tables.css', 'text/css; charset=utf-8']],
   ['/account.mjs', ['account.mjs', 'text/javascript; charset=utf-8']],
+  ['/account-operations.mjs', ['account-operations.mjs', 'text/javascript; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
   ['/documents.mjs', ['documents.mjs', 'text/javascript; charset=utf-8']],
   ['/documents.css', ['documents.css', 'text/css; charset=utf-8']],
   ['/recalls.mjs', ['recalls.mjs', 'text/javascript; charset=utf-8']],
   ['/recalls.css', ['recalls.css', 'text/css; charset=utf-8']],
   ['/insurance.mjs', ['insurance.mjs', 'text/javascript; charset=utf-8']],
+  ['/insurance-plans.mjs', ['insurance-plans.mjs', 'text/javascript; charset=utf-8']],
   ['/insurance.css', ['insurance.css', 'text/css; charset=utf-8']],
   ['/reports.mjs', ['reports.mjs', 'text/javascript; charset=utf-8']],
   ['/reports.css', ['reports.css', 'text/css; charset=utf-8']],
@@ -95,11 +98,14 @@ const patientRelationshipPath = new RegExp('^/api/patients/(' + uuid + ')/relati
 const patientModulePath = new RegExp('^/api/patients/(' + uuid + ')/(treatment|account)$');
 const documentsPath = new RegExp('^/api/patients/(' + uuid + ')/documents(?:/(' + uuid + '))?$');
 const consentsPath = new RegExp('^/api/patients/(' + uuid + ')/documents/consents$');
+const treatmentTemplatesPath = new RegExp('^/api/treatment/templates(?:/(' + uuid + '))?$');
+const configurableTemplatesPath = new RegExp('^/api/tables/(document|prescription)-templates(?:/(' + uuid + '))?$');
 const mountsPath = new RegExp('^/api/patients/(' + uuid + ')/documents/mounts(?:/(' + uuid + '))?$');
 const documentExtensions = new Map([
   ['application/pdf', '.pdf'],
   ['image/png', '.png'],
   ['image/jpeg', '.jpg'],
+  ['application/dicom', '.dcm'],
 ]);
 const recallPath = new RegExp('^/api/patients/(' + uuid + ')/(?:recalls(?:/(' + uuid + '))?|(communications))$');
 const insurancePath = new RegExp('^/api/patients/(' + uuid + ')/insurance(?:/(estimate|coordinated-estimate|' + uuid + '))?$');
@@ -112,6 +118,7 @@ const toothHistoryPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/teet
 const clinicalPath = new RegExp('^/api/patients/(' + uuid + ')/clinical(?:/(notes|teeth|procedures))?$');
 const clinicalRecordsPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/(perio|prescriptions|problems|medications)(?:/(' + uuid + '))?$');
 const clinicalValidationPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/notes/(' + uuid + ')/validation$');
+const laboratoryPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/laboratory(?:/(' + uuid + '))?$');
 const clinicalNoteTemplatesPath = new RegExp('^/api/clinical/note-templates(?:/(' + uuid + '))?$');
 const clinicalWrites = new Map([
   ['PATCH:', 'updateProfile'],
@@ -130,6 +137,7 @@ const completedChargePath = new RegExp('^/api/patients/(' + uuid + ')/account/ch
 const accountAllocationsPath = new RegExp('^/api/patients/(' + uuid + ')/account/allocations$');
 const accountReversePath = new RegExp('^/api/patients/(' + uuid + ')/account/entries/(' + uuid + ')/reverse$');
 const accountStatementPath = new RegExp('^/api/patients/(' + uuid + ')/account/statement$');
+const householdPaymentPath = new RegExp('^/api/patients/(' + uuid + ')/account/household-payments(?:/(' + uuid + ')/reverse)?$');
 const fatturaPaPath = new RegExp('^/api/patients/(' + uuid + ')/account/invoices/(' + uuid + ')/fatturapa[.]xml$');
 const invoicesPath = new RegExp('^/api/patients/(' + uuid + ')/account/invoices(?:/(' + uuid + '))?$');
 const paymentPlansPath = new RegExp('^/api/patients/(' + uuid + ')/account/payment-plans(?:/(' + uuid + '))?$');
@@ -617,6 +625,26 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         json(response, 200, { templates: store.messageTemplates.list({ includeInactive: true }), placeholders: templatePlaceholders });
         return;
       }
+      const configurableTemplatesMatch = configurableTemplatesPath.exec(url.pathname);
+      if (configurableTemplatesMatch) {
+        if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        const [, kind, id] = configurableTemplatesMatch;
+        const templates = kind === 'document' ? store.documents.settings : store.prescriptions.templates;
+        if (method === 'POST' && !id) {
+          const body = await parseBody(request, 32_768);
+          response.auditTarget = applyInput(() => templates.create(body));
+        } else if (method === 'PATCH' && id) {
+          const body = await parseBody(request, 32_768);
+          const outcome = applyInput(() => templates.update(id, body));
+          if (outcome === 'missing') throw new HttpError(404, 'Modello non trovato.');
+          if (outcome === 'stale') throw new HttpError(409, 'Il modello è cambiato. Aggiorna e riprova.');
+        } else if (method !== 'GET' || id) {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, method === 'POST' ? 201 : 200, { templates: templates.list() });
+        return;
+      }
+
       const studioTable = /^\/api\/tables\/(operatories|providers|appointment-types|studio|studio-profile)$/.exec(url.pathname);
       if (studioTable) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
@@ -842,6 +870,29 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      const laboratoryMatch = laboratoryPath.exec(url.pathname);
+      if (laboratoryMatch) {
+        const [, patientId, caseId] = laboratoryMatch;
+        if (caseId ? method !== 'PATCH' : method !== 'GET' && method !== 'POST') {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
+        if (method !== 'GET') {
+          const body = await parseBody(request);
+          const actor = user?.name ?? 'Demo locale';
+          const outcome = applyInput(() => caseId
+            ? store.laboratory.change(patientId, caseId, body, actor)
+            : store.laboratory.add(patientId, body, actor));
+          if (outcome === 'missing') throw new HttpError(404, 'Caso di laboratorio non trovato.');
+          if (outcome === 'stale') throw new HttpError(409, 'Lo stato del caso è cambiato. Aggiorna e riprova.');
+        }
+        const appointments = permissions.includes('agenda:read') ? store.listByPatient(patientId)
+          .filter(visit => visit.status === 'scheduled')
+          .map(({ id, startMinute }) => ({ id, startMinute })) : [];
+        json(response, method === 'POST' ? 201 : 200, { cases: store.laboratory.list(patientId), appointments });
+        return;
+      }
+
       const recordsMatch = clinicalRecordsPath.exec(url.pathname);
       if (recordsMatch) {
         const [, id, kind, recordId] = recordsMatch;
@@ -1023,6 +1074,63 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      if (url.pathname === '/api/account/statements') {
+        const batches = store.account.statementBatches;
+        if (method === 'POST') {
+          const body = await parseBody(request);
+          const batch = applyInput(() => batches.create(body, user));
+          response.auditTarget = batch.id;
+          json(response, 201, { batch });
+        } else if (method === 'GET') {
+          const id = url.searchParams.get('batch');
+          const to = url.searchParams.get('to');
+          if (id !== null) {
+            if (!recordId.test(id)) throw new HttpError(400, 'Identificativo del lotto non valido.');
+            response.auditTarget = id;
+            json(response, 200, { batch: batches.get(id) });
+          } else if (to !== null) {
+            json(response, 200, applyInput(() => batches.preview({
+              to, query: url.searchParams.get('query') ?? '', offset: Number(url.searchParams.get('offset') ?? 0),
+            })));
+          } else json(response, 200, { batches: batches.list() });
+        } else throw new HttpError(405, 'Metodo non supportato.');
+        return;
+      }
+
+      if (url.pathname === '/api/account/daily-close') {
+        const closes = store.account.dailyClose;
+        if (method === 'POST') {
+          const body = await parseBody(request);
+          const day = applyInput(() => closes.create(body, user));
+          response.auditChanges = fieldChanges({}, { date: day.date });
+          json(response, 201, { day });
+        } else if (method === 'GET') {
+          json(response, 200, { day: applyInput(() => closes.get(url.searchParams.get('date'))) });
+        } else throw new HttpError(405, 'Metodo non supportato.');
+        return;
+      }
+
+      const householdPaymentMatch = householdPaymentPath.exec(url.pathname);
+      if (householdPaymentMatch) {
+        const [, id, paymentId] = householdPaymentMatch;
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        const householdPayments = store.account.householdPayments;
+        if (method === 'GET' && !paymentId) {
+          json(response, 200, {
+            householdVersion: store.patientHouseholds.get(id)?.version ?? null,
+            payments: householdPayments.list(id),
+          });
+        } else if (method === 'POST') {
+          const body = await parseBody(request);
+          const payment = applyInput(() => paymentId
+            ? householdPayments.reverse(id, paymentId, body, studioToday(timeZone))
+            : householdPayments.create(id, body, store.patientHouseholds.get, user));
+          response.auditChanges = fieldChanges({}, { householdPayment: payment.number, reversed: Boolean(payment.reversedAt) });
+          json(response, paymentId ? 200 : 201, { payment });
+        } else throw new HttpError(405, 'Metodo non supportato.');
+        return;
+      }
+
       const statementMatch = accountStatementPath.exec(url.pathname);
       if (statementMatch) {
         if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
@@ -1130,6 +1238,25 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         throw new HttpError(405, 'Metodo non supportato.');
       }
 
+      const treatmentTemplatesMatch = treatmentTemplatesPath.exec(url.pathname);
+      if (treatmentTemplatesMatch) {
+        const [, id] = treatmentTemplatesMatch;
+        const templates = store.treatment.templates;
+        if (method === 'POST' && !id) {
+          const body = await parseBody(request, 32_768);
+          response.auditTarget = applyInput(() => templates.create(body));
+        } else if (method === 'PATCH' && id) {
+          const body = await parseBody(request, 32_768);
+          const outcome = applyInput(() => templates.update(id, body));
+          if (outcome === 'missing') throw new HttpError(404, 'Modello non trovato.');
+          if (outcome === 'stale') throw new HttpError(409, 'Il modello è cambiato. Aggiorna e riprova.');
+        } else if (method !== 'GET' || id) {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, method === 'POST' ? 201 : 200, { templates: templates.list() });
+        return;
+      }
+
       const consentsMatch = consentsPath.exec(url.pathname);
       if (consentsMatch) {
         const [, patientId] = consentsMatch;
@@ -1138,12 +1265,18 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (!patient) throw new HttpError(404, 'Paziente non trovato.');
         if (method === 'POST') {
           const body = await parseBody(request, 1024 * 1024);
+          const patientName = patient.firstName + ' ' + patient.lastName;
+          if (body?.action === 'preview') {
+            json(response, 200, applyInput(() => store.documents.previewConsent(body, patientName)));
+            return;
+          }
           applyInput(() => store.documents.sign(patientId, body, {
-            patientName: patient.firstName + ' ' + patient.lastName, actor: user?.name ?? 'Demo locale',
+            patientName, actor: user?.name ?? 'Demo locale',
           }));
         }
         json(response, method === 'POST' ? 201 : 200, {
-          templates: store.documents.templates(), consents: store.documents.consents(patientId),
+          templates: store.documents.templates(), letterTemplates: store.documents.configuredLetters(),
+          consents: store.documents.consents(patientId),
         });
         return;
       }
@@ -1205,9 +1338,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             return;
           }
           if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
-          const document = store.documents.get(patientId, documentId);
-          if (!document) throw new HttpError(404, 'Allegato non trovato.');
           const preview = url.searchParams.get('preview') === '1';
+          const document = store.documents.get(patientId, documentId, { preview });
+          if (!document) throw new HttpError(404, 'Allegato non trovato.');
           if (preview && document.metadata.category !== 'image') {
             throw new HttpError(415, 'L’anteprima è disponibile per PNG e JPEG.');
           }
@@ -1244,6 +1377,23 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (url.pathname === '/api/insurance/carriers') {
         if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
         json(response, 200, { carriers: store.carriers.list() });
+        return;
+      }
+
+      if (url.pathname === '/api/insurance/plans' || url.pathname === '/api/insurance/tariffs') {
+        const catalog = store.insurance.plans;
+        if (method === 'PUT') {
+          const body = await parseBody(request);
+          const outcome = applyInput(() => url.pathname.endsWith('/plans') ? catalog.savePlan(body) : catalog.saveTariff(body));
+          if (outcome === 'stale') throw new HttpError(409, 'I dati assicurativi sono cambiati. Aggiorna l’elenco e riprova.');
+          if (outcome === 'missing') throw new HttpError(404, 'Voce assicurativa non trovata.');
+        } else if (method !== 'GET') {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, 200, {
+          plans: catalog.list(), tariffs: catalog.tariffs(), carriers: store.carriers.list(),
+          procedures: store.account.listProcedures({ includeCategory: true }),
+        });
         return;
       }
 
@@ -1373,7 +1523,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             const plan = store.treatment.list(patientId).find(plan => plan.id === body.planId);
             if (!plan) throw new HttpError(404, 'Piano di cura non trovato per questo paziente.');
             json(response, 200, applyInput(() => store.insurance.estimateCoordinated(patientId, {
-              date: body.date, lines: plan.lines.map(line => ({ code: line.code, amountCents: line.totalCents })),
+              date: body.date, lines: plan.lines.map(line => ({ code: line.code, quantity: line.quantity, amountCents: line.totalCents })),
             })));
             return;
           }
@@ -1382,7 +1532,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             if (!plan) throw new HttpError(404, 'Piano di cura non trovato per questo paziente.');
             const totals = applyInput(() => store.insurance.estimate(patientId, {
               coverageId: body.coverageId, date: body.date, totalCents: plan.totalCents,
-              lines: plan.lines.map(line => ({ code: line.code, amountCents: line.totalCents })),
+              lines: plan.lines.map(line => ({ code: line.code, quantity: line.quantity, amountCents: line.totalCents })),
             }));
             if (!totals) throw new HttpError(404, 'Copertura non trovata per questo paziente.');
             json(response, 200, totals);
@@ -1416,7 +1566,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             ? { asOf: url.searchParams.get('asOf') }
             : { from: url.searchParams.get('from'), to: url.searchParams.get('to'),
               procedure: url.searchParams.get('procedure') ?? '', provider: url.searchParams.get('provider') ?? '',
-              includeProviders: url.searchParams.get('include') === 'providers' }));
+              includeProviders: url.searchParams.get('include') === 'providers',
+              group: url.searchParams.get('group'), metrics: url.searchParams.getAll('metric') }));
           if (url.pathname === '/api/reports.csv') {
             response.writeHead(200, {
               'Content-Type': 'text/csv; charset=utf-8',
@@ -1630,13 +1781,15 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (method !== 'GET' && method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
         const input = method === 'POST' ? await parseBody(request) : Object.fromEntries(url.searchParams);
         const today = studioToday(timeZone);
+        const custom = store.documents.settings.find(input?.template, 'letter');
         const letter = applyInput(() => renderLetter(input?.template, {
           patient, date: today, recipient: input?.recipient, note: input?.note, author: user?.name ?? 'Demo locale',
-          ...letterClinic(store.studio.profile.get()) }));
+          ...letterClinic(store.studio.profile.get()), custom }));
         if (method === 'GET') {
           json(response, 200, letter);
           return;
         }
+        if (custom && custom.version !== input.version) throw new HttpError(409, 'Il modello è cambiato. Aggiorna l’anteprima e riprova.');
         const pdf = textPdf(letter.title, letter.paragraphs);
         applyInput(() => store.documents.add(id, {
           name: letter.title.replace(/[^\p{L}\p{N} -]/gu, '') + ' ' + today + '.pdf', category: 'document', mimeType: 'application/pdf',

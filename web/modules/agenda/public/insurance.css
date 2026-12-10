@@ -7,6 +7,19 @@
 #insurance-patient:empty { display: none; }
 .insurance-state { padding: .8rem 1.2rem; color: #526760; }
 #insurance-retry { margin: 0 1.2rem 1rem; }
+#insurance-configuration { margin-bottom: .75rem; }
+#insurance-configuration summary { cursor: pointer; font-weight: 650; }
+#insurance-configuration[open] h3 { margin-top: 1rem; }
+#insurance-configuration :is([data-plan-list], [data-tariff-list]) { padding-inline-start: 1.25rem; }
+#insurance-configuration input[type="checkbox"] { width: auto; }
+#insurance-configuration label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: .45rem; }
+#insurance-configuration [data-eligibility-rules] .insurance-rule {
+  grid-template-columns: minmax(0, 1fr) repeat(3, minmax(4.5rem, 8rem)) auto;
+}
+@media (max-width: 760px) {
+  #insurance-configuration [data-eligibility-rules] .insurance-rule { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #insurance-configuration [data-eligibility-rules] select { grid-column: 1 / -1; }
+}
 
 .insurance-workspace {
   display: grid;

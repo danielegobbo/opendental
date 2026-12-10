@@ -78,7 +78,10 @@ test('stores benefit settings only when set and keeps the legacy shape otherwise
     assert.throws(() => insurance.add(patient, { insurer: 'X', coverageBps: 1, validFrom: '2026-01-01', ...invalid }), TypeError);
   }
   const { version } = insurance.list(patient, { editable: true }).find(item => item.id === full.id);
-  assert.equal(insurance.edit(patient, full.id, { insurer: 'Seconda', coverageBps: 5000, validFrom: '2026-01-01', version }), 'updated');
+  const body = { insurer: 'Seconda', coverageBps: 5000, validFrom: '2026-01-01', version };
+  assert.equal(insurance.edit(patient, full.id, body), 'updated');
+  assert.deepEqual(insurance.list(patient).find(item => item.id === full.id).codeRules, listed.codeRules);
+  assert.equal(insurance.edit(patient, full.id, { ...body, version: version + 1, codeRules: [] }), 'updated');
   assert.equal('codeRules' in insurance.list(patient).find(item => item.id === full.id), false);
 });
 

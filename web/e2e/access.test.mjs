@@ -5,6 +5,22 @@ import { createLocalAuth, hashLocalPassword } from '../modules/auth/local.mjs';
 import { base32Decode, generateTotpSecret, totpCode } from '../modules/auth/totp.mjs';
 import { startDemo } from './harness.mjs';
 
+test('an invalid reminder link shows feedback and removes the confirmation button', async context => {
+  const { page, errors } = await startDemo(context);
+  const status = page.getByRole('status');
+  const confirm = page.getByRole('button', { name: 'Conferma la visita' });
+
+  await page.goto('/confirm-appointment');
+  await status.getByText('Link di conferma non valido o scaduto.').waitFor();
+  assert.equal(await confirm.count(), 0);
+
+  await page.goto('/confirm-appointment?lang=it#' + randomBytes(32).toString('base64url'));
+  await confirm.click();
+  await status.getByText('Link di conferma non valido o scaduto.').waitFor();
+  assert.equal(await confirm.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test('two-step login and idle expiry: code after password, warning, stay connected, expiry back to login', async context => {
   const password = randomBytes(18).toString('base64url');
   const totpSecret = generateTotpSecret();

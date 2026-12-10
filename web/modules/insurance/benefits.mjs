@@ -12,13 +12,17 @@ function roundBps(value) {
 export function coverageShare(coverage, rules, lines, used = { benefitCents: 0, deductibleCents: 0 }) {
   let deductibleLeft = Math.max(0, coverage.deductibleCents - used.deductibleCents);
   let raw = 0n;
-  const detail = lines.map(({ code, amountCents }) => {
-    const rate = rules.get(code) ?? coverage.coverageBps;
-    const deductibleCents = rate > 0 ? Math.min(amountCents, deductibleLeft) : 0;
+  const detail = lines.map(({ code, amountCents, coveredCents = amountCents, coverageBps, quantity = 1, coveredQuantity = quantity,
+    restriction }) => {
+    const rate = coverageBps ?? rules.get(code) ?? coverage.coverageBps;
+    const deductibleCents = rate > 0 ? Math.min(coveredCents, deductibleLeft) : 0;
     deductibleLeft -= deductibleCents;
-    const lineRaw = BigInt(amountCents - deductibleCents) * BigInt(rate);
+    const lineRaw = BigInt(coveredCents - deductibleCents) * BigInt(rate);
     raw += lineRaw;
-    return { code, amountCents, coverageBps: rate, deductibleCents, insuranceCents: roundBps(lineRaw) };
+    return { code, amountCents, coverageBps: rate, deductibleCents, insuranceCents: roundBps(lineRaw),
+      ...(coveredCents !== amountCents && { coveredCents }),
+      ...(coveredQuantity !== quantity && { coveredQuantity }),
+      ...(restriction && { restriction }) };
   });
   let insuranceCents = roundBps(raw);
   let annualRemainingCents = null;

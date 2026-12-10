@@ -2,6 +2,7 @@ import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { mountClinicalRecords } from './clinical-records.mjs';
 import { mountNoteTemplates } from './clinical-note-templates.mjs';
+import { mountLaboratory } from './clinical-laboratory.mjs';
 
 const dentitions = {
   permanent: [['18', '17', '16', '15', '14', '13', '12', '11'], ['21', '22', '23', '24', '25', '26', '27', '28'],
@@ -192,6 +193,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
         <p class="clinical-empty">Nessuna nota registrata.</p>
       </section>
       <div id="clinical-records" class="clinical-records"></div>
+      <div id="clinical-laboratory"></div>
     </div>
     <dialog id="clinical-progress" aria-labelledby="clinical-progress-title">
       <h2 id="clinical-progress-title">Cronologia clinica</h2>
@@ -231,6 +233,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
   const procedureNote = $('#clinical-procedure-note');
   const procedureSurfaces = $('#clinical-procedure-surfaces');
   const records = mountClinicalRecords({ request, container: $('#clinical-records'), onProblemsChange: refreshOdontogram });
+  const laboratory = mountLaboratory({ request, container: $('#clinical-laboratory'), canWrite });
   const progressOpen = $('#clinical-progress-open');
   const progressDialog = $('#clinical-progress');
   const progressReport = progressDialog.querySelector('article');
@@ -522,6 +525,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     updateControls();
     state.hidden = false;
     state.textContent = patient ? t('Caricamento cartella…') : t('Seleziona un paziente per aprire la cartella.');
+    laboratory.select(patient);
     if (!patient) {
       records.select(null);
       return;
