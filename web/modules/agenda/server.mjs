@@ -689,7 +689,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       const recallRule = /^\/api\/tables\/recall-rules(?:\/([^/]+))?$/.exec(url.pathname);
       if (recallRule) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
-        const code = recallRule[1] === undefined ? null : decodeURIComponent(recallRule[1]);
+        let code = null;
+        try {
+          if (recallRule[1] !== undefined) code = decodeURIComponent(recallRule[1]);
+        } catch {
+          throw new HttpError(400, 'Percorso non valido.');
+        }
         if (method === 'PUT' && code === null) {
           const body = await parseBody(request);
           const outcome = applyInput(() => store.recalls.rules.save(body));
@@ -697,7 +702,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           if (outcome === 'missing') throw new HttpError(404, 'Regola non trovata.');
         } else if (method === 'DELETE' && code !== null) {
           const body = await parseBody(request);
-          const outcome = store.recalls.rules.remove(code, body?.version);
+          const outcome = applyInput(() => store.recalls.rules.remove(code, body?.version));
           if (outcome === 'stale') throw new HttpError(409, 'La regola è cambiata. Aggiorna l’elenco e riprova.');
           if (outcome === 'missing') throw new HttpError(404, 'Regola non trovata.');
         } else if (method !== 'GET' || code !== null) {
@@ -1108,6 +1113,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const outcome = applyInput(() => {
             if (body?.action === 'revise') return store.treatment.revise(id, body, actor);
             if (body?.action === 'decline') return store.treatment.decline(id, body, actor);
+            if (body?.action !== undefined && body?.action !== 'accept') throw new TypeError('Azione sul piano di cura non valida.');
             return store.treatment.accept(id, body, actor);
           });
           if (outcome === 'missing') throw new HttpError(404, 'Piano di cura non trovato.');
@@ -1865,7 +1871,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
         if (resource === 'windows' && id && method === 'DELETE') {
           const version = url.searchParams.get('version');
-          store.availability.removeWindow(id, version === null ? undefined : availabilityVersion(Number(version)));
+          store.availability.removeWindow(id, availabilityVersion(version === null ? NaN : Number(version)));
           json(response, 200, { removed: true });
           return;
         }

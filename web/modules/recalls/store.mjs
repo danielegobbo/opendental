@@ -115,6 +115,11 @@ export function attachRecallStore(db) {
     if (!existing.includes('contact_after')) {
       db.exec('ALTER TABLE patient_recalls ADD COLUMN contact_after TEXT; ALTER TABLE patient_recalls ADD COLUMN deferral_reason TEXT');
     }
+    // Ultima prestazione che ha fissato la scadenza tramite regola e scadenza precedente: servono ad annullare
+    // l’effetto della regola quando quella prestazione viene annullata in Cartella.
+    if (!existing.includes('rule_procedure_id')) {
+      db.exec('ALTER TABLE patient_recalls ADD COLUMN rule_procedure_id TEXT; ALTER TABLE patient_recalls ADD COLUMN base_due_date TEXT');
+    }
     db.exec(`CREATE TABLE IF NOT EXISTS recall_rules (
       code TEXT PRIMARY KEY NOT NULL,
       title TEXT NOT NULL,
@@ -124,23 +129,45 @@ export function attachRecallStore(db) {
     // Regola di richiamo: una prestazione registrata sposta in avanti il richiamo aperto con lo stesso titolo,
     // oppure ne crea uno nuovo. Vale per cartella, completamento in Agenda e importazione.
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'clinical_procedures'").get()) {
-      const due = `min(
-        date(NEW.date, 'start of month', '+' || r.interval_months || ' months', '+' || (CAST(strftime('%d', NEW.date) AS INTEGER) - 1) || ' days'),
-        date(NEW.date, 'start of month', '+' || (r.interval_months + 1) || ' months', '-1 day'))`;
+      const dueFrom = (date, months) => `min(
+        date(${date}, 'start of month', '+' || ${months} || ' months', '+' || (CAST(strftime('%d', ${date}) AS INTEGER) - 1) || ' days'),
+        date(${date}, 'start of month', '+' || (${months} + 1) || ' months', '-1 day'))`;
+      const due = dueFrom('NEW.date', 'r.interval_months');
+      // Prestazione valida più favorevole rimasta per lo stesso titolo di richiamo, dopo un annullamento.
+      const remaining = column => `(SELECT ${column} FROM (SELECT p.id, ${dueFrom('p.date', 'rr.interval_months')} AS due
+          FROM clinical_procedures p JOIN recall_rules rr ON rr.code = p.code
+          WHERE p.patient_id = NEW.patient_id AND p.voided_at IS NULL AND rr.title = patient_recalls.title)
+        ORDER BY due DESC, id LIMIT 1)`;
+      const keepRemaining = `${remaining('due')} IS NOT NULL AND (base_due_date IS NULL OR ${remaining('due')} > base_due_date)`;
       db.exec(`DROP TRIGGER IF EXISTS clinical_procedures_recall_rules;
         CREATE TRIGGER clinical_procedures_recall_rules AFTER INSERT ON clinical_procedures
         BEGIN
-          UPDATE patient_recalls SET due_date = (SELECT ${due} FROM recall_rules r WHERE r.code = NEW.code), version = version + 1
+          UPDATE patient_recalls SET due_date = (SELECT ${due} FROM recall_rules r WHERE r.code = NEW.code), version = version + 1,
+            base_due_date = CASE WHEN rule_procedure_id IS NULL THEN due_date ELSE base_due_date END, rule_procedure_id = NEW.id
           WHERE patient_id = NEW.patient_id AND status = 'pending'
             AND title = (SELECT title FROM recall_rules WHERE code = NEW.code)
             AND due_date < (SELECT ${due} FROM recall_rules r WHERE r.code = NEW.code);
-          INSERT INTO patient_recalls (id, patient_id, title, due_date, status, version, created_at, interval_months)
+          INSERT INTO patient_recalls (id, patient_id, title, due_date, status, version, created_at, interval_months, rule_procedure_id)
           SELECT substr(h, 1, 8) || '-' || substr(h, 9, 4) || '-4' || substr(h, 14, 3) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1)
               || substr(h, 18, 3) || '-' || substr(h, 21, 12),
-            NEW.patient_id, r.title, ${due}, 'pending', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), r.interval_months
+            NEW.patient_id, r.title, ${due}, 'pending', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), r.interval_months, NEW.id
           FROM recall_rules r, (SELECT lower(hex(randomblob(16))) AS h)
           WHERE r.code = NEW.code AND NOT EXISTS (SELECT 1 FROM patient_recalls x
             WHERE x.patient_id = NEW.patient_id AND x.status = 'pending' AND x.title = r.title);
+        END;
+        DROP TRIGGER IF EXISTS clinical_procedures_recall_rules_void;
+        CREATE TRIGGER clinical_procedures_recall_rules_void AFTER UPDATE OF voided_at ON clinical_procedures
+        WHEN OLD.voided_at IS NULL AND NEW.voided_at IS NOT NULL
+        BEGIN
+          UPDATE patient_recalls SET status = 'cancelled', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+            rule_procedure_id = NULL, version = version + 1
+          WHERE patient_id = NEW.patient_id AND status = 'pending' AND rule_procedure_id = NEW.id
+            AND base_due_date IS NULL AND ${remaining('due')} IS NULL;
+          UPDATE patient_recalls SET version = version + 1,
+            due_date = CASE WHEN ${keepRemaining} THEN ${remaining('due')} ELSE base_due_date END,
+            rule_procedure_id = CASE WHEN ${keepRemaining} THEN ${remaining('id')} ELSE NULL END,
+            base_due_date = CASE WHEN ${keepRemaining} THEN base_due_date ELSE NULL END
+          WHERE patient_id = NEW.patient_id AND status = 'pending' AND rule_procedure_id = NEW.id;
         END;`);
     }
     db.exec('COMMIT');
@@ -206,7 +233,7 @@ export function attachRecallStore(db) {
     };
   }
   const rescheduleRecall = db.prepare(`
-    UPDATE patient_recalls SET due_date = ?, version = version + 1
+    UPDATE patient_recalls SET due_date = ?, version = version + 1, rule_procedure_id = NULL, base_due_date = NULL
     WHERE patient_id = ? AND id = ? AND status = 'pending' AND version = ?
   `);
   const deferContact = db.prepare(`
@@ -388,6 +415,7 @@ export function attachRecallStore(db) {
       return 'saved';
     },
     remove(code, version) {
+      if (!Number.isSafeInteger(version) || version < 1) throw new TypeError('Indica la versione della regola da eliminare.');
       if (deleteRule.run(code, version).changes) return 'removed';
       return ruleVersion.get(code) ? 'stale' : 'missing';
     },

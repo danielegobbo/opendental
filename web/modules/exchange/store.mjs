@@ -183,6 +183,7 @@ export function attachExchangeStore(db, { availability } = {}) {
   `);
   const patientNameFor = db.prepare('SELECT first_name AS firstName, last_name AS lastName FROM patients WHERE id = ?');
   let patientRegistration;
+  let recallRuleCodes;
   const insertAppointment = db.prepare(`
     INSERT INTO appointments (id, patient_id, patient_name, operatory_id, start_minute, pattern, status, version, completed_at, provider_id)
     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
@@ -428,6 +429,13 @@ export function attachExchangeStore(db, { availability } = {}) {
         plannedRecallDates.add(entry.dueDate);
         create.recalls.push(entry);
       }
+    }
+    // Le regole di richiamo valgono anche per le prestazioni importate: l’anteprima lo segnala.
+    recallRuleCodes ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'recall_rules'").get()
+      ? db.prepare('SELECT title FROM recall_rules WHERE code = ?') : null;
+    const ruleTitles = new Set(create.procedures.map(entry => recallRuleCodes?.get(entry.code)?.title).filter(Boolean));
+    if (ruleTitles.size) {
+      warnings.push('Le prestazioni importate creano o spostano in avanti questi richiami: ' + [...ruleTitles].sort().join(', ') + '.');
     }
     return {
       ok: errors.length === 0,

@@ -216,6 +216,20 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     }
   }
 
+  // Scheda e storico cambiano insieme: un errore sul secondo passo annulla anche il primo.
+  // SAVEPOINT funziona anche dentro una transazione già aperta dal chiamante.
+  function atomic(operation) {
+    db.exec('SAVEPOINT clinical_change');
+    try {
+      const result = operation();
+      db.exec('RELEASE clinical_change');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK TO clinical_change; RELEASE clinical_change');
+      throw error;
+    }
+  }
+
   // Ogni salvataggio conserva la versione nello storico dell'anamnesi, con autore e data.
   function updateProfile(patientId, { medicalHistory, allergies, version }, actor) {
     const historyText = clinicalText(medicalHistory, 'Anamnesi', 1500);
@@ -223,13 +237,15 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     if (!Number.isSafeInteger(version) || version < 0 || version >= Number.MAX_SAFE_INTEGER) {
       throw new TypeError('Aggiorna la scheda. La versione dell’anamnesi non è valida.');
     }
-    const result = version === 0
-      ? createProfile.run(patientId, historyText, allergyText)
-      : editProfile.run(historyText, allergyText, patientId, version);
-    if (result.changes !== 1) return false;
-    const saved = readProfile.get(patientId);
-    insertRevision.run(patientId, saved.version, saved.medicalHistory, saved.allergies, new Date().toISOString(), actor?.name ?? 'Demo locale');
-    return true;
+    return atomic(() => {
+      const result = version === 0
+        ? createProfile.run(patientId, historyText, allergyText)
+        : editProfile.run(historyText, allergyText, patientId, version);
+      if (result.changes !== 1) return false;
+      const saved = readProfile.get(patientId);
+      insertRevision.run(patientId, saved.version, saved.medicalHistory, saved.allergies, new Date().toISOString(), actor?.name ?? 'Demo locale');
+      return true;
+    });
   }
 
   // L'autore della nota resta registrato accanto al testo (identificativo e nome visualizzato).
@@ -248,14 +264,16 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
   function setTooth(patientId, { tooth, status }) {
     requireTooth(tooth);
     if (!toothStatuses.has(status)) throw new TypeError('Scegli uno stato del dente valido.');
-    const previous = currentTooth.get(patientId, tooth)?.status ?? 'unrecorded';
-    if (status === 'unrecorded') {
-      clearTooth.run(patientId, tooth);
-    } else {
-      upsertTooth.run(patientId, tooth, status);
-    }
-    if (previous !== status) insertToothEvent.run(patientId, tooth, status, new Date().toISOString());
-    return { tooth, status };
+    return atomic(() => {
+      const previous = currentTooth.get(patientId, tooth)?.status ?? 'unrecorded';
+      if (status === 'unrecorded') {
+        clearTooth.run(patientId, tooth);
+      } else {
+        upsertTooth.run(patientId, tooth, status);
+      }
+      if (previous !== status) insertToothEvent.run(patientId, tooth, status, new Date().toISOString());
+      return { tooth, status };
+    });
   }
 
   function recordProcedure(patientId, { code, label, quantity = 1, tooth = '', surfaces = '', date, note = '', providerId = null },

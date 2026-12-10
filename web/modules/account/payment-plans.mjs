@@ -101,7 +101,8 @@ export function attachPaymentPlans(db, write, { today: studioToday = studioClock
       if (activeCount.get(patientId).total > 0) throw new PaymentPlanError(409, 'Il paziente ha già un piano di rateizzazione attivo.');
       const id = randomUUID();
       const now = new Date().toISOString();
-      insert.run(id, patientId, totalCents, installments, firstDue, now.slice(0, 10), note, now);
+      // Data di inizio nel fuso dello studio: conta i pagamenti registrati da quel giorno.
+      insert.run(id, patientId, totalCents, installments, firstDue, studioToday(), note, now);
       return id;
     });
   }

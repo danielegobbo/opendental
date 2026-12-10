@@ -89,9 +89,11 @@ export function attachAnalytics(db) {
       WHERE a.debit_id = e.id AND pay.date <= ?), 0) AS open
     FROM account_entries e WHERE e.kind = 'debit' AND e.date <= ? ORDER BY e.patient_id, e.date, e.created_at, e.rowid
   `);
+  // Credito alla data: le imputazioni a addebiti successivi non lo riducono ancora.
   const unallocatedCredit = lazy(`
     SELECT pay.patient_id AS patientId, SUM(pay.amount_cents - COALESCE((
-      SELECT SUM(a.amount_cents) FROM account_allocations a WHERE a.payment_id = pay.id), 0)) AS credit
+      SELECT SUM(a.amount_cents) FROM account_allocations a JOIN account_entries d ON d.id = a.debit_id
+      WHERE a.payment_id = pay.id AND d.date <= ?), 0)) AS credit
     FROM account_entries pay WHERE pay.kind = 'payment' AND pay.date <= ? GROUP BY pay.patient_id
   `);
   const recallRows = lazy(`
@@ -205,7 +207,7 @@ export function attachAnalytics(db) {
   // Anzianità dei crediti alla data: residui per addebito, poi credito non imputato applicato dal più vecchio.
   function aging({ asOf }) {
     const reference = utcDay(asOf);
-    const credits = new Map(unallocatedCredit.all(asOf).map(row => [row.patientId, row.credit]));
+    const credits = new Map(unallocatedCredit.all(asOf, asOf).map(row => [row.patientId, row.credit]));
     const patients = new Map();
     for (const debit of debitsUntil.all(asOf, asOf)) {
       if (debit.open <= 0) continue;

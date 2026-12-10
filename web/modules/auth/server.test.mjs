@@ -312,7 +312,7 @@ test('enforces dated shifts and provider and chair blocks when booking or moving
   assert.equal((await move('chair-b', 560)).data.error, 'L’operatore ha un blocco in questa fascia.');
   assert.equal((await move('chair-b', 580)).data.error, 'La poltrona ha un blocco in questa fascia.');
   assert.equal((await post(agenda, reception, { ...body, providerId: null, operatoryId: 'chair-b', startMinute: day + 580 })).status, 409);
-  const deleteShift = () => request(config + '/windows/' + shift.data.window.id, { ...admin, method: 'DELETE' });
+  const deleteShift = () => request(config + '/windows/' + shift.data.window.id + '?version=' + shift.data.window.version, { ...admin, method: 'DELETE' });
   assert.equal((await deleteShift()).status, 409);
   assert.equal((await move('chair-b', 600)).status, 200);
   assert.equal((await deleteShift()).status, 200);
@@ -955,6 +955,10 @@ test('filters appointment confirmations and records manual outcomes and time cha
   assert.equal(reset.events[1].status, 'confirmed');
   assert.deepEqual((await request(list + '&status=confirmed', reception)).data.appointments, []);
   assert.equal((await request(list + '&status=pending&operatoryId=chair-b', reception)).data.appointments.length, 1);
+  // La versione restituita dopo lo spostamento di una visita confermata vale per la modifica successiva.
+  const again = await move(6, startMinute + 120);
+  assert.equal(again.status, 200);
+  assert.equal((await move(again.data.appointment.version, startMinute + 180)).status, 200);
 });
 
 test('chains audit hashes, detects tampering, filters by outcome, summarizes and exports CSV', async context => {

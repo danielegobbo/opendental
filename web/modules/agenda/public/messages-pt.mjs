@@ -1703,7 +1703,7 @@ export const portuguese = {
   "Seleziona due immagini con “Confronta”.": "Selecione duas imagens com “Comparar”.",
   "Confronta": "Comparar",
   "Segnalazioni": "Alertas",
-  "Schede diverse aperte dallo stesso utente in un’ora (almeno 20), attività tra le 22 e le 6 UTC e almeno 5 accessi negati nel periodo.": "Fichas diferentes abertas pelo mesmo utilizador numa hora (pelo menos 20), atividade entre as 22 e as 6 UTC e pelo menos 5 acessos negados no período.",
+  "Schede diverse aperte dallo stesso utente in un’ora (almeno 20), attività tra le 22 e le 6 nel fuso dello studio e almeno 5 accessi negati nel periodo.": "Fichas diferentes abertas pelo mesmo utilizador numa hora (pelo menos 20), atividade entre as 22 e as 6 no fuso horário do consultório e pelo menos 5 acessos negados no período.",
   "{0}: {1} schede diverse in un’ora ({2})": "{0}: {1} fichas diferentes numa hora ({2})",
   "{0}: {1} eventi fuori orario, ultimo {2}": "{0}: {1} eventos fora de horas, último {2}",
   "{0}: {1} accessi negati, ultimo {2}": "{0}: {1} acessos negados, último {2}",
@@ -1994,4 +1994,5 @@ export const portuguese = {
   "Assistente dopo (minuti)": "Assistente depois (minutos)",
   "Il tempo dell’assistente deve lasciare almeno 5 minuti all’operatore.": "O tempo do assistente deve deixar pelo menos 5 minutos ao profissional.",
   "Assistente {0} min": "Assistente {0} min",
+  "Le prestazioni importate creano o spostano in avanti questi richiami: {0}.": "Os procedimentos importados criam ou adiam estes lembretes: {0}.",
 };
