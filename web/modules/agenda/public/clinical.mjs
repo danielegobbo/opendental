@@ -443,8 +443,8 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
       return button;
     });
     appendHistory($('#clinical-procedure-log'), chart.procedures, describeProcedure, entry => {
-      if (!canWrite || !entry.pendingCharge) return;
-      // Annullamento motivato di una prestazione inserita per errore e non ancora addebitata.
+      if (!canWrite || !(entry.pendingCharge || entry.voidable)) return;
+      // Annullamento motivato di una prestazione non ancora addebitata, anche se registrata dal completamento della visita.
       const box = create('span', undefined, 'clinical-void');
       const reason = create('input');
       reason.maxLength = 300;

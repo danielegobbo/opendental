@@ -108,6 +108,8 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       db.exec("ALTER TABLE clinical_procedures ADD COLUMN status TEXT NOT NULL DEFAULT 'done' CHECK (status IN ('done', 'existing', 'existing-other'))");
     }
     if (!columns.some(column => column.name === 'provider_id')) db.exec('ALTER TABLE clinical_procedures ADD COLUMN provider_id TEXT');
+    // Riga del piano completata in Agenda da cui nasce la prestazione 'visit': serve per annullarle insieme.
+    if (!columns.some(column => column.name === 'completed_line_id')) db.exec('ALTER TABLE clinical_procedures ADD COLUMN completed_line_id TEXT');
     db.exec(`CREATE TABLE IF NOT EXISTS clinical_profile_revisions (
       patient_id TEXT NOT NULL REFERENCES patients(id),
       version INTEGER NOT NULL,
@@ -160,7 +162,8 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
   const readTeeth = db.prepare('SELECT tooth, status FROM clinical_teeth WHERE patient_id = ? ORDER BY tooth');
   const readProcedures = db.prepare(`
     SELECT p.id, p.code, p.label, p.quantity, p.tooth, p.surfaces, p.date, p.note, p.created_at AS createdAt, p.source, p.charge_id AS chargeId,
-      p.voided_at AS voidedAt, p.void_reason AS voidReason, p.voided_by AS voidedBy, p.status, p.provider_id AS providerId
+      p.voided_at AS voidedAt, p.void_reason AS voidReason, p.voided_by AS voidedBy, p.status, p.provider_id AS providerId,
+      p.completed_line_id AS completedLineId
     FROM clinical_procedures p WHERE p.patient_id = ? ORDER BY p.date DESC, p.created_at DESC, p.rowid DESC
   `);
   const createProfile = db.prepare(`
@@ -185,13 +188,31 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     WHERE patient_id = ? AND tooth = ? AND voided_at IS NULL ORDER BY date DESC, created_at DESC LIMIT 100`);
   const currentTooth = db.prepare('SELECT status FROM clinical_teeth WHERE patient_id = ? AND tooth = ?');
   const insertProcedure = db.prepare(`
-    INSERT INTO clinical_procedures (id, patient_id, code, label, quantity, tooth, date, note, created_at, surfaces, source, unit_cents, status, provider_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO clinical_procedures (id, patient_id, code, label, quantity, tooth, date, note, created_at, surfaces, source, unit_cents, status, provider_id, completed_line_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  const procedureState = db.prepare(`SELECT source, charge_id AS chargeId, voided_at AS voidedAt
+  const procedureState = db.prepare(`SELECT source, charge_id AS chargeId, voided_at AS voidedAt, completed_line_id AS completedLineId
     FROM clinical_procedures WHERE patient_id = ? AND id = ?`);
   const voidProcedureRow = db.prepare(`UPDATE clinical_procedures SET voided_at = ?, void_reason = ?, voided_by = ?
-    WHERE patient_id = ? AND id = ? AND voided_at IS NULL AND charge_id IS NULL AND source = 'chart'`);
+    WHERE patient_id = ? AND id = ? AND voided_at IS NULL AND charge_id IS NULL AND source IN ('chart', 'visit')`);
+  // La tabella delle righe completate appartiene al flusso dell'Agenda e può essere creata dopo la Cartella.
+  const completedStatements = {};
+  const completedLine = name => {
+    if (!completedStatements.ready) {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'completed_appointment_procedures'").get()) return null;
+      completedStatements.read = db.prepare('SELECT charge_id AS chargeId FROM completed_appointment_procedures WHERE id = ?');
+      completedStatements.remove = db.prepare('DELETE FROM completed_appointment_procedures WHERE id = ? AND charge_id IS NULL');
+      completedStatements.ready = true;
+    }
+    return completedStatements[name];
+  };
+  // Una prestazione 'visit' si annulla solo se è collegata alla riga del piano e questa non è ancora addebitata.
+  const visitLineState = completedLineId => {
+    if (!completedLineId) return 'not-editable';
+    const line = completedLine('read')?.get(completedLineId);
+    if (!line) return 'not-editable';
+    return line.chargeId ? 'charged' : 'open';
+  };
 
   function get(patientId) {
     // Keep the four queries on one read snapshot, including across SQLite connections.
@@ -205,10 +226,11 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
         notes: readNotes.all(patientId).map(({ author, validatedBy, validatedAt, ...row }) =>
           ({ ...row, ...(author && { author }), ...(validatedAt && { validatedBy, validatedAt }) })),
         teeth: readTeeth.all(patientId).map(row => ({ ...row })),
-        procedures: readProcedures.all(patientId).map(({ label, quantity, surfaces, source, chargeId, voidedAt, voidReason, voidedBy, status, providerId, ...row }) =>
+        procedures: readProcedures.all(patientId).map(({ label, quantity, surfaces, source, chargeId, voidedAt, voidReason, voidedBy, status, providerId, completedLineId, ...row }) =>
           ({ ...row, ...(label !== null && { label }), ...(quantity !== 1 && { quantity }), ...(surfaces && { surfaces }),
             ...(status !== 'done' && { status }), ...(providerId && { providerId, ...(providerRow(providerId) && { providerName: providerRow(providerId).name }) }),
             ...(source === 'chart' && status === 'done' && !chargeId && !voidedAt && { pendingCharge: true }), ...(chargeId && { charged: true }),
+            ...(source === 'visit' && !voidedAt && visitLineState(completedLineId) === 'open' && { voidable: true }),
             ...(voidedAt && { voidedAt, voidReason, voidedBy }) })),
       };
     } finally {
@@ -277,7 +299,7 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
   }
 
   function recordProcedure(patientId, { code, label, quantity = 1, tooth = '', surfaces = '', date, note = '', providerId = null },
-    { source = 'visit', unitCents = null, status = 'done' } = {}) {
+    { source = 'visit', unitCents = null, status = 'done', completedLineId = null } = {}) {
     if (tooth !== '') requireTooth(tooth);
     if (!procedureStatuses.has(status)) throw new TypeError('Stato della prestazione non valido.');
     if (providerId !== null && (typeof providerId !== 'string' || !providerExists(providerId))) {
@@ -300,7 +322,7 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     if (providerId) entry.providerId = providerId;
     // Le prestazioni esistenti o eseguite altrove non si addebitano: nessun prezzo registrato.
     const cents = status === 'done' ? unitCents : null;
-    insertProcedure.run(entry.id, patientId, code, label ?? null, quantity, tooth, date, entry.note, entry.createdAt, surfaces, source, cents, status, providerId);
+    insertProcedure.run(entry.id, patientId, code, label ?? null, quantity, tooth, date, entry.note, entry.createdAt, surfaces, source, cents, status, providerId, completedLineId);
     if (source === 'chart' && status === 'done') entry.pendingCharge = true;
     return entry;
   }
@@ -333,16 +355,31 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
         note: body.note, label: procedure.label, providerId: body.providerId || null },
       { source: 'chart', unitCents: procedure.priceCents, status: body.status ?? 'done' });
     },
-    // Annulla con motivazione una prestazione inserita in Cartella e non ancora addebitata.
+    // Annulla con motivazione una prestazione non ancora addebitata: inserita in Cartella oppure registrata
+    // dal completamento della visita. In questo caso la riga del piano torna da eseguire e l'addebito in attesa sparisce.
     voidProcedure(patientId, id, body, actor) {
       const reason = clinicalText(body?.reason ?? '', 'Motivo', 300);
       if (!reason) throw new TypeError('Indica il motivo dell’annullamento della prestazione.');
       const current = procedureState.get(patientId, id);
       if (!current) return 'missing';
       if (current.voidedAt) return 'voided-already';
-      if (current.source !== 'chart') return 'not-editable';
       if (current.chargeId) return 'charged';
-      voidProcedureRow.run(new Date().toISOString(), reason, actor?.name ?? 'Demo locale', patientId, id);
+      if (current.source === 'visit') {
+        const line = visitLineState(current.completedLineId);
+        if (line !== 'open') return line;
+      } else if (current.source !== 'chart') {
+        return 'not-editable';
+      }
+      db.exec('SAVEPOINT void_procedure');
+      try {
+        if (current.source === 'visit') completedLine('remove').run(current.completedLineId);
+        voidProcedureRow.run(new Date().toISOString(), reason, actor?.name ?? 'Demo locale', patientId, id);
+        db.exec('RELEASE void_procedure');
+      } catch (error) {
+        db.exec('ROLLBACK TO void_procedure');
+        db.exec('RELEASE void_procedure');
+        throw error;
+      }
       return 'voided';
     },
   };

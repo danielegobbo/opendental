@@ -1,7 +1,7 @@
-import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { permissionsFor } from './permissions.mjs';
-import { AuthHttpError, createSessionStore, expires, sessionLifetime } from './session.mjs';
+import { AuthHttpError, createSessionStore, expires, memorySessions, sessionLifetime } from './session.mjs';
 import { base32Decode, totpSecretPattern, verifyTotp } from './totp.mjs';
 
 const derive = promisify(scrypt);
@@ -53,6 +53,8 @@ function readAccounts(accounts, requireMfa) {
       salt: Buffer.from(hash[1], 'hex'),
       key: Buffer.from(hash[2], 'hex'),
       ...(totpSecret && { totp: base32Decode(totpSecret) }),
+      // Impronta delle credenziali: cambiando password o segreto TOTP nel file, le sessioni aperte decadono.
+      credential: createHash('sha256').update(passwordHash + '|' + (totpSecret ?? '')).digest('base64url').slice(0, 22),
     });
   }
   return users;
@@ -60,8 +62,15 @@ function readAccounts(accounts, requireMfa) {
 
 export function createLocalAuth(accounts, { now = Date.now, idleTimeout, requireMfa = false, sessionBackend } = {}) {
   const users = readAccounts(accounts, requireMfa);
-  const sessions = createSessionStore({ name: 'odw-local-session', secure: false, now, idleTimeout, backend: sessionBackend });
-  const usedSteps = new Map();
+  const backend = sessionBackend ?? memorySessions();
+  const sessions = createSessionStore({ name: 'odw-local-session', secure: false, now, idleTimeout, backend });
+  // Ultimo passo TOTP usato per account, nello stesso archivio delle sessioni: con SQLite vale anche dopo un riavvio.
+  const totpScope = 'odw-local-totp';
+  const lastStep = username => backend.get(totpScope, username)?.user?.step;
+  const saveStep = (username, step, at) => {
+    backend.purge(totpScope, at);
+    backend.set(totpScope, username, { user: { step }, expiresAt: at + 10 * 60_000, lastSeen: at });
+  };
   const attempts = new Map();
   const unknownAccount = { salt: randomBytes(16), key: randomBytes(64) };
   let inFlight = 0;
@@ -107,15 +116,15 @@ export function createLocalAuth(accounts, { now = Date.now, idleTimeout, require
         if (code === undefined || code === '') {
           throw new AuthHttpError(401, 'Inserisci il codice di verifica.', { mfaRequired: true });
         }
-        const step = verifyTotp(account.totp, typeof code === 'string' ? code.trim() : '', now(), usedSteps.get(normalized));
+        const step = verifyTotp(account.totp, typeof code === 'string' ? code.trim() : '', now(), lastStep(normalized));
         if (step === null) throw new AuthHttpError(401, 'Codice di verifica non valido.', { mfaRequired: true });
-        usedSteps.set(normalized, step);
+        saveStep(normalized, step, now());
       }
       if (attempts.get(key) === attempt) attempts.delete(key);
       const accountCounter = attempts.get(accountKey);
       if (accountCounter) accountCounter.count = Math.max(0, accountCounter.count - 1);
       const issuedAt = now();
-      sessions.start(request, response, account.user, issuedAt + sessionLifetime, issuedAt);
+      sessions.start(request, response, { ...account.user, credential: account.credential }, issuedAt + sessionLifetime, issuedAt);
       response.writeHead(204).end();
       return account.user;
     } finally {
@@ -128,5 +137,17 @@ export function createLocalAuth(accounts, { now = Date.now, idleTimeout, require
     response.writeHead(204).end();
   }
 
-  return { login, session: sessions.session, timing: sessions.timing, logout };
+  // La sessione salvata vale solo se l'account esiste ancora con le stesse credenziali; nome e ruoli sono quelli attuali del file.
+  function session(request) {
+    const saved = sessions.session(request);
+    if (!saved) return null;
+    const account = typeof saved.sub === 'string' && saved.sub.startsWith('local:') ? users.get(saved.sub.slice(6)) : undefined;
+    if (!account || saved.credential !== account.credential) {
+      sessions.drop(request);
+      return null;
+    }
+    return account.user;
+  }
+
+  return { login, session, timing: sessions.timing, logout };
 }

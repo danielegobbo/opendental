@@ -618,7 +618,7 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     const note = insuranceText(body.note, scheduling ? 'Nota del sollecito' : 'Esito del sollecito', 300, true);
     if (scheduling) {
       requireDate(body.dueDate);
-      if (body.dueDate < now.slice(0, 10)) throw new TypeError('La scadenza del sollecito deve essere oggi o successiva.');
+      if (body.dueDate < studioClock(db).today()) throw new TypeError('La scadenza del sollecito deve essere oggi o successiva.');
     }
     return write(() => {
       const claim = readClaim.get(patientId, claimId);
@@ -652,6 +652,8 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
         if (!account) throw new Error('Contabilità non disponibile per registrare il pagamento.');
         const label = ('Pagamento assicurazione · ' + claim.insurer).slice(0, 120);
         paymentEntryId = account.recordInsurancePayment(patientId, { amountCents: paidCents, date: body.date, label }).id;
+        // Il pagamento della compagnia copre gli addebiti della pratica, come le prestazioni collegate in Open Dental.
+        account.allocations?.allocateInOrder(patientId, paymentEntryId, claimEntries.all(claimId).map(row => row.entryId));
       }
       const changed = changeClaim.run(to, body.action === 'send' ? now : null, ['send'].includes(body.action) ? null : now,
         paidCents, paymentEntryId, patientId, claimId, body.version, from).changes;

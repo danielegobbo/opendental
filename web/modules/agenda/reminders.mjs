@@ -33,21 +33,33 @@ export function attachReminders(db, { write, getAppointment, confirmations, getP
     phone = excluded.phone, language = excluded.language, keep_on_move = excluded.keep_on_move,
     state = 'pending', attempts = 0, retry_minute = 0`);
   const remove = db.prepare('DELETE FROM agenda_reminders WHERE appointment_id = ?');
-  const due = db.prepare(`
+  // Preparata al primo invio, quando l'anagrafica è collegata: esclude consenso negato e decesso.
+  let dueQuery;
+  const dueSql = `
     SELECT r.token, r.start_minute AS startMinute, r.phone, r.language, r.attempts
     FROM agenda_reminders r JOIN appointments a ON a.id = r.appointment_id
     WHERE r.state IN ('pending', 'sending') AND r.attempts < 5 AND r.retry_minute <= ?
       AND a.status = 'scheduled' AND a.completed_at IS NULL AND a.start_minute = r.start_minute
       AND r.start_minute > ? AND r.start_minute - r.lead_minutes <= ?
       AND COALESCE((SELECT status FROM appointment_confirmation_events WHERE appointment_id = a.id ORDER BY id DESC LIMIT 1), '') <> 'confirmed'
+      AND NOT EXISTS (SELECT 1 FROM patient_registration g WHERE g.patient_id = a.patient_id
+        AND (g.consent_sms = 'no' OR COALESCE(g.deceased_on, '') <> ''))
     ORDER BY r.start_minute LIMIT 1
-  `);
+  `;
+  const due = { get: (...args) => (dueQuery ??= db.prepare(dueSql)).get(...args) };
   const claim = db.prepare(`UPDATE agenda_reminders SET state = 'sending', attempts = attempts + 1, retry_minute = ? WHERE token = ?`);
   const finish = db.prepare(`UPDATE agenda_reminders SET state = ?, retry_minute = ? WHERE token = ? AND state = 'sending'`);
   const expireLease = db.prepare(`UPDATE agenda_reminders SET state = 'failed' WHERE state = 'sending' AND attempts >= 5 AND retry_minute <= ?`);
   const markConfirmed = db.prepare(`UPDATE agenda_reminders SET state = 'confirmed' WHERE token = ?`);
-  const visit = db.prepare(`SELECT a.status, a.start_minute AS startMinute, p.id AS patientId, p.phone FROM appointments a
-    JOIN patients p ON p.id = a.patient_id WHERE a.id = ? AND a.completed_at IS NULL`);
+  // Preparata al primo uso: l'anagrafica con consensi e decesso si collega dopo i promemoria.
+  let visitQuery;
+  const visit = {
+    get: id => (visitQuery ??= db.prepare(`SELECT a.status, a.start_minute AS startMinute, p.id AS patientId, p.phone,
+        COALESCE(r.consent_sms, '') AS consentSms, COALESCE(r.deceased_on, '') AS deceasedOn
+      FROM appointments a JOIN patients p ON p.id = a.patient_id
+      LEFT JOIN patient_registration r ON r.patient_id = p.id
+      WHERE a.id = ? AND a.completed_at IS NULL`)).get(id),
+  };
 
   function status(id) {
     const row = byId.get(id);
@@ -72,6 +84,9 @@ export function attachReminders(db, { write, getAppointment, confirmations, getP
       if (!current || current.status !== 'scheduled' || current.startMinute <= now) {
         throw new AvailabilityError(409, 'Scegli un appuntamento futuro.');
       }
+      // Il consenso dichiarato nella richiesta non supera un rifiuto registrato in anagrafica.
+      if (current.consentSms === 'no') throw new AvailabilityError(409, 'Il paziente ha negato il consenso agli SMS in anagrafica.');
+      if (current.deceasedOn) throw new AvailabilityError(409, 'Il paziente risulta deceduto.');
       const phone = current.phone.replace(/[ ().-]/g, '');
       if (!/^\+[1-9]\d{6,14}$/.test(phone)) throw new AvailabilityError(400, 'Il paziente deve avere un numero in formato internazionale.');
       const previous = byId.get(id);

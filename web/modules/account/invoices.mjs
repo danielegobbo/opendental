@@ -71,6 +71,13 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
       }
     });
   }
+  // Data della nota di credito: giorno dello studio all'annullamento (le note precedenti usano la data UTC registrata).
+  if (!invoiceColumns.has('credit_date')) {
+    write(() => {
+      db.exec('ALTER TABLE account_invoices ADD COLUMN credit_date TEXT');
+      db.exec('UPDATE account_invoices SET credit_date = substr(voided_at, 1, 10) WHERE voided_at IS NOT NULL');
+    });
+  }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS account_invoices_credit ON account_invoices (credit_number) WHERE credit_number IS NOT NULL');
   const invoiceable = db.prepare(`
     SELECT e.id, e.date, e.label, e.amount_cents AS amountCents FROM account_entries e
@@ -82,14 +89,14 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
   const readInvoices = db.prepare(`SELECT id, number, date, total_cents AS totalCents, holder_name AS holderName,
     holder_tax_code AS holderTaxCode, holder_address AS holderAddress, holder_street AS holderStreet,
     holder_postal_code AS holderPostalCode, holder_city AS holderCity, holder_country AS holderCountry, note, created_at AS createdAt, voided_at AS voidedAt,
-    void_reason AS voidReason, credit_number AS creditNumber, version FROM account_invoices WHERE patient_id = ?
+    void_reason AS voidReason, credit_number AS creditNumber, credit_date AS creditDate, version FROM account_invoices WHERE patient_id = ?
     ORDER BY date DESC, LENGTH(number) DESC, number DESC`);
   const readLines = db.prepare(`SELECT entry_id AS entryId, date, label, amount_cents AS amountCents
     FROM account_invoice_lines WHERE invoice_id = ? ORDER BY position`);
   const lastNumber = db.prepare('SELECT number, date FROM account_invoices WHERE number LIKE ? ORDER BY LENGTH(number) DESC, number DESC LIMIT 1');
   const lastCredit = db.prepare(`SELECT credit_number AS number FROM account_invoices WHERE credit_number LIKE ?
     ORDER BY LENGTH(credit_number) DESC, credit_number DESC LIMIT 1`);
-  const setCredit = db.prepare('UPDATE account_invoices SET credit_number = ? WHERE id = ?');
+  const setCredit = db.prepare('UPDATE account_invoices SET credit_number = ?, credit_date = ? WHERE id = ?');
   let holder;
   const holderSql = `SELECT p.first_name || ' ' || p.last_name AS name,
     TRIM(COALESCE(r.address, '') || ' ' || COALESCE(r.postal_code, '') || ' ' || COALESCE(r.city, '')) AS address,
@@ -106,10 +113,11 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
 
   function list(patientId) {
     return {
-      invoices: readInvoices.all(patientId).map(({ voidedAt, voidReason, creditNumber, ...row }) => ({
+      invoices: readInvoices.all(patientId).map(({ voidedAt, voidReason, creditNumber, creditDate, ...row }) => ({
         ...row, lines: readLines.all(row.id).map(line => ({ ...line })),
         ...(voidedAt !== null && { voidedAt, voidReason }),
         ...(creditNumber !== null && { creditNumber }),
+        ...(creditDate !== null && { creditDate }),
       })),
       invoiceable: invoiceable.all(patientId).map(row => ({ ...row })),
     };
@@ -173,9 +181,10 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
         return exists.get(patientId, invoiceId) ? 'stale' : 'missing';
       }
       // Numerazione delle note di credito per anno della data dello studio, non dell'istante UTC.
-      const prefix = 'NC-' + today().slice(0, 4) + '-';
+      const creditDate = today();
+      const prefix = 'NC-' + creditDate.slice(0, 4) + '-';
       const last = lastCredit.get(prefix + '%')?.number;
-      setCredit.run(prefix + String((last ? Number(last.slice(prefix.length)) : 0) + 1).padStart(5, '0'), invoiceId);
+      setCredit.run(prefix + String((last ? Number(last.slice(prefix.length)) : 0) + 1).padStart(5, '0'), creditDate, invoiceId);
       return 'voided';
     });
   }

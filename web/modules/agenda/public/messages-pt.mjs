@@ -654,6 +654,8 @@ export const portuguese = {
   "Gateway SMS non configurato.": "Serviço de SMS por configurar.",
   "Indica da 1 a 168 ore e registra il consenso del paziente.": "Indique entre 1 e 168 horas e registe o consentimento do paciente.",
   "Il paziente deve avere un numero in formato internazionale.": "O paciente precisa de um número de telefone em formato internacional.",
+  "Il paziente ha negato il consenso agli SMS in anagrafica.": "O paciente recusou o consentimento para SMS na ficha.",
+  "Il paziente risulta deceduto.": "O paciente consta como falecido.",
   "Scegli un appuntamento futuro.": "Escolha uma marcação futura.",
   "Conferma appuntamento": "Confirmar marcação",
   "Conferma la visita": "Confirmar a marcação",

@@ -311,7 +311,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     COALESCE(p.phone, '') AS phone, COALESCE(r.email, '') AS email, COALESCE(r.address, '') AS address, COALESCE(r.city, '') AS city,
     COALESCE(r.postal_code, '') AS postalCode, COALESCE(r.country, '') AS country, COALESCE(r.reference, '') AS reference
     FROM patients p LEFT JOIN patient_registration r ON r.patient_id = p.id
-    WHERE r.archived_at IS NULL ORDER BY p.last_name, p.first_name LIMIT 10000`);
+    WHERE r.archived_at IS NULL ORDER BY p.last_name, p.first_name`);
   function importPatients(rows, { apply = false, actor } = {}) {
     const run = () => {
       const seen = new Set();

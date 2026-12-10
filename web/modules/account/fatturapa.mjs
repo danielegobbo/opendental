@@ -90,7 +90,7 @@ export function fatturaPaXml(invoice, studio, { credit = false } = {}) {
   const customer = customerFor(invoice);
   const total = invoice.lines.reduce((sum, line) => sum + line.amountCents, 0);
   const number = documentNumber(invoice, credit);
-  const date = credit ? invoice.voidedAt.slice(0, 10) : invoice.date;
+  const date = credit ? invoice.creditDate ?? invoice.voidedAt.slice(0, 10) : invoice.date;
   const causale = credit ? 'Storno della fattura ' + invoice.number + ': ' + clean(invoice.voidReason, 150) : clean(invoice.note, 200);
   const general = [
     tag('TipoDocumento', credit ? 'TD04' : 'TD01'), tag('Divisa', 'EUR'), tag('Data', date), tag('Numero', number),

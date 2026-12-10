@@ -165,8 +165,10 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
       }
       for (const { position, code, tooth, surfaces = '', quantity, unitCents, label } of lines) {
         const description = label ?? account.findActiveProcedure(code)?.label ?? code;
-        clinical.recordProcedure(visit.patientId, { code, label: description, tooth, surfaces, quantity, date, providerId: visit.providerId ?? null });
-        recordCompleted.run(randomUUID(), id, planId, position, code, description, date, quantity, unitCents);
+        const lineId = randomUUID();
+        recordCompleted.run(lineId, id, planId, position, code, description, date, quantity, unitCents);
+        clinical.recordProcedure(visit.patientId, { code, label: description, tooth, surfaces, quantity, date, providerId: visit.providerId ?? null },
+          { completedLineId: lineId });
       }
       completeVisit.run(new Date().toISOString(), id);
       return detail(id);

@@ -132,11 +132,17 @@ export function createSessionStore({ name, secure = true, now, idleTimeout = def
     return { expiresAt: record.expiresAt, idleExpiresAt: Math.min(record.expiresAt, record.lastSeen + idleTimeout), idleTimeout };
   }
 
+  // Chiude la sessione senza risposta: account rimosso o credenziali cambiate.
+  function drop(request) {
+    const key = cookieKey(request, name);
+    if (key) backend.delete(name, key);
+  }
+
   function clear(request, response) {
     const key = cookieKey(request, name);
     if (key) backend.delete(name, key);
     setCookie(response, name, '', 0, secure);
   }
 
-  return { start, session, clear, timing };
+  return { start, session, clear, drop, timing };
 }

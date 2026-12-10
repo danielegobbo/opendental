@@ -62,8 +62,27 @@ export function attachAllocations(db, write, { lockDate = () => null } = {}) {
     });
   }
 
+  // Imputa un pagamento agli addebiti indicati, nell'ordine, fino al residuo di ciascuno (pagamento di una pratica).
+  // Chiamata nella transazione del chiamante; salta addebiti stornati o di altri pazienti.
+  function allocateInOrder(patientId, paymentId, debitIds) {
+    const payment = entry.get(patientId, paymentId);
+    if (payment?.kind !== 'payment') return 0;
+    let left = payment.amount - paid.get(paymentId).total;
+    for (const debitId of debitIds) {
+      if (left <= 0) break;
+      const debit = entry.get(patientId, debitId);
+      if (debit?.kind !== 'debit' || debit.reversesId !== null || debit.reversed) continue;
+      const open = debit.amount - received.get(debitId).total;
+      const amount = Math.min(open, left);
+      if (amount <= 0) continue;
+      put.run(paymentId, debitId, (current.get(paymentId, debitId)?.amount ?? 0) + amount);
+      left -= amount;
+    }
+    return payment.amount - left;
+  }
+
   // Chiamata nella transazione dello storno: il movimento stornato non copre più né riceve imputazioni.
   const release = entryId => releaseEntry.run(entryId, entryId).changes;
 
-  return { apply, release, list: patientId => list.all(patientId) };
+  return { apply, allocateInOrder, release, list: patientId => list.all(patientId) };
 }

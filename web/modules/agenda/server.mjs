@@ -946,7 +946,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const outcome = applyInput(() => store.clinical.voidProcedure(id, procedureId, body, user));
         if (outcome === 'missing') throw new HttpError(404, 'Prestazione non trovata.');
         if (outcome === 'charged') throw new HttpError(409, 'La prestazione è già addebitata: storna prima l’addebito in Contabilità.');
-        if (outcome === 'not-editable') throw new HttpError(409, 'La prestazione viene da una visita completata o da un’importazione e non si annulla dalla Cartella.');
+        if (outcome === 'not-editable') throw new HttpError(409, 'La prestazione viene da un’importazione o da una visita registrata prima del collegamento al piano e non si annulla dalla Cartella.');
         if (outcome === 'voided-already') throw new HttpError(409, 'La prestazione è già annullata.');
         json(response, 200, clinicalChart(id));
         return;
