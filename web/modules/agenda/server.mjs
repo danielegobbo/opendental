@@ -87,6 +87,7 @@ const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const patientPath = new RegExp('^/api/patients/(' + uuid + ')$');
 const patientStatusPath = new RegExp('^/api/patients/(' + uuid + ')/registration-status$');
 const patientDuplicatesPath = new RegExp('^/api/patients/(' + uuid + ')/duplicates$');
+const patientMergePath = new RegExp('^/api/patients/(' + uuid + ')/merge$');
 const patientHouseholdPath = new RegExp('^/api/patients/(' + uuid + ')/household$');
 const lettersPath = new RegExp('^/api/patients/(' + uuid + ')/letters$');
 const patientAlertsPath = new RegExp('^/api/patients/(' + uuid + ')/alerts(?:/(' + uuid + '))?$');
@@ -434,7 +435,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       const authenticated = Boolean(auth) || bearer !== undefined;
       const permissions = authenticated
         ? permissionsFor(user?.roles ?? [])
-        : permissionsFor(['reception', 'clinico', 'contabilita', 'esportazione']);
+        : [...permissionsFor(['reception', 'clinico', 'contabilita', 'esportazione']), 'patients:merge'];
       const chairs = store.studio.operatories.list();
       const operatoryIds = chairs.map(chair => chair.id);
       const agendaOperatories = () => chairs.map(({ id, name }, index) => ({ id, name: name || translate(language, 'Poltrona {0}', index + 1) }));
@@ -1697,6 +1698,28 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           if (typeof primaryId !== 'string' || !recordId.test(primaryId)) throw new HttpError(400, 'Seleziona un altro paziente.');
           const patient = store.patientRegistry.linkDuplicate(id, registrationVersion(version), primaryId, user);
           json(response, 200, { patient });
+          return;
+        }
+        throw new HttpError(405, 'Metodo non supportato.');
+      }
+
+      // Unione di una scheda duplicata: anteprima (GET ?into=) e conferma (POST) con le versioni delle due schede.
+      const mergeMatch = patientMergePath.exec(url.pathname);
+      if (mergeMatch) {
+        const [, id] = mergeMatch;
+        if (method === 'GET') {
+          const into = url.searchParams.get('into') ?? '';
+          if (!recordId.test(into)) throw new HttpError(400, 'Seleziona la scheda di destinazione.');
+          json(response, 200, store.patientMerge.preview(id, into));
+          return;
+        }
+        if (method === 'POST') {
+          const { targetId, version, targetVersion } = await parseBody(request);
+          if (typeof targetId !== 'string' || !recordId.test(targetId)) throw new HttpError(400, 'Seleziona la scheda di destinazione.');
+          const result = store.patientMerge.merge(id, registrationVersion(version), targetId, registrationVersion(targetVersion), user);
+          response.auditChanges = { mergedInto: [null, targetId],
+            ...Object.fromEntries(Object.entries(result.moved).map(([table, total]) => [table, [total, 0]])) };
+          json(response, 200, result);
           return;
         }
         throw new HttpError(405, 'Metodo non supportato.');

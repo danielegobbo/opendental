@@ -510,6 +510,19 @@
       </div>
     </form>
   </dialog>
+  <dialog id="patient-merge-dialog" aria-labelledby="patient-merge-title">
+    <form>
+      <h2 id="patient-merge-title">Unisci schede duplicate</h2>
+      <p class="muted" id="patient-merge-context"></p>
+      <ul id="patient-merge-list" class="patient-relationship-list"></ul>
+      <p class="muted" id="patient-merge-filled" hidden></p>
+      <p class="feedback error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" data-close>Chiudi</button>
+        <button type="submit" class="primary" data-save>Unisci schede</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="patient-relationship-dialog" aria-labelledby="patient-relationship-title">
     <form>
       <h2 id="patient-relationship-title">Aggiungi collegamento</h2>

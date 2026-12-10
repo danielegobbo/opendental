@@ -23,6 +23,7 @@ import { attachPatientStore } from '../patients/store.mjs';
 import { attachPatientRegistry, PatientError } from '../patients/registry.mjs';
 import { attachPatientRelationships } from '../patients/relationships.mjs';
 import { attachPatientHouseholds } from '../patients/households.mjs';
+import { attachPatientMerge } from '../patients/merge.mjs';
 import { placementConflicts } from './placement.mjs';
 import { attachTreatmentWorkflow } from './treatment-workflow.mjs';
 import { attachConfirmations } from './confirmations.mjs';
@@ -360,7 +361,9 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
   }
 
   const householdAccount = attachHouseholdAccount(db);
-  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, clinical, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
+  // Dopo tutti i moduli: l'unione dei pazienti legge dallo schema le tabelle collegate ai pazienti.
+  const patientMerge = attachPatientMerge(db, { write, registry: patientRegistry, clinical });
+  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
     audit, apiTokens, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
     list, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

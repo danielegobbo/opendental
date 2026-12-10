@@ -796,6 +796,7 @@ function startAgenda(session) {
   if (allowed.has('patients:read')) patientPanel = mountPatients({
     request,
     canWrite: allowed.has('patients:write'),
+    canMerge: allowed.has('patients:merge'),
     onModule(module) { if (allowed.has(module + ':read')) showModule(module); },
     onRegistrationChanged: () => { if (allowed.has('agenda:read')) loadAgenda(lastDate); },
     onSelect(patient) {

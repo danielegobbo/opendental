@@ -36,9 +36,23 @@ const changeLabels = {
   'relationship-added': 'Collegamento aggiunto', 'relationship-updated': 'Collegamento aggiornato',
   'relationship-removed': 'Collegamento rimosso',
   'duplicate-linked': 'Scheda collegata come duplicato', 'duplicate-received': 'Duplicato collegato alla scheda',
+  'merged-into': 'Scheda unita a un’altra', 'merge-received': 'Dati uniti da una scheda duplicata',
   'household-created': 'Nucleo familiare creato', 'household-joined': 'Aggiunta al nucleo familiare',
   'household-left': 'Rimozione dal nucleo familiare', 'household-updated': 'Nucleo familiare aggiornato',
   'household-contact-changed': 'Referente del nucleo aggiornato',
+};
+
+// Dati spostati dall'unione delle schede, per tabella dell'archivio.
+const mergeLabels = {
+  appointments: 'Appuntamenti', agenda_waitlist: 'Lista d’attesa', account_entries: 'Movimenti contabili',
+  account_invoices: 'Fatture', account_payment_plans: 'Piani di pagamento', clinical_profiles: 'Anamnesi',
+  clinical_notes: 'Note cliniche', clinical_procedures: 'Prestazioni', clinical_medications: 'Farmaci in uso',
+  clinical_prescriptions: 'Prescrizioni', clinical_problems: 'Problemi clinici', clinical_teeth: 'Stato dei denti',
+  clinical_tooth_events: 'Storico dei denti', perio_exams: 'Parodontogrammi', treatment_plans: 'Piani di cura',
+  patient_documents: 'Documenti e immagini', patient_document_mounts: 'Montaggi radiografici',
+  patient_consents: 'Consensi firmati', patient_insurance: 'Coperture assicurative', insurance_claims: 'Pratiche assicurative',
+  patient_recalls: 'Richiami', patient_communications: 'Comunicazioni', patient_alerts: 'Avvisi',
+  patient_relationships: 'Familiari, tutori e contatti', patient_household_members: 'Nucleo familiare',
 };
 
 function summary(patient) {
@@ -51,7 +65,7 @@ function message(element, value = '') {
   element.hidden = !value;
 }
 
-export function mountPatients({ request, canWrite, onSelect, onAppointment, onRegistrationChanged, onModule }) {
+export function mountPatients({ request, canWrite, canMerge = false, onSelect, onAppointment, onRegistrationChanged, onModule }) {
   const search = document.querySelector('#patient-search');
   const query = document.querySelector('#patient-query');
   const filter = document.querySelector('#patient-search-filter');
@@ -92,6 +106,15 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
   const statusError = statusDialog.querySelector('[role="alert"]');
   const statusSave = statusDialog.querySelector('[data-save]');
   const statusClose = statusDialog.querySelector('[data-close]');
+  const mergeDialog = document.querySelector('#patient-merge-dialog');
+  const mergeForm = mergeDialog.querySelector('form');
+  const mergeContext = mergeDialog.querySelector('#patient-merge-context');
+  const mergeList = mergeDialog.querySelector('#patient-merge-list');
+  const mergeFilled = mergeDialog.querySelector('#patient-merge-filled');
+  const mergeError = mergeDialog.querySelector('[role="alert"]');
+  const mergeSave = mergeDialog.querySelector('[data-save]');
+  const mergeClose = mergeDialog.querySelector('[data-close]');
+  let mergePlan;
   const relationships = mountPatientRelationships({
     request, canWrite, onSelect: select, refresh: id => selectedId === id ? select(id) : undefined,
   });
@@ -194,6 +217,7 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
       name.textContent = fullName(patient);
       const address = [patient.address, patient.postalCode, patient.city, patient.country].filter(Boolean).join(', ');
       details.textContent = [
+        patient.mergedAt && t('Unita a un’altra scheda il {0}', dateTime.format(new Date(patient.mergedAt))),
         patient.deceasedOn && t('Deceduto il {0}', formatBirthDate(patient.deceasedOn)),
         patient.archivedAt && t('Archiviato'),
         patient.reference && t('Numero scheda: {0}', patient.reference),
@@ -223,9 +247,10 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
       context.hidden = recall.hidden && insurance.hidden && balance.hidden;
       actions.hidden = !canWrite;
       status.textContent = t(patient.archivedAt ? 'Riattiva paziente' : 'Archivia paziente');
+      status.hidden = Boolean(patient.mergedAt);
       primaryPanel.hidden = !profile.primaryPatient;
       if (profile.primaryPatient) primaryOpen.textContent = t('Apri scheda principale di {0}', fullName(profile.primaryPatient));
-      review.hidden = !canWrite;
+      review.hidden = !canWrite || Boolean(patient.mergedAt);
       if (review.open) loadDuplicates();
       relationships.render(id, profile.relationships);
       households.render(patient, profile.household);
@@ -281,6 +306,13 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
           link.textContent = t('Collega come duplicato');
           link.addEventListener('click', () => openStatus(duplicate));
           buttons.append(link);
+        }
+        if (canMerge && !duplicate.archivedAt) {
+          const merge = document.createElement('button');
+          merge.type = 'button';
+          merge.textContent = t('Unisci in questa scheda');
+          merge.addEventListener('click', () => openMerge(duplicate));
+          buttons.append(merge);
         }
         row.append(buttons);
         reviewList.append(row);
@@ -424,6 +456,67 @@ export function mountPatients({ request, canWrite, onSelect, onAppointment, onRe
     } finally {
       statusSave.disabled = false;
       statusClose.disabled = false;
+    }
+  });
+
+  // Unione: anteprima dei dati spostati, poi conferma con le versioni lette nell'anteprima.
+  async function openMerge(target) {
+    if (!selectedPatient || !canMerge) return;
+    const source = selectedPatient;
+    mergePlan = undefined;
+    mergeContext.textContent = t('Caricamento anteprima…');
+    mergeList.replaceChildren();
+    mergeFilled.hidden = true;
+    message(mergeError);
+    mergeSave.disabled = true;
+    mergeDialog.showModal();
+    try {
+      const plan = await request('/api/patients/' + source.id + '/merge?' + new URLSearchParams({ into: target.id }));
+      if (!mergeDialog.open || selectedPatient?.id !== source.id) return;
+      mergePlan = plan;
+      mergeContext.textContent = t('Unire la scheda di {0} in quella di {1}? I dati elencati passano alla scheda di destinazione; la scheda unita resta archiviata e non può essere riattivata. L’operazione non è reversibile.',
+        summary(plan.source), summary(plan.target));
+      const rows = Object.entries(plan.moved).map(([table, total]) => {
+        const item = document.createElement('li');
+        item.textContent = t(mergeLabels[table] ?? 'Altri dati') + ': ' + total;
+        return item;
+      });
+      if (!rows.length) {
+        const item = document.createElement('li');
+        item.textContent = t('Nessun dato collegato da spostare.');
+        rows.push(item);
+      }
+      mergeList.replaceChildren(...rows);
+      mergeFilled.hidden = !plan.filled.length;
+      mergeFilled.textContent = t('Campi vuoti completati nella destinazione: {0}', plan.filled.map(key => t(fieldLabels[key] ?? key)).join(', '));
+      if (plan.blockers.length) message(mergeError, plan.blockers.join(' '));
+      mergeSave.disabled = plan.blockers.length > 0;
+    } catch (failure) {
+      mergeContext.textContent = '';
+      message(mergeError, failure.message);
+    }
+  }
+  mergeClose.addEventListener('click', () => mergeDialog.close());
+  mergeDialog.addEventListener('cancel', event => { if (mergeClose.disabled) event.preventDefault(); });
+  mergeForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (mergeSave.disabled || !mergePlan) return;
+    const { source, target } = mergePlan;
+    mergeSave.disabled = true;
+    mergeClose.disabled = true;
+    message(mergeError);
+    try {
+      await request('/api/patients/' + source.id + '/merge', {
+        method: 'POST', body: { targetId: target.id, version: source.version, targetVersion: target.version },
+      });
+      mergeDialog.close();
+      await Promise.all([select(target.id), loadResults()]);
+      onRegistrationChanged();
+    } catch (failure) {
+      message(mergeError, failure.message);
+      mergeSave.disabled = false;
+    } finally {
+      mergeClose.disabled = false;
     }
   });
 

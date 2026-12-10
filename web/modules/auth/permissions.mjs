@@ -3,7 +3,8 @@ const roles = new Map([
   ['clinico', ['patients:read', 'agenda:read', 'clinical:read', 'clinical:write', 'treatment:read', 'treatment:write',
     'documents:read', 'documents:write', 'workflow:read', 'workflow:write']],
   ['contabilita', ['patients:read', 'account:read', 'account:write', 'insurance:read', 'insurance:write', 'reports:read']],
-  ['amministratore', ['audit:read', 'tables:read', 'tables:write']],
+  // L'unione delle schede sposta dati clinici e contabili: permesso distinto, come in Open Dental.
+  ['amministratore', ['audit:read', 'tables:read', 'tables:write', 'patients:merge']],
   ['esportazione', ['patients:read', 'exchange:read', 'exchange:write']],
 ]);
 
@@ -19,6 +20,7 @@ export const agendaAvailabilityPath = new RegExp('^/api/tables/agenda(?:/(provid
 export const agendaWaitlistPath = new RegExp('^/api/agenda/waitlist(?:/(' + id + '))?$');
 export const agendaViewsPath = new RegExp('^/api/agenda/views(?:/(' + id + '))?$');
 const resourceRules = [
+  [new RegExp(patient + '/merge$'), 'patients', 'merge'],
   [new RegExp('^/api/patients(?:/' + id + ')?$'), 'patients'],
   [new RegExp(patient + '/(?:registration-status|duplicates|household|relationships(?:/' + id + ')?|alerts(?:/' + id + ')?)$'), 'patients'],
   [new RegExp('^/api/agenda(?:/' + id + ')?$'), 'agenda'],
@@ -60,6 +62,7 @@ export function apiRule(path, method) {
   const match = resourceRules.find(([pattern]) => pattern.test(path));
   if (!match) return null;
   const resource = match[1];
+  if (match[2]) return { permission: resource + ':' + match[2], targetId: firstId.exec(path)?.[1] ?? null };
   const action = method === 'GET' || /\/insurance\/(?:coordinated-)?estimate$|\/exchange\/(?:patients\/)?preview$/.test(path) ? 'read' : 'write';
   return { permission: resource + ':' + action, targetId: firstId.exec(path)?.[1] ?? null };
 }

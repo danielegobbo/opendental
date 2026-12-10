@@ -132,6 +132,8 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
         db.exec(`ALTER TABLE patient_registration ADD COLUMN ${column} TEXT NOT NULL DEFAULT '' CHECK (${column} IN ('', 'yes', 'no'))`);
       }
     }
+    // Scheda unita a un'altra: resta archiviata, senza dati collegati, e non può essere riattivata.
+    if (!columns.some(column => column.name === 'merged_at')) db.exec('ALTER TABLE patient_registration ADD COLUMN merged_at TEXT');
     db.exec('CREATE INDEX IF NOT EXISTS patient_registration_duplicate ON patient_registration(duplicate_of)');
   });
 
@@ -140,6 +142,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     COALESCE(r.deceased_on, '') AS deceasedOn`;
   const joined = 'FROM patients p LEFT JOIN patient_registration r ON r.patient_id = p.id';
   const profile = db.prepare(`SELECT ${summaryColumns}, COALESCE(r.version, 1) AS version, r.duplicate_of AS duplicateOf,
+    r.merged_at AS mergedAt,
     COALESCE(r.address, '') AS address, COALESCE(r.city, '') AS city, COALESCE(r.postal_code, '') AS postalCode,
     COALESCE(r.country, '') AS country, COALESCE(r.preferred_language, '') AS preferredLanguage,
     COALESCE(r.preferred_contact_channel, '') AS preferredContactChannel,
@@ -190,7 +193,10 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     WHERE patient_id = ? ORDER BY sequence DESC LIMIT 50`);
 
   function get(id) {
-    return profile.get(id) ?? null;
+    const patient = profile.get(id);
+    if (!patient) return null;
+    if (!patient.mergedAt) delete patient.mergedAt;
+    return patient;
   }
 
   function current(id, version) {
@@ -273,6 +279,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     return write(() => {
       const patient = current(id, version);
       if (Boolean(patient.archivedAt) === archived) return patient;
+      if (!archived && patient.mergedAt) throw new PatientError(409, 'La scheda è stata unita a un’altra e non può essere riattivata.');
       if (archived) assertCanArchive(id);
       saveExtension(patient, version + 1, archived ? new Date().toISOString() : null);
       if (!archived && patient.duplicateOf) duplicateLink.run(null, id);
@@ -284,6 +291,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   function linkDuplicate(id, version, primaryId, actor) {
     return write(() => {
       const patient = current(id, version);
+      if (patient.mergedAt) throw new PatientError(409, 'La scheda è già stata unita a un’altra.');
       const primary = get(primaryId);
       if (primary?.archivedAt || !primary || !possibleDuplicates(patient, [], primaryId).length) {
         throw new PatientError(400, 'Scegli una scheda principale attiva tra i possibili duplicati.');
@@ -341,8 +349,18 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     return apply ? write(run) : run();
   }
 
+  // Recapiti già validati copiati da una scheda unita; il chiamante tiene la transazione di scrittura.
+  function fillWithin(id, values) {
+    const previous = get(id);
+    const next = { ...previous, ...values };
+    patients.updateBase(id, next);
+    saveExtension(next, previous.version + 1, previous.archivedAt);
+    onChanged(previous, next);
+    return get(id);
+  }
+
   return {
-    get, register, update, changeStatus, linkDuplicate, event, importPatients,
+    get, register, update, changeStatus, linkDuplicate, event, importPatients, fillWithin,
     duplicateCandidates(id) {
       const patient = get(id);
       if (!patient) throw new PatientError(404, 'Paziente non trovato.');
