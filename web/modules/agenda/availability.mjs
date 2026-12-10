@@ -8,6 +8,19 @@ export class AvailabilityError extends Error {
   }
 }
 
+// Fasce dell'operatore in un pattern a slot di 5 minuti: sequenze consecutive di X, come [inizio, fine) in minuti.
+export function providerRuns(startMinute, pattern) {
+  const runs = [];
+  [...pattern].forEach((slot, index) => {
+    if (slot !== 'X') return;
+    const minute = startMinute + index * 5;
+    const last = runs.at(-1);
+    if (last && last[1] === minute) last[1] = minute + 5;
+    else runs.push([minute, minute + 5]);
+  });
+  return runs;
+}
+
 export function attachAvailability(db, write) {
   write(() => {
     db.exec(`
@@ -72,7 +85,7 @@ export function attachAvailability(db, write) {
     AND start_minute = ? AND end_minute = ? AND reason = ? AND blocking = ?`);
 
   const bookings = db.prepare(`
-    SELECT id, start_minute AS startMinute, start_minute + length(pattern) * 5 AS endMinute
+    SELECT id, start_minute AS startMinute, start_minute + length(pattern) * 5 AS endMinute, pattern, operatory_id AS operatoryId
     FROM appointments WHERE status = 'scheduled' AND completed_at IS NULL
       AND (? = provider_id OR ? = operatory_id)
       AND start_minute < ? AND start_minute + length(pattern) * 5 > ?
@@ -100,17 +113,24 @@ export function attachAvailability(db, write) {
     if (row.active !== 1) throw new AvailabilityError(409, 'L’operatore non è attivo: scegli un altro operatore.');
   }
 
+  // Turno, blocchi e sovrapposizioni dell'operatore valgono solo per gli slot X; gli slot / impegnano l'assistente e la poltrona.
   function checkProvider({ id, providerId, startMinute, pattern }, allowOverlap) {
     if (!providerId) return;
     requireProvider(providerId);
-    const end = startMinute + pattern.length * 5;
-    if (windows.all(end, startMinute).some(window => window.kind === 'block' && window.blocking && window.providerId === providerId)) {
+    const runs = providerRuns(startMinute, pattern);
+    if (!runs.length) return;
+    const start = runs[0][0];
+    const end = runs.at(-1)[1];
+    const overlaps = (from, to) => runs.some(([runStart, runEnd]) => runStart < to && runEnd > from);
+    if (windows.all(end, start).some(window => window.kind === 'block' && window.blocking && window.providerId === providerId
+      && overlaps(window.startMinute, window.endMinute))) {
       throw new AvailabilityError(409, 'L’operatore ha un blocco in questa fascia.');
     }
-    if (!covered(providerId, startMinute, end)) {
+    if (!runs.every(([runStart, runEnd]) => covered(providerId, runStart, runEnd))) {
       throw new AvailabilityError(409, 'L’appuntamento deve rientrare nel turno dell’operatore.');
     }
-    if (!allowOverlap && bookings.all(providerId, null, end, startMinute).some(booking => booking.id !== id)) {
+    if (!allowOverlap && bookings.all(providerId, null, end, start).some(booking => booking.id !== id
+      && providerRuns(booking.startMinute, booking.pattern).some(([from, to]) => overlaps(from, to)))) {
       throw new AvailabilityError(409, 'L’operatore è già occupato in questa fascia.');
     }
   }
@@ -154,7 +174,9 @@ export function attachAvailability(db, write) {
 
   function validateWindow({ kind, providerId, operatoryId, startMinute, endMinute, blocking }) {
     if (providerId) requireProvider(providerId);
-    if (kind === 'block' && blocking && bookings.all(providerId, operatoryId, endMinute, startMinute).length) {
+    if (kind === 'block' && blocking && bookings.all(providerId, operatoryId, endMinute, startMinute).some(booking =>
+      (operatoryId && booking.operatoryId === operatoryId)
+      || providerRuns(booking.startMinute, booking.pattern).some(([from, to]) => from < endMinute && to > startMinute))) {
       throw new AvailabilityError(409, 'La fascia contiene già un appuntamento.');
     }
   }
@@ -172,7 +194,7 @@ export function attachAvailability(db, write) {
     if (window.kind !== 'shift') return;
     const { providerId, startMinute, endMinute } = window;
     const wouldLoseCoverage = bookings.all(providerId, null, endMinute, startMinute)
-      .some(booking => !covered(providerId, booking.startMinute, booking.endMinute));
+      .some(booking => providerRuns(booking.startMinute, booking.pattern).some(([from, to]) => !covered(providerId, from, to)));
     if (wouldLoseCoverage) throw new AvailabilityError(409, 'Il turno copre appuntamenti già prenotati.');
   }
 

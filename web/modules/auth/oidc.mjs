@@ -40,7 +40,7 @@ function identity(claims, clientId) {
   return Object.freeze({ sub: claims.sub, name, roles: Object.freeze(roles) });
 }
 
-export async function createOidcAuth({ issuer, clientId, clientSecret, origin, requiredAcr }, { adapter, now = Date.now, idleTimeout } = {}) {
+export async function createOidcAuth({ issuer, clientId, clientSecret, origin, requiredAcr }, { adapter, now = Date.now, idleTimeout, sessionBackend } = {}) {
   const provider = httpsUrl(issuer, 'l’emittente');
   const application = httpsUrl(origin, 'l’origine pubblica');
   if (provider.pathname.includes('/.well-known/')) throw new TypeError('Configurazione OIDC: indica l’emittente senza il percorso di discovery.');
@@ -56,7 +56,7 @@ export async function createOidcAuth({ issuer, clientId, clientSecret, origin, r
   const configuration = await client.discovery(provider, clientId, { id_token_signed_response_alg: 'RS256' },
     client.ClientSecretBasic(clientSecret), { execute: [client.enableNonRepudiationChecks] });
   const attempts = new Map();
-  const sessions = createSessionStore({ name: sessionCookie, now, idleTimeout });
+  const sessions = createSessionStore({ name: sessionCookie, now, idleTimeout, backend: sessionBackend });
   const redirectUri = new URL(callbackPath, application).href;
 
   async function begin(request, response) {

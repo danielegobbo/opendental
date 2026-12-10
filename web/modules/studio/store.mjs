@@ -38,6 +38,35 @@ function requireDate(value) {
   return value;
 }
 
+// Orari di apertura: sette giorni da lunedì a domenica, ciascuno chiuso (null) oppure { start, end } in minuti locali.
+export const defaultOpeningHours = Array.from({ length: 7 }, () => ({ start: 480, end: 1080 }));
+
+export function readOpeningHours(value) {
+  if (!Array.isArray(value) || value.length !== 7) throw new TypeError('Indica gli orari di apertura per i sette giorni della settimana.');
+  return value.map(day => {
+    if (day === null) return null;
+    const { start, end } = day ?? {};
+    if (![start, end].every(minute => Number.isInteger(minute) && minute % 5 === 0) || start < 0 || end > 1440 || end <= start) {
+      throw new TypeError('Orari di apertura non validi: apertura prima della chiusura, a passi di 5 minuti.');
+    }
+    return { start, end };
+  });
+}
+
+function storedHours(text) {
+  if (!text) return defaultOpeningHours.map(day => ({ ...day }));
+  try {
+    return readOpeningHours(JSON.parse(text));
+  } catch {
+    return defaultOpeningHours.map(day => ({ ...day }));
+  }
+}
+
+// Giorno della settimana di una data AAAA-MM-GG: 0 = lunedì, 6 = domenica.
+export function weekdayIndex(date) {
+  return (new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7;
+}
+
 export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}) {
   const transaction = write ?? (operation => {
     db.exec('BEGIN IMMEDIATE');
@@ -81,6 +110,10 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
       legacyOperatories.forEach((id, index) => seed.run(id, index + 1));
     }
     db.prepare('INSERT INTO studio_settings (id, time_zone) VALUES (1, ?) ON CONFLICT (id) DO NOTHING').run(initialZone);
+    // Orari di apertura per giorno della settimana (lunedì-domenica), JSON; vuoto = valori predefiniti.
+    if (!db.prepare('PRAGMA table_info(studio_settings)').all().some(column => column.name === 'opening_hours')) {
+      db.exec("ALTER TABLE studio_settings ADD COLUMN opening_hours TEXT NOT NULL DEFAULT ''");
+    }
   });
 
   const readOperatories = db.prepare(`SELECT id, name, position, active, version FROM studio_operatories
@@ -190,12 +223,14 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
     },
   };
 
-  const readSettings = db.prepare('SELECT time_zone AS timeZone, lock_date AS lockDate, version FROM studio_settings WHERE id = 1');
-  const updateSettings = db.prepare('UPDATE studio_settings SET time_zone = ?, lock_date = ?, version = version + 1 WHERE id = 1 AND version = ?');
+  const readSettings = db.prepare(`SELECT time_zone AS timeZone, lock_date AS lockDate, opening_hours AS openingHours, version
+    FROM studio_settings WHERE id = 1`);
+  const updateSettings = db.prepare(`UPDATE studio_settings SET time_zone = ?, lock_date = ?, opening_hours = ?, version = version + 1
+    WHERE id = 1 AND version = ?`);
   const settings = {
     get() {
-      const { lockDate, ...row } = readSettings.get();
-      return { ...row, ...(lockDate !== null && { lockDate }) };
+      const { lockDate, openingHours, ...row } = readSettings.get();
+      return { ...row, ...(lockDate !== null && { lockDate }), openingHours: storedHours(openingHours) };
     },
     lockDate: () => readSettings.get().lockDate,
     save(body, { today = studioClock(db).today() } = {}) {
@@ -206,7 +241,8 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
         requireDate(lockDate);
         if (lockDate >= today) throw new TypeError('La data di blocco deve precedere la data odierna.');
       }
-      if (!updateSettings.run(body.timeZone, lockDate, version(body.version)).changes) {
+      const hours = body.openingHours === undefined ? readSettings.get().openingHours : JSON.stringify(readOpeningHours(body.openingHours));
+      if (!updateSettings.run(body.timeZone, lockDate, hours, version(body.version)).changes) {
         throw new StudioError(409, 'Le impostazioni sono cambiate. Aggiorna e riprova.');
       }
       return settings.get();

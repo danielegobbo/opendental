@@ -58,9 +58,9 @@ function readAccounts(accounts, requireMfa) {
   return users;
 }
 
-export function createLocalAuth(accounts, { now = Date.now, idleTimeout, requireMfa = false } = {}) {
+export function createLocalAuth(accounts, { now = Date.now, idleTimeout, requireMfa = false, sessionBackend } = {}) {
   const users = readAccounts(accounts, requireMfa);
-  const sessions = createSessionStore({ name: 'odw-local-session', secure: false, now, idleTimeout });
+  const sessions = createSessionStore({ name: 'odw-local-session', secure: false, now, idleTimeout, backend: sessionBackend });
   const usedSteps = new Map();
   const attempts = new Map();
   const unknownAccount = { salt: randomBytes(16), key: randomBytes(64) };

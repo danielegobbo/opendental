@@ -186,5 +186,26 @@
   border-inline-start-color: #5370a4;
 }
 
+/* Ore di chiusura dello studio: fondo tratteggiato, senza bloccare i clic sulla traccia. */
+.agenda-grid__closed {
+  position: absolute;
+  inset-inline: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(135deg, #eef0f3 0 6px, #e3e6ea 6px 12px);
+}
+
 /* Colore del tipo di appuntamento sul bordo sinistro; gli annullati mantengono il colore di stato. */
 .agenda-grid__event--typed:not(.agenda-grid__event--broken) { border-left: 6px solid var(--event-type-color); }
+
+/* Tempo dell'assistente: tratteggio sotto il testo della scheda. */
+.agenda-grid__assistant {
+  position: absolute;
+  inset-inline: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(45deg, rgb(255 255 255 / 0.55) 0 4px, transparent 4px 8px);
+}
+
+.agenda-grid__event > .agenda-grid__event-name,
+.agenda-grid__event > .agenda-grid__event-time {
+  position: relative;
+}

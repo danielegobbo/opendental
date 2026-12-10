@@ -294,3 +294,4 @@ dialog .feedback { margin-top: .8rem; }
 .unscheduled-list { display: grid; gap: .45rem; margin: .5rem 0; padding: 0; list-style: none; }
 .unscheduled-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .45rem .6rem; border: 1px solid #d6e0d9; border-radius: .4rem; }
 .unscheduled-list li span { flex: 1 1 16rem; }
+.assistant-time { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }

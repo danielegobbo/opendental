@@ -500,7 +500,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           mode,
           user: { name: user?.name ?? translate(language, 'Demo locale'), roles: user?.roles ?? [] },
           permissions,
-          studio: { timeZone },
+          studio: { timeZone, openingHours: store.studio.settings.get().openingHours },
           ...(timing && { session: {
             idleTimeoutSeconds: timing.idleTimeout / 1000,
             expiresAt: new Date(timing.expiresAt).toISOString(),
@@ -1959,8 +1959,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const appointmentId = params.get('appointmentId') || undefined;
         const chair = params.get('operatoryId') || null;
         const duration = Number(params.get('duration'));
-        const dailyStart = Number(params.get('dailyStart') ?? 480);
-        const dailyEnd = Number(params.get('dailyEnd') ?? 1080);
+        // Senza una fascia indicata vale l'orario di apertura dello studio.
+        const dailyStart = Number(params.get('dailyStart') ?? 0);
+        const dailyEnd = Number(params.get('dailyEnd') ?? 1440);
         const notBefore = Math.max(from, Math.ceil(Date.now() / 60_000));
         const notAfter = params.has('before') ? Number(params.get('before')) : to;
         if (to <= from || to - from > 31 * 1440 || !Number.isInteger(duration) || duration < 5 || duration > 540
@@ -1973,6 +1974,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const slots = store.findOpenings({
           from, to, providerId, anyProvider, appointmentId, duration, dailyStart, dailyEnd, notBefore, notAfter,
           operatoryIds: chair ? [chair] : operatoryIds, firstDate, timeZone,
+          openingHours: store.studio.settings.get().openingHours,
         });
         json(response, 200, { slots });
         return;
@@ -2135,6 +2137,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const idleTimeout = idleTimeoutFrom(process.env.OPENDENTAL_SESSION_IDLE_MINUTES);
   const mfaPolicy = process.env.OPENDENTAL_LOCAL_MFA ?? 'optional';
   if (!['optional', 'required'].includes(mfaPolicy)) throw new TypeError('OPENDENTAL_LOCAL_MFA deve valere optional o required.');
+  if (filename !== ':memory:') mkdirSync(dirname(resolve(filename)), { recursive: true, mode: 0o700 });
+  // OPENDENTAL_TIMEZONE imposta il fuso iniziale; poi vale quello salvato in Tabelle → Impostazioni dello studio.
+  const store = createAgendaStore(filename, { defaultTimeZone: process.env.OPENDENTAL_TIMEZONE || undefined });
   if (mode === 'oidc') {
     const secret = process.env.OPENDENTAL_OIDC_CLIENT_SECRET;
     if (secretPath && secret) throw new TypeError('Indica il segreto OIDC tramite una sola fonte.');
@@ -2144,18 +2149,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       clientId: process.env.OPENDENTAL_OIDC_CLIENT_ID,
       clientSecret: secretPath ? (await readFile(secretPath, 'utf8')).replace(/\r?\n$/, '') : secret,
       requiredAcr: process.env.OPENDENTAL_OIDC_ACR,
-    }, { idleTimeout });
+    }, { idleTimeout, sessionBackend: store.sessions });
   }
   if (mode === 'local') {
     if (!accountsPath) throw new TypeError('Imposta OPENDENTAL_LOCAL_ACCOUNTS sul file JSON degli account locali.');
     const accounts = (await readFile(accountsPath, 'utf8')).replace(/^\uFEFF/, '');
-    localAuth = createLocalAuth(JSON.parse(accounts), { idleTimeout, requireMfa: mfaPolicy === 'required' });
+    localAuth = createLocalAuth(JSON.parse(accounts), { idleTimeout, requireMfa: mfaPolicy === 'required', sessionBackend: store.sessions });
   }
-  if (filename !== ':memory:') mkdirSync(dirname(resolve(filename)), { recursive: true, mode: 0o700 });
   const smsEndpoint = process.env.AGENDA_SMS_ENDPOINT;
   const smsKeyPath = process.env.AGENDA_SMS_KEY_FILE;
-  // OPENDENTAL_TIMEZONE imposta il fuso iniziale; poi vale quello salvato in Tabelle → Impostazioni dello studio.
-  const store = createAgendaStore(filename, { defaultTimeZone: process.env.OPENDENTAL_TIMEZONE || undefined });
   const reminderSender = smsEndpoint || smsKeyPath ? createReminderSender({
     endpoint: smsEndpoint, key: smsKeyPath ? (await readFile(smsKeyPath, 'utf8')).trim() : undefined, publicOrigin,
     timeZone: () => store.studio.settings.get().timeZone,

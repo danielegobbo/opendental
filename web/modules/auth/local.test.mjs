@@ -123,3 +123,33 @@ test('idleTimeoutFrom reads the inactivity limit in minutes within safe bounds',
   assert.equal(idleTimeoutFrom('30'), 30 * 60_000);
   for (const value of ['4', '241', 'abc', '7.5']) assert.throws(() => idleTimeoutFrom(value), /tra 5 e 240/);
 });
+
+test('local sessions stored in the database survive a server restart', async context => {
+  const password = 'Synthetic test password';
+  const accounts = [{ username: 'reception-demo', name: 'Reception demo', roles: ['reception'], passwordHash: await hashLocalPassword(password) }];
+  const store = createAgendaStore();
+  context.after(() => store.close());
+  const start = async () => {
+    const server = createAgendaServer(store, { localAuth: createLocalAuth(accounts, { sessionBackend: store.sessions }) });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    return { server, origin: 'http://127.0.0.1:' + server.address().port };
+  };
+  const first = await start();
+  const signedIn = await fetch(first.origin + '/auth/login', { method: 'POST',
+    headers: { Origin: first.origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'reception-demo', password }) });
+  assert.equal(signedIn.status, 204);
+  const cookie = signedIn.headers.get('set-cookie').split(';')[0];
+  await new Promise(resolve => first.server.close(resolve));
+
+  // Nuova istanza dell'accesso locale sullo stesso archivio, come dopo un riavvio.
+  const second = await start();
+  context.after(() => new Promise(resolve => second.server.close(resolve)));
+  const session = await fetch(second.origin + '/api/session', { headers: { Cookie: cookie } });
+  assert.equal(session.status, 200);
+  assert.equal((await session.json()).user.name, 'Reception demo');
+  const logout = await fetch(second.origin + '/auth/logout', { method: 'POST', headers: { Cookie: cookie, Origin: second.origin } });
+  assert.equal(logout.status, 204);
+  assert.equal((await fetch(second.origin + '/api/session', { headers: { Cookie: cookie } })).status, 401);
+});

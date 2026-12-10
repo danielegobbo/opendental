@@ -50,7 +50,7 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
       input.type = 'checkbox';
       input.value = String(line.position);
       input.checked = true;
-      const description = t(line.label ?? line.code) + (line.tooth ? t(' · Dente ') + line.tooth : '');
+      const description = t(line.label ?? line.code) + (line.tooth ? t(' · Dente ') + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '');
       label.append(input, description + ' × ' + line.quantity);
       return label;
     }));

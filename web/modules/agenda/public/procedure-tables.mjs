@@ -199,6 +199,16 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
         <label>Fuso orario <input id="studio-time-zone" list="studio-time-zones" maxlength="64" required></label>
         <datalist id="studio-time-zones"></datalist>
         <label>Data di blocco contabile <input id="studio-lock-date" type="date" min="2000-01-01" max="2099-12-31"></label>
+        <fieldset id="studio-opening-hours" class="studio-hours">
+          <legend>Orari di apertura</legend>
+          <div class="studio-hours__row" data-day="0"><label><input type="checkbox" data-field="open"> Lunedì</label> <label>dalle <input type="time" step="300" data-field="start"></label> <label>alle <input type="time" step="300" data-field="end"></label></div>
+          <div class="studio-hours__row" data-day="1"><label><input type="checkbox" data-field="open"> Martedì</label> <label>dalle <input type="time" step="300" data-field="start"></label> <label>alle <input type="time" step="300" data-field="end"></label></div>
+          <div class="studio-hours__row" data-day="2"><label><input type="checkbox" data-field="open"> Mercoledì</label> <label>dalle <input type="time" step="300" data-field="start"></label> <label>alle <input type="time" step="300" data-field="end"></label></div>
+          <div class="studio-hours__row" data-day="3"><label><input type="checkbox" data-field="open"> Giovedì</label> <label>dalle <input type="time" step="300" data-field="start"></label> <label>alle <input type="time" step="300" data-field="end"></label></div>
+          <div class="studio-hours__row" data-day="4"><label><input type="checkbox" data-field="open"> Venerdì</label> <label>dalle <input type="time" step="300" data-field="start"></label> <label>alle <input type="time" step="300" data-field="end"></label></div>
+          <div class="studio-hours__row" data-day="5"><label><input type="checkbox" data-field="open"> Sabato</label> <label>dalle <input type="time" step="300" data-field="start"></label> <label>alle <input type="time" step="300" data-field="end"></label></div>
+          <div class="studio-hours__row" data-day="6"><label><input type="checkbox" data-field="open"> Domenica</label> <label>dalle <input type="time" step="300" data-field="start"></label> <label>alle <input type="time" step="300" data-field="end"></label></div>
+        </fieldset>
         <button type="submit">Salva impostazioni</button>
       </form>
       <p id="studio-settings-feedback" class="feedback" role="status" hidden></p>
@@ -1013,7 +1023,23 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       settings = value;
       timeZone.value = value.timeZone;
       lockDate.value = value.lockDate ?? '';
+      for (const row of find('studio-opening-hours').querySelectorAll('[data-day]')) {
+        const open = value.openingHours?.[Number(row.dataset.day)] ?? null;
+        row.querySelector('[data-field="open"]').checked = Boolean(open);
+        row.querySelector('[data-field="start"]').value = clockText(open?.start ?? 480);
+        row.querySelector('[data-field="end"]').value = clockText(open?.end ?? 1080);
+      }
     },
+  });
+  const clockText = minute => minute >= 1440 ? '23:59' : `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+  const clockMinute = (text, end) => {
+    const [hours, minutes] = text.split(':').map(Number);
+    const minute = hours * 60 + minutes;
+    return end && minute === 1439 ? 1440 : minute;
+  };
+  const openingHoursValue = () => [...find('studio-opening-hours').querySelectorAll('[data-day]')].map(row => {
+    if (!row.querySelector('[data-field="open"]').checked) return null;
+    return { start: clockMinute(row.querySelector('[data-field="start"]').value, false), end: clockMinute(row.querySelector('[data-field="end"]').value, true) };
   });
   find('studio-settings').addEventListener('toggle', event => {
     if (!event.target.open || find('studio-time-zones').childElementCount) return;
@@ -1045,7 +1071,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     if (!settings) return;
     const zone = timeZone.value.trim();
     if (zone !== settings.timeZone && !window.confirm(t('Attenzione: cambiando il fuso orario gli appuntamenti già registrati restano allo stesso istante e cambia la loro ora locale. Confermi il nuovo fuso {0}?', zone))) return;
-    settingsSection.call({ method: 'PUT', body: { timeZone: timeZone.value.trim(), lockDate: lockDate.value || null, version: settings.version } },
+    settingsSection.call({ method: 'PUT', body: { timeZone: timeZone.value.trim(), lockDate: lockDate.value || null, openingHours: openingHoursValue(), version: settings.version } },
       t('Impostazioni salvate. Ricarica la pagina per applicare il nuovo fuso in tutte le schermate.'));
   });
 

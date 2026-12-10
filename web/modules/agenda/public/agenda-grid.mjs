@@ -132,14 +132,28 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
   const realRange = minuteLabel(start, day) + '–' + minuteLabel(end, day);
   const confirmation = appointment.confirmationStatus ? confirmationLabel(appointment.confirmationStatus) : '';
   const arrival = appointment.arrivalStatus && arrivalLabel(appointment.arrivalStatus);
+  // Tempo dell'assistente (slot "/" del pattern): fasce tratteggiate sulla scheda e minuti nella descrizione.
+  const assistantMinutes = [...appointment.pattern].filter(slot => slot === '/').length * 5;
+  const assistant = assistantMinutes ? t('Assistente {0} min', assistantMinutes) : '';
+  [...appointment.pattern].forEach((slot, index) => {
+    if (slot !== '/') return;
+    const from = start + index * 5;
+    if (from >= day.end || from + 5 <= day.start) return;
+    const segmentTop = wallPosition(from, day) * pixelsPerMinute - top;
+    const shade = element('span', 'agenda-grid__assistant');
+    shade.setAttribute('aria-hidden', 'true');
+    shade.style.top = Math.max(segmentTop, 0) + 'px';
+    shade.style.height = (wallPosition(from + 5, day) - wallPosition(from, day)) * pixelsPerMinute + 'px';
+    button.append(shade);
+  });
   const description = [appointment.patientName, type?.name, chairName, provider, realRange,
-    appointmentStatusLabel(appointment.status), arrival, confirmation].filter(Boolean).join(', ');
+    appointmentStatusLabel(appointment.status), assistant, arrival, confirmation].filter(Boolean).join(', ');
   button.setAttribute('aria-label', t('Azioni per ') + description);
   button.title = description;
   const title = element('span', 'agenda-grid__event-name', appointment.patientName);
   const prefix = appointment.status === 'scheduled' ? '' : appointmentStatusLabel(appointment.status) + ' · ';
   const time = element('span', 'agenda-grid__event-time', [prefix + range, type?.name, provider, arrival, confirmation].filter(Boolean).join(' · '));
-  button.append(title, time);
+  button.prepend(title, time);
   button.addEventListener('click', () => showActions(popover, button, item, chairName, provider, day, actionsFor, onAction));
   return button;
 }
@@ -154,8 +168,16 @@ function renderRuler() {
   return ruler;
 }
 
+// Fasce di chiusura del giorno (minuti locali) dagli orari dello studio: lunedì = 0, domenica = 6.
+function closedRanges(openingHours, date) {
+  if (!Array.isArray(openingHours)) return [];
+  const open = openingHours[(new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7];
+  if (!open) return [[0, minutesPerDay]];
+  return [[0, open.start], [open.end, minutesPerDay]].filter(([start, end]) => end > start);
+}
+
 export function renderAgendaGrid(container, {
-  appointments, operatories, providers = [], windows = [], appointmentTypes = [], date, actionsFor, onAction, onSlot,
+  appointments, operatories, providers = [], windows = [], appointmentTypes = [], date, actionsFor, onAction, onSlot, openingHours,
 }) {
   const oldViewport = container.querySelector('.agenda-grid__viewport');
   const keepScroll = oldViewport?.dataset.date === date;
@@ -179,6 +201,7 @@ export function renderAgendaGrid(container, {
   popover.setAttribute('aria-label', t('Azioni appuntamento'));
 
   canvas.append(renderRuler());
+  const closed = closedRanges(openingHours, date);
   let first = Infinity;
   for (const { id, name, inactive } of operatories) {
     const { items, width } = trackAppointments(byChair.get(id), day);
@@ -202,6 +225,14 @@ export function renderAgendaGrid(container, {
         onSlot({ operatoryId: id, startMinute: zonedMinute(date, Math.floor(minute / 5) * 5) });
       });
     }
+    for (const [start, end] of closed) {
+      const top = wallPosition(zonedMinute(date, start), day) * pixelsPerMinute;
+      const shade = element('span', 'agenda-grid__closed');
+      shade.style.top = top + 'px';
+      shade.style.height = Math.max(wallPosition(zonedMinute(date, end), day) * pixelsPerMinute - top, 0) + 'px';
+      shade.title = t('Studio chiuso');
+      track.append(shade);
+    }
     for (const window of windows.filter(window => window.kind === 'block' && window.operatoryId === id)) {
       const top = wallPosition(window.startMinute, day) * pixelsPerMinute;
       const height = Math.max(wallPosition(window.endMinute, day) * pixelsPerMinute - top, 0);
@@ -224,7 +255,8 @@ export function renderAgendaGrid(container, {
   }
   viewport.append(canvas, popover);
   container.replaceChildren(viewport);
-  const initialHour = Number.isFinite(first) ? Math.max(0, Math.floor(first / 72) - 1) : 8;
+  const opening = Array.isArray(openingHours) ? openingHours[(new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7] : null;
+  const initialHour = Number.isFinite(first) ? Math.max(0, Math.floor(first / 72) - 1) : opening ? Math.floor(opening.start / 60) : 8;
   viewport.scrollLeft = keepScroll ? scrollLeft : 0;
   viewport.scrollTop = keepScroll ? scrollTop : initialHour * 72;
 }

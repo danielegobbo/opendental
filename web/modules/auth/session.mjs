@@ -54,40 +54,87 @@ export function opaqueToken() {
   return randomBytes(32).toString('base64url');
 }
 
-export function createSessionStore({ name, secure = true, now, idleTimeout = defaultIdleTimeout }) {
+// Archivio delle sessioni in memoria: valido per i test e per l'avvio senza database.
+export function memorySessions() {
   const sessions = new Map();
+  return {
+    get: (scope, key) => sessions.get(scope + ':' + key) ?? null,
+    set: (scope, key, record) => { sessions.set(scope + ':' + key, { ...record }); },
+    touch: (scope, key, lastSeen) => { const record = sessions.get(scope + ':' + key); if (record) record.lastSeen = lastSeen; },
+    delete: (scope, key) => { sessions.delete(scope + ':' + key); },
+    purge: (scope, now) => {
+      for (const [id, record] of sessions) if (id.startsWith(scope + ':') && record.expiresAt <= now) sessions.delete(id);
+    },
+    count: scope => [...sessions.keys()].filter(id => id.startsWith(scope + ':')).length,
+  };
+}
 
+// Archivio persistente in SQLite: le sessioni sopravvivono al riavvio e sono condivise tra processi sullo stesso file.
+// Si salva l'impronta SHA-256 del cookie, mai il valore.
+export function sqliteSessions(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS auth_sessions (
+    scope TEXT NOT NULL,
+    key TEXT NOT NULL,
+    user TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    PRIMARY KEY (scope, key)
+  ) STRICT`);
+  const read = db.prepare('SELECT user, expires_at AS expiresAt, last_seen AS lastSeen FROM auth_sessions WHERE scope = ? AND key = ?');
+  const insert = db.prepare(`INSERT INTO auth_sessions (scope, key, user, expires_at, last_seen) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (scope, key) DO UPDATE SET user = excluded.user, expires_at = excluded.expires_at, last_seen = excluded.last_seen`);
+  const touch = db.prepare('UPDATE auth_sessions SET last_seen = ? WHERE scope = ? AND key = ? AND last_seen < ?');
+  const remove = db.prepare('DELETE FROM auth_sessions WHERE scope = ? AND key = ?');
+  const purge = db.prepare('DELETE FROM auth_sessions WHERE scope = ? AND expires_at <= ?');
+  const count = db.prepare('SELECT COUNT(*) AS total FROM auth_sessions WHERE scope = ?');
+  return {
+    get(scope, key) {
+      const row = read.get(scope, key);
+      return row ? { user: JSON.parse(row.user), expiresAt: row.expiresAt, lastSeen: row.lastSeen } : null;
+    },
+    set: (scope, key, { user, expiresAt, lastSeen }) => { insert.run(scope, key, JSON.stringify(user), expiresAt, lastSeen); },
+    touch: (scope, key, lastSeen) => { touch.run(lastSeen, scope, key, lastSeen); },
+    delete: (scope, key) => { remove.run(scope, key); },
+    purge: (scope, now) => { purge.run(scope, now); },
+    count: scope => count.get(scope).total,
+  };
+}
+
+export function createSessionStore({ name, secure = true, now, idleTimeout = defaultIdleTimeout, backend = memorySessions() }) {
   function start(request, response, user, expiresAt, startedAt) {
-    expires(sessions, startedAt);
-    sessions.delete(cookieKey(request, name));
-    if (sessions.size >= sessionCapacity) throw new AuthHttpError(503, 'Troppe sessioni attive. Riprova più tardi.');
+    backend.purge(name, startedAt);
+    const previous = cookieKey(request, name);
+    if (previous) backend.delete(name, previous);
+    if (backend.count(name) >= sessionCapacity) throw new AuthHttpError(503, 'Troppe sessioni attive. Riprova più tardi.');
     const id = opaqueToken();
-    sessions.set(hash(id), { user, expiresAt, lastSeen: startedAt });
+    backend.set(name, hash(id), { user, expiresAt, lastSeen: startedAt });
     setCookie(response, name, id, Math.floor((expiresAt - startedAt) / 1000), secure);
   }
 
   // Ogni richiesta autenticata rinnova la scadenza per inattività, entro il limite assoluto della sessione.
   function session(request) {
     const key = cookieKey(request, name);
-    const record = sessions.get(key);
+    const record = key && backend.get(name, key);
     if (!record) return null;
     const current = now();
     if (record.expiresAt <= current || current - record.lastSeen >= idleTimeout) {
-      sessions.delete(key);
+      backend.delete(name, key);
       return null;
     }
-    record.lastSeen = current;
+    backend.touch(name, key, current);
     return record.user;
   }
 
   function timing(request) {
-    const record = sessions.get(cookieKey(request, name));
+    const key = cookieKey(request, name);
+    const record = key && backend.get(name, key);
     if (!record) return null;
     return { expiresAt: record.expiresAt, idleExpiresAt: Math.min(record.expiresAt, record.lastSeen + idleTimeout), idleTimeout };
   }
 
   function clear(request, response) {
-    sessions.delete(cookieKey(request, name));
+    const key = cookieKey(request, name);
+    if (key) backend.delete(name, key);
     setCookie(response, name, '', 0, secure);
   }
 

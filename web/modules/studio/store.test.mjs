@@ -61,15 +61,16 @@ test('validates appointment types and keeps names unique among active types', co
 
 test('stores the studio time zone and a lock date before today with optimistic versions', context => {
   const { studio } = setup(context, { defaultTimeZone: 'America/New_York' });
-  assert.deepEqual(studio.settings.get(), { timeZone: 'America/New_York', version: 1 });
+  const openingHours = Array.from({ length: 7 }, () => ({ start: 480, end: 1080 }));
+  assert.deepEqual(studio.settings.get(), { timeZone: 'America/New_York', openingHours, version: 1 });
   assert.throws(() => studio.settings.save({ timeZone: 'Mars/Base', version: 1 }), TypeError);
   assert.throws(() => studio.settings.save({ timeZone: 'Europe/Rome', lockDate: '2026-12-09', version: 1 }, { today: '2026-12-09' }), TypeError);
   assert.throws(() => studio.settings.save({ timeZone: 'Europe/Rome', lockDate: '2026-02-30', version: 1 }, { today: '2026-12-09' }), TypeError);
   assert.deepEqual(studio.settings.save({ timeZone: 'Europe/Rome', lockDate: '2026-11-30', version: 1 }, { today: '2026-12-09' }),
-    { timeZone: 'Europe/Rome', lockDate: '2026-11-30', version: 2 });
+    { timeZone: 'Europe/Rome', lockDate: '2026-11-30', openingHours, version: 2 });
   assert.equal(studio.settings.lockDate(), '2026-11-30');
   assert.throws(() => studio.settings.save({ timeZone: 'Europe/Rome', version: 1 }), { status: 409 });
-  assert.deepEqual(studio.settings.save({ timeZone: 'Europe/Rome', lockDate: null, version: 2 }), { timeZone: 'Europe/Rome', version: 3 });
+  assert.deepEqual(studio.settings.save({ timeZone: 'Europe/Rome', lockDate: null, version: 2 }), { timeZone: 'Europe/Rome', openingHours, version: 3 });
   const { studio: fallback } = setup(context, { defaultTimeZone: 'Not/AZone' });
   assert.equal(fallback.settings.get().timeZone, 'Europe/Rome');
 });

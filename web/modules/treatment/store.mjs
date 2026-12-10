@@ -44,6 +44,8 @@ function readLine(line, index, findProcedure) {
     throw new TypeError(`Voce ${index + 1}: dati non validi.`);
   }
   const { code, tooth = '', priority, quantity } = line;
+  // Superfici come nella cartella clinica: lettere M, O, D, B, L, V, P senza ripetizioni, solo con il dente.
+  const surfaces = typeof line.surfaces === 'string' ? line.surfaces.trim().toUpperCase() : line.surfaces ?? '';
   const procedure = findProcedure(code);
   const unitCents = line.unitCents === undefined ? procedure?.priceCents : line.unitCents;
   if (!procedure || !priorities.has(priority)) {
@@ -51,6 +53,9 @@ function readLine(line, index, findProcedure) {
   }
   if (typeof tooth !== 'string' || (tooth !== '' && !fdi.test(tooth))) {
     throw new TypeError(`Voce ${index + 1}: scegli un dente con numerazione FDI valida.`);
+  }
+  if (typeof surfaces !== 'string' || !/^[MODBLVP]{0,5}$/.test(surfaces) || new Set(surfaces).size !== surfaces.length || (surfaces && !tooth)) {
+    throw new TypeError(`Voce ${index + 1}: superfici non valide, usa le lettere M, O, D, B, L, V, P senza ripetizioni e indica il dente.`);
   }
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000
     || !Number.isSafeInteger(unitCents) || unitCents < 1 || unitCents > 100_000_000) {
@@ -60,7 +65,7 @@ function readLine(line, index, findProcedure) {
   if (phase !== null && (!Number.isInteger(phase) || phase < 1 || phase > 9)) {
     throw new TypeError(`Voce ${index + 1}: scegli una fase da 1 a 9.`);
   }
-  return { code, label: procedure.label, tooth, priority, quantity, unitCents, totalCents: quantity * unitCents, ...(phase !== null && { phase }) };
+  return { code, label: procedure.label, tooth, ...(surfaces && { surfaces }), priority, quantity, unitCents, totalCents: quantity * unitCents, ...(phase !== null && { phase }) };
 }
 
 export function attachTreatmentStore(db, findProcedure = demoProcedure) {
@@ -105,6 +110,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
   write(() => {
     const lineColumns = db.prepare('PRAGMA table_info(treatment_plan_lines)').all().map(column => column.name);
     if (!lineColumns.includes('label')) db.exec('ALTER TABLE treatment_plan_lines ADD COLUMN label TEXT');
+    if (!lineColumns.includes('surfaces')) db.exec("ALTER TABLE treatment_plan_lines ADD COLUMN surfaces TEXT NOT NULL DEFAULT ''");
     if (!lineColumns.includes('phase')) db.exec('ALTER TABLE treatment_plan_lines ADD COLUMN phase INTEGER CHECK (phase BETWEEN 1 AND 9)');
     const planColumns = db.prepare('PRAGMA table_info(treatment_plans)').all().map(column => column.name);
     // Il rifiuto lascia lo stato SQL "proposed" (vincolo storico) e si riconosce da declined_at.
@@ -127,7 +133,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
       plan.alternative_for AS alternativeFor,
       EXISTS (SELECT 1 FROM treatment_plan_signatures s WHERE s.plan_id = plan.id) AS hasSignature,
       plan.created_at AS createdAt, plan.accepted_at AS acceptedAt, plan.declined_at AS declinedAt, plan.decline_reason AS declineReason, plan.declined_by AS declinedBy,
-      line.position, line.code, line.label, line.tooth, line.priority, line.quantity, line.unit_cents AS unitCents, line.phase
+      line.position, line.code, line.label, line.tooth, line.priority, line.quantity, line.unit_cents AS unitCents, line.phase, line.surfaces
     FROM treatment_plans AS plan
     JOIN treatment_plan_lines AS line ON line.plan_id = plan.id
     WHERE plan.patient_id = ?
@@ -138,8 +144,8 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
     VALUES (?, ?, ?, 'proposed', 1, ?, ?)
   `);
   const insertLine = db.prepare(`
-    INSERT INTO treatment_plan_lines (plan_id, position, code, label, tooth, priority, quantity, unit_cents, phase)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO treatment_plan_lines (plan_id, position, code, label, tooth, priority, quantity, unit_cents, phase, surfaces)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const exists = db.prepare('SELECT 1 FROM treatment_plans WHERE patient_id = ? AND id = ?');
   const planGroup = db.prepare(`
@@ -202,7 +208,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
   function list(patientId) {
     const plans = new Map();
     const done = completedFor(patientId);
-    for (const { position, code, label, tooth, priority, quantity, unitCents, phase, declinedAt, declineReason, declinedBy, acceptedBy, acceptanceChannel, alternativeFor, hasSignature, ...row } of readRows.all(patientId)) {
+    for (const { position, code, label, tooth, surfaces, priority, quantity, unitCents, phase, declinedAt, declineReason, declinedBy, acceptedBy, acceptanceChannel, alternativeFor, hasSignature, ...row } of readRows.all(patientId)) {
       if (!plans.has(row.id)) {
         plans.set(row.id, {
           ...row, ...(declinedAt !== null && { status: 'declined', declinedAt, declineReason, ...(declinedBy !== null && { declinedBy }) }),
@@ -213,7 +219,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
       const plan = plans.get(row.id);
       const totalCents = quantity * unitCents;
       const completed = done.has(row.id + ':' + position);
-      plan.lines.push({ code, ...(label !== null && { label }), tooth, priority, quantity, unitCents, totalCents,
+      plan.lines.push({ code, ...(label !== null && { label }), tooth, ...(surfaces && { surfaces }), priority, quantity, unitCents, totalCents,
         ...(phase !== null && { phase }), ...(completed && { completed }) });
       plan.totalCents += totalCents;
       if (completed) plan.completedCents = (plan.completedCents ?? 0) + totalCents;
@@ -232,8 +238,8 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
   }
 
   function saveLines(planId, lines) {
-    lines.forEach(({ code, label, tooth, priority, quantity, unitCents, phase = null }, index) => {
-      insertLine.run(planId, index, code, label, tooth, priority, quantity, unitCents, phase);
+    lines.forEach(({ code, label, tooth, surfaces = '', priority, quantity, unitCents, phase = null }, index) => {
+      insertLine.run(planId, index, code, label, tooth, priority, quantity, unitCents, phase, surfaces);
     });
   }
 

@@ -59,6 +59,22 @@ const dayAvailability = document.querySelector('#day-availability');
 const appointmentDate = document.querySelector('#appointment-date');
 const appointmentTime = document.querySelector('#appointment-time');
 const duration = document.querySelector('#duration');
+const assistantBefore = document.querySelector('#assistant-before');
+const assistantAfter = document.querySelector('#assistant-after');
+
+// Pattern a slot di 5 minuti: "/" tempo dell'assistente in apertura e chiusura, "X" tempo dell'operatore.
+function edgeSlots(pattern) {
+  const before = pattern.match(/^\/*/)[0].length;
+  return { before, after: pattern.length === before ? 0 : pattern.match(/\/*$/)[0].length };
+}
+
+function buildPattern() {
+  const slots = duration.valueAsNumber / 5;
+  const before = assistantBefore.valueAsNumber / 5;
+  const after = assistantAfter.valueAsNumber / 5;
+  if (![slots, before, after].every(Number.isInteger) || before < 0 || after < 0 || before + after >= slots) return null;
+  return '/'.repeat(before) + 'X'.repeat(slots - before - after) + '/'.repeat(after);
+}
 const appointmentNote = document.querySelector('#appointment-note');
 const appointmentType = document.querySelector('#appointment-type');
 const appointmentZone = document.querySelector('#appointment-zone');
@@ -248,7 +264,7 @@ function renderAgenda() {
     const editable = allowed.has('agenda:write');
     renderAgendaGrid(grid, {
       appointments: shown, operatories: visibleChairs, providers, windows: visibleWindows, appointmentTypes,
-      date: lastDate, actionsFor: appointmentActions, onAction: openDialog,
+      date: lastDate, actionsFor: appointmentActions, onAction: openDialog, openingHours,
       onSlot: editable ? slot => {
         if (!selectedPatient) {
           showMessage(feedback, t('Seleziona un paziente per prenotare.'));
@@ -337,6 +353,7 @@ function openDialog(mode, appointment, slot, plan) {
   for (const control of fields.querySelectorAll('input, select, textarea')) control.disabled = !editing;
   duration.readOnly = Boolean(slot?.waitlistId);
   document.querySelector('#duration-field').hidden = !editing;
+  document.querySelector('#assistant-time-field').hidden = !editing;
   formTitle.textContent = plan ? t('Prenota appuntamento') : labels.title;
   formContext.textContent = appointment
     ? appointment.patientName + (mode === 'delete' ? t(' · questa azione è definitiva.') : '')
@@ -365,6 +382,9 @@ function openDialog(mode, appointment, slot, plan) {
     document.querySelector('#appointment-type-field').hidden = mode === 'reschedule' || offered.length === 0;
     if (slot?.duration) duration.value = slot.duration;
     else if (appointment?.pattern) duration.value = appointment.pattern.length * 5;
+    const edges = appointment?.pattern ? edgeSlots(appointment.pattern) : { before: 0, after: 0 };
+    assistantBefore.value = edges.before * 5;
+    assistantAfter.value = edges.after * 5;
     appointmentNote.value = mode === 'move' ? appointment?.note ?? '' : '';
     document.querySelector('#appointment-note-field').hidden = mode === 'reschedule';
     appointmentNote.disabled = mode === 'reschedule';
@@ -458,6 +478,14 @@ async function saveAppointment(event) {
   };
   const typeChoice = appointmentType.value || null;
   let updatedVisit;
+  const pattern = ['create', 'move', 'reschedule'].includes(mode) ? buildPattern() : '';
+  if (pattern === null) {
+    showMessage(formFeedback, t('Il tempo dell’assistente deve lasciare almeno 5 minuti all’operatore.'), true);
+    return;
+  }
+  // Uno spostamento conserva il pattern registrato (anche con tempi interni dell'assistente) se durata e tempi non cambiano.
+  const keepPattern = appointment?.pattern && appointment.pattern.length === pattern.length
+    && JSON.stringify(edgeSlots(appointment.pattern)) === JSON.stringify(edgeSlots(pattern));
 
   saving = true;
   submit.disabled = true;
@@ -467,7 +495,7 @@ async function saveAppointment(event) {
     switch (mode) {
       case 'create':
         await request(path, { method: 'POST', body: {
-          ...slot, patientId: patient.id, pattern: 'X'.repeat(duration.valueAsNumber / 5),
+          ...slot, patientId: patient.id, pattern,
           ...(plan && { planId: plan.id }), ...(typeChoice && { typeId: typeChoice }),
           ...(appointmentNote.value.trim() && { note: appointmentNote.value }),
         } });
@@ -477,9 +505,7 @@ async function saveAppointment(event) {
           ...slot, version: appointment.version, waitlistId,
           ...((appointment.typeId ?? null) !== typeChoice && { typeId: typeChoice }),
           ...((appointment.note ?? '') !== appointmentNote.value.trim() && { note: appointmentNote.value }),
-          ...(appointment.pattern && appointment.pattern.length !== duration.valueAsNumber / 5 && {
-            pattern: appointment.pattern.padEnd(duration.valueAsNumber / 5, 'X').slice(0, duration.valueAsNumber / 5),
-          }),
+          ...(appointment.pattern && !keepPattern && { pattern }),
         } }));
         break;
       case 'cancel':
@@ -487,7 +513,7 @@ async function saveAppointment(event) {
         break;
       case 'reschedule':
         await request(path + '/reschedule', { method: 'POST', body: {
-          ...slot, version: appointment.version, pattern: 'X'.repeat(duration.valueAsNumber / 5),
+          ...slot, version: appointment.version, pattern: keepPattern ? appointment.pattern : pattern,
         } });
         break;
       case 'delete':
@@ -757,8 +783,12 @@ function showModule(module) {
   else if (module) modules[module].panel.select(selectedPatient ?? null, { force: refreshPatientModule });
 }
 
+// Orari di apertura dello studio per ombreggiare le ore di chiusura nella griglia.
+let openingHours;
+
 function startAgenda(session) {
   useStudioZone(session.studio?.timeZone);
+  openingHours = session.studio?.openingHours;
   lastDate = studioToday();
   allowed = new Set(session.permissions);
   accessMode = session.mode;

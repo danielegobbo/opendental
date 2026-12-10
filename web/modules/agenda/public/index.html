@@ -298,6 +298,10 @@
         <p id="appointment-zone" class="muted"></p>
         <label id="appointment-type-field">Tipo di appuntamento <select id="appointment-type"></select></label>
         <label id="duration-field">Durata (minuti) <input id="duration" type="number" min="5" max="540" step="5" value="30" required></label>
+        <div id="assistant-time-field" class="assistant-time">
+          <label>Assistente prima (minuti) <input id="assistant-before" type="number" min="0" max="535" step="5" value="0" required></label>
+          <label>Assistente dopo (minuti) <input id="assistant-after" type="number" min="0" max="535" step="5" value="0" required></label>
+        </div>
         <label id="appointment-note-field">Note dell’appuntamento <textarea id="appointment-note" maxlength="500" rows="2"></textarea></label>
       </div>
       <p id="form-feedback" class="feedback" role="alert" hidden></p>

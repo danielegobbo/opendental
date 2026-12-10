@@ -23,6 +23,7 @@ import { attachPatientStore } from '../patients/store.mjs';
 import { attachPatientRegistry, PatientError } from '../patients/registry.mjs';
 import { attachPatientRelationships } from '../patients/relationships.mjs';
 import { attachPatientHouseholds } from '../patients/households.mjs';
+import { sqliteSessions } from '../auth/session.mjs';
 import { attachPatientMerge } from '../patients/merge.mjs';
 import { placementConflicts } from './placement.mjs';
 import { attachTreatmentWorkflow } from './treatment-workflow.mjs';
@@ -32,7 +33,7 @@ import { attachWaitlist } from './waitlist.mjs';
 import { attachReminders } from './reminders.mjs';
 import { attachArrivals } from './arrivals.mjs';
 import { attachSavedViews } from './saved-views.mjs';
-import { attachStudio } from '../studio/store.mjs';
+import { attachStudio, weekdayIndex } from '../studio/store.mjs';
 import { addDays, zonedMinute } from './public/studio-zone.mjs';
 
 function publicAppointment({ providerId, unscheduled, typeId, note, ...appointment }) {
@@ -103,6 +104,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
   const exchange = attachExchangeStore(db, { availability });
   const audit = attachAuditStore(db);
   const apiTokens = attachApiTokens(db);
+  // Sessioni di accesso nello stesso archivio: restano valide dopo un riavvio.
+  const sessions = sqliteSessions(db);
 
   const columns = `id, patient_id AS patientId, patient_name AS patientName, operatory_id AS operatoryId,
     start_minute AS startMinute, pattern, CASE WHEN completed_at IS NOT NULL THEN 'completed' ELSE status END AS status, version,
@@ -188,7 +191,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
 
   // Giorni e fascia giornaliera nel fuso dello studio (firstDate è il primo giorno locale); senza fuso, giorni UTC.
   function findOpenings({ from, to, providerId, anyProvider, operatoryIds, duration, dailyStart, dailyEnd,
-    notBefore = from, notAfter = to, appointmentId, firstDate, timeZone }) {
+    notBefore = from, notAfter = to, appointmentId, firstDate, timeZone, openingHours }) {
     if (providerId) availability.requireActiveProvider(providerId);
     if (appointmentId && byId.get(appointmentId)?.status !== 'scheduled') {
       throw new AvailabilityError(404, 'Appuntamento non trovato.');
@@ -209,7 +212,12 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
     }
     const zone = firstDate && timeZone ? timeZone : 'UTC';
     for (const date of days) {
-      for (let minute = dailyStart; minute + duration <= dailyEnd; minute += 5) {
+      // Orari di apertura dello studio: giorni chiusi esclusi, fascia richiesta limitata all'apertura.
+      const open = openingHours ? openingHours[weekdayIndex(date)] : { start: dailyStart, end: dailyEnd };
+      if (!open) continue;
+      const dayStart = Math.max(dailyStart, open.start);
+      const dayEnd = Math.min(dailyEnd, open.end);
+      for (let minute = dayStart; minute + duration <= dayEnd; minute += 5) {
         const startMinute = zonedMinute(date, minute, zone);
         if (startMinute < notBefore || startMinute + duration > notAfter) continue;
         const availableProviders = providerIds.filter(providerId => providerFits({ id: appointmentId, startMinute, providerId, pattern }));
@@ -376,6 +384,6 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
   // Dopo tutti i moduli: l'unione dei pazienti legge dallo schema le tabelle collegate ai pazienti.
   const patientMerge = attachPatientMerge(db, { write, registry: patientRegistry, clinical });
   return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
-    audit, apiTokens, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
+    audit, apiTokens, sessions, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
     list, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

@@ -99,6 +99,7 @@ export function mountTreatment({ request, container, onBook }) {
         <div class="treatment-line-fields">
           <label>Prestazione<select name="code" required></select></label>
           <label>Dente FDI<select name="tooth"></select></label>
+          <label>Superfici<input name="surfaces" maxlength="5" pattern="[MODBLVPmodblvp]{0,5}" autocomplete="off" title="M, O, D, B, L, V, P"></label>
           <label>Priorità<select name="priority" required></select></label>
           <label>Fase<select name="phase"><option value="">—</option></select></label>
           <label>Quantità<input name="quantity" type="number" min="1" max="1000" step="1" required value="1"></label>
@@ -190,7 +191,7 @@ export function mountTreatment({ request, container, onBook }) {
           node('span', [
             line.phase ? t('Fase {0}', line.phase) : '',
             line.completed ? t('Eseguita') : '',
-            line.tooth ? 'Dente ' + line.tooth : '',
+            line.tooth ? t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '',
             t('Priorità ') + priorityLabels[line.priority].toLowerCase(),
             line.quantity + ' × ' + currency.format(line.unitCents / 100),
           ].filter(Boolean).join(' · '), 'muted'),
@@ -310,7 +311,7 @@ export function mountTreatment({ request, container, onBook }) {
       option.append(node('strong', plan.title + ' · ' + currency.format(plan.totalCents / 100)));
       const procedures = plan.lines.map(line => {
         const label = line.label ? t(line.label) : line.code;
-        const location = line.tooth ? ' · ' + t('Dente') + ' ' + line.tooth : '';
+        const location = line.tooth ? ' · ' + t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '';
         return line.quantity + ' × ' + label + location;
       });
       option.append(node('p', procedures.join(' / '), 'muted'));
@@ -410,7 +411,7 @@ export function mountTreatment({ request, container, onBook }) {
           entry.append(node('p', t('Sostituita il {0} da {1}', dates.format(new Date(revision.savedAt)), revision.savedBy), 'muted'));
           const list = node('ul');
           for (const line of revision.lines) {
-            const fields = [line.label ? t(line.label) : line.code, line.tooth ? t('Dente') + ' ' + line.tooth : '',
+            const fields = [line.label ? t(line.label) : line.code, line.tooth ? t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '',
               line.phase ? t('Fase {0}', line.phase) : '', t('Priorità ') + priorityLabels[line.priority].toLowerCase(),
               line.quantity + ' × ' + currency.format(line.unitCents / 100)];
             list.append(node('li', fields.filter(Boolean).join(' · ')));
@@ -434,6 +435,7 @@ export function mountTreatment({ request, container, onBook }) {
     return [...draft.children].map(element => ({
       code: element.querySelector('[name="code"]').value,
       tooth: element.querySelector('[name="tooth"]').value,
+      ...(element.querySelector('[name="surfaces"]').value.trim() && { surfaces: element.querySelector('[name="surfaces"]').value.trim().toUpperCase() }),
       priority: element.querySelector('[name="priority"]').value,
       ...(element.querySelector('[name="phase"]').value && { phase: Number(element.querySelector('[name="phase"]').value) }),
       quantity: element.querySelector('[name="quantity"]').valueAsNumber,
@@ -485,6 +487,7 @@ export function mountTreatment({ request, container, onBook }) {
     if (values) {
       code.value = catalog.has(values.code) ? values.code : '';
       line.querySelector('[name="tooth"]').value = values.tooth;
+      line.querySelector('[name="surfaces"]').value = values.surfaces ?? '';
       priority.value = values.priority;
       phase.value = values.phase ? String(values.phase) : '';
       line.querySelector('[name="quantity"]').value = values.quantity;
@@ -666,7 +669,7 @@ export function mountTreatment({ request, container, onBook }) {
       for (const line of lines) {
         const row = add('tr', undefined, table);
         for (const [index, text] of [
-          line.label ? t(line.label) : line.code, line.tooth ? t('Dente') + ' ' + line.tooth : '',
+          line.label ? t(line.label) : line.code, line.tooth ? t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '',
           line.quantity + ' × ' + currency.format(line.unitCents / 100), currency.format(line.totalCents / 100),
         ].entries()) {
           const cell = add('td', text, row);
