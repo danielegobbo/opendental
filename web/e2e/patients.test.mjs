@@ -28,3 +28,26 @@ test('duplicate merge: preview the moved data from the duplicate review and merg
   assert.ok(merged.patient.mergedAt);
   assert.deepEqual(errors, []);
 });
+
+test('patient alerts: each severity shows an icon and a text label, not colour alone', async context => {
+  const { page, api, errors } = await startDemo(context);
+  const { patient } = await api('/api/patients', { method: 'POST', body: { firstName: 'Elsa', lastName: 'Prova', birthDate: '1985-05-05', phone: '5550010' } });
+  const base = '/api/patients/' + patient.id + '/alerts';
+  for (const [severity, text] of [['medical', 'Allergia sintetica'], ['warning', 'Saldo da verificare'], ['info', 'Preferisce il mattino']]) {
+    await api(base, { method: 'POST', body: { severity, text } });
+  }
+
+  await page.goto('/');
+  await page.locator('#patient-query').fill('Elsa');
+  await page.locator('#patient-search button').first().click();
+  await page.locator('button[data-patient="' + patient.id + '"]').click();
+  const items = page.locator('#patient-alerts li');
+  await items.nth(2).waitFor();
+  for (const [severity, label, text] of [['medical', 'Medico', 'Allergia sintetica'], ['warning', 'Attenzione', 'Saldo da verificare'], ['info', 'Informazione', 'Preferisce il mattino']]) {
+    const item = page.locator('#patient-alerts li[data-severity="' + severity + '"]');
+    assert.equal((await item.locator('.patient-alerts__badge').innerText()).trim(), label);
+    assert.equal(await item.locator('.patient-alerts__icon').getAttribute('aria-hidden'), 'true');
+    assert.equal(await item.locator('.patient-alerts__text').innerText(), text);
+  }
+  assert.deepEqual(errors, []);
+});

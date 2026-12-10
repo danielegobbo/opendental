@@ -1,6 +1,27 @@
 import { t } from './i18n.mjs';
 
 const severityLabels = { medical: 'Medico', warning: 'Attenzione', info: 'Informazione' };
+const svgNs = 'http://www.w3.org/2000/svg';
+// Icone decorative a 16 px: croce per il medico, triangolo per l’attenzione, «i» per l’informazione.
+const severityIcons = {
+  medical: ['M8 1.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 0 1 0-13Z', 'M8 4.5v7M4.5 8h7'],
+  warning: ['M8 1.8 15 14H1Z', 'M8 6v3.6M8 11.4v.1'],
+  info: ['M8 1.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 0 1 0-13Z', 'M8 7.2v4.3M8 4.6v.1'],
+};
+
+function severityIcon(severity) {
+  const svg = document.createElementNS(svgNs, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  svg.classList.add('patient-alerts__icon');
+  for (const d of severityIcons[severity] ?? severityIcons.info) {
+    const path = document.createElementNS(svgNs, 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+}
 
 // Avvisi della scheda: elenco evidenziato sotto i dati anagrafici, con aggiunta e archiviazione.
 export function mountPatientAlerts({ request, canWrite }) {
@@ -23,8 +44,14 @@ export function mountPatientAlerts({ request, canWrite }) {
       const item = document.createElement('li');
       item.dataset.severity = alert.severity;
       const label = document.createElement('strong');
-      label.textContent = t(severityLabels[alert.severity]) + ': ';
-      item.append(label, alert.text);
+      label.className = 'patient-alerts__badge';
+      const name = document.createElement('span');
+      name.textContent = t(severityLabels[alert.severity] ?? severityLabels.info);
+      label.append(severityIcon(alert.severity), name);
+      const text = document.createElement('span');
+      text.className = 'patient-alerts__text';
+      text.textContent = alert.text;
+      item.append(label, text);
       if (canWrite) {
         const remove = document.createElement('button');
         remove.type = 'button';

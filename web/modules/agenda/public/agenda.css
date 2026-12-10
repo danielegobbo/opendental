@@ -278,9 +278,12 @@ dialog .feedback { margin-top: .8rem; }
 .patient-registration-line { overflow-wrap: anywhere; white-space: pre-line; }
 
 .patient-alerts ul { list-style: none; padding: 0; margin: .4rem 0; display: grid; gap: .3rem; }
-.patient-alerts li { display: flex; align-items: center; gap: .5rem; padding: .35rem .6rem; border-radius: .4rem; border-left: 4px solid #6b7a72; background: #f4f7f5; }
-.patient-alerts li[data-severity="warning"] { border-left-color: #b7791f; background: #fdf6e7; }
-.patient-alerts li[data-severity="medical"] { border-left-color: #9b2c2c; background: #fbeeee; }
+.patient-alerts li { --alert-ink: #3f4d45; display: flex; align-items: center; gap: .6rem; padding: .35rem .6rem; border-radius: .4rem; border: 1px solid #d5ddd8; background: #f4f7f5; }
+.patient-alerts li[data-severity="warning"] { --alert-ink: #7a4b06; border-color: #ecd3a0; background: #fdf6e7; }
+.patient-alerts li[data-severity="medical"] { --alert-ink: #8a2424; border-color: #efc4c4; background: #fbeeee; }
+.patient-alerts__badge { display: inline-flex; align-items: center; gap: .3rem; flex: none; padding: .1rem .45rem; border-radius: 999px; border: 1px solid currentColor; color: var(--alert-ink); font-size: .85em; }
+.patient-alerts__icon { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.patient-alerts__text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .patient-alerts li button { margin-inline-start: auto; }
 .patient-alert-form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin-top: .3rem; }
 
