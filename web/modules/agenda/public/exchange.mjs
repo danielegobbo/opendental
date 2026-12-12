@@ -1,5 +1,6 @@
 import { today as studioToday } from './studio-zone.mjs';
 import { t, translateMarkup } from './i18n.mjs';
+import { mountHl7Interface } from './hl7-interface.mjs';
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const validId = value => typeof value === 'string' && uuid.test(value);
@@ -407,8 +408,10 @@ export function mountExchange({ request, container, canImport = true }) {
     }
   });
   form.hidden = false;
+  const hl7 = mountHl7Interface({ request, container: $('.exchange-content'), canWrite: canImport });
   return {
     select(patient) {
+      hl7.refresh();
       selected = patient;
       resetImport();
       form.reset();

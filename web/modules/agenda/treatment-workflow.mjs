@@ -8,7 +8,7 @@ export class TreatmentWorkflowError extends Error {
   }
 }
 
-export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, clinical, account }) {
+export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, clinical, account, onCompleted = () => {} }) {
   const clock = studioClock(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS appointment_treatment_plans (
@@ -171,6 +171,7 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
           { completedLineId: lineId });
       }
       completeVisit.run(new Date().toISOString(), id);
+      onCompleted(id);
       return detail(id);
     });
   }

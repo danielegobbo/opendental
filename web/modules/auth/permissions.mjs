@@ -1,7 +1,8 @@
 const roles = new Map([
-  ['reception', ['patients:read', 'patients:write', 'agenda:read', 'agenda:write', 'recalls:read', 'recalls:write']],
+  // programs:launch avvia i collegamenti a programmi terzi (imaging, telecamere intraorali) con i dati del paziente.
+  ['reception', ['patients:read', 'patients:write', 'agenda:read', 'agenda:write', 'recalls:read', 'recalls:write', 'programs:launch']],
   ['clinico', ['patients:read', 'agenda:read', 'clinical:read', 'clinical:write', 'treatment:read', 'treatment:write',
-    'documents:read', 'documents:write', 'workflow:read', 'workflow:write']],
+    'documents:read', 'documents:write', 'workflow:read', 'workflow:write', 'programs:launch']],
   ['contabilita', ['patients:read', 'account:read', 'account:write', 'insurance:read', 'insurance:write', 'reports:read']],
   // L'unione delle schede sposta dati clinici e contabili: permesso distinto, come in Open Dental.
   ['amministratore', ['audit:read', 'tables:read', 'tables:write', 'patients:merge']],
@@ -59,6 +60,11 @@ const resourceRules = [
   [/^\/api\/account\/(?:statements|daily-close)$/, 'account'],
   [/^\/api\/tables\/(?:operatories|providers|message-templates|api-tokens|appointment-types|studio|studio-profile|carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
   [agendaAvailabilityPath, 'tables'],
+  // Interoperabilità: collegamenti a programmi terzi e interfaccia HL7 v2.
+  [/^\/api\/program-links$/, 'programs', 'launch'],
+  [new RegExp(patient + '/program-links/' + id + '/launch$'), 'programs', 'launch'],
+  [new RegExp('^/api/tables/program-links(?:/' + id + ')?$'), 'tables'],
+  [new RegExp('^/api/exchange/hl7(?:/deliver|/' + id + '(?:/resend)?)?$'), 'exchange'],
 ];
 const firstId = new RegExp('/(' + id + ')(?:/|$)');
 

@@ -91,6 +91,12 @@ export function renderLocalizedPage(markup, language, path) {
 }
 
 const dynamicErrors = [
+  ...['Segnaposto non riconosciuto: {0}.', 'Parametro di ricerca non supportato: {0}.', 'Modificatore non supportato: {0}.',
+    'Valore del parametro {0} non valido.', 'Connessione HL7 non riuscita: {0}.',
+    'Lo schema {0}: non è tra quelli ammessi dal server (OPENDENTAL_PROGRAM_LINK_SCHEMES).'].map(message => [
+    new RegExp('^' + message.replace(/[.()]/g, '\\$&').replace('{0}', '(.+)') + '$'),
+    (language, [value]) => translate(language, message, value),
+  ]),
   [/^([^:]+): valore non valido \(massimo (\d+) caratteri\)\.$/,
     (language, [field, maximum]) => translate(language, '{0}: valore non valido (massimo {1} caratteri).', translate(language, field), maximum)],
   [/^Il pagamento è nel periodo contabile chiuso fino al (\d{4}-\d{2}-\d{2}): l’imputazione non si può modificare\.$/,

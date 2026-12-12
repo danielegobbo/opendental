@@ -36,12 +36,16 @@ import { attachArrivals } from './arrivals.mjs';
 import { attachSavedViews } from './saved-views.mjs';
 import { attachStudio, weekdayIndex } from '../studio/store.mjs';
 import { addDays, zonedMinute } from './public/studio-zone.mjs';
+import { attachProgramLinks } from '../interop/program-links.mjs';
+import { attachHl7Interface } from '../interop/hl7-interface.mjs';
+import { attachFhirReads } from '../interop/fhir.mjs';
 
 function publicAppointment({ providerId, unscheduled, typeId, note, ...appointment }) {
   return { ...appointment, ...(providerId && { providerId }), ...(typeId && { typeId }), ...(note && { note }), ...(unscheduled && { unscheduled: true }) };
 }
 
-export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {}) {
+// programLinkSchemes: schemi dei protocolli personalizzati ammessi per i collegamenti a programmi terzi.
+export function createAgendaStore(filename = ':memory:', { defaultTimeZone, programLinkSchemes = [] } = {}) {
   const db = new DatabaseSync(filename);
   db.exec(`
     PRAGMA busy_timeout = 5000;
@@ -103,7 +107,9 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
   const reports = attachReportStore(db);
   const documents = attachDocumentStore(db, { withAppointments: true });
   const mounts = attachMounts(db);
-  const exchange = attachExchangeStore(db, { availability });
+  const exchange = attachExchangeStore(db, {
+    availability, onAppointmentImported: (id, status) => hl7.appointmentChanged(id, status === 'broken' ? 'S15' : 'S12'),
+  });
   const audit = attachAuditStore(db);
   const apiTokens = attachApiTokens(db);
   // Sessioni di accesso nello stesso archivio: restano valide dopo un riavvio.
@@ -146,7 +152,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
     WHERE id = ?
   `);
   const deleteById = db.prepare('DELETE FROM appointments WHERE id = ?');
-  const workflow = attachTreatmentWorkflow(db, { write, getAppointment: id => byId.get(id), treatment, clinical, account });
+  const workflow = attachTreatmentWorkflow(db, { write, getAppointment: id => byId.get(id), treatment, clinical, account,
+    onCompleted: id => hl7.appointmentChanged(id, 'S14') });
   const confirmations = attachConfirmations(db, { write, getAppointment: id => byId.get(id) });
   const reminders = attachReminders(db, {
     write, getAppointment: id => byId.get(id), confirmations,
@@ -168,6 +175,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
       }
       if (previous.phone !== next.phone) revokePatientReminders.run(next.id);
     },
+    onSaved: (id, kind) => hl7.patientChanged(id, kind),
   });
   const patientRelationships = attachPatientRelationships(db, { write, registry: patientRegistry });
   const patientAlerts = attachPatientAlerts(db);
@@ -314,6 +322,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
       if (id === undefined) {
         insert.run(appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, note);
         if (planId !== undefined) workflow.linkBookablePlan({ id: appointmentId, patientId }, planId);
+        hl7.appointmentChanged(appointmentId, 'S12');
       } else {
         update.run(patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, note, id);
         if (existing.startMinute !== startMinute) confirmations.resetAfterMove(id, actor);
@@ -321,6 +330,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
         if (status === 'broken') reminders.invalidate(id);
         else if (existing.startMinute !== startMinute) reminders.reschedule(id, startMinute);
         waitlist.sync(id, providerId, pattern.length * 5);
+        hl7.appointmentChanged(id, status === 'broken' ? 'S15' : 'S14');
       }
       return {
         appointment: publicAppointment({
@@ -377,15 +387,20 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone } = {
       if (existing.version !== version) return { stale: true };
       if (existing.status === 'completed') return { completed: true };
       unlinkRescheduled.run(id);
+      hl7.appointmentChanged(id, 'S17');
       deleteById.run(id);
       return { removed: true };
     });
   }
 
   const householdAccount = attachHouseholdAccount(db);
+  const hl7 = attachHl7Interface(db, { write, registry: patientRegistry });
   // Dopo tutti i moduli: l'unione dei pazienti legge dallo schema le tabelle collegate ai pazienti.
   const patientMerge = attachPatientMerge(db, { write, registry: patientRegistry, clinical });
+  // Interoperabilità: collegamenti a programmi terzi, interfaccia HL7 v2 e letture FHIR R4.
+  const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
+  const fhir = attachFhirReads(db);
   return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
-    audit, apiTokens, sessions, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
+    audit, apiTokens, sessions, programLinks, hl7, fhir, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
     list, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

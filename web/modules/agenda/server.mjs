@@ -37,6 +37,10 @@ import { fhirBundle, hl7Adt, hl7Siu, icalendar, parseCsv, patientsCsv, patientsF
 import { analyticsCsv } from '../reports/analytics.mjs';
 import { TreatmentWorkflowError } from './treatment-workflow.mjs';
 import { odontogramOverlay } from '../clinical/odontogram.mjs';
+import { ProgramLinkError, parseAllowedSchemes, programLinkKinds, programLinkLocations, programLinkPlaceholders } from '../interop/program-links.mjs';
+import { Hl7Error, hl7States } from '../interop/hl7-interface.mjs';
+import { createMllpListener, sendMllp } from '../interop/mllp.mjs';
+import { fhirBase, handleFhir } from '../interop/fhir.mjs';
 
 const bindAddress = '127.0.0.1';
 const staticFiles = new Map([
@@ -85,6 +89,8 @@ const staticFiles = new Map([
   ['/reports.mjs', ['reports.mjs', 'text/javascript; charset=utf-8']],
   ['/reports.css', ['reports.css', 'text/css; charset=utf-8']],
   ['/exchange.mjs', ['exchange.mjs', 'text/javascript; charset=utf-8']],
+  ['/hl7-interface.mjs', ['hl7-interface.mjs', 'text/javascript; charset=utf-8']],
+  ['/program-links.mjs', ['program-links.mjs', 'text/javascript; charset=utf-8']],
 ]);
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const patientPath = new RegExp('^/api/patients/(' + uuid + ')$');
@@ -141,6 +147,9 @@ const householdPaymentPath = new RegExp('^/api/patients/(' + uuid + ')/account/h
 const fatturaPaPath = new RegExp('^/api/patients/(' + uuid + ')/account/invoices/(' + uuid + ')/fatturapa[.]xml$');
 const invoicesPath = new RegExp('^/api/patients/(' + uuid + ')/account/invoices(?:/(' + uuid + '))?$');
 const paymentPlansPath = new RegExp('^/api/patients/(' + uuid + ')/account/payment-plans(?:/(' + uuid + '))?$');
+const programLinkLaunchPath = new RegExp('^/api/patients/(' + uuid + ')/program-links/(' + uuid + ')/launch$');
+const programLinkTablePath = new RegExp('^/api/tables/program-links(?:/(' + uuid + '))?$');
+const hl7MessagePath = new RegExp('^/api/exchange/hl7/(' + uuid + ')(/resend)?$');
 const recordId = new RegExp('^' + uuid + '$');
 const maxBodyBytes = 8192;
 const firstMinute = Date.UTC(2000, 0, 1) / 60_000;
@@ -367,7 +376,25 @@ function saved(result) {
   return result;
 }
 
-export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender } = {}) {
+// Messaggi HL7 ricevuti via MLLP: elaborazione, registro e audit; restituisce l'ACK da rispedire.
+export function hl7InboundHandler(store) {
+  return text => {
+    const { ack, status, patientId } = store.hl7.receive(text);
+    try {
+      store.audit.add({ actor: 'hl7:mllp', operation: 'hl7:inbound', targetId: patientId ?? null, status });
+    } catch (error) {
+      console.error('Scrittura audit non riuscita:', error.code ?? error.name);
+    }
+    return ack;
+  };
+}
+
+// Invio MLLP verso il sistema configurato: restituisce il testo dell'ACK.
+export function createHl7Sender({ host, port, timeoutMs = 10_000 }) {
+  return message => sendMllp({ host, port, message, timeoutMs });
+}
+
+export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender } = {}) {
   if (localAuth && (oidc || publicOrigin)) throw new TypeError('L’accesso locale richiede l’indirizzo di loopback.');
   if (loopbackPort !== undefined && (!localAuth || !Number.isInteger(loopbackPort) || loopbackPort < 1 || loopbackPort > 65535)) {
     throw new TypeError('La porta pubblicata su loopback richiede account locali e una porta valida.');
@@ -396,6 +423,13 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       auditAvailable = false;
       console.error('Scrittura audit non riuscita:', error.code ?? error.name);
     }
+  }
+  // Consegna della coda HL7 in uscita: una sola esecuzione alla volta, dal timer o da «Invia ora».
+  let hl7Dispatch;
+  function deliverHl7({ force = false } = {}) {
+    if (!hl7Sender) return Promise.resolve(null);
+    hl7Dispatch ??= store.hl7.deliver(hl7Sender, Date.now(), { force }).finally(() => { hl7Dispatch = undefined; });
+    return hl7Dispatch;
   }
   const attemptedUser = body => typeof body?.username === 'string'
     ? body.username.replace(/\p{Cc}/gu, '').slice(0, 64) || null : null;
@@ -441,7 +475,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
       }
       // Sistemi esterni: token Bearer sulle sole API, senza cookie di sessione né controllo dell'origine del browser.
-      const bearer = url.pathname.startsWith('/api/') ? /^Bearer (\S+)$/.exec(headers.authorization ?? '')?.[1] : undefined;
+      const fhirRequest = url.pathname === fhirBase || url.pathname.startsWith(fhirBase + '/') || url.pathname.startsWith('/fhir/');
+      const bearer = url.pathname.startsWith('/api/') || fhirRequest ? /^Bearer (\S+)$/.exec(headers.authorization ?? '')?.[1] : undefined;
       let user = bearer !== undefined ? store.apiTokens.authenticate(bearer) : auth?.session(request) ?? null;
       const authenticated = Boolean(auth) || bearer !== undefined;
       const permissions = authenticated
@@ -451,6 +486,13 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       const operatoryIds = chairs.map(chair => chair.id);
       const agendaOperatories = () => chairs.map(({ id, name }, index) => ({ id, name: name || translate(language, 'Poltrona {0}', index + 1) }));
       const { timeZone } = store.studio.settings.get();
+      // FHIR R4: solo token API; il CapabilityStatement (/metadata) è pubblico. Errori come OperationOutcome.
+      if (fhirRequest) {
+        await handleFhir({ request, response, url, user, bearer, permissions: bearer !== undefined ? permissions : [],
+          store, reads: store.fhir, audit, auditAvailable: () => auditAvailable, origin, timeZone,
+          translate: message => translateError(language, message) });
+        return;
+      }
 
       if (oidc && url.pathname === '/auth/login' && method === 'GET') {
         return await oidc.begin(request, response);
@@ -609,6 +651,62 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           throw new HttpError(405, 'Metodo non supportato.');
         }
         json(response, created ? 201 : 200, { tokens: store.apiTokens.list(), roles: apiTokenRoles, ...(created && { created }) });
+        return;
+      }
+      // Collegamenti a programmi terzi: configurazione in Tabelle (solo con accesso autenticato), avvio dalla scheda.
+      const programLinkTableMatch = programLinkTablePath.exec(url.pathname);
+      if (programLinkTableMatch) {
+        if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        const [, linkId] = programLinkTableMatch;
+        let status = 200;
+        if (method === 'POST' && !linkId) {
+          const body = await parseBody(request, 16 * 1024);
+          const saved = applyInput(() => store.programLinks.save({ ...body, id: undefined }, user));
+          response.auditTarget = saved.id;
+          response.auditChanges = { collegamento: [null, saved.name] };
+          status = 201;
+        } else if (method === 'PUT' && linkId) {
+          const body = await parseBody(request, 16 * 1024);
+          const before = store.programLinks.get(linkId);
+          const saved = applyInput(() => store.programLinks.save({ ...body, id: linkId }, user));
+          response.auditChanges = fieldChanges(before ?? {}, saved);
+        } else if (method === 'DELETE' && linkId) {
+          const body = await parseBody(request);
+          const removed = applyInput(() => store.programLinks.remove(linkId, body?.version));
+          response.auditChanges = { collegamento: [removed.name, null] };
+        } else if (method !== 'GET' || linkId) {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, status, {
+          links: store.programLinks.list(), kinds: programLinkKinds, locations: programLinkLocations,
+          placeholders: programLinkPlaceholders, allowedSchemes: store.programLinks.allowedSchemes(),
+        });
+        return;
+      }
+      if (url.pathname === '/api/program-links') {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        json(response, 200, { links: store.programLinks.listEnabled() });
+        return;
+      }
+      const programLaunchMatch = programLinkLaunchPath.exec(url.pathname);
+      if (programLaunchMatch) {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        const [, patientId, linkId] = programLaunchMatch;
+        const patient = store.patientRegistry.get(patientId);
+        if (!patient) throw new HttpError(404, 'Paziente non trovato.');
+        const location = url.searchParams.get('location') ?? undefined;
+        if (location !== undefined && !programLinkLocations.includes(location)) throw new HttpError(400, 'Posizione del pulsante non valida.');
+        const { link, result } = store.programLinks.launch(linkId, patient, location);
+        response.auditChanges = { collegamento: [null, link.name] };
+        if (result.kind === 'file') {
+          response.writeHead(200, {
+            'Content-Type': result.contentType,
+            'Content-Disposition': 'attachment; filename="' + result.fileName + '"',
+          });
+          response.end(result.content);
+          return;
+        }
+        json(response, 200, { kind: result.kind, url: result.url, name: link.name });
         return;
       }
       if (url.pathname === '/api/tables/message-templates') {
@@ -1697,6 +1795,50 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      // Interfaccia HL7: stato della coda, registro dei messaggi, reinvio e consegna immediata.
+      if (url.pathname === '/api/exchange/hl7') {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        const params = url.searchParams;
+        const direction = params.get('direction') || null;
+        const state = params.get('state') || null;
+        const patientId = params.get('patientId') || null;
+        const page = Number(params.get('page') ?? 1);
+        if ((direction && !['in', 'out'].includes(direction)) || (state && !hl7States.includes(state))
+          || (patientId && !recordId.test(patientId)) || !Number.isSafeInteger(page) || page < 1 || page > 1000) {
+          throw new HttpError(400, 'Filtri del registro HL7 non validi.');
+        }
+        const { outbound, inbound } = store.hl7.configuration();
+        json(response, 200, {
+          configuration: {
+            outbound: outbound ? outbound.host + ':' + outbound.port : null,
+            inbound: inbound ? inbound.host + ':' + inbound.port : null,
+            delivery: Boolean(hl7Sender),
+          },
+          counts: store.hl7.counts(), ...store.hl7.list({ direction, state, patientId, page }),
+        });
+        return;
+      }
+      if (url.pathname === '/api/exchange/hl7/deliver') {
+        if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+        if (!hl7Sender) throw new HttpError(409, 'L’interfaccia HL7 in uscita non è configurata.');
+        json(response, 200, { delivery: await deliverHl7({ force: true }), counts: store.hl7.counts() });
+        return;
+      }
+      const hl7Match = hl7MessagePath.exec(url.pathname);
+      if (hl7Match) {
+        const [, messageId, resend] = hl7Match;
+        if (resend) {
+          if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+          const created = store.hl7.resend(messageId);
+          response.auditTarget = created;
+          json(response, 201, { message: store.hl7.get(created) });
+          return;
+        }
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        json(response, 200, { message: store.hl7.get(messageId) });
+        return;
+      }
+
       if (url.pathname === '/api/exchange/patients.csv') {
         if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
         response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="anagrafiche.csv"' });
@@ -2262,7 +2404,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (error instanceof HttpError || error instanceof AuthHttpError || error instanceof AccountPriceChangedError
         || error instanceof ProcedureCatalogError || error instanceof TreatmentWorkflowError
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
-        || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError) {
+        || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError
+        || error instanceof ProgramLinkError || error instanceof Hl7Error) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);
@@ -2270,6 +2413,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       }
     }
   });
+  server.deliverHl7 = deliverHl7;
+  server.hl7Pending = () => hl7Dispatch;
   return server;
 }
 
@@ -2298,7 +2443,24 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (!['optional', 'required'].includes(mfaPolicy)) throw new TypeError('OPENDENTAL_LOCAL_MFA deve valere optional o required.');
   if (filename !== ':memory:') mkdirSync(dirname(resolve(filename)), { recursive: true, mode: 0o700 });
   // OPENDENTAL_TIMEZONE imposta il fuso iniziale; poi vale quello salvato in Tabelle → Impostazioni dello studio.
-  const store = createAgendaStore(filename, { defaultTimeZone: process.env.OPENDENTAL_TIMEZONE || undefined });
+  // Collegamenti a programmi terzi: schemi personalizzati ammessi (per esempio "myimaging,dexis").
+  const programLinkSchemes = parseAllowedSchemes(process.env.OPENDENTAL_PROGRAM_LINK_SCHEMES ?? '');
+  // Interfaccia HL7 v2: destinazione MLLP in uscita e ascolto MLLP in entrata (facoltativo, su loopback se non indicato).
+  const hl7Port = (name, value) => {
+    const port = Number(value);
+    if (!/^\d+$/.test(String(value)) || port < 1 || port > 65535) throw new TypeError(name + ' deve essere una porta TCP valida.');
+    return port;
+  };
+  const hl7Outbound = process.env.OPENDENTAL_HL7_OUTBOUND_HOST || process.env.OPENDENTAL_HL7_OUTBOUND_PORT ? {
+    host: process.env.OPENDENTAL_HL7_OUTBOUND_HOST || bindAddress,
+    port: hl7Port('OPENDENTAL_HL7_OUTBOUND_PORT', process.env.OPENDENTAL_HL7_OUTBOUND_PORT),
+  } : null;
+  const hl7Inbound = process.env.OPENDENTAL_HL7_INBOUND_PORT ? {
+    host: process.env.OPENDENTAL_HL7_INBOUND_HOST || bindAddress,
+    port: hl7Port('OPENDENTAL_HL7_INBOUND_PORT', process.env.OPENDENTAL_HL7_INBOUND_PORT),
+  } : null;
+  const store = createAgendaStore(filename, { defaultTimeZone: process.env.OPENDENTAL_TIMEZONE || undefined, programLinkSchemes });
+  store.hl7.configure({ outbound: hl7Outbound, inbound: hl7Inbound });
   if (mode === 'oidc') {
     const secret = process.env.OPENDENTAL_OIDC_CLIENT_SECRET;
     if (secretPath && secret) throw new TypeError('Indica il segreto OIDC tramite una sola fonte.');
@@ -2321,7 +2483,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     endpoint: smsEndpoint, key: smsKeyPath ? (await readFile(smsKeyPath, 'utf8')).trim() : undefined, publicOrigin,
     timeZone: () => store.studio.settings.get().timeZone,
   }) : undefined;
-  const server = createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender });
+  const hl7Sender = hl7Outbound ? createHl7Sender(hl7Outbound) : undefined;
+  const server = createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender });
+  const hl7Timer = hl7Sender && setInterval(() => {
+    server.deliverHl7().catch(error => console.error('Coda HL7:', error.code ?? error.name));
+  }, 15_000);
+  const hl7Listener = hl7Inbound && createMllpListener({
+    onMessage: hl7InboundHandler(store),
+    onError: error => console.error('Ascolto HL7:', error.code ?? error.message),
+  });
+  hl7Listener?.listen(hl7Inbound.port, hl7Inbound.host, () => {
+    console.log('Interfaccia HL7 in ascolto (MLLP) su ' + hl7Inbound.host + ':' + hl7Inbound.port);
+  });
   let dispatch;
   const reminderTimer = reminderSender && setInterval(() => {
     if (dispatch) return;
@@ -2331,7 +2504,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }, 30_000);
   server.once('close', async () => {
     clearInterval(reminderTimer);
+    clearInterval(hl7Timer);
+    hl7Listener?.closeAll();
     await dispatch;
+    await server.hl7Pending()?.catch(() => {});
     store.close();
   });
   for (const signal of ['SIGINT', 'SIGTERM']) {

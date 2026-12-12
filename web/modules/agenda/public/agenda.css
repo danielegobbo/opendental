@@ -298,3 +298,10 @@ dialog .feedback { margin-top: .8rem; }
 .unscheduled-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .45rem .6rem; border: 1px solid #d6e0d9; border-radius: .4rem; }
 .unscheduled-list li span { flex: 1 1 16rem; }
 .assistant-time { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+#clinical-program-links, #documents-program-links { padding: .5rem 1.25rem 0; }
+.program-links .feedback { flex-basis: 100%; margin: 0; }
+#program-links-form input[type="checkbox"] { width: auto; min-height: auto; }
+#program-links-form label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: .4rem; }
+#program-links-form textarea { font-family: ui-monospace, Consolas, monospace; }
+#program-links-list li { overflow-wrap: anywhere; }
+#hl7-payload { max-height: 18rem; overflow: auto; padding: .7rem; border: 1px solid #dce5df; border-radius: .5rem; background: #f3f6f3; white-space: pre-wrap; overflow-wrap: anywhere; }

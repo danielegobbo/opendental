@@ -98,6 +98,7 @@
             <button type="button" id="patient-insurance"></button>
             <button type="button" id="patient-balance"></button>
           </div>
+          <div class="patient-actions program-links" id="patient-program-links" role="toolbar" aria-label="Collegamenti a programmi" hidden></div>
           <div class="patient-actions" id="patient-profile-actions" hidden>
             <button type="button" id="edit-patient">Modifica anagrafica</button>
             <button type="button" id="status-patient">Archivia paziente</button>
@@ -414,6 +415,17 @@
         </div>
         <div class="inline-fields">
           <label>Data di nascita <input name="birthDate" type="date"></label>
+          <label>Sesso
+            <select name="sex">
+              <option value="">Non indicato</option>
+              <option value="female">Femmina</option>
+              <option value="male">Maschio</option>
+              <option value="other">Altro</option>
+              <option value="unknown">Sconosciuto</option>
+            </select>
+          </label>
+        </div>
+        <div class="inline-fields">
           <label>Telefono <input name="phone" type="tel" maxlength="40"></label>
         </div>
         <div class="inline-fields">

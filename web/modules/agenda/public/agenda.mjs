@@ -13,6 +13,7 @@ import { mountRecalls } from './recalls.mjs';
 import { mountInsurance } from './insurance.mjs';
 import { mountReports } from './reports.mjs';
 import { mountExchange } from './exchange.mjs';
+import { mountProgramLinks, mountProgramLinkTable } from './program-links.mjs';
 import { initializeAccess } from './access.mjs';
 import { mountProcedureTables } from './procedure-tables.mjs';
 import { availabilityLabel } from './agenda-availability.mjs';
@@ -638,19 +639,24 @@ const modules = {
     mount: options => mountExchange({ ...options, canImport: allowed.has('exchange:write') }) },
   tables: {
     button: document.querySelector('#tables-module'), section: document.querySelector('#tables-section'), global: true,
-    mount: options => mountProcedureTables({
-      ...options,
-      onCatalogChange: () => ['clinical', 'treatment', 'account'].forEach(name => stalePatientModules.add(name)),
-      onDocumentTemplatesChange: () => stalePatientModules.add('documents'),
-      agendaDate: () => lastDate,
-      availabilityContainer: document.querySelector('#tables-availability-editor'),
-      onAvailabilityChange: () => { if (allowed.has('agenda:read')) loadAgenda(lastDate); },
-    }),
+    mount: options => {
+      const panel = mountProcedureTables({
+        ...options,
+        onCatalogChange: () => ['clinical', 'treatment', 'account'].forEach(name => stalePatientModules.add(name)),
+        onDocumentTemplatesChange: () => stalePatientModules.add('documents'),
+        agendaDate: () => lastDate,
+        availabilityContainer: document.querySelector('#tables-availability-editor'),
+        onAvailabilityChange: () => { if (allowed.has('agenda:read')) loadAgenda(lastDate); },
+      });
+      mountProgramLinkTable({ ...options, onChanged: () => programLinks?.refresh() });
+      return panel;
+    },
   },
   audit: { button: document.querySelector('#audit-module'), section: document.querySelector('#audit-section'), global: true },
 
 };
 let activeModule;
+let programLinks;
 let auditGeneration = 0;
 let auditNext = null;
 
@@ -825,6 +831,18 @@ function startAgenda(session) {
   document.querySelector('#no-modules').hidden = available.length > 0;
   const insuranceLink = new URLSearchParams(location.search).has('insuranceStatus') && available.includes('insurance');
   showModule(insuranceLink ? 'insurance' : available[0]);
+  if (allowed.has('programs:launch')) {
+    // Barre dei programmi nella scheda paziente e, se visibili, in Cartella clinica e Documenti.
+    const targets = { patient: document.querySelector('#patient-program-links') };
+    for (const name of ['clinical', 'documents']) {
+      if (!available.includes(name)) continue;
+      const bar = targets.patient.cloneNode();
+      bar.id = name + '-program-links';
+      modules[name].section.prepend(bar);
+      targets[name] = bar;
+    }
+    programLinks = mountProgramLinks({ request, targets });
+  }
   if (allowed.has('patients:read')) patientPanel = mountPatients({
     request,
     canWrite: allowed.has('patients:write'),
@@ -833,6 +851,7 @@ function startAgenda(session) {
     onRegistrationChanged: () => { if (allowed.has('agenda:read')) loadAgenda(lastDate); },
     onSelect(patient) {
       selectedPatient = patient;
+      programLinks?.select(patient);
       auditSelectedPatient.disabled = !patient;
       updateCreateButton();
       if (activeModule && !modules[activeModule].global) modules[activeModule].panel?.select(patient);

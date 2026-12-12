@@ -18,6 +18,7 @@ Il comando esegue `node --test --test-isolation=none e2e/*.test.mjs`. Per usare 
 | `studio.test.mjs` | Accesso locale con ruoli amministratore e reception, tipo di appuntamento e poltrona da **Tabelle**, fuso e orari di apertura dello studio, prenotazione con tipo e tempo dell’assistente alle 10:00 ora di Roma, scheda colorata e ore di chiusura in griglia |
 | `patients.test.mjs` | Unione di due schede duplicate da **Verifica duplicati** con anteprima dei dati spostati; avvisi della scheda con icona ed etichetta per Medico, Attenzione e Informazione |
 | `access.test.mjs` | Account locale con TOTP: codice dopo la password, codice errato, accesso, avviso di inattività, **Resta connesso** e ritorno all’accesso alla scadenza. Usa un orologio simulato nel browser e nel server |
+| `interop.test.mjs` | Collegamenti a programmi configurati in **Tabelle**, modello non ammesso rifiutato, avvio dalla scheda in una nuova scheda del browser, file di avvio scaricato da Documenti; coda HL7 in **Scambio dati** consegnata a un ricevitore MLLP locale, dettaglio e reinvio |
 
 ## Prova di carico
 

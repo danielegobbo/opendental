@@ -91,6 +91,7 @@ In **Tabelle** un amministratore configura anche lo studio:
 - **Operatori**: sigla, specialità, colore, iscrizione all’albo, codice fiscale e stato attivo, con controllo di versione; un operatore disattivato non è proposto in Cartella.
 - **Modelli di messaggio**: testi della campagna dei richiami, fino a 30 attivi.
 - **Token API per sistemi esterni**: nome, ruoli operativi (non amministratore) e validità fino a 365 giorni. Il sistema esterno chiama le API con `Authorization: Bearer <token>`; l’archivio conserva solo l’impronta SHA-256, il valore si mostra una volta, l’uso aggiorna la data dell’ultimo accesso e ogni chiamata entra nell’audit con attore `api:<id>`. Il token si revoca da Tabelle.
+- **Collegamenti a programmi**: collegamenti a programmi terzi (imaging, telecamere intraorali) con i dati del paziente; vedi **Interoperabilità**. Richiede l’accesso autenticato come amministratore.
 - **Dati dello studio**: denominazione, indirizzo, recapiti, partita IVA (11 cifre), codice fiscale e regime (`RFnn`). Con la partita IVA compilata sostituiscono le variabili `OPENDENTAL_STUDIO_*` in FatturaPA e compaiono nell’intestazione delle lettere da modello.
 
 Limiti noti: l’audit (filtri, segnalazioni notturne) resta in UTC; le esportazioni usano istanti UTC espliciti (FHIR e iCalendar con `Z`, HL7 con `+0000`). Senza impostazioni dello studio (moduli usati da soli nei test) la data «oggi» è quella UTC. **Copia settimana** mantiene l’ora locale dei turni anche nel cambio d’ora. Nella griglia l’ora ripetuta del ritorno all’ora solare occupa la stessa fascia e le schede si affiancano.
@@ -110,6 +111,41 @@ Il filtro dell’esportazione Agenda (CSV, iCalendar e HL7 SIU) usa le date dell
 **Scambio dati** scarica un JSON versione 1 con identificativo del paziente, appuntamenti e riferimenti alle prestazioni; facoltativamente anche piani di cura e scadenze dei richiami aperti. Il campo `schema` vale `opendental-web.patient-exchange`. Ogni appuntamento contiene `id`, `beginsAt` in UTC, `durationMinutes`, `operatoryId` e `status`. Ogni prestazione contiene `id`, `code`, `tooth` e `date`. **Scarica FHIR R4** produce un Bundle di tipo collection con Patient, Appointment, Procedure con dente FDI e, se il ruolo consente la cartella, AllergyIntolerance.
 
 L’importazione di un file versione 1 nel paziente selezionato mostra prima un’anteprima con nuovi record, record già presenti e conflitti (poltrone, sovrapposizioni, codici, identificativi). L’importazione scrive tutto o niente e ripeterla non crea duplicati. **Importa anagrafiche** accetta CSV con intestazione, Bundle FHIR R4 o risorse Patient e messaggi HL7 v2 con segmento PID, fino a 500 pazienti; salta i possibili duplicati e non importa nulla se una riga contiene errori. **Esporta l’agenda** scarica un CSV o un file iCalendar senza nominativi per un massimo di 31 giorni. **Scarica HL7 SIU** produce messaggi S12, S14 o S15 secondo lo stato. **Scarica HL7 v2** produce un messaggio ADT^A04 dell’anagrafica. Gli orari HL7 sono in UTC con offset esplicito `+0000`. Le anagrafiche attive si scaricano in CSV con le stesse colonne dell’importazione.
+
+### Interoperabilità
+
+**Collegamenti a programmi** (Tabelle). Ogni collegamento ha nome, tipo, modello, posizione del pulsante (scheda paziente, Cartella clinica, Documenti e immagini), nota e stato attivo. I tipi sono:
+
+- URL `http` o `https` aperto in una nuova scheda. L’host è fisso: non può contenere segnaposto né credenziali.
+- Protocollo personalizzato, per esempio `myimaging://open?id={id}`. Lo schema deve comparire in `OPENDENTAL_PROGRAM_LINK_SCHEMES` (elenco separato da virgole). `javascript:`, `data:`, `file:` e simili sono sempre rifiutati.
+- File di avvio scaricato: `.bat`, `.cmd`, `.txt`, `.ini` o `.xml`. Nei file di comandi i dati del paziente conservano solo lettere, cifre, spazi e `. , ' @ + / _ : -`; nei file XML sono codificati.
+
+Segnaposto: `{id}`, `{reference}`, `{firstName}`, `{lastName}`, `{fullName}`, `{birthDate}`, `{birthDateCompact}`, `{birthDateIt}`, `{sex}` (F, M, O, U), `{phone}`, `{email}`, `{address}`, `{city}`, `{postalCode}`, `{country}`. Negli URL i valori sono codificati, salvo scelta diversa. I ruoli `reception` e `clinico` avviano i collegamenti attivi (permesso `programs:launch`); ogni avvio entra nell’audit con paziente e nome del collegamento. Il browser non scrive direttamente nelle cartelle del computer: il file va aperto o salvato dall’utente.
+
+**API FHIR R4** su `/fhir/R4`, con `Authorization: Bearer <token>` creato in **Tabelle → Token API per sistemi esterni**. Solo `/fhir/R4/metadata` (CapabilityStatement) è pubblico.
+
+| Risorsa | Ruolo del token | Ricerca |
+|---|---|---|
+| `Patient` | Qualsiasi ruolo; la creazione richiede `reception` | `name`, `family`, `given` (anche `:exact` e `:contains`), `birthdate`, `identifier`, `gender`, `active`, `_id` |
+| `Appointment` | `reception`, `clinico` | `patient`, `date` (giorni nel fuso dello studio), `status`, `_id` |
+| `Procedure` | `clinico` | `patient`, `date`, `status`, `_id` |
+| `Condition` (problemi clinici) | `clinico` | `patient`, `clinical-status`, `_id` |
+| `AllergyIntolerance` (testo delle allergie) | `clinico` | `patient`, `_id` |
+
+Le date accettano i prefissi `eq`, `ne`, `lt`, `le`, `gt`, `ge` e non accettano orari. Le ricerche restituiscono un Bundle `searchset` con `_count` (20, massimo 100), `_offset`, `_summary=count` e collegamenti `next` e `previous`. `POST /fhir/R4/Patient` registra un paziente con i controlli dell’importazione e risponde 409 ai possibili duplicati. Gli errori sono OperationOutcome; i parametri sconosciuti danno 400. Ogni chiamata entra nell’audit, per esempio `fhir:patient:search`.
+
+**Interfaccia HL7** (Scambio dati). Con la destinazione configurata, ogni anagrafica registrata o modificata accoda ADT^A04 o ADT^A08 e ogni appuntamento creato, modificato o completato, disdetto o eliminato accoda SIU^S12, S14, S15 o S17. I messaggi HL7 v2.5 in UTF-8 partono via MLLP ogni 15 secondi, in ordine. Un errore di rete o un ACK `AE` fa ritentare dopo 30 secondi, poi con attese raddoppiate; al quinto tentativo, o con `AR`, il messaggio passa a «Non riuscito» e la coda prosegue. **Invia ora** non attende il prossimo tentativo. **Reinvia** accoda una copia con un nuovo identificativo.
+
+L’ascolto MLLP facoltativo accetta ADT^A04 e ADT^A08 e risponde `AA`, `AE` o `AR`. A04 registra il paziente, oppure lo aggiorna se l’identificativo interno o il numero scheda è noto; A08 aggiorna un paziente esistente. I campi vuoti non cancellano i dati. Un numero scheda che corrisponde a una persona con cognome e data di nascita diversi viene rifiutato. Un messaggio ripetuto con lo stesso mittente e identificativo riceve `AA` senza nuova elaborazione. Il registro `hl7_messages` conserva contenuto ed esito di ogni messaggio, con dati del paziente; l’attore nell’audit è `hl7:mllp`.
+
+| Variabile | Uso |
+|---|---|
+| `OPENDENTAL_PROGRAM_LINK_SCHEMES` | Schemi personalizzati ammessi nei collegamenti, per esempio `myimaging,dexis` |
+| `OPENDENTAL_HL7_OUTBOUND_HOST`, `OPENDENTAL_HL7_OUTBOUND_PORT` | Destinazione MLLP. La porta attiva la coda; l’host predefinito è `127.0.0.1` |
+| `OPENDENTAL_HL7_INBOUND_PORT` | Attiva l’ascolto MLLP |
+| `OPENDENTAL_HL7_INBOUND_HOST` | Indirizzo di ascolto, predefinito `127.0.0.1` |
+
+MLLP non cifra e non autentica: fuori dal computer locale usa una VPN o un tunnel TLS. L’unione di due schede non produce un messaggio HL7 dedicato (A40).
 
 Per salvare una copia del database SQLite dimostrativo usa un percorso di destinazione nuovo in una cartella esistente:
 
@@ -164,8 +200,8 @@ Il server parte in modalità demo locale quando manca una configurazione OIDC. P
 
 | Ruolo client | Accesso |
 |---|---|
-| `reception` | Ricerca e registrazione pazienti, gestione Agenda e Richiami. |
-| `clinico` | Ricerca pazienti, sola lettura Agenda, Cartella clinica, Piani di cura e Documenti. |
+| `reception` | Ricerca e registrazione pazienti, gestione Agenda e Richiami, avvio dei programmi collegati. |
+| `clinico` | Ricerca pazienti, sola lettura Agenda, Cartella clinica, Piani di cura e Documenti, avvio dei programmi collegati. |
 | `contabilita` | Ricerca pazienti, Contabilità, Assicurazioni e Report operativi. |
 | `amministratore` | Gestione del listino prestazioni e consultazione dell’audit tecnico. L’amministrazione identità avviene in Keycloak. |
 | `esportazione` | Ricerca pazienti, esportazioni anagrafiche e FHIR senza appuntamenti né prestazioni. Il JSON completo del paziente richiede anche la lettura di Agenda e Cartella. Permesso assegnabile separatamente. |
@@ -200,7 +236,7 @@ Fonti per la configurazione: [Keycloak Server Administration Guide](https://www.
 | P2 | Richiami e comunicazioni | Lista operativa con ultimo contatto, ricorrenze, regole automatiche da prestazione, messaggio da copiare e contatti multipli. Invii automatici dei richiami da sviluppare. |
 | P2 | Assicurazioni | Coperture primaria e secondaria, franchigie, massimali, pratiche con motivo di rifiuto e ripresentazione, modulo stampabile, elenco di lavoro e rimesse. Invio elettronico da sviluppare. |
 | P2 | Report operativi | Riepilogo giornaliero con grafico e sei report analitici con CSV. Filtri per sede richiedono le anagrafiche corrispondenti. |
-| P3 | Integrazioni con dispositivi e sistemi esterni | JSON versionato con importazione verificata, FHIR R4, HL7 v2 ADT, iCalendar, CSV di anagrafiche e agenda. Connettori per laboratori, imaging e dispositivi da definire per ciascun sistema. |
+| P3 | Integrazioni con dispositivi e sistemi esterni | JSON versionato con importazione verificata, FHIR R4, HL7 v2 ADT, iCalendar, CSV di anagrafiche e agenda. API FHIR R4 con token, interfaccia HL7 v2 continua via MLLP e collegamenti configurabili a programmi terzi. Acquisizione diretta da dispositivi (TWAIN) da sviluppare. |
 
 Il flusso integrato si prova con il server Node.js locale. GitHub Pages può servire l’HTML e gli asset, mentre anagrafica e agenda interattive usano le API locali e SQLite.
 

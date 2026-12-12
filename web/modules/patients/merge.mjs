@@ -6,7 +6,7 @@ const handled = new Set([
   'clinical_teeth', 'patient_household_members', 'patient_households', 'patient_relationships',
 ]);
 // Campi di contatto copiati dalla scheda unita solo se vuoti nella destinazione.
-const contactFields = ['phone', 'birthDate', 'email', 'address', 'city', 'postalCode', 'country', 'reference', 'referralSource'];
+const contactFields = ['phone', 'birthDate', 'sex', 'email', 'address', 'city', 'postalCode', 'country', 'reference', 'referralSource'];
 const quoted = name => '"' + name.replaceAll('"', '""') + '"';
 
 // Colonne che referenziano patients(id), lette dallo schema: le tabelle aggiunte in futuro sono incluse.

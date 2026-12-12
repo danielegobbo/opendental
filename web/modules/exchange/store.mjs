@@ -152,7 +152,8 @@ function readFile(data) {
   return { version, subjectId, appointments, procedures, recalls, errors, optionalCollections, importOptions };
 }
 
-export function attachExchangeStore(db, { availability } = {}) {
+// onAppointmentImported(id) segnala, nella transazione, gli appuntamenti importati (interfaccia HL7).
+export function attachExchangeStore(db, { availability, onAppointmentImported = () => {} } = {}) {
   const confirmationKey = randomBytes(32);
   const appointmentsFor = db.prepare(`
     SELECT id, start_minute AS startMinute, length(pattern) * 5 AS durationMinutes,
@@ -463,6 +464,7 @@ export function attachExchangeStore(db, { availability } = {}) {
         insertAppointment.run(entry.id, patientId, file.version === 1 ? patientName : patient.firstName + ' ' + patient.lastName,
           entry.operatoryId, entry.startMinute, entry.pattern, entry.status === 'broken' ? 'broken' : 'scheduled',
           entry.status === 'completed' ? entry.completedAt ?? now : null, entry.providerId);
+        onAppointmentImported(entry.id, entry.status);
       }
       for (const entry of result.create.procedures) {
         insertProcedure.run(entry.id, patientId, entry.code, entry.label, entry.quantity, entry.tooth, entry.date, now, entry.surfaces);

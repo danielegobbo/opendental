@@ -14,7 +14,7 @@ function fullName(patient) {
 }
 
 const fieldLabels = {
-  firstName: 'Nome', lastName: 'Cognome', birthDate: 'Data di nascita', phone: 'Telefono', email: 'E-mail',
+  firstName: 'Nome', lastName: 'Cognome', birthDate: 'Data di nascita', sex: 'Sesso', phone: 'Telefono', email: 'E-mail',
   reference: 'Numero scheda', address: 'Indirizzo', city: 'Città', postalCode: 'Codice postale',
   country: 'Paese', preferredLanguage: 'Lingua di contatto', preferredContactChannel: 'Canale di contatto preferito',
   preferredConfirmationChannel: 'Canale preferito per le conferme', preferredRecallChannel: 'Canale preferito per i richiami',
@@ -22,6 +22,7 @@ const fieldLabels = {
   consentMarketing: 'Comunicazioni promozionali', deceasedOn: 'Data del decesso',
 };
 const consentLabels = { yes: 'dato', no: 'negato' };
+const sexLabels = { female: 'Femmina', male: 'Maschio', other: 'Altro', unknown: 'Sconosciuto' };
 const languages = { 'it-IT': 'Italiano', 'pt-AO': 'Português (Angola)', 'pt-PT': 'Português (Portugal)' };
 const contactChannels = { phone: 'Telefono', email: 'E-mail', sms: 'SMS', 'in-person': 'Di persona' };
 
@@ -222,6 +223,7 @@ export function mountPatients({ request, canWrite, canMerge = false, onSelect, o
         patient.archivedAt && t('Archiviato'),
         patient.reference && t('Numero scheda: {0}', patient.reference),
         patient.birthDate && t('Data di nascita ') + formatBirthDate(patient.birthDate),
+        patient.sex && t('Sesso: {0}', t(sexLabels[patient.sex])),
         patient.phone && t('Telefono ') + patient.phone,
         patient.email && t('E-mail: {0}', patient.email),
         address,

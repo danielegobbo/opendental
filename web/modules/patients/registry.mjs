@@ -12,10 +12,12 @@ const fold = value => value.normalize('NFKD').replace(/\p{M}/gu, '').toUpperCase
 const digits = value => value.replace(/\D/g, '');
 const languageCodes = new Set(['', 'it-IT', 'pt-AO', 'pt-PT']);
 const contactChannels = new Set(['', 'phone', 'email', 'sms', 'in-person']);
-const extendedFields = ['email', 'address', 'city', 'postalCode', 'country', 'preferredLanguage', 'preferredContactChannel',
+const extendedFields = ['sex', 'email', 'address', 'city', 'postalCode', 'country', 'preferredLanguage', 'preferredContactChannel',
   'preferredConfirmationChannel', 'preferredRecallChannel', 'reference', 'referralSource', 'deceasedOn',
   'consentSms', 'consentEmail', 'consentMarketing'];
 const consentValues = new Set(['', 'yes', 'no']);
+// Sesso amministrativo, come il campo Gender di Open Dental e Patient.gender di FHIR.
+export const patientSexValues = ['', 'female', 'male', 'other', 'unknown'];
 const consentColumns = [['consentSms', 'consent_sms'], ['consentEmail', 'consent_email'], ['consentMarketing', 'consent_marketing']];
 
 // Consenso alla comunicazione: non indicato (''), dato ('yes') o negato ('no').
@@ -49,8 +51,10 @@ function extension(input, today = '9999-12-31') {
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) throw new TypeError('Inserisci un indirizzo e-mail valido.');
   const preferredLanguage = input.preferredLanguage ?? '';
   if (!languageCodes.has(preferredLanguage)) throw new TypeError('Seleziona una lingua di contatto valida.');
+  const sex = input.sex ?? '';
+  if (!patientSexValues.includes(sex)) throw new TypeError('Seleziona un sesso valido.');
   return {
-    email, preferredLanguage,
+    sex, email, preferredLanguage,
     preferredContactChannel: contactChannel(input.preferredContactChannel),
     preferredConfirmationChannel: contactChannel(input.preferredConfirmationChannel),
     preferredRecallChannel: contactChannel(input.preferredRecallChannel),
@@ -79,7 +83,8 @@ function searchBirthDate(query) {
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date ? date : '';
 }
 
-export function attachPatientRegistry(db, { write, patients, hasFutureVisits, isHouseholdContact, onChanged }) {
+// onSaved(id, 'created' | 'updated') segnala, dentro la transazione, le anagrafiche registrate o modificate (interfaccia HL7).
+export function attachPatientRegistry(db, { write, patients, hasFutureVisits, isHouseholdContact, onChanged, onSaved = () => {} }) {
   db.function('registry_fold', { deterministic: true }, fold);
   db.function('registry_digits', { deterministic: true }, digits);
   write(() => {
@@ -134,6 +139,9 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     }
     // Scheda unita a un'altra: resta archiviata, senza dati collegati, e non può essere riattivata.
     if (!columns.some(column => column.name === 'merged_at')) db.exec('ALTER TABLE patient_registration ADD COLUMN merged_at TEXT');
+    if (!columns.some(column => column.name === 'sex')) {
+      db.exec("ALTER TABLE patient_registration ADD COLUMN sex TEXT NOT NULL DEFAULT '' CHECK (sex IN ('', 'female', 'male', 'other', 'unknown'))");
+    }
     db.exec('CREATE INDEX IF NOT EXISTS patient_registration_duplicate ON patient_registration(duplicate_of)');
   });
 
@@ -149,7 +157,8 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     COALESCE(r.preferred_confirmation_channel, '') AS preferredConfirmationChannel,
     COALESCE(r.preferred_recall_channel, '') AS preferredRecallChannel,
     COALESCE(r.referral_source, '') AS referralSource, COALESCE(r.consent_sms, '') AS consentSms,
-    COALESCE(r.consent_email, '') AS consentEmail, COALESCE(r.consent_marketing, '') AS consentMarketing ${joined} WHERE p.id = ?`);
+    COALESCE(r.consent_email, '') AS consentEmail, COALESCE(r.consent_marketing, '') AS consentMarketing,
+    COALESCE(r.sex, '') AS sex ${joined} WHERE p.id = ?`);
   const search = db.prepare(`SELECT ${summaryColumns} ${joined}
     WHERE ($status = 'all'
         OR ($status = 'deceased' AND COALESCE(r.deceased_on, '') <> '')
@@ -178,15 +187,15 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   const put = db.prepare(`INSERT INTO patient_registration
     (patient_id, version, email, address, city, postal_code, country, preferred_language,
       preferred_contact_channel, preferred_confirmation_channel, preferred_recall_channel, reference, reference_key, archived_at, referral_source,
-      deceased_on, consent_sms, consent_email, consent_marketing)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET
+      deceased_on, consent_sms, consent_email, consent_marketing, sex)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET
     version=excluded.version, email=excluded.email, address=excluded.address, city=excluded.city,
     postal_code=excluded.postal_code, country=excluded.country, preferred_language=excluded.preferred_language,
     preferred_contact_channel=excluded.preferred_contact_channel,
     preferred_confirmation_channel=excluded.preferred_confirmation_channel, preferred_recall_channel=excluded.preferred_recall_channel,
     reference=excluded.reference, reference_key=excluded.reference_key, archived_at=excluded.archived_at,
     referral_source=excluded.referral_source, deceased_on=excluded.deceased_on, consent_sms=excluded.consent_sms,
-    consent_email=excluded.consent_email, consent_marketing=excluded.consent_marketing`);
+    consent_email=excluded.consent_email, consent_marketing=excluded.consent_marketing, sex=excluded.sex`);
   const record = db.prepare(`INSERT INTO patient_registration_events (patient_id, action, fields, actor, occurred_at)
     VALUES (?, ?, ?, ?, ?)`);
   const history = db.prepare(`SELECT action, fields, actor, occurred_at AS occurredAt FROM patient_registration_events
@@ -209,13 +218,13 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   function saveExtension(patient, version, archivedAt) {
     const { id, email, address, city, postalCode, country, preferredLanguage, reference,
       preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, referralSource = '',
-      deceasedOn = '', consentSms = '', consentEmail = '', consentMarketing = '' } = patient;
+      deceasedOn = '', consentSms = '', consentEmail = '', consentMarketing = '', sex = '' } = patient;
     const key = reference ? fold(reference) : null;
     const owner = referenceOwner.get(key);
     if (owner && owner.patient_id !== id) throw new PatientError(409, 'Il numero scheda è già assegnato a un paziente.');
     put.run(id, version, email, address, city, postalCode, country, preferredLanguage,
       preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, reference, key, archivedAt, referralSource,
-      deceasedOn, consentSms, consentEmail, consentMarketing);
+      deceasedOn, consentSms, consentEmail, consentMarketing, sex);
   }
 
   function possibleDuplicates(patient, reviewed = [], candidate = null) {
@@ -248,6 +257,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       const patient = patients.create(base);
       saveExtension({ ...patient, ...extra }, 1, null);
       event(patient.id, acknowledged ? 'created-after-duplicate-check' : 'created', [], actor);
+      onSaved(patient.id, 'created');
       return get(patient.id);
     });
   }
@@ -265,6 +275,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       saveExtension(next, version + 1, previous.archivedAt);
       onChanged(previous, next);
       event(id, checked ? 'updated-after-duplicate-check' : 'updated', fields, actor);
+      onSaved(id, 'updated');
       return get(id);
     });
   }
@@ -284,6 +295,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       saveExtension(patient, version + 1, archived ? new Date().toISOString() : null);
       if (!archived && patient.duplicateOf) duplicateLink.run(null, id);
       event(id, archived ? 'archived' : 'reactivated', [], actor);
+      onSaved(id, 'updated');
       return get(id);
     });
   }
@@ -302,6 +314,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       duplicateLink.run(primaryId, id);
       event(id, 'duplicate-linked', [], actor);
       event(primaryId, 'duplicate-received', [], actor);
+      onSaved(id, 'updated');
       return get(id);
     });
   }
@@ -341,6 +354,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
           const created = patients.create(result.patient);
           saveExtension({ ...created, ...result.patient, id: created.id }, 1, null);
           event(created.id, 'created', ['import'], actor);
+          onSaved(created.id, 'created');
           result.id = created.id;
         }
       }
@@ -356,6 +370,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     patients.updateBase(id, next);
     saveExtension(next, previous.version + 1, previous.archivedAt);
     onChanged(previous, next);
+    onSaved(id, 'updated');
     return get(id);
   }
 

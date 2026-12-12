@@ -130,18 +130,32 @@ const hl7Escape = value => String(value ?? '').replace(/\\/g, '\\E\\').replace(/
 const hl7Digits = date => date.toISOString().replace(/[-:T]/g, '').slice(0, 14);
 const hl7Time = date => hl7Digits(date) + '+0000';
 
-// Messaggio HL7 v2.5 ADT^A04 (registrazione paziente), segmenti separati da CR.
-export function hl7Adt(patient, { now = new Date(), controlId } = {}) {
-  const segments = [
-    ['MSH', '^~\\&','OPENDENTAL-WEB', 'DEMO', '', '', hl7Time(now), '', 'ADT^A04^ADT_A01', controlId ?? hl7Digits(now), 'P', '2.5'],
-    ['EVN', 'A04', hl7Time(now)],
-    ['PID', '1', '', hl7Escape(patient.id) + '^^^OPENDENTAL-WEB^PI' + (patient.reference ? '~' + hl7Escape(patient.reference) + '^^^OPENDENTAL-WEB^MR' : ''),
-      '', hl7Escape(patient.lastName) + '^' + hl7Escape(patient.firstName), '', (patient.birthDate ?? '').replace(/-/g, ''), '', '', '',
-      [patient.address, '', patient.city, '', patient.postalCode, patient.country].map(hl7Escape).join('^').replace(/\^+$/, ''),
-      '', patient.phone ? '^PRN^PH^^^^^^^^^' + hl7Escape(patient.phone) : '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-  ];
+const hl7Sex = { female: 'F', male: 'M', other: 'O', unknown: 'U' };
+const segmentText = segments => segments.map(([name, ...fields]) => name + '|' + fields.join('|').replace(/\|+$/, '')).join('\r') + '\r';
+// MSH-18: set di caratteri, indicato dall'interfaccia continua.
+const charsetFields = charset => charset ? ['', '', '', '', '', charset] : [];
+// Identificativo di controllo (MSH-10): al massimo 20 caratteri.
+export function hl7ControlId(now = new Date()) {
+  return 'ODW' + now.getTime().toString(36).toUpperCase() + Math.floor(Math.random() * 36 ** 4).toString(36).toUpperCase().padStart(4, '0');
+}
+
+// Segmento PID con identificativo interno (PI), numero scheda (MR), nome, nascita, sesso, indirizzo e telefono.
+function pidSegment(patient) {
+  return ['PID', '1', '', hl7Escape(patient.id) + '^^^OPENDENTAL-WEB^PI' + (patient.reference ? '~' + hl7Escape(patient.reference) + '^^^OPENDENTAL-WEB^MR' : ''),
+    '', hl7Escape(patient.lastName) + '^' + hl7Escape(patient.firstName), '', (patient.birthDate ?? '').replace(/-/g, ''), hl7Sex[patient.sex] ?? '', '', '',
+    [patient.address, '', patient.city, '', patient.postalCode, patient.country].map(hl7Escape).join('^').replace(/\^+$/, ''),
+    '', patient.phone ? '^PRN^PH^^^^^^^^^' + hl7Escape(patient.phone) : ''];
+}
+
+// Messaggio HL7 v2.5 ADT^A04 (registrazione) o ADT^A08 (aggiornamento anagrafica), segmenti separati da CR.
+export function hl7Adt(patient, { now = new Date(), controlId, event = 'A04', charset } = {}) {
+  if (!['A04', 'A08'].includes(event)) throw new TypeError('Evento ADT non supportato.');
   // MSH-1 è il separatore stesso: il primo campo dopo "MSH" è già MSH-2.
-  return segments.map(([name, ...fields]) => name + '|' + fields.join('|').replace(/\|+$/, '')).join('\r') + '\r';
+  return segmentText([
+    ['MSH', '^~\\&','OPENDENTAL-WEB', 'DEMO', '', '', hl7Time(now), '', `ADT^${event}^ADT_A01`, controlId ?? hl7Digits(now), 'P', '2.5', ...charsetFields(charset)],
+    ['EVN', event, hl7Time(now)],
+    pidSegment(patient),
+  ]);
 }
 
 const importLimit = 500;
@@ -173,9 +187,12 @@ export function patientsFromFhir(input) {
       address: Array.isArray(address.line) ? address.line.filter(item => typeof item === 'string').join(', ') : '',
       city: clean(address.city), postalCode: clean(address.postalCode), country: clean(address.country),
       reference: clean(identifier?.value),
+      ...(['female', 'male', 'other', 'unknown'].includes(resource.gender) && { sex: resource.gender }),
     };
   }));
 }
+
+const hl7SexValues = { F: 'female', M: 'male', O: 'other', U: 'unknown', A: 'other', N: 'other' };
 
 // Converte uno o più messaggi HL7 v2 (segmento PID) nelle righe di importazione. Separatori letti da MSH.
 export function patientsFromHl7(text) {
@@ -200,6 +217,7 @@ export function patientsFromHl7(text) {
       phone: unescape(phoneParts[11] || phoneParts[0] || '').trim(),
       address: parts(11, 0), city: parts(11, 2), postalCode: parts(11, 4), country: parts(11, 5),
       reference: record ? unescape(record[0]).trim() : '',
+      ...(hl7SexValues[(fields[8] ?? '').trim().toUpperCase()] && { sex: hl7SexValues[(fields[8] ?? '').trim().toUpperCase()] }),
     };
   }));
 }
@@ -215,22 +233,31 @@ export function patientsCsv(patients) {
 }
 
 const siuEvents = { scheduled: ['S12', 'Booked'], completed: ['S14', 'Complete'], broken: ['S15', 'Cancelled'] };
+const siuStatus = { S12: 'Booked', S14: 'Booked', S15: 'Cancelled', S17: 'Deleted' };
+
+// Singolo messaggio SIU v2.5 per l'interfaccia continua: S12 nuovo, S14 modificato, S15 disdetto, S17 eliminato.
+// Con il paziente il segmento PID riporta anche nome, nascita e sesso; AIP indica l'operatore.
+export function hl7SiuMessage(row, { now = new Date(), controlId, event, patient, operatoryName, providerName, charset } = {}) {
+  const [defaultEvent, defaultStatus] = siuEvents[row.status] ?? siuEvents.scheduled;
+  const trigger = event ?? defaultEvent;
+  if (!['S12', 'S14', 'S15', 'S17'].includes(trigger)) throw new TypeError('Evento SIU non supportato.');
+  const status = event ? (row.status === 'completed' ? 'Complete' : siuStatus[trigger]) : defaultStatus;
+  const start = new Date(row.beginsAt);
+  return segmentText([
+    ['MSH', '^~\\&', 'OPENDENTAL-WEB', 'DEMO', '', '', hl7Time(now), '', `SIU^${trigger}^SIU_S12`, controlId ?? hl7Digits(now), 'P', '2.5', ...charsetFields(charset)],
+    ['SCH', hl7Escape(row.id), '', '', '', '', '', '', '', String(row.durationMinutes), 'min',
+      `^^${row.durationMinutes}^${hl7Time(start)}^${hl7Time(new Date(start.getTime() + row.durationMinutes * 60_000))}`,
+      '', '', '', '', '', '', '', '', '', '', '', '', '', status],
+    ...(patient ? [pidSegment(patient)] : row.patientId ? [['PID', '1', '', hl7Escape(row.patientId) + '^^^OPENDENTAL-WEB^PI']] : []),
+    ['RGS', '1'],
+    ['AIL', '1', '', hl7Escape(operatoryName ?? row.operatoryId)],
+    ...(row.providerId ? [['AIP', '1', '', hl7Escape(row.providerId) + (providerName ? '^' + hl7Escape(providerName) : '')]] : []),
+  ]);
+}
 
 // Batch HL7 v2.5 SIU (S12 nuovo, S14 completato, S15 disdetto) per un intervallo dell'agenda, senza nominativi.
 export function hl7Siu(rows, { now = new Date() } = {}) {
-  const stamp = hl7Time(now);
-  const messages = rows.map((row, index) => {
-    const [event, status] = siuEvents[row.status] ?? siuEvents.scheduled;
-    const start = new Date(row.beginsAt);
-    const segments = [
-      ['MSH', '^~\\&', 'OPENDENTAL-WEB', 'DEMO', '', '', stamp, '', `SIU^${event}^SIU_S12`, hl7Digits(now) + String(index + 1).padStart(4, '0'), 'P', '2.5'],
-      ['SCH', hl7Escape(row.id), '', '', '', '', '', '', '', String(row.durationMinutes), 'min',
-        `^^${row.durationMinutes}^${hl7Time(start)}^${hl7Time(new Date(start.getTime() + row.durationMinutes * 60_000))}`,
-        '', '', '', '', '', '', '', '', '', '', '', '', '', status],
-      ...(row.patientId ? [['PID', '1', '', hl7Escape(row.patientId) + '^^^OPENDENTAL-WEB^PI']] : []),
-      ['AIL', '1', '', hl7Escape(row.operatoryId)],
-    ];
-    return segments.map(([name, ...fields]) => name + '|' + fields.join('|').replace(/\|+$/, '')).join('\r') + '\r';
-  });
-  return messages.join('');
+  return rows.map((row, index) => hl7SiuMessage({ ...row, providerId: undefined }, {
+    now, controlId: hl7Digits(now) + String(index + 1).padStart(4, '0'),
+  }).replace('\rRGS|1\r', '\r')).join('');
 }
