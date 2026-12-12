@@ -77,3 +77,34 @@ test('configures a custom report and exports the same columns and values as CSV'
   assert.match(await csv.text(), /;52,00;52,00/);
   assert.deepEqual(errors, []);
 });
+
+test('defaults to the studio month and reports visits on the studio day around midnight', async context => {
+  const { page, api, errors } = await startDemo(context);
+  const { patient } = await api('/api/patients', {
+    method: 'POST', body: { firstName: 'Ada', lastName: 'Mezzanotte' },
+  });
+  // A Roma sono le 23:50 del 31 maggio e le 00:00 del 1° giugno, nello stesso giorno UTC.
+  for (const instant of ['2026-05-31T21:50:00Z', '2026-05-31T22:00:00Z']) {
+    await api('/api/agenda', { method: 'POST', body: {
+      patientId: patient.id, operatoryId: 'chair-a', startMinute: Date.parse(instant) / 60_000, pattern: 'X',
+    } });
+  }
+  await page.clock.setFixedTime(new Date('2026-05-31T22:05:00Z'));
+  await page.goto('/');
+  await page.locator('#reports-module').click();
+
+  assert.equal(await page.locator('#reports-from').inputValue(), '2026-06-01');
+  assert.equal(await page.locator('#reports-to').inputValue(), '2026-06-01');
+  const dailyRows = page.locator('#reports-days tr');
+  await dailyRows.first().waitFor();
+  assert.equal(await dailyRows.count(), 1);
+  assert.equal(await dailyRows.first().locator('td').first().textContent(), '1');
+
+  const download = page.locator('#reports-download');
+  await download.waitFor();
+  const csv = await page.request.get(await download.getAttribute('href'));
+  assert.equal(csv.status(), 200);
+  const [, ...days] = (await csv.text()).trim().split(/\r?\n/);
+  assert.deepEqual(days.map(line => line.split(';').slice(0, 2)), [['2026-06-01', '1']]);
+  assert.deepEqual(errors, []);
+});
