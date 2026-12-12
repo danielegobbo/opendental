@@ -4,6 +4,7 @@ import { translate } from '../agenda/public/i18n.mjs';
 import { availableChannels } from './gateways.mjs';
 import { createRateLimiter } from './booking.mjs';
 import { CommunicationError } from './settings.mjs';
+import { normalizeAddress } from './address.mjs';
 
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const idPattern = new RegExp('^' + uuid + '$');
@@ -12,8 +13,6 @@ const bookingLinkPath = new RegExp('^/api/patients/(' + uuid + ')/booking-link$'
 const outboxPath = new RegExp('^/api/communications/outbox(?:/(' + uuid + '))?$');
 const inboxPath = new RegExp('^/api/communications/inbox(?:/(' + uuid + '))?$');
 const requestsPath = new RegExp('^/api/agenda/online-requests(?:/(' + uuid + '))?$');
-const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
-const internationalPhone = /^\+[1-9]\d{6,14}$/;
 const signatureWindowSeconds = 300;
 
 const fail = (status, message, details) => {
@@ -39,14 +38,6 @@ function textValue(value, label, maximum, { required = false, multiline = false 
   if (required && !text) fail(400, label + ': campo obbligatorio.');
   if (text.length > maximum) fail(400, label + ': inserisci al massimo ' + maximum + ' caratteri.');
   return text;
-}
-
-// Recapito valido per il gateway: numero internazionale senza separatori oppure indirizzo e-mail; '' se non utilizzabile.
-export function normalizeAddress(channel, address) {
-  const value = String(address ?? '').trim();
-  if (channel === 'email') return validEmail.test(value) ? value : '';
-  const phone = value.replace(/[ ().-]/g, '').replace(/^00/, '+');
-  return internationalPhone.test(phone) ? phone : '';
 }
 
 // Firma del webhook: HMAC-SHA256 di «timestamp.corpo» con il segreto condiviso, in esadecimale.
@@ -163,7 +154,7 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
     };
     const { phone, email, birthDate } = contact;
     if (phone) contact.phone = normalizeAddress('sms', phone);
-    if ((phone && !contact.phone) || (email && !validEmail.test(email)) || (!phone && !email)) {
+    if ((phone && !contact.phone) || (email && !normalizeAddress('email', email)) || (!phone && !email)) {
       fail(400, 'Indica un telefono con prefisso internazionale oppure un’e-mail valida.');
     }
     if (birthDate && (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || Number.isNaN(Date.parse(birthDate + 'T00:00:00Z'))

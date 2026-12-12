@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { normalizeAddress } from './address.mjs';
 
 // Conversazione con il paziente: messaggi ricevuti dal gateway (webhook) e risposte dello staff, che partono dalla coda.
-// Parole chiave nei messaggi ricevuti: C/CONFERMO conferma il prossimo appuntamento, STOP revoca il consenso al canale.
-const confirmWords = new Set(['C', 'CONFERMO', 'CONFERMA', 'SI', 'SÌ', 'OK', 'CONFIRMO', 'SIM']);
+// Le conferme esplicite riguardano il prossimo appuntamento. STOP revoca il consenso al canale.
+const confirmWords = new Set(['C', 'CONFERMO', 'CONFIRMO']);
 const stopWords = new Set(['STOP', 'CANCELLAMI', 'PARAR']);
 const courtesy = new Set(['GRAZIE', 'OBRIGADO', 'OBRIGADA']);
-const digits = value => String(value ?? '').replace(/\D/g, '');
 
 // La parola chiave vale solo se è l'intero messaggio (salvo un «grazie»): «Si può spostare?» non conferma nulla.
 // Nelle risposte e-mail il testo citato non conta.
@@ -46,15 +46,12 @@ export function attachPatientMessages(db, write, { outbox, confirmNext, revokeCo
   const assign = db.prepare('UPDATE patient_messages SET patient_id = ? WHERE id = ? AND patient_id IS NULL');
   const dismiss = db.prepare('UPDATE patient_messages SET read_at = ? WHERE id = ? AND patient_id IS NULL AND read_at IS NULL');
   // Abbinamento per recapito, tra le schede non unite ad altre: vale solo se il paziente è uno solo.
-  let phoneQuery;
-  let emailQuery;
-  const byPhone = number => (phoneQuery ??= db.prepare(`SELECT p.id, registry_digits(p.phone) AS phone FROM patients p
+  db.function('message_phone', { deterministic: true }, value => normalizeAddress('sms', value));
+  const byPhone = db.prepare(`SELECT p.id FROM patients p
     LEFT JOIN patient_registration r ON r.patient_id = p.id
-    WHERE r.merged_at IS NULL AND length(registry_digits(p.phone)) >= 6
-      AND (registry_digits(p.phone) = $number OR (length(registry_digits(p.phone)) >= 9 AND $number LIKE '%' || registry_digits(p.phone)))
-    LIMIT 20`)).all({ number });
-  const byEmail = address => (emailQuery ??= db.prepare(`SELECT p.id FROM patients p JOIN patient_registration r ON r.patient_id = p.id
-    WHERE r.merged_at IS NULL AND lower(trim(r.email)) = $address LIMIT 20`)).all({ address });
+    WHERE r.merged_at IS NULL AND message_phone(p.phone) = ?`);
+  const byEmail = db.prepare(`SELECT p.id FROM patients p JOIN patient_registration r ON r.patient_id = p.id
+    WHERE r.merged_at IS NULL AND lower(trim(r.email)) = ?`);
   const thread = db.prepare(`SELECT * FROM (SELECT m.rowid AS seq, m.id, m.direction, m.channel, m.address, m.subject, m.body, m.action, m.actor,
       m.created_at AS createdAt, m.read_at AS readAt, o.state AS deliveryState, o.last_error AS deliveryError
     FROM patient_messages m LEFT JOIN outbound_messages o ON o.id = m.outbound_id
@@ -69,7 +66,9 @@ export function attachPatientMessages(db, write, { outbox, confirmNext, revokeCo
     WHERE m.direction = 'in' AND m.read_at IS NULL GROUP BY m.patient_id ORDER BY lastAt DESC LIMIT 100`);
 
   function matches(channel, from) {
-    const rows = channel === 'sms' ? byPhone(digits(from).replace(/^00/, '')) : byEmail(from.toLowerCase());
+    const address = normalizeAddress(channel, from);
+    if (!address) return [];
+    const rows = channel === 'sms' ? byPhone.all(address) : byEmail.all(address.toLowerCase());
     return rows.map(row => row.id);
   }
 

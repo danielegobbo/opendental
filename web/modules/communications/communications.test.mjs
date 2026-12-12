@@ -300,9 +300,9 @@ test('upgrades reminder tables from archives with phone-only reminders', context
 });
 
 test('keywords count only when they are the whole reply', () => {
-  for (const text of ['C', ' c. ', 'Confermo!', 'CONFERMO grazie', 'Sim', 'C\n\nIl giorno 1 gennaio Studio ha scritto:\n> STOP']) assert.equal(keywordOf(text), 'confirm', text);
+  for (const text of ['C', ' c. ', 'Confermo!', 'CONFERMO grazie', 'Confirmo', 'C\n\nIl giorno 1 gennaio Studio ha scritto:\n> STOP']) assert.equal(keywordOf(text), 'confirm', text);
   for (const text of ['STOP', 'stop.']) assert.equal(keywordOf(text), 'stop', text);
-  for (const text of ['Si può spostare?', 'Confermo ma arrivo tardi', 'Annulla', 'OK?', '', 'C’è posto?']) assert.equal(keywordOf(text), null, text);
+  for (const text of ['Si può spostare?', 'Confermo ma arrivo tardi', 'Annulla', 'OK?', 'OK.', 'Sì.', 'Sim', '', 'C’è posto?']) assert.equal(keywordOf(text), null, text);
 });
 
 test('the webhook authenticates, deduplicates, matches the patient and applies C and STOP', async context => {
@@ -359,6 +359,21 @@ test('shared or unknown addresses stay unmatched until the staff assigns them', 
   // STOP vale per tutte le schede con quel numero.
   await webhook({ id: '4', channel: 'sms', from: '+393330000001', text: 'Stop' });
   assert.deepEqual([ada, bea].map(item => store.patientRegistry.get(item.id).consentSms), ['no', 'no']);
+});
+
+test('incoming SMS require the complete international number before applying a reply', async context => {
+  const { store, webhook, patient, visit } = await setup(context);
+  const ada = await patient({ phone: '0039 (333) 000-0001', consentSms: 'yes' });
+  const bea = await patient({ firstName: 'Bea', phone: '333000009', consentSms: 'yes' });
+  const appointment = visit(bea, now() + 600);
+  const sms = { channel: 'sms', from: '+393330000009' };
+  assert.equal((await webhook({ ...sms, id: 'suffix-c', text: 'C' })).data.matched, false);
+  assert.equal((await webhook({ ...sms, id: 'suffix-stop', text: 'STOP' })).data.matched, false);
+  assert.equal(store.confirmations.statusOf(appointment.id), 'pending');
+  assert.equal(store.patientRegistry.get(bea.id).consentSms, 'yes');
+  const canonical = { id: 'exact', channel: 'sms', from: '+39 333 000 0001', text: 'STOP' };
+  assert.equal((await webhook(canonical)).data.matched, true);
+  assert.equal(store.patientRegistry.get(ada.id).consentSms, 'no');
 });
 
 test('the webhook is absent without a secret and weak secrets are refused', async context => {

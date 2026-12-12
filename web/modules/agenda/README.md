@@ -86,7 +86,7 @@ Nella scheda del paziente, **Messaggi** mostra la conversazione SMS ed e-mail co
 
 Le risposte arrivano con `POST /webhooks/messages`. La rotta è attiva se `AGENDA_WEBHOOK_SECRET_FILE` indica un file con un segreto di almeno 32 caratteri. Il corpo JSON contiene `id` univoco, `channel` (`sms` o `email`), `from`, `text` e `subject` facoltativo. L’intestazione `X-Webhook-Timestamp` riporta i secondi Unix e `X-Webhook-Signature` il valore `sha256=` seguito dall’HMAC-SHA256 esadecimale di `timestamp.corpo`. Il server rifiuta firme errate o più vecchie di cinque minuti e ignora un `id` già ricevuto.
 
-Due parole chiave valgono solo come messaggio intero: `C` o `CONFERMO` conferma il prossimo appuntamento, `STOP` imposta a negato il consenso per quel canale. Lo studio vede l’effetto nella conversazione. Il server non risponde in automatico.
+Per abbinare un SMS serve il numero internazionale completo in anagrafica. I prefissi `+` e `00` sono equivalenti. Una risposta composta da `C`, `CONFERMO` o `CONFIRMO` conferma il prossimo appuntamento. `STOP` imposta a negato il consenso per quel recapito e canale. Lo studio vede l’effetto nella conversazione.
 
 ### Prenotazione online
 
