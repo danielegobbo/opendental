@@ -1,6 +1,7 @@
 import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { mountClinicalRecords } from './clinical-records.mjs';
+import { bindDefinitions, definitionColor, definitionLabel } from './definitions.mjs';
 import { mountNoteTemplates } from './clinical-note-templates.mjs';
 import { mountLaboratory } from './clinical-laboratory.mjs';
 
@@ -29,12 +30,24 @@ function setFeedback(element, text = '', error = false) {
   element.hidden = !text;
 }
 
+// Titolo della voce con il colore del tipo di nota scelto nelle Definizioni.
+function entryHeading(text, color) {
+  const heading = create('strong', text);
+  if (color) {
+    const swatch = create('span', undefined, 'studio-type-swatch');
+    swatch.style.background = color;
+    swatch.setAttribute('aria-hidden', 'true');
+    heading.prepend(swatch);
+  }
+  return heading;
+}
+
 function appendHistory(list, entries, describe, actionFor) {
   list.replaceChildren();
   for (const entry of entries) {
-    const { heading, metadata, detail } = describe(entry);
+    const { heading, color, metadata, detail } = describe(entry);
     const item = create('li');
-    if (heading) item.append(create('strong', heading));
+    if (heading) item.append(entryHeading(heading, color));
     if (metadata) item.append(create('p', metadata, 'clinical-meta'));
     if (detail) item.append(create('p', detail, 'clinical-detail'));
     const action = actionFor?.(entry);
@@ -55,6 +68,8 @@ export function clinicalProgressEntries({ notes, procedures }, { from = '', to =
 
 function describeNote(entry) {
   return {
+    heading: entry.typeId ? definitionLabel('clinical-note-type', entry.typeId) || undefined : undefined,
+    color: definitionColor('clinical-note-type', entry.typeId),
     metadata: timestampFormat.format(new Date(entry.createdAt)) + ' UTC'
       + (entry.author ? ' · ' + t('Autore: {0}', entry.author) : '')
       + (entry.validatedAt ? ' · ' + t('Validata da {0} il {1}', entry.validatedBy,
@@ -184,6 +199,8 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
           <button id="clinical-note-templates-open" type="button" disabled>Modelli di nota</button>
         </div>
         <form id="clinical-note-form" class="clinical-fields">
+          <label for="clinical-note-type">Tipo di nota</label>
+          <select id="clinical-note-type"></select>
           <label for="clinical-note">Nota clinica</label>
           <textarea id="clinical-note" rows="3" maxlength="2000" required></textarea>
           <button class="primary" type="submit">Aggiungi nota</button>
@@ -224,6 +241,8 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
   const history = $('#clinical-history');
   const allergies = $('#clinical-allergies');
   const note = $('#clinical-note');
+  const noteType = $('#clinical-note-type');
+  bindDefinitions(noteType, 'clinical-note-type');
   const templatesButton = $('#clinical-note-templates-open');
   const noteTemplates = mountNoteTemplates({ container, request, note, canWrite });
   templatesButton.hidden = !canWrite;
@@ -485,9 +504,9 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     }
     const events = create('ol', undefined, 'clinical-progress-events');
     for (const { entry, kind } of clinicalProgressEntries(chart, { from, to })) {
-      const { heading, metadata, detail } = kind === 'note' ? describeNote(entry) : describeProcedure(entry);
+      const { heading, color, metadata, detail } = kind === 'note' ? describeNote(entry) : describeProcedure(entry);
       const item = create('li');
-      item.append(create('strong', heading ?? t('Nota clinica')), create('p', metadata));
+      item.append(entryHeading(heading ?? t('Nota clinica'), color), create('p', metadata));
       if (detail) item.append(create('p', detail));
       events.append(item);
     }
@@ -631,7 +650,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
       return;
     }
     mutate(noteForm, {
-      suffix: '/notes', body: { text }, message: t('Nota aggiunta.'),
+      suffix: '/notes', body: { text, ...(noteType.value && { typeId: noteType.value }) }, message: t('Nota aggiunta.'),
       accept() { if (note.value === text) note.value = ''; },
     });
   });

@@ -1,6 +1,6 @@
+import { bindDefinitions, definitionColor, definitionLabel } from './definitions.mjs';
 import { t } from './i18n.mjs';
 
-const severityLabels = { medical: 'Medico', warning: 'Attenzione', info: 'Informazione' };
 const svgNs = 'http://www.w3.org/2000/svg';
 // Icone decorative a 16 px: croce per il medico, triangolo per l’attenzione, «i» per l’informazione.
 const severityIcons = {
@@ -30,8 +30,15 @@ export function mountPatientAlerts({ request, canWrite }) {
   const form = box.querySelector('form');
   const feedback = box.querySelector('.feedback');
   form.hidden = !canWrite;
+  bindDefinitions(form.elements.severity, 'alert-category');
   let patientId = null;
   let token = 0;
+
+  // Come nuovo avviso si propone la categoria Informazione, riservata e quindi sempre attiva.
+  function resetForm() {
+    form.reset();
+    form.elements.severity.value = 'info';
+  }
 
   function show(message = '', error = false) {
     feedback.textContent = message;
@@ -46,8 +53,12 @@ export function mountPatientAlerts({ request, canWrite }) {
       const label = document.createElement('strong');
       label.className = 'patient-alerts__badge';
       const name = document.createElement('span');
-      name.textContent = t(severityLabels[alert.severity] ?? severityLabels.info);
-      label.append(severityIcon(alert.severity), name);
+      name.textContent = definitionLabel('alert-category', alert.severity, t('Informazione'));
+      const icon = severityIcon(alert.severity);
+      // Il colore della categoria va su icona e bordo: il testo resta leggibile con qualsiasi scelta.
+      const color = definitionColor('alert-category', alert.severity);
+      if (color) icon.style.color = item.style.borderColor = color;
+      label.append(icon, name);
       const text = document.createElement('span');
       text.className = 'patient-alerts__text';
       text.textContent = alert.text;
@@ -83,7 +94,7 @@ export function mountPatientAlerts({ request, canWrite }) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const text = form.elements.text.value;
-    if (await send('', { method: 'POST', body: { text, severity: form.elements.severity.value } }, t('Avviso aggiunto.'))) form.reset();
+    if (await send('', { method: 'POST', body: { text, severity: form.elements.severity.value } }, t('Avviso aggiunto.'))) resetForm();
   });
 
   return {
@@ -91,7 +102,7 @@ export function mountPatientAlerts({ request, canWrite }) {
       const current = ++token;
       patientId = id;
       show();
-      form.reset();
+      resetForm();
       list.replaceChildren();
       box.hidden = !id;
       if (!id) return;

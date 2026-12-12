@@ -1,3 +1,4 @@
+import { feeScheduleName, fillFeeSchedules } from './definitions.mjs';
 import { locale, t } from './i18n.mjs';
 import { mountPatientHouseholds, mountPatientRelationships } from './patient-relationships.mjs';
 import { mountPatientAlerts } from './patient-alerts.mjs';
@@ -20,6 +21,7 @@ const fieldLabels = {
   preferredConfirmationChannel: 'Canale preferito per le conferme', preferredRecallChannel: 'Canale preferito per i richiami',
   referralSource: 'Fonte di invio', consentSms: 'Consenso SMS', consentEmail: 'Consenso e-mail',
   consentMarketing: 'Comunicazioni promozionali', deceasedOn: 'Data del decesso',
+  feeScheduleId: 'Listino',
 };
 const consentLabels = { yes: 'dato', no: 'negato' };
 const sexLabels = { female: 'Femmina', male: 'Maschio', other: 'Altro', unknown: 'Sconosciuto' };
@@ -232,6 +234,7 @@ export function mountPatients({ request, canWrite, canMerge = false, onSelect, o
         contactPreference(patient.preferredConfirmationChannel, patient.preferredContactChannel, 'Canale preferito per le conferme: {0}'),
         contactPreference(patient.preferredRecallChannel, patient.preferredContactChannel, 'Canale preferito per i richiami: {0}'),
         patient.referralSource && t('Fonte di invio: {0}', patient.referralSource),
+        patient.feeScheduleId && t('Listino: {0}', feeScheduleName(patient.feeScheduleId)),
         ['consentSms', 'consentEmail', 'consentMarketing'].some(key => patient[key]) && t('Consensi: {0}',
           [['consentSms', 'SMS'], ['consentEmail', 'E-mail'], ['consentMarketing', 'Promozioni']]
             .filter(([key]) => patient[key]).map(([key, label]) => t(label) + ' ' + t(consentLabels[patient[key]])).join(', ')),
@@ -355,7 +358,8 @@ export function mountPatients({ request, canWrite, canMerge = false, onSelect, o
     resetDuplicates();
     message(error);
     dialog.querySelector('h2').textContent = t(patient ? 'Modifica anagrafica' : 'Registra paziente');
-    if (patient) for (const key of Object.keys(fieldLabels)) form.elements.namedItem(key).value = patient[key];
+    fillFeeSchedules(form.elements.feeScheduleId, patient?.feeScheduleId ?? '');
+    if (patient) for (const key of Object.keys(fieldLabels)) form.elements.namedItem(key).value = patient[key] ?? '';
     dialog.showModal();
   }
 
@@ -389,12 +393,13 @@ export function mountPatients({ request, canWrite, canMerge = false, onSelect, o
       if (reviewedDuplicates.size) body.duplicateIds = [...reviewedDuplicates];
       if (editing) body.version = editing.version;
       const endpoint = editing ? '/api/patients/' + encodeURIComponent(editing.id) : '/api/patients';
+      const before = editing;
       const { patient } = await request(endpoint, { method: editing ? 'PATCH' : 'POST', body });
       dialog.close();
       query.value = fullName(patient);
       filter.value = patient.archivedAt ? 'archived' : patient.deceasedOn ? 'deceased' : 'active';
       await Promise.all([select(patient.id), loadResults()]);
-      if (editing) onRegistrationChanged();
+      if (before) onRegistrationChanged(before, patient);
     } catch (failure) {
       message(error, failure.message);
       if (failure.details?.code === 'stale-patient' && editing?.id === selectedId) select(selectedId);

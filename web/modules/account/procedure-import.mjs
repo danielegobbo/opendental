@@ -14,7 +14,7 @@ const csvMessages = {
   active: 'Valore della colonna Attiva non valido.',
 };
 
-function readRows(csv) {
+export function readRows(csv) {
   const rows = [];
   let fields = [];
   let cell = '';

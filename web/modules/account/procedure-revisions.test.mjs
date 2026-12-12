@@ -154,6 +154,9 @@ test('serializes competing restores via HTTP and uses the authenticated operator
   assert.equal((await request(path, 'GET', null, '')).status, 401);
   assert.equal((await request(path, 'GET', null, 'clinico')).status, 403);
   const edits = '/api/tables/procedures/' + code;
+  assert.equal((await request(edits, 'PATCH', { version: 1, label: 'Revisao 2', priceCents: 5500, category: 'Diagnóstico' })).status, 400,
+    'la categoria deve esistere nelle Definizioni');
+  store.studio.definitions.save('procedure-category', { name: 'Diagnóstico', position: 20 });
   const category = await request(edits, 'PATCH', { version: 1, label: 'Revisao 2', priceCents: 5500, category: 'Diagnóstico' });
   assert.equal(category.status, 200);
   assert.equal((await category.json()).procedures.find(item => item.code === code).category, 'Diagnóstico');

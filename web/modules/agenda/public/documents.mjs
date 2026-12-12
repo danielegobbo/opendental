@@ -1,4 +1,5 @@
 import { today as studioToday } from './studio-zone.mjs';
+import { bindDefinitions, definitionLabel, definitionOptions } from './definitions.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { zonedFormat } from './studio-zone.mjs';
 
@@ -15,11 +16,6 @@ const mimeByExtension = new Map([
   ['pdf', 'application/pdf'], ['png', 'image/png'], ['jpeg', 'image/jpeg'], ['jpg', 'image/jpeg'],
   ['dcm', 'application/dicom'], ['dicom', 'application/dicom'],
 ]);
-const folderLabels = new Map([
-  ['radiografie', 'Radiografie'], ['foto', 'Foto cliniche'], ['consensi', 'Consensi'],
-  ['referti', 'Referti'], ['amministrativi', 'Amministrativi'], ['altro', 'Altro'],
-]);
-const folderOptions = [...folderLabels].map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
 const sizes = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
 const dates = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const toothNumbers = value => value.trim().split(/[\s,]+/).filter(Boolean);
@@ -107,7 +103,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
             <select name="category"><option value="">Tutti</option><option value="document">Documento PDF</option><option value="image">Immagini</option></select>
           </label>
           <label>Cartella
-            <select name="folder"><option value="">Tutte</option>${folderOptions}</select>
+            <select name="folder"><option value="">Tutte</option></select>
           </label>
           <label>Dente FDI <input name="tooth" inputmode="numeric" maxlength="2"></label>
           <label>Dal <input name="from" type="date"></label>
@@ -221,7 +217,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
       <h2 id="documents-edit-title">Modifica allegato</h2>
       <div class="fields">
         <label>Nome file <input name="name" maxlength="160" required></label>
-        <label>Cartella <select name="folder">${folderOptions}</select></label>
+        <label>Cartella <select name="folder"></select></label>
         <label>Descrizione <textarea name="description" maxlength="500" rows="3"></textarea></label>
         <label>Data di acquisizione <input name="acquiredOn" type="date"></label>
         <label>Denti FDI (separati da virgola o spazio) <input name="teeth" maxlength="207"></label>
@@ -254,6 +250,8 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   const closePreview = $('#documents-preview-close');
   const filters = $('#documents-filters');
   const editForm = editor.querySelector('form');
+  const editFolder = bindDefinitions(editForm.elements.folder, 'document-folder');
+  bindDefinitions(filters.querySelector('[name="folder"]'), 'document-folder', { includeInactive: true });
   const editFeedback = editor.querySelector('[role="status"]');
   const editSave = editor.querySelector('[type="submit"]');
   const visitLabel = editor.querySelector('[data-visit]');
@@ -531,7 +529,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
       const information = element('div', undefined, 'documents-file-info');
       const description = [
         fileTypes.get(attachment.mimeType)?.label, formatSize(attachment.sizeBytes), dates.format(new Date(attachment.createdAt)),
-        attachment.folder && t(folderLabels.get(attachment.folder) ?? 'Altro'),
+        attachment.folder && definitionLabel('document-folder', attachment.folder, t('Altro')),
         canLink && attachment.appointmentId && t('Appuntamento collegato'),
         attachment.archivedAt && t('Archiviato'),
       ].filter(Boolean).join(' · ');
@@ -660,7 +658,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     const token = generation;
     editing = attachment;
     editForm.elements.name.value = attachment.name;
-    editForm.elements.folder.value = attachment.folder ?? 'altro';
+    editFolder.set(attachment.folder ?? 'altro');
     editForm.elements.description.value = attachment.description ?? '';
     editForm.elements.acquiredOn.max = studioToday();
     editForm.elements.acquiredOn.value = attachment.acquiredOn ?? '';
@@ -700,13 +698,15 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     row.innerHTML = translateMarkup(`
       <div class="documents-queue-head"><strong></strong><button type="button">Rimuovi</button></div>
       <div class="documents-controls">
-        <label>Cartella <select name="folder">${folderOptions}</select></label>
+        <label>Cartella <select name="folder"></select></label>
         <label>Descrizione <input name="description" maxlength="500"></label>
         <label>Data di acquisizione <input type="date" name="acquiredOn"></label>
         <label>Denti FDI (separati da virgola o spazio) <input name="teeth" maxlength="207"></label>
       </div>`);
     row.querySelector('strong').textContent = file.name + ' · ' + formatSize(file.size);
-    row.querySelector('[name="folder"]').value = 'altro';
+    const folder = row.querySelector('[name="folder"]');
+    folder.append(...definitionOptions('document-folder'));
+    folder.value = 'altro';
     row.querySelector('[name="acquiredOn"]').max = studioToday();
     const remove = row.querySelector('button');
     remove.setAttribute('aria-label', t('Rimuovi {0}', file.name));

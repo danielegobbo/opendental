@@ -124,6 +124,10 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       db.exec("ALTER TABLE clinical_notes ADD COLUMN author TEXT NOT NULL DEFAULT ''");
       db.exec("ALTER TABLE clinical_notes ADD COLUMN author_name TEXT NOT NULL DEFAULT ''");
     }
+    // Tipo della nota dalle Definizioni (clinical-note-type); vuoto per le note precedenti.
+    if (!noteColumns.some(column => column.name === 'note_type')) {
+      db.exec("ALTER TABLE clinical_notes ADD COLUMN note_type TEXT NOT NULL DEFAULT ''");
+    }
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -149,7 +153,7 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     FROM clinical_profiles WHERE patient_id = ?
   `);
   const readNotes = db.prepare(`
-    SELECT n.id, n.text, n.created_at AS createdAt, n.author_name AS author, v.actor_name AS validatedBy, v.validated_at AS validatedAt
+    SELECT n.id, n.text, n.note_type AS typeId, n.created_at AS createdAt, n.author_name AS author, v.actor_name AS validatedBy, v.validated_at AS validatedAt
     FROM clinical_notes n LEFT JOIN clinical_note_validations v ON n.id = v.note_id
     WHERE n.patient_id = ? ORDER BY n.created_at DESC, n.rowid DESC
   `);
@@ -175,7 +179,7 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     UPDATE clinical_profiles SET medical_history = ?, allergies = ?, version = version + 1
     WHERE patient_id = ? AND version = ?
   `);
-  const insertNote = db.prepare('INSERT INTO clinical_notes (id, patient_id, text, created_at, author, author_name) VALUES (?, ?, ?, ?, ?, ?)');
+  const insertNote = db.prepare('INSERT INTO clinical_notes (id, patient_id, text, created_at, author, author_name, note_type) VALUES (?, ?, ?, ?, ?, ?, ?)');
   const upsertTooth = db.prepare(`
     INSERT INTO clinical_teeth (patient_id, tooth, status) VALUES (?, ?, ?)
     ON CONFLICT(patient_id, tooth) DO UPDATE SET status = excluded.status
@@ -223,8 +227,8 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       return {
         profile: { ...profile },
         ...(profileHistory.length && { profileHistory }),
-        notes: readNotes.all(patientId).map(({ author, validatedBy, validatedAt, ...row }) =>
-          ({ ...row, ...(author && { author }), ...(validatedAt && { validatedBy, validatedAt }) })),
+        notes: readNotes.all(patientId).map(({ author, validatedBy, validatedAt, typeId, ...row }) =>
+          ({ ...row, ...(typeId && { typeId }), ...(author && { author }), ...(validatedAt && { validatedBy, validatedAt }) })),
         teeth: readTeeth.all(patientId).map(row => ({ ...row })),
         procedures: readProcedures.all(patientId).map(({ label, quantity, surfaces, source, chargeId, voidedAt, voidReason, voidedBy, status, providerId, completedLineId, ...row }) =>
           ({ ...row, ...(label !== null && { label }), ...(quantity !== 1 && { quantity }), ...(surfaces && { surfaces }),
@@ -271,15 +275,26 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
   }
 
   // L'autore della nota resta registrato accanto al testo (identificativo e nome visualizzato).
-  function addNote(patientId, { text }, actor) {
+  let noteTypeQuery;
+  function noteType(value) {
+    if (value === undefined || value === null || value === '') return '';
+    noteTypeQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_definitions'").get()
+      ? db.prepare("SELECT 1 FROM studio_definitions WHERE category = 'clinical-note-type' AND id = ? AND active = 1") : false;
+    if (typeof value !== 'string' || !noteTypeQuery || !noteTypeQuery.get(value)) throw new TypeError('Scegli un tipo di nota clinica attivo.');
+    return value;
+  }
+
+  function addNote(patientId, { text, typeId }, actor) {
     const entry = {
       id: randomUUID(),
       text: clinicalText(text, 'Nota clinica', 2000),
       createdAt: new Date().toISOString(),
     };
     if (!entry.text) throw new TypeError('Inserisci il testo della nota clinica.');
+    const type = noteType(typeId);
+    if (type) entry.typeId = type;
     entry.author = actor?.name ?? 'Demo locale';
-    insertNote.run(entry.id, patientId, entry.text, entry.createdAt, actor?.sub ?? 'demo', entry.author);
+    insertNote.run(entry.id, patientId, entry.text, entry.createdAt, actor?.sub ?? 'demo', entry.author, type);
     return entry;
   }
 
@@ -349,7 +364,8 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       return noteExists.get(id, patientId) ? 'existing' : 'missing';
     },
     addProcedure(patientId, body) {
-      const procedure = findProcedure(body.code);
+      // Prezzo dal listino risolto: paziente, poi operatore, poi listino dello studio.
+      const procedure = findProcedure(body.code, { patientId, providerId: typeof body.providerId === 'string' ? body.providerId : null });
       if (!procedure) throw new TypeError('Seleziona una procedura dimostrativa valida.');
       return recordProcedure(patientId, { code: body.code, tooth: body.tooth, surfaces: body.surfaces, date: body.date,
         note: body.note, label: procedure.label, providerId: body.providerId || null },

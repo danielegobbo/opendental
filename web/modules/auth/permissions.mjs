@@ -10,7 +10,9 @@ const roles = new Map([
 ]);
 
 export function permissionsFor(userRoles) {
-  return [...new Set(userRoles.flatMap(role => roles.get(role) ?? []))];
+  const granted = [...new Set(userRoles.flatMap(role => roles.get(role) ?? []))];
+  // Le Definizioni e i nomi dei listini servono a ogni schermata: lettura per qualsiasi ruolo valido.
+  return granted.length ? [...granted, 'definitions:read'] : granted;
 }
 
 const id = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
@@ -27,6 +29,7 @@ const resourceRules = [
   [new RegExp('^/api/agenda(?:/' + id + ')?$'), 'agenda'],
   [new RegExp('^/api/agenda/(?:unscheduled|' + id + '/(?:reschedule|unscheduled-close))$'), 'agenda'],
   [new RegExp('^/api/agenda/(?:confirmations|' + id + '/confirmation)$'), 'agenda'],
+  [new RegExp('^/api/agenda/' + id + '/history$'), 'agenda'],
   [new RegExp('^/api/agenda/' + id + '/reminder$'), 'agenda'],
   [new RegExp('^/api/agenda/(?:arrivals|' + id + '/arrival)$'), 'agenda'],
   [/^\/api\/agenda\/openings$/, 'agenda'],
@@ -54,7 +57,9 @@ const resourceRules = [
   [/^\/api\/audit(?:\.csv|\/summary|\/verify)?$/, 'audit'],
   [procedureCatalogPath, 'tables'],
   [procedureHistoryPath, 'tables'],
-  [/^\/api\/tables\/definitions\/(?:payment-method|adjustment-type)$/, 'tables'],
+  [/^\/api\/tables\/definitions(?:\/[a-z-]+)?$/, 'tables'],
+  [/^\/api\/tables\/fee-schedules(?:\/(?:studio|[0-9a-f-]{36})(?:[.]csv|\/prices|\/(?:adjust|import)\/(?:preview|apply))?)?$/, 'tables'],
+  [/^\/api\/definitions$/, 'definitions'],
   [new RegExp('^/api/tables/(?:document|prescription)-templates(?:/' + id + ')?$'), 'tables'],
   [/^\/api\/account\/definitions$/, 'account'],
   [/^\/api\/account\/(?:statements|daily-close)$/, 'account'],

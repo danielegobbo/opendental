@@ -39,14 +39,15 @@ function readTitle(value) {
   return title;
 }
 
-function readLine(line, index, findProcedure, template) {
+function readLine(line, index, findProcedure, template, context) {
   if (!line || typeof line !== 'object' || Array.isArray(line)) {
     throw new TypeError(`Voce ${index + 1}: dati non validi.`);
   }
   const { code, tooth = '', priority, quantity } = line;
   // Superfici come nella cartella clinica: lettere M, O, D, B, L, V, P senza ripetizioni, solo con il dente.
   const surfaces = typeof line.surfaces === 'string' ? line.surfaces.trim().toUpperCase() : line.surfaces ?? '';
-  const procedure = findProcedure(code);
+  // Prezzo dal listino risolto per il paziente (listino del paziente, altrimenti quello dello studio).
+  const procedure = findProcedure(code, context);
   const unitCents = line.unitCents === undefined ? procedure?.priceCents : line.unitCents;
   if (!procedure || !priorities.has(priority)) {
     throw new TypeError(`Voce ${index + 1}: scegli prestazione e priorità valide.`);
@@ -238,12 +239,12 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
     return [...plans.values()];
   }
 
-  function readProposal(body, { template = false } = {}) {
+  function readProposal(body, { template = false, patientId } = {}) {
     const title = readTitle(body?.title);
     if (!Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > 30) {
       throw new TypeError('Aggiungi da 1 a 30 prestazioni al piano.');
     }
-    const lines = Array.from(body.lines, (line, index) => readLine(line, index, findProcedure, template));
+    const lines = Array.from(body.lines, (line, index) => readLine(line, index, findProcedure, template, template ? undefined : { patientId }));
     if (template) return { title, lines };
     const totalCents = lines.reduce((total, line) => total + line.totalCents, 0);
     return { title, lines, totalCents };
@@ -267,7 +268,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
     const id = randomUUID();
     const createdAt = new Date().toISOString();
     return write(() => {
-      const { title, lines, totalCents } = readProposal(body);
+      const { title, lines, totalCents } = readProposal(body, { patientId });
       let alternativeFor = null;
       if (body.alternativeFor !== undefined) {
         const group = typeof body.alternativeFor === 'string' && planGroup.get(patientId, body.alternativeFor);
@@ -287,7 +288,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
       const previous = list(patientId).find(plan => plan.id === planId);
       if (!previous) return 'missing';
       if (previous.status !== 'proposed' || previous.version !== version) return 'stale';
-      const { title, lines } = readProposal(body);
+      const { title, lines } = readProposal(body, { patientId });
       reviseProposed.run(title, patientId, planId, version);
       archiveRevision.run(planId, version, new Date().toISOString(), actor, JSON.stringify({
         title: previous.title, lines: previous.lines, totalCents: previous.totalCents,

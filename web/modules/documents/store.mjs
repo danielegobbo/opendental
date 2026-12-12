@@ -42,8 +42,10 @@ export const consentTemplates = new Map([
   }],
 ]);
 
-function readFolder(value) {
-  if (!documentFolders.includes(value)) throw new TypeError('Scegli una cartella valida per l’allegato.');
+// Cartelle dalle Definizioni dello studio (voci attive); senza Definizioni valgono le cartelle storiche.
+// La cartella già assegnata resta valida anche se nel frattempo è stata disattivata.
+function readFolder(value, isFolder = folder => documentFolders.includes(folder), current) {
+  if (typeof value !== 'string' || (value !== current && !isFolder(value))) throw new TypeError('Scegli una cartella valida per l’allegato.');
   return value;
 }
 
@@ -108,7 +110,7 @@ function readName(originalName, format) {
   return name;
 }
 
-function readDocumentInput(body, today) {
+function readDocumentInput(body, today, isFolder) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new TypeError('Inserisci i dati dell’allegato.');
   }
@@ -134,7 +136,7 @@ function readDocumentInput(body, today) {
   if (format.signature && !content.subarray(0, format.signature.length).equals(format.signature)) {
     throw new TypeError('Il contenuto dell’allegato non corrisponde al formato selezionato.');
   }
-  const folder = body.folder === undefined ? 'altro' : readFolder(body.folder);
+  const folder = body.folder === undefined ? 'altro' : readFolder(body.folder, isFolder);
   const description = body.description === undefined ? '' : readDescription(body.description);
   const acquiredOn = body.acquiredOn === undefined ? '' : readAcquiredOn(body.acquiredOn, today);
   const teeth = body.teeth === undefined ? [] : readTeeth(body.teeth);
@@ -145,6 +147,12 @@ function readDocumentInput(body, today) {
 
 export function attachDocumentStore(db, { withAppointments = false } = {}) {
   const clock = studioClock(db);
+  let folderQuery;
+  const isFolder = folder => {
+    folderQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_definitions'").get()
+      ? db.prepare("SELECT 1 FROM studio_definitions WHERE category = 'document-folder' AND id = ? AND active = 1") : false;
+    return folderQuery ? Boolean(folderQuery.get(folder)) : documentFolders.includes(folder);
+  };
   db.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS patient_documents (
@@ -265,7 +273,7 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
   }
 
   function add(patientId, body) {
-    return store(patientId, [readDocumentInput(body, clock.today())])[0];
+    return store(patientId, [readDocumentInput(body, clock.today(), isFolder)])[0];
   }
 
   function addBatch(patientId, files) {
@@ -275,7 +283,7 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     const entries = [];
     let bytes = 0;
     for (const file of files) {
-      const entry = readDocumentInput(file, clock.today());
+      const entry = readDocumentInput(file, clock.today(), isFolder);
       bytes += entry.content.length;
       if (bytes > documentBatchBytes) throw new TypeError('L’acquisizione supera il limite complessivo di 10 MiB.');
       entries.push(entry);
@@ -344,7 +352,7 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
         return current ? 'stale' : 'missing';
       }
       const name = Object.hasOwn(body, 'name') ? readName(body.name, formats.get(current.mimeType)) : current.name;
-      const folder = Object.hasOwn(body, 'folder') ? readFolder(body.folder) : current.folder;
+      const folder = Object.hasOwn(body, 'folder') ? readFolder(body.folder, isFolder, current.folder) : current.folder;
       const description = Object.hasOwn(body, 'description') ? readDescription(body.description) : current.description;
       const acquiredOn = Object.hasOwn(body, 'acquiredOn') ? readAcquiredOn(body.acquiredOn, clock.today()) : current.acquiredOn;
       const teeth = Object.hasOwn(body, 'teeth') ? JSON.stringify(readTeeth(body.teeth)) : current.teeth;
@@ -377,7 +385,7 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     }
   }
 
-  const settings = attachDocumentTemplates(db);
+  const settings = attachDocumentTemplates(db, isFolder);
   const templates = () => [...[...consentTemplates].map(([id, { title }]) => ({ id, title })), ...settings.listActive('consent')];
   const configuredLetters = () => [...Object.entries(letterTemplates).map(([id, { title }]) => ({ id, title })), ...settings.listActive('letter')];
 

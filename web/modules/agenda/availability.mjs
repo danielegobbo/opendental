@@ -56,13 +56,15 @@ export function attachAvailability(db, write) {
       ['color', "TEXT NOT NULL DEFAULT '#2f6f9f'"], ['registration', "TEXT NOT NULL DEFAULT ''"],
       ['tax_code', "TEXT NOT NULL DEFAULT ''"], ['active', 'INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))'],
       ['version', 'INTEGER NOT NULL DEFAULT 1'],
+      // Listino predefinito dell'operatore (vuoto = listino dello studio).
+      ['fee_schedule_id', "TEXT NOT NULL DEFAULT ''"],
     ]) if (!providerColumns.includes(name)) db.exec(`ALTER TABLE agenda_providers ADD COLUMN ${name} ${definition}`);
   });
-  const providerFields = `id, name, abbreviation, specialty, color, registration, tax_code AS taxCode, active, version`;
+  const providerFields = `id, name, abbreviation, specialty, color, registration, tax_code AS taxCode, fee_schedule_id AS feeScheduleId, active, version`;
   const providerRows = db.prepare(`SELECT ${providerFields} FROM agenda_providers ORDER BY name, id`);
   const providerById = db.prepare(`SELECT ${providerFields} FROM agenda_providers WHERE id = ?`);
   const updateProvider = db.prepare(`UPDATE agenda_providers SET name = ?, abbreviation = ?, specialty = ?, color = ?,
-    registration = ?, tax_code = ?, active = ?, version = version + 1 WHERE id = ? AND version = ?`);
+    registration = ?, tax_code = ?, fee_schedule_id = ?, active = ?, version = version + 1 WHERE id = ? AND version = ?`);
   const publicProvider = ({ active, ...row }) => ({ ...row, active: active === 1 });
   const providers = { all: () => providerRows.all().map(publicProvider) };
   const provider = db.prepare('SELECT id FROM agenda_providers WHERE id = ?');
@@ -136,6 +138,12 @@ export function attachAvailability(db, write) {
   }
 
   // Modifica della scheda con controllo di versione; il nome resta univoco.
+  let scheduleQuery;
+  const activeSchedule = id => {
+    scheduleQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fee_schedules'").get()
+      ? db.prepare('SELECT 1 FROM fee_schedules WHERE id = ? AND active = 1') : false;
+    return Boolean(scheduleQuery && scheduleQuery.get(id));
+  };
   function saveProvider(body) {
     const text = (value, label, max, pattern) => {
       if (value === undefined || value === null) return '';
@@ -151,12 +159,18 @@ export function attachAvailability(db, write) {
     const registration = text(body.registration, 'Il numero di iscrizione all’albo ha al massimo 30 caratteri.', 30);
     const taxCode = text(body.taxCode, 'Il codice fiscale ha 16 caratteri alfanumerici.', 16, /^[A-Za-z0-9]{16}$/).toUpperCase();
     if (typeof body.active !== 'boolean' || !Number.isSafeInteger(body.version)) throw new AvailabilityError(400, 'Dati dell’operatore non validi.');
+    const feeScheduleId = body.feeScheduleId ?? null;
+    if (feeScheduleId !== null && (typeof feeScheduleId !== 'string' || feeScheduleId.length > 40)) {
+      throw new AvailabilityError(400, 'Scegli un listino attivo.');
+    }
     return write(() => {
       const current = providerById.get(body.id);
       if (!current) throw new AvailabilityError(404, 'Operatore non trovato.');
+      const schedule = feeScheduleId ?? current.feeScheduleId;
+      if (schedule && schedule !== current.feeScheduleId && !activeSchedule(schedule)) throw new AvailabilityError(400, 'Scegli un listino attivo.');
       const sameName = providerName.get(name);
       if (sameName && sameName.id !== body.id) throw new AvailabilityError(409, 'Esiste già un operatore con questo nome.');
-      if (!updateProvider.run(name, abbreviation, specialty, color.toLowerCase(), registration, taxCode, Number(body.active), body.id, body.version).changes) {
+      if (!updateProvider.run(name, abbreviation, specialty, color.toLowerCase(), registration, taxCode, schedule, Number(body.active), body.id, body.version).changes) {
         throw new AvailabilityError(409, 'L’operatore è cambiato. Ricarica l’elenco e riprova.');
       }
       return publicProvider(providerById.get(body.id));

@@ -64,6 +64,7 @@ export function mountTreatment({ request, container, onBook }) {
       <form id="treatment-form" class="treatment-editor" hidden>
         <fieldset id="treatment-fields">
           <legend id="treatment-editor-title">Nuova proposta</legend>
+          <p id="treatment-fee-schedule" class="muted" hidden></p>
           <label for="treatment-name">Titolo del piano</label>
           <input id="treatment-name" required maxlength="120">
           <div id="treatment-draft-lines"></div>
@@ -554,11 +555,13 @@ export function mountTreatment({ request, container, onBook }) {
 
   async function refresh() {
     const token = generation;
-    const { plans, catalog: procedures, bookablePlanIds = [] } = await request(endpoint() + '?include=catalog');
+    const { plans, catalog: procedures, bookablePlanIds = [], feeSchedule } = await request(endpoint() + '?include=catalog');
     if (token === generation) {
       catalog = new Map(procedures.map(item => [item.code, item]));
       bookablePlans = new Set(bookablePlanIds);
       render(plans);
+      $('#treatment-fee-schedule').hidden = !feeSchedule;
+      $('#treatment-fee-schedule').textContent = feeSchedule ? t('Listino applicato: {0}', t(feeSchedule.name)) : '';
     }
   }
 

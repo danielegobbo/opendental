@@ -106,6 +106,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
                   </label>
                 </div>
                 <button class="primary" type="submit">Registra movimento</button>
+                <p id="account-fee-schedule" class="muted" hidden></p>
               </div>
             </fieldset>
             <p id="account-feedback" class="feedback" role="status" hidden></p>
@@ -980,6 +981,9 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       const account = await request(path(patient) + '?include=procedures,allocations');
       if (token !== generation) return;
       renderProcedures(account.procedures ?? []);
+      const feeSchedule = find('account-fee-schedule');
+      feeSchedule.hidden = !account.feeSchedule;
+      feeSchedule.textContent = account.feeSchedule ? t('Listino applicato: {0}', t(account.feeSchedule.name)) : '';
       renderPending(account.pendingCharges ?? []);
       render(account);
       content.hidden = false;

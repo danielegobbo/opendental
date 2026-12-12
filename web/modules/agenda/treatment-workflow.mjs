@@ -116,7 +116,8 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
       version: visit.version, status: visit.status, planId: linked.get(id)?.planId ?? null,
       plans: visit.status === 'scheduled' ? availablePlans(visit) : [],
       ...(visit.status === 'scheduled' && !visit.completedAt && {
-        catalog: account.listProcedures().map(({ code, label, priceCents }) => ({ code, label, priceCents })) }),
+        catalog: account.listProcedures({ pricing: { patientId: visit.patientId, providerId: visit.providerId } })
+          .map(({ code, label, priceCents }) => ({ code, label, priceCents })) }),
     };
   }
 

@@ -9,6 +9,7 @@ import { attachProcedureRevisions } from './procedure-revisions.mjs';
 import { attachStatementBatches } from './batches.mjs';
 import { attachDailyClose } from './daily-close.mjs';
 import { attachHouseholdPayments } from './household-payments.mjs';
+import { attachFeeSchedules } from './fee-schedules.mjs';
 
 const maxBalance = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -185,6 +186,9 @@ export function attachAccountStore(db) {
     UPDATE account_procedure_prices SET label = ?, price_cents = ?, active = ?, category = ?, version = version + 1 WHERE code = ?
   `);
   const revisionLog = attachProcedureRevisions(db, write);
+  const feeSchedules = attachFeeSchedules(db, {
+    write, catalog: { list: () => readProcedures.all(), get: code => typeof code === 'string' ? findProcedure.get(code) : undefined },
+  });
   const householdPayments = attachHouseholdPayments(db, {
     write, requireDate, requireNote, AccountEntryError,
     activeMethod: method => activeDefinition('payment-method', method),
@@ -215,6 +219,19 @@ export function attachAccountStore(db) {
       ? db.prepare('SELECT 1 FROM studio_definitions WHERE category = ? AND id = ? AND active = 1') : undefined;
     if (definitionQuery) return Boolean(definitionQuery.get(category, id));
     return category === 'payment-method' && paymentMethods.includes(id);
+  }
+  // Categoria della prestazione: vuota oppure una voce attiva delle Definizioni (scritta come nella definizione).
+  // Una categoria già assegnata e poi disattivata resta valida finché non cambia; senza Definizioni il testo è libero.
+  let categoryQuery;
+  function procedureCategory(value, current = '') {
+    if (!value) return '';
+    categoryQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_definitions'").get()
+      ? db.prepare("SELECT name, active FROM studio_definitions WHERE category = 'procedure-category' AND name = ? COLLATE NOCASE ORDER BY name = ? DESC LIMIT 1")
+      : false;
+    if (!categoryQuery) return value;
+    const row = categoryQuery.get(value, value);
+    if (row?.active === 1 || (row && row.name === current)) return row.name;
+    throw new TypeError('Scegli una categoria di prestazioni attiva dalle Definizioni.');
   }
   // Campi facoltativi solo quando valorizzati, per lasciare invariato il formato dei movimenti esistenti.
   const publicEntry = row => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null));
@@ -320,10 +337,13 @@ export function attachAccountStore(db) {
       throw new TypeError('Seleziona una prestazione valida per l’addebito.');
     }
 
+    const providerId = body.providerId ?? null;
+    if (providerId !== null && typeof providerId !== 'string') throw new TypeError('Scegli un operatore valido.');
     return write(() => {
       let description = typeof label === 'string' ? label.trim() : '';
       if (procedureCode !== undefined) {
-        const procedure = findProcedure.get(procedureCode);
+        // Prezzo del listino che vale per il paziente (o per l'operatore indicato), altrimenti dello studio.
+        const procedure = feeSchedules.resolve(procedureCode, { patientId, providerId });
         if (!procedure) throw new TypeError('Seleziona una prestazione valida per l’addebito.');
         if (amountCents !== procedure.priceCents) throw new AccountPriceChangedError();
         description = procedure.label;
@@ -381,17 +401,21 @@ export function attachAccountStore(db) {
     }
   }
 
-  function listProcedures({ includeVersion = false, includeInactive = false, includeCategory = false } = {}) {
+  // Con pricing ({ patientId, providerId }) i prezzi sono quelli del listino risolto, con il listino applicato.
+  function listProcedures({ includeVersion = false, includeInactive = false, includeCategory = false, pricing } = {}) {
+    const applied = pricing && feeSchedules.applies(pricing.patientId ?? null, pricing.providerId ?? null);
     return (includeInactive ? allProcedures : readProcedures).all().map(({ version, active, category, ...row }) => ({
       ...row, ...(includeVersion && { version }), ...(includeInactive && { active: Boolean(active) }),
       ...(includeCategory && category && { category }),
+      ...(applied && (active ?? 1) && { priceCents: feeSchedules.resolve(row.code, pricing).priceCents, feeScheduleId: applied.id }),
     }));
   }
 
   function createProcedure(body, actor) {
     const code = requireProcedureCode(body?.code);
-    const { label, priceCents, category = '' } = procedureValues(body);
+    const { label, priceCents, category: requested = '' } = procedureValues(body);
     write(() => {
+      const category = procedureCategory(requested);
       if (!insertProcedure.run(code, label, priceCents, category).changes) {
         throw new ProcedureCatalogError(409, 'Il codice è già stato utilizzato. Scegli un altro codice.');
       }
@@ -537,7 +561,10 @@ export function attachAccountStore(db) {
     get, add, reverse, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
     procedureHistory, restoreProcedureRevision,
     allocations, paymentPlans, invoices, dailyClose, statementBatches, householdPayments,
-    findActiveProcedure: code => typeof code === 'string' ? findProcedure.get(code) : undefined,
+    feeSchedules,
+    // Con il contesto ({ patientId, providerId }) il prezzo è quello del listino risolto.
+    findActiveProcedure: (code, context) => typeof code !== 'string' ? undefined
+      : context ? feeSchedules.resolve(code, context) : findProcedure.get(code),
     // Called within the insurance claim write transaction.
     recordInsurancePayment(patientId, { amountCents, date, label }) {
       requireDate(date);
@@ -551,7 +578,8 @@ export function attachAccountStore(db) {
     },
     updateProcedure(code, body, actor) {
       const { label, priceCents, category = null } = procedureValues(body);
-      changeProcedure(code, body.version, () => updateProcedure.run(label, priceCents, category, code), 'edited', actor);
+      changeProcedure(code, body.version, () => updateProcedure.run(label, priceCents,
+        category === null ? null : procedureCategory(category, catalogEntry.get(code)?.category), code), 'edited', actor);
     },
     removeProcedure(code, version, actor) {
       changeProcedure(code, version, () => removeProcedure.run(code), 'deactivated', actor);

@@ -10,7 +10,7 @@ export function fillDocumentFields(body, values) {
   return body.replace(/\{([a-z]+)\}/g, (_token, name) => values[name]);
 }
 
-function readTemplate(body) {
+function readTemplate(body, isFolder, current) {
   const { kind, title, text, folder } = body ?? {};
   if (!Object.hasOwn(fields, kind)) throw new TypeError('Scegli un tipo di modello valido.');
   if (typeof title !== 'string' || !title.trim() || title.trim().length > 120 || /[\u0000-\u001f\u007f]/.test(title)) {
@@ -22,11 +22,11 @@ function readTemplate(body) {
   }
   const remainder = text.replace(/\{([a-z]+)\}/g, (token, name) => fields[kind].includes(name) ? '' : token);
   if (/[{}]/.test(remainder)) throw new TypeError('Usa solo i segnaposto elencati per questo modello.');
-  if (kind === 'letter' && !letterFolders.has(folder)) throw new TypeError('Scegli una cartella valida per la lettera.');
+  if (kind === 'letter' && (typeof folder !== 'string' || (folder !== current && !(isFolder ? isFolder(folder) : letterFolders.has(folder))))) throw new TypeError('Scegli una cartella valida per la lettera.');
   return { kind, title: title.trim(), text: text.trim().replace(/\r\n?/g, '\n'), folder: kind === 'letter' ? folder : 'consensi' };
 }
 
-export function attachDocumentTemplates(db) {
+export function attachDocumentTemplates(db, isFolder) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS document_templates (
       id TEXT PRIMARY KEY NOT NULL,
@@ -56,7 +56,7 @@ export function attachDocumentTemplates(db) {
       return row?.kind === kind && !row.archived ? normalized(row) : undefined;
     },
     create(body) {
-      const { kind, title, text, folder } = readTemplate(body);
+      const { kind, title, text, folder } = readTemplate(body, isFolder);
       const id = randomUUID();
       create.run(id, kind, title, text, folder);
       return id;
@@ -70,7 +70,7 @@ export function attachDocumentTemplates(db) {
         if (typeof body.archived !== 'boolean') throw new TypeError('Stato del modello non valido.');
         return archive.run(Number(body.archived), id, body.version).changes ? 'saved' : 'stale';
       }
-      const { kind, title, text, folder } = readTemplate({ ...body, kind: existing.kind });
+      const { kind, title, text, folder } = readTemplate({ ...body, kind: existing.kind }, isFolder, existing.folder);
       return update.run(title, text, folder, id, kind, body.version).changes ? 'saved' : 'stale';
     },
   };

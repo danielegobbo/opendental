@@ -1,9 +1,7 @@
 import { locale, t } from './i18n.mjs';
+import { bindDefinitions, definitionLabel } from './definitions.mjs';
 import { addDays, zonedFormat } from './studio-zone.mjs';
 
-const labels = new Map([
-  ['pending', 'Da confermare'], ['confirmed', 'Confermato'], ['no-answer', 'Nessuna risposta'],
-]);
 const smsLabels = new Map([
   ['off', 'Promemoria disattivato.'], ['pending', 'Promemoria programmato.'], ['sending', 'SMS in invio.'],
   ['sent', 'SMS inviato.'], ['failed', 'Invio SMS non riuscito.'], ['confirmed', 'Conferma da SMS'],
@@ -13,7 +11,7 @@ const smsLabels = new Map([
 const timestamp = { format: value => zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(value) };
 
 export function confirmationLabel(status) {
-  return t(labels.get(status) ?? 'Da confermare');
+  return definitionLabel('confirmation-status', status, t('Da confermare'));
 }
 
 export function smsLabel(state) {
@@ -42,6 +40,8 @@ export function mountAgendaConfirmations({ dialog, request, onChanged }) {
   const close = find('confirmation-close');
   const editor = find('confirmation-editor');
   const outcome = find('confirmation-outcome');
+  bindDefinitions(filterStatus, 'confirmation-status', { includeInactive: true });
+  const outcomes = bindDefinitions(outcome, 'confirmation-status');
   let generation = 0;
   let current;
   let openedFromList = false;
@@ -117,7 +117,7 @@ export function mountAgendaConfirmations({ dialog, request, onChanged }) {
     ].join(' · '))));
     find('confirmation-no-history').hidden = events.length > 0;
     editor.hidden = !editable || appointment.status !== 'scheduled';
-    outcome.value = appointment.confirmationStatus;
+    outcomes.set(appointment.confirmationStatus);
     detailPanel.hidden = false;
   }
 

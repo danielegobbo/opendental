@@ -1,5 +1,7 @@
 import { formatAmount, parseAmount, priceInputValue } from './account.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { bindDefinitions, definitionEntries, definitionOptions, feeScheduleName, fillFeeSchedules } from './definitions.mjs';
+import { mountDefinitionTables, mountFeeSchedules } from './studio-tables.mjs';
 import { mountAgendaAvailability } from './agenda-availability.mjs';
 
 const endpoint = '/api/tables/procedures';
@@ -140,9 +142,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       <form id="document-template-form" class="clinical-fields">
         <label>Tipo <select name="kind"><option value="consent">Consenso</option><option value="letter">Lettera</option></select></label>
         <label>Titolo <input name="title" maxlength="120" required></label>
-        <label id="document-template-folder" hidden>Cartella <select name="folder">
-          <option value="referti">Referti</option><option value="amministrativi">Amministrativi</option><option value="altro">Altro</option>
-        </select></label>
+        <label id="document-template-folder" hidden>Cartella <select name="folder"></select></label>
         <label>Testo <textarea name="text" rows="6" maxlength="5000" required aria-describedby="document-template-help"></textarea></label>
         <p id="document-template-help" class="muted"></p>
         <button type="submit">Salva modello</button>
@@ -184,6 +184,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
         <label>Colore <input id="studio-provider-color" type="color" value="#2f6f9f"></label>
         <label>Iscrizione all’albo <input id="studio-provider-registration" maxlength="30"></label>
         <label>Codice fiscale <input id="studio-provider-tax-code" maxlength="16" autocapitalize="characters"></label>
+        <label>Listino <select id="studio-provider-fee-schedule"></select></label>
         <button type="submit">Salva operatore</button>
         <button id="studio-provider-cancel" type="button">Annulla</button>
       </form>
@@ -203,30 +204,8 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       <ul id="studio-types-list" class="recall-rules-list" role="list"></ul>
       <p id="studio-types-feedback" class="feedback" role="status" hidden></p>
     </details>
-    <details class="price-tools" id="definitions-payment-method">
-      <summary>Metodi di pagamento</summary>
-      <p class="muted">Metodi proposti per pagamenti e rimborsi in Contabilità e nel report degli incassi. Una voce disattivata resta sui movimenti già registrati.</p>
-      <form id="definitions-payment-method-form" class="agenda-views">
-        <label>Nome <input id="definitions-payment-method-name" maxlength="40" required></label>
-        <label>Ordine <input id="definitions-payment-method-position" type="number" min="1" max="999" step="1" required value="1"></label>
-        <button type="submit">Salva voce</button>
-        <button id="definitions-payment-method-new" type="button">Nuova voce</button>
-      </form>
-      <ul id="definitions-payment-method-list" class="recall-rules-list" role="list"></ul>
-      <p id="definitions-payment-method-feedback" class="feedback" role="status" hidden></p>
-    </details>
-    <details class="price-tools" id="definitions-adjustment-type">
-      <summary>Tipi di rettifica</summary>
-      <p class="muted">Tipi proposti per le rettifiche a credito in Contabilità. Una voce disattivata resta sui movimenti già registrati.</p>
-      <form id="definitions-adjustment-type-form" class="agenda-views">
-        <label>Nome <input id="definitions-adjustment-type-name" maxlength="40" required></label>
-        <label>Ordine <input id="definitions-adjustment-type-position" type="number" min="1" max="999" step="1" required value="1"></label>
-        <button type="submit">Salva voce</button>
-        <button id="definitions-adjustment-type-new" type="button">Nuova voce</button>
-      </form>
-      <ul id="definitions-adjustment-type-list" class="recall-rules-list" role="list"></ul>
-      <p id="definitions-adjustment-type-feedback" class="feedback" role="status" hidden></p>
-    </details>
+    <div id="tables-definitions"></div>
+    <div id="tables-fee-schedules"></div>
     <details class="price-tools" id="studio-settings">
       <summary>Impostazioni dello studio</summary>
       <p class="muted">Giorni e orari dell’agenda e dei promemoria seguono il fuso dello studio. Con la data di blocco non si registrano movimenti contabili fino a quel giorno compreso.</p>
@@ -295,8 +274,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
           <input id="tables-price" type="text" inputmode="decimal" maxlength="18" placeholder="0,00" required>
         </label>
         <label for="tables-category">Categoria
-          <input id="tables-category" type="text" maxlength="60" list="tables-categories" autocomplete="off">
-          <datalist id="tables-categories"></datalist>
+          <select id="tables-category"></select>
         </label>
         <p id="tables-editor-feedback" class="feedback" role="status" hidden></p>
         <div class="dialog-actions">
@@ -408,7 +386,9 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     code.readOnly = Boolean(procedure);
     label.value = procedure?.label ?? '';
     price.value = procedure ? priceInputValue(procedure.priceCents) : '';
-    category.value = procedure?.category ?? '';
+    const current = procedure?.category ?? '';
+    category.replaceChildren(new Option(t('Senza categoria'), ''), ...definitionOptions('procedure-category', current, { byName: true }));
+    category.value = current;
     find('tables-editor-title').textContent = procedure ? t('Modifica prestazione') : t('Nuova prestazione');
     showMessage(editorFeedback);
     editor.showModal();
@@ -424,14 +404,27 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       t('Prestazione eliminata dal listino.'));
   }
 
+  // Nome della categoria con il colore scelto nelle Definizioni.
+  function categoryCell(name) {
+    const cell = element('td', name ? t(name) : '—');
+    const color = name && definitionEntries('procedure-category').find(entry => entry.name === name)?.color;
+    if (color) {
+      const swatch = element('span', '');
+      swatch.className = 'studio-type-swatch';
+      swatch.style.background = color;
+      swatch.setAttribute('aria-hidden', 'true');
+      cell.prepend(swatch);
+    }
+    return cell;
+  }
+
   function render() {
     const categoryNames = new Map(catalog.filter(item => item.category).map(item => [fold(item.category), item.category]));
     const options = [...categoryNames].sort((a, b) => a[1].localeCompare(b[1], locale));
     const previousCategory = categoryFilter.value;
     categoryFilter.replaceChildren(new Option(t('Tutte le categorie'), ''), new Option(t('Senza categoria'), 'none'),
-      ...options.map(([key, name]) => new Option(name, 'category:' + key)));
+      ...options.map(([key, name]) => new Option(t(name), 'category:' + key)));
     if ([...categoryFilter.options].some(option => option.value === previousCategory)) categoryFilter.value = previousCategory;
-    find('tables-categories').replaceChildren(...options.map(([, name]) => new Option(name)));
     const term = fold(query.value.trim());
     const selectedCategory = categoryFilter.value;
     const procedures = catalog.filter(procedure => (procedure.active || inactive.checked)
@@ -455,7 +448,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       actions.append(controls);
       const amount = element('td', formatAmount(procedure.priceCents));
       amount.className = 'procedure-table-price';
-      row.append(rowCode, element('td', t(procedure.label)), element('td', procedure.category ?? '—'), amount, actions);
+      row.append(rowCode, element('td', t(procedure.label)), categoryCell(procedure.category), amount, actions);
       return row;
     }));
     find('tables-empty').hidden = procedures.length > 0;
@@ -924,6 +917,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
 
   const documentTemplateForm = find('document-template-form');
   const { kind: documentKind, title: documentTitle, text: documentText, folder: documentFolder } = documentTemplateForm.elements;
+  const documentFolders = bindDefinitions(documentFolder, 'document-folder');
   const documentTemplatePath = '/api/tables/document-templates';
   let editingDocumentTemplate = null;
   function showDocumentTemplateFields() {
@@ -939,7 +933,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     documentKind.disabled = template !== null;
     documentTitle.value = template?.title ?? '';
     documentText.value = template?.text ?? '';
-    documentFolder.value = template?.kind === 'letter' ? template.folder : 'referti';
+    documentFolders.set(template?.kind === 'letter' ? template.folder : 'referti');
     showDocumentTemplateFields();
   }
   const documentTemplates = studioSection({
@@ -1049,11 +1043,13 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
         swatch.style.color = provider.color;
         swatch.setAttribute('aria-hidden', 'true');
         item.append(swatch, element('span', [provider.name, provider.abbreviation, provider.specialty,
-          provider.registration && t('Albo {0}', provider.registration), !provider.active && t('Disattivato')].filter(Boolean).join(' · ')),
+          provider.registration && t('Albo {0}', provider.registration),
+          provider.feeScheduleId && t('Listino: {0}', feeScheduleName(provider.feeScheduleId)), !provider.active && t('Disattivato')].filter(Boolean).join(' · ')),
         action(t('Modifica'), t('Modifica operatore {0}', provider.name), () => {
           editingProvider = provider;
           for (const [id, key] of [['name', 'name'], ['abbreviation', 'abbreviation'], ['specialty', 'specialty'],
             ['color', 'color'], ['registration', 'registration'], ['tax-code', 'taxCode']]) providerField(id).value = provider[key];
+          fillFeeSchedules(providerField('fee-schedule'), provider.feeScheduleId ?? '');
           providerForm.hidden = false;
           providerField('name').focus();
         }),
@@ -1072,7 +1068,8 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     if (!editingProvider) return;
     const body = { ...editingProvider, name: providerField('name').value, abbreviation: providerField('abbreviation').value,
       specialty: providerField('specialty').value, color: providerField('color').value,
-      registration: providerField('registration').value, taxCode: providerField('tax-code').value };
+      registration: providerField('registration').value, taxCode: providerField('tax-code').value,
+      feeScheduleId: providerField('fee-schedule').value };
     if (await providerSection.call({ method: 'PUT', body }, t('Operatore salvato.'))) {
       editingProvider = null;
       providerForm.hidden = true;
@@ -1123,46 +1120,8 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     }
   });
 
-  // Definizioni configurabili: metodi di pagamento e tipi di rettifica.
-  for (const category of ['payment-method', 'adjustment-type']) {
-    let editing = null;
-    const prefix = 'definitions-' + category;
-    const nameInput = find(prefix + '-name');
-    const positionInput = find(prefix + '-position');
-    const section = studioSection({
-      name: prefix, path: '/api/tables/definitions/' + category, key: 'definitions', feedbackId: prefix + '-feedback',
-      render(list) {
-        find(prefix + '-list').replaceChildren(...list.map(entry => {
-          const item = document.createElement('li');
-          item.append(element('span', [entry.position + '. ' + entry.name, !entry.active && t('Disattivata')].filter(Boolean).join(' · ')),
-            action(t('Modifica'), t('Modifica {0}', entry.name), () => {
-              editing = entry;
-              nameInput.value = entry.name;
-              positionInput.value = entry.position;
-              nameInput.focus();
-            }),
-            action(t(entry.active ? 'Disattiva' : 'Riattiva'), t(entry.active ? 'Disattiva {0}' : 'Riattiva {0}', entry.name),
-              () => section.call({ method: 'PUT', body: { ...entry, active: !entry.active } }, t('Voce aggiornata.'))));
-          return item;
-        }));
-      },
-    });
-    find(prefix + '-new').addEventListener('click', () => {
-      editing = null;
-      nameInput.value = '';
-      positionInput.value = String(Math.min(999, Math.max(0, ...section.items().map(entry => entry.position)) + 1));
-      nameInput.focus();
-    });
-    find(prefix + '-form').addEventListener('submit', async event => {
-      event.preventDefault();
-      const body = { name: nameInput.value, position: positionInput.valueAsNumber,
-        ...(editing && { id: editing.id, active: editing.active, version: editing.version }) };
-      if (await section.call({ method: 'PUT', body }, t('Voce salvata.'))) {
-        editing = null;
-        nameInput.value = '';
-      }
-    });
-  }
+  mountDefinitionTables({ request, container: find('tables-definitions') });
+  mountFeeSchedules({ request, container: find('tables-fee-schedules'), onChanged: onCatalogChange });
 
   let settings = null;
   const timeZone = find('studio-time-zone');

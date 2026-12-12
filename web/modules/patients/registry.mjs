@@ -14,7 +14,7 @@ const languageCodes = new Set(['', 'it-IT', 'pt-AO', 'pt-PT']);
 const contactChannels = new Set(['', 'phone', 'email', 'sms', 'in-person']);
 const extendedFields = ['sex', 'email', 'address', 'city', 'postalCode', 'country', 'preferredLanguage', 'preferredContactChannel',
   'preferredConfirmationChannel', 'preferredRecallChannel', 'reference', 'referralSource', 'deceasedOn',
-  'consentSms', 'consentEmail', 'consentMarketing'];
+  'consentSms', 'consentEmail', 'consentMarketing', 'feeScheduleId'];
 const consentValues = new Set(['', 'yes', 'no']);
 // Sesso amministrativo, come il campo Gender di Open Dental e Patient.gender di FHIR.
 export const patientSexValues = ['', 'female', 'male', 'other', 'unknown'];
@@ -68,6 +68,8 @@ function extension(input, today = '9999-12-31') {
     consentSms: consent(input.consentSms, 'Consenso SMS'),
     consentEmail: consent(input.consentEmail, 'Consenso e-mail'),
     consentMarketing: consent(input.consentMarketing, 'Consenso comunicazioni promozionali'),
+    // Listino del paziente (vuoto = listino dell'operatore o dello studio).
+    feeScheduleId: field(input.feeScheduleId ?? '', 'Listino', 40),
   };
 }
 
@@ -137,6 +139,9 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
         db.exec(`ALTER TABLE patient_registration ADD COLUMN ${column} TEXT NOT NULL DEFAULT '' CHECK (${column} IN ('', 'yes', 'no'))`);
       }
     }
+    if (!columns.some(column => column.name === 'fee_schedule_id')) {
+      db.exec("ALTER TABLE patient_registration ADD COLUMN fee_schedule_id TEXT NOT NULL DEFAULT ''");
+    }
     // Scheda unita a un'altra: resta archiviata, senza dati collegati, e non può essere riattivata.
     if (!columns.some(column => column.name === 'merged_at')) db.exec('ALTER TABLE patient_registration ADD COLUMN merged_at TEXT');
     if (!columns.some(column => column.name === 'sex')) {
@@ -158,7 +163,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     COALESCE(r.preferred_recall_channel, '') AS preferredRecallChannel,
     COALESCE(r.referral_source, '') AS referralSource, COALESCE(r.consent_sms, '') AS consentSms,
     COALESCE(r.consent_email, '') AS consentEmail, COALESCE(r.consent_marketing, '') AS consentMarketing,
-    COALESCE(r.sex, '') AS sex ${joined} WHERE p.id = ?`);
+    COALESCE(r.sex, '') AS sex, COALESCE(r.fee_schedule_id, '') AS feeScheduleId ${joined} WHERE p.id = ?`);
   const search = db.prepare(`SELECT ${summaryColumns} ${joined}
     WHERE ($status = 'all'
         OR ($status = 'deceased' AND COALESCE(r.deceased_on, '') <> '')
@@ -187,15 +192,16 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   const put = db.prepare(`INSERT INTO patient_registration
     (patient_id, version, email, address, city, postal_code, country, preferred_language,
       preferred_contact_channel, preferred_confirmation_channel, preferred_recall_channel, reference, reference_key, archived_at, referral_source,
-      deceased_on, consent_sms, consent_email, consent_marketing, sex)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET
+      deceased_on, consent_sms, consent_email, consent_marketing, sex, fee_schedule_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET
     version=excluded.version, email=excluded.email, address=excluded.address, city=excluded.city,
     postal_code=excluded.postal_code, country=excluded.country, preferred_language=excluded.preferred_language,
     preferred_contact_channel=excluded.preferred_contact_channel,
     preferred_confirmation_channel=excluded.preferred_confirmation_channel, preferred_recall_channel=excluded.preferred_recall_channel,
     reference=excluded.reference, reference_key=excluded.reference_key, archived_at=excluded.archived_at,
     referral_source=excluded.referral_source, deceased_on=excluded.deceased_on, consent_sms=excluded.consent_sms,
-    consent_email=excluded.consent_email, consent_marketing=excluded.consent_marketing, sex=excluded.sex`);
+    consent_email=excluded.consent_email, consent_marketing=excluded.consent_marketing, sex=excluded.sex,
+    fee_schedule_id=excluded.fee_schedule_id`);
   const record = db.prepare(`INSERT INTO patient_registration_events (patient_id, action, fields, actor, occurred_at)
     VALUES (?, ?, ?, ?, ?)`);
   const history = db.prepare(`SELECT action, fields, actor, occurred_at AS occurredAt FROM patient_registration_events
@@ -218,13 +224,13 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   function saveExtension(patient, version, archivedAt) {
     const { id, email, address, city, postalCode, country, preferredLanguage, reference,
       preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, referralSource = '',
-      deceasedOn = '', consentSms = '', consentEmail = '', consentMarketing = '', sex = '' } = patient;
+      deceasedOn = '', consentSms = '', consentEmail = '', consentMarketing = '', sex = '', feeScheduleId = '' } = patient;
     const key = reference ? fold(reference) : null;
     const owner = referenceOwner.get(key);
     if (owner && owner.patient_id !== id) throw new PatientError(409, 'Il numero scheda è già assegnato a un paziente.');
     put.run(id, version, email, address, city, postalCode, country, preferredLanguage,
       preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, reference, key, archivedAt, referralSource,
-      deceasedOn, consentSms, consentEmail, consentMarketing, sex);
+      deceasedOn, consentSms, consentEmail, consentMarketing, sex, feeScheduleId);
   }
 
   function possibleDuplicates(patient, reviewed = [], candidate = null) {
@@ -249,10 +255,20 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     record.run(id, action, JSON.stringify(fields), actor?.name ?? 'Demo locale', new Date().toISOString());
   }
 
+  // Un listino nuovo deve esistere ed essere attivo; quello già assegnato resta anche se disattivato.
+  let scheduleQuery;
+  function requireFeeSchedule(id, previous = '') {
+    if (!id || id === previous) return;
+    scheduleQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fee_schedules'").get()
+      ? db.prepare("SELECT 1 FROM fee_schedules WHERE id = ? AND active = 1") : false;
+    if (!scheduleQuery || !scheduleQuery.get(id)) throw new TypeError('Scegli un listino attivo.');
+  }
+
   function register(body, actor) {
     return write(() => {
       const base = patients.validate(body);
       const extra = extension(body, patients.today?.());
+      requireFeeSchedule(extra.feeScheduleId);
       const acknowledged = assertDuplicates({ ...base, ...extra }, body.duplicateIds);
       const patient = patients.create(base);
       saveExtension({ ...patient, ...extra }, 1, null);
@@ -267,6 +283,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       const previous = current(id, version);
       const merged = { ...previous, ...body };
       const next = { ...patients.validate(merged), ...extension(merged, patients.today?.()), id };
+      requireFeeSchedule(next.feeScheduleId, previous.feeScheduleId);
       const fields = profileFields.filter(key => previous[key] !== next[key]);
       if (!fields.length) return previous;
       const checked = fields.some(key => ['firstName', 'lastName', 'birthDate', 'email', 'phone'].includes(key))
@@ -331,7 +348,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       const results = rows.map(({ line, values }) => {
         try {
           const base = patients.validate({ birthDate: '', phone: '', ...values });
-          const extra = extension(values);
+          const extra = { ...extension(values), feeScheduleId: '' };
           const key = fold(base.firstName) + '|' + fold(base.lastName) + '|' + base.birthDate;
           if (seen.has(key)) return { line, status: 'duplicate', message: 'Riga ripetuta nel file.' };
           seen.add(key);

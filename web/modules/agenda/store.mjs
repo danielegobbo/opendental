@@ -29,6 +29,7 @@ import { attachPatientMerge } from '../patients/merge.mjs';
 import { placementConflicts } from './placement.mjs';
 import { attachTreatmentWorkflow } from './treatment-workflow.mjs';
 import { attachConfirmations } from './confirmations.mjs';
+import { attachAppointmentHistory } from './history.mjs';
 import { attachAvailability, AvailabilityError } from './availability.mjs';
 import { attachWaitlist } from './waitlist.mjs';
 import { attachReminders } from './reminders.mjs';
@@ -76,6 +77,24 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const treatment = attachTreatmentStore(db, account.findActiveProcedure);
   const recalls = attachRecallStore(db);
   const insurance = attachInsuranceStore(db, { account, findProcedure: account.findActiveProcedure });
+  // Categorie del listino: i nomi già usati diventano Definizioni; rinominare una voce aggiorna listino e piani.
+  studio.definitions.adopt('procedure-category', [
+    ...db.prepare("SELECT DISTINCT category FROM account_procedure_prices WHERE category <> ''").all().map(row => row.category),
+    ...db.prepare(`SELECT DISTINCT json_extract(rule.value, '$.category') AS category FROM insurance_plans,
+      json_each(insurance_plans.terms, '$.categoryRules') AS rule`).all().map(row => row.category),
+  ]);
+  const renameCategory = db.prepare('UPDATE account_procedure_prices SET category = ?, version = version + 1 WHERE category = ?');
+  const plansWithCategory = db.prepare(`SELECT id, terms FROM insurance_plans WHERE EXISTS (SELECT 1 FROM json_each(terms, '$.categoryRules') AS rule
+    WHERE json_extract(rule.value, '$.category') = ?)`);
+  const renamePlanTerms = db.prepare('UPDATE insurance_plans SET terms = ?, version = version + 1 WHERE id = ?');
+  studio.definitions.onRename('procedure-category', (previous, next) => {
+    renameCategory.run(next, previous);
+    for (const plan of plansWithCategory.all(previous)) {
+      const terms = JSON.parse(plan.terms);
+      terms.categoryRules = terms.categoryRules.map(rule => rule.category === previous ? { ...rule, category: next } : rule);
+      renamePlanTerms.run(JSON.stringify(terms), plan.id);
+    }
+  });
   write(() => {
     db.exec(`
       CREATE TABLE IF NOT EXISTS agenda_providers (
@@ -155,6 +174,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const workflow = attachTreatmentWorkflow(db, { write, getAppointment: id => byId.get(id), treatment, clinical, account,
     onCompleted: id => hl7.appointmentChanged(id, 'S14') });
   const confirmations = attachConfirmations(db, { write, getAppointment: id => byId.get(id) });
+  const appointmentHistory = attachAppointmentHistory(db);
   const reminders = attachReminders(db, {
     write, getAppointment: id => byId.get(id), confirmations,
     getPatientLanguage: id => patientRegistry.get(id)?.preferredLanguage,
@@ -400,7 +420,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   // Interoperabilità: collegamenti a programmi terzi, interfaccia HL7 v2 e letture FHIR R4.
   const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
   const fhir = attachFhirReads(db);
-  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, documents, recalls, insurance, reports, exchange,
+  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, appointmentHistory, documents, recalls, insurance, reports, exchange,
     audit, apiTokens, sessions, programLinks, hl7, fhir, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
     list, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

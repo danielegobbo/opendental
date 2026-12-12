@@ -1,0 +1,63 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+// Utente della richiesta in corso: il server lo imposta all'inizio di ogni richiesta, i trigger lo leggono
+// mentre la scrittura avviene, così lo storico è scritto nella stessa transazione della modifica.
+export const actorContext = new AsyncLocalStorage();
+
+const tracked = [
+  ['startMinute', 'start_minute'], ['operatoryId', 'operatory_id'], ['providerId', 'provider_id'], ['pattern', 'pattern'],
+  ['status', "CASE WHEN {}.completed_at IS NOT NULL THEN 'completed' ELSE {}.status END"], ['note', 'note'], ['typeId', 'type_id'],
+];
+const column = (expression, row) => expression.includes('{}') ? expression.replaceAll('{}', row) : row + '.' + expression;
+const pairs = (from, to) => tracked.map(([field, expression]) =>
+  `SELECT '${field}' AS field, ${from ? column(expression, from) : 'NULL'} AS was, ${to ? column(expression, to) : 'NULL'} AS now`).join(' UNION ALL ');
+const changes = (from, to) => `(SELECT json_group_object(field, json_array(was, now)) FROM (${pairs(from, to)}) WHERE was IS NOT now)`;
+const actorColumns = "history_actor('sub'), history_actor('name'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+// Trigger temporanei: appartengono a questa connessione, così altri programmi che aprono l'archivio
+// (o una versione precedente dopo un ripristino) scrivono senza la funzione history_actor.
+// Storico dell'appuntamento: orario, poltrona, operatore, durata, stato, nota, tipo e conferma, con prima e dopo.
+export function attachAppointmentHistory(db) {
+  db.function('history_actor', { deterministic: false }, key => {
+    const actor = actorContext.getStore()?.user;
+    if (key === 'name') return actor?.name ?? 'Demo locale';
+    return actor?.sub ?? 'demo';
+  });
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS appointment_history (
+      id INTEGER PRIMARY KEY,
+      appointment_id TEXT NOT NULL,
+      action TEXT NOT NULL CHECK (action IN ('created', 'updated', 'deleted', 'confirmation')),
+      changes TEXT NOT NULL CHECK (json_valid(changes)),
+      actor TEXT NOT NULL,
+      actor_name TEXT NOT NULL,
+      occurred_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS appointment_history_visit ON appointment_history (appointment_id, id DESC);
+    CREATE TEMP TRIGGER IF NOT EXISTS appointment_history_insert AFTER INSERT ON appointments BEGIN
+      INSERT INTO appointment_history (appointment_id, action, changes, actor, actor_name, occurred_at)
+      VALUES (NEW.id, 'created', ${changes(null, 'NEW')}, ${actorColumns});
+    END;
+    CREATE TEMP TRIGGER IF NOT EXISTS appointment_history_update AFTER UPDATE ON appointments
+      WHEN ${changes('OLD', 'NEW')} <> '{}' BEGIN
+      INSERT INTO appointment_history (appointment_id, action, changes, actor, actor_name, occurred_at)
+      VALUES (NEW.id, 'updated', ${changes('OLD', 'NEW')}, ${actorColumns});
+    END;
+    CREATE TEMP TRIGGER IF NOT EXISTS appointment_history_delete AFTER DELETE ON appointments BEGIN
+      INSERT INTO appointment_history (appointment_id, action, changes, actor, actor_name, occurred_at)
+      VALUES (OLD.id, 'deleted', ${changes('OLD', null)}, ${actorColumns});
+    END;
+    CREATE TEMP TRIGGER IF NOT EXISTS appointment_history_confirmation AFTER INSERT ON appointment_confirmation_events BEGIN
+      INSERT INTO appointment_history (appointment_id, action, changes, actor, actor_name, occurred_at)
+      SELECT NEW.appointment_id, 'confirmation', json_object('confirmation', json_array(
+        COALESCE((SELECT previous.status FROM appointment_confirmation_events AS previous
+          WHERE previous.appointment_id = NEW.appointment_id AND previous.id < NEW.id ORDER BY previous.id DESC LIMIT 1), 'pending'),
+        NEW.status)), NEW.actor, NEW.actor_name, NEW.occurred_at;
+    END;
+  `);
+  const read = db.prepare(`SELECT action, changes, actor, actor_name AS actorName, occurred_at AS occurredAt
+    FROM appointment_history WHERE appointment_id = ? ORDER BY id DESC LIMIT ?`);
+  return {
+    list: (appointmentId, limit = 200) => read.all(appointmentId, limit).map(row => ({ ...row, changes: JSON.parse(row.changes) })),
+  };
+}

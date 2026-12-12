@@ -1,18 +1,40 @@
+// Stati storici; gli stati configurabili sono nelle Definizioni dello studio (categoria confirmation-status).
 export const confirmationStatuses = ['pending', 'confirmed', 'no-answer'];
 
-export function attachConfirmations(db, { write, getAppointment }) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS appointment_confirmation_events (
+const eventsTable = name => `
+    CREATE TABLE IF NOT EXISTS ${name} (
       id INTEGER PRIMARY KEY,
       appointment_id TEXT NOT NULL REFERENCES appointments(id) ON DELETE CASCADE,
-      status TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'no-answer')),
+      status TEXT NOT NULL CHECK (length(status) BETWEEN 1 AND 40),
       source TEXT NOT NULL CHECK (source IN ('manual', 'rescheduled')),
       actor TEXT NOT NULL,
       actor_name TEXT NOT NULL,
       occurred_at TEXT NOT NULL
-    ) STRICT;
+    ) STRICT;`;
+
+export function attachConfirmations(db, { write, getAppointment }) {
+  // Migrazione: la tabella nata con i tre stati fissi viene ricreata senza il vincolo, conservando gli eventi.
+  const existing = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'appointment_confirmation_events'").get();
+  if (existing?.sql.includes("CHECK (status IN")) {
+    write(() => db.exec(`${eventsTable('appointment_confirmation_events_new')}
+      INSERT INTO appointment_confirmation_events_new SELECT id, appointment_id, status, source, actor, actor_name, occurred_at
+        FROM appointment_confirmation_events;
+      DROP TABLE appointment_confirmation_events;
+      ALTER TABLE appointment_confirmation_events_new RENAME TO appointment_confirmation_events;`));
+  }
+  db.exec(`${eventsTable('appointment_confirmation_events')}
     CREATE INDEX IF NOT EXISTS appointment_confirmation_history ON appointment_confirmation_events(appointment_id, id DESC);
   `);
+  let definitionQuery;
+  // Stato valido per una nuova conferma: voce attiva delle Definizioni; senza Definizioni gli stati storici.
+  const isStatus = (status, { includeInactive = false } = {}) => {
+    if (typeof status !== 'string') return false;
+    definitionQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_definitions'").get()
+      ? db.prepare("SELECT active FROM studio_definitions WHERE category = 'confirmation-status' AND id = ?") : false;
+    if (!definitionQuery) return confirmationStatuses.includes(status);
+    const row = definitionQuery.get(status);
+    return Boolean(row) && (includeInactive || row.active === 1);
+  };
 
   const latest = db.prepare(`
     SELECT status FROM appointment_confirmation_events WHERE appointment_id = ? ORDER BY id DESC LIMIT 1
@@ -63,7 +85,7 @@ export function attachConfirmations(db, { write, getAppointment }) {
   }
 
   return {
-    detail, update, statusOf,
+    detail, update, statusOf, isStatus,
     confirmFromReminder(id) {
       if (statusOf(id) === 'confirmed') return;
       recordEvent(id, 'confirmed', 'manual', { sub: 'patient-reminder', name: 'Conferma da SMS' });

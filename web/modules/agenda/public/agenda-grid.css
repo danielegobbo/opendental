@@ -124,10 +124,8 @@
   margin-inline-end: .3rem;
   vertical-align: .08rem;
   border-radius: 50%;
-  background: #8a661e;
+  background: var(--confirmation-color, #8a661e);
 }
-.agenda-grid__event[data-confirmation="confirmed"] .agenda-grid__event-name::before { background: #176345; }
-.agenda-grid__event[data-confirmation="no-answer"] .agenda-grid__event-name::before { background: #a44938; }
 .agenda-grid__event-time { font-size: .69rem; font-weight: 550; font-variant-numeric: tabular-nums; }
 
 .agenda-grid__popover {

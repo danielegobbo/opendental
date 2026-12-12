@@ -1,5 +1,6 @@
 import { locale, t } from './i18n.mjs';
 import { confirmationLabel } from './agenda-confirmations.mjs';
+import { definitionColor } from './definitions.mjs';
 import { availabilityLabel } from './agenda-availability.mjs';
 import { arrivalLabel } from './agenda-planning.mjs';
 import { dayRange, localMinuteOfDay, studioTimeZone, zonedFormat, zonedMinute } from './studio-zone.mjs';
@@ -120,7 +121,11 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
     + (end > day.end ? ' →' : '');
   const button = element('button', 'agenda-grid__event' + (broken ? ' agenda-grid__event--broken' : ''));
   button.type = 'button';
-  if (appointment.confirmationStatus) button.dataset.confirmation = appointment.confirmationStatus;
+  if (appointment.confirmationStatus) {
+    button.dataset.confirmation = appointment.confirmationStatus;
+    const color = definitionColor('confirmation-status', appointment.confirmationStatus);
+    if (color) button.style.setProperty('--confirmation-color', color);
+  }
   button.style.setProperty('--event-top', top + 'px');
   button.style.setProperty('--event-height', height + 'px');
   button.style.setProperty('--event-lane', lane);

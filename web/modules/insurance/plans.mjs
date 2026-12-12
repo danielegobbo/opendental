@@ -62,6 +62,15 @@ export function attachInsurancePlans(db, write, findProcedure) {
   const editTariff = db.prepare('UPDATE insurance_carrier_tariffs SET price_cents = ?, version = version + 1 WHERE carrier_code = ? AND code = ? AND version = ?');
   const removeTariff = db.prepare('DELETE FROM insurance_carrier_tariffs WHERE carrier_code = ? AND code = ? AND version = ?');
 
+  // Nome attivo della categoria nelle Definizioni (null se assente o disattivata); undefined senza Definizioni.
+  let categoryQuery;
+  function categoryName(value) {
+    categoryQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_definitions'").get()
+      ? db.prepare("SELECT name FROM studio_definitions WHERE category = 'procedure-category' AND name = ? COLLATE NOCASE AND active = 1 ORDER BY name = ? DESC LIMIT 1")
+      : false;
+    return categoryQuery ? categoryQuery.get(value, value)?.name ?? null : undefined;
+  }
+
   function present(row) {
     if (!row) return null;
     const { terms, archived, carrierArchived, ...plan } = row;
@@ -103,7 +112,6 @@ export function attachInsurancePlans(db, write, findProcedure) {
       }
       return { code: procedure(code), minAge, maxAge, annualQuantity };
     });
-    const terms = JSON.stringify({ coverageBps, annualMaxCents, deductibleCents, limitCents, categoryRules, codeRules, eligibilityRules });
     return write(() => {
       const current = id === undefined ? null : typeof id === 'string' ? byId.get(id) : undefined;
       if (id !== undefined && !current) return 'missing';
@@ -111,15 +119,24 @@ export function attachInsurancePlans(db, write, findProcedure) {
       if (current && current.carrierCode !== carrierCode) throw new TypeError('La compagnia di un piano esistente non si può cambiare.');
       if (!current && !activeCarrier.get(carrierCode)) throw new TypeError('Seleziona una compagnia assicurativa attiva.');
       if (sameName.get(carrierCode, name, id ?? '')) throw new TypeError('Esiste già un piano con questo nome per la compagnia.');
-      const previousTerms = current ? JSON.parse(current.terms) : { codeRules: [], eligibilityRules: [] };
+      const previousTerms = current ? JSON.parse(current.terms) : { codeRules: [], eligibilityRules: [], categoryRules: [] };
+      // Le categorie vengono dalle Definizioni dello studio; una regola già presente resta valida anche se disattivata.
+      const previousCategories = new Set((previousTerms.categoryRules ?? []).map(rule => rule.category));
+      for (const rule of categoryRules) {
+        const name = categoryName(rule.category);
+        if (name === undefined || previousCategories.has(rule.category)) continue;
+        if (name === null) throw new TypeError('Scegli una categoria di prestazioni attiva dalle Definizioni.');
+        rule.category = name;
+      }
+      const checkedTerms = JSON.stringify({ coverageBps, annualMaxCents, deductibleCents, limitCents, categoryRules, codeRules, eligibilityRules });
       const previousCodes = new Set([...previousTerms.codeRules, ...previousTerms.eligibilityRules].map(rule => rule.code));
       for (const { code } of [...codeRules, ...eligibilityRules]) {
         if (findProcedure && !previousCodes.has(code) && !findProcedure(code)) {
           throw new TypeError('Scegli una prestazione dal listino attivo.');
         }
       }
-      if (current) editPlan.run(name, terms, Number(archived), id, version);
-      else addPlan.run(randomUUID(), carrierCode, name, terms, Number(archived));
+      if (current) editPlan.run(name, checkedTerms, Number(archived), id, version);
+      else addPlan.run(randomUUID(), carrierCode, name, checkedTerms, Number(archived));
       return 'saved';
     });
   }

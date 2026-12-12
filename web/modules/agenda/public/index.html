@@ -88,7 +88,7 @@
             <ul aria-label="Avvisi del paziente" hidden></ul>
             <form class="patient-alert-form">
               <label>Nuovo avviso <input name="text" maxlength="200" required></label>
-              <label>Tipo <select name="severity"><option value="info">Informazione</option><option value="warning">Attenzione</option><option value="medical">Medico</option></select></label>
+              <label>Tipo <select name="severity"><option value="info" data-definition>Informazione</option><option value="warning" data-definition>Attenzione</option><option value="medical" data-definition>Medico</option></select></label>
               <button type="submit">Aggiungi avviso</button>
             </form>
             <p class="feedback" role="status" hidden></p>
@@ -171,9 +171,9 @@
           <select id="agenda-status">
             <option value="">Tutti gli stati</option>
             <option value="scheduled">Prenotato</option>
-            <option value="pending">Da confermare</option>
-            <option value="confirmed">Confermato</option>
-            <option value="no-answer">Nessuna risposta</option>
+            <option value="pending" data-definition>Da confermare</option>
+            <option value="confirmed" data-definition>Confermato</option>
+            <option value="no-answer" data-definition>Nessuna risposta</option>
             <option value="arrived">In sala d’attesa</option>
             <option value="seated">Accomodato</option>
             <option value="left">Uscito</option>
@@ -305,6 +305,11 @@
         </div>
         <label id="appointment-note-field">Note dell’appuntamento <textarea id="appointment-note" maxlength="500" rows="2"></textarea></label>
       </div>
+      <details id="appointment-history" class="appointment-history" hidden>
+        <summary>Storico</summary>
+        <p class="muted" role="status"></p>
+        <ol aria-label="Storico dell’appuntamento"></ol>
+      </details>
       <p id="form-feedback" class="feedback" role="alert" hidden></p>
       <div class="dialog-actions">
         <button id="close-dialog" type="button">Chiudi</button>
@@ -325,9 +330,9 @@
         <label>Stato
           <select id="confirmation-filter-status">
             <option value="">Tutti gli stati</option>
-            <option value="pending">Da confermare</option>
-            <option value="confirmed">Confermato</option>
-            <option value="no-answer">Nessuna risposta</option>
+            <option value="pending" data-definition>Da confermare</option>
+            <option value="confirmed" data-definition>Confermato</option>
+            <option value="no-answer" data-definition>Nessuna risposta</option>
           </select>
         </label>
         <label>Stato SMS
@@ -353,9 +358,9 @@
         <fieldset class="confirmation-editor">
           <label>Esito della conferma
             <select id="confirmation-outcome" required>
-              <option value="pending">Da confermare</option>
-              <option value="confirmed">Confermato</option>
-              <option value="no-answer">Nessuna risposta</option>
+              <option value="pending" data-definition>Da confermare</option>
+              <option value="confirmed" data-definition>Confermato</option>
+              <option value="no-answer" data-definition>Nessuna risposta</option>
             </select>
           </label>
           <button type="submit" class="primary">Salva esito</button>
@@ -502,6 +507,7 @@
           </label>
         </div>
         <p id="patient-contact-preference-note" class="muted">La campagna dei richiami esclude i canali con consenso negato e i pazienti deceduti.</p>
+        <label>Listino <select name="feeScheduleId"><option value="">Listino dello studio</option></select></label>
         <label>Data del decesso <input name="deceasedOn" type="date" min="1900-01-01" max="2099-12-31"></label>
       </div>
       <p id="patient-form-error" class="feedback error" role="alert" hidden></p>

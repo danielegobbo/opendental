@@ -4,6 +4,8 @@ import { locale, t } from './i18n.mjs';
 import { appointmentStatusLabel, renderAgendaGrid } from './agenda-grid.mjs';
 import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
 import { mountAppointmentTreatment } from './appointment-treatment.mjs';
+import { mountAppointmentHistory } from './appointment-history.mjs';
+import { bindDefinitions, loadDefinitions, onDefinitions } from './definitions.mjs';
 import { mountPatients } from './patients.mjs';
 import { mountClinical } from './clinical.mjs';
 import { mountTreatment } from './treatment.mjs';
@@ -93,6 +95,7 @@ const formModes = {
   move: { title: t('Modifica appuntamento'), button: t('Salva modifica'), success: t('Appuntamento aggiornato.') },
   cancel: { title: t('Annulla appuntamento'), button: t('Annulla appuntamento'), success: t('Appuntamento annullato.') },
   delete: { title: t('Elimina appuntamento'), button: t('Elimina definitivamente'), success: t('Appuntamento eliminato.') },
+  history: { title: t('Storico dell’appuntamento'), button: '' },
   reschedule: { title: t('Riprogramma visita disdetta'), button: t('Riprogramma'), success: t('Visita riprogrammata.') },
 };
 
@@ -163,8 +166,9 @@ function addRowAction(container, label, mode, appointment) {
 }
 
 function appointmentActions(appointment) {
+  const history = [t('Storico'), 'history'];
   const actions = [];
-  if (appointment.status === 'completed') return actions;
+  if (appointment.status === 'completed') return [history];
   if (appointment.unscheduled && allowed.has('agenda:write')) actions.push([t('Riprogramma'), 'reschedule']);
   if (appointment.status === 'scheduled') {
     actions.push([t('Conferma'), 'confirmation']);
@@ -181,6 +185,7 @@ function appointmentActions(appointment) {
       actions.push([t('Aggiungi alla lista d’attesa'), 'waitlist'], [t('Promemoria SMS'), 'reminder']);
     }
   }
+  actions.push(history);
   if (allowed.has('agenda:write')) actions.push([t('Elimina'), 'delete']);
   return actions;
 }
@@ -361,6 +366,8 @@ function openDialog(mode, appointment, slot, plan) {
     : t('Paziente: ') + selectedPatient.firstName + ' ' + selectedPatient.lastName;
   if (plan) formContext.textContent += ' · ' + t('Piano di cura: {0}', plan.title);
   submit.textContent = labels.button;
+  submit.hidden = mode === 'history';
+  appointmentHistory.show(appointment?.id, mode === 'history');
   submit.className = mode === 'delete' ? 'danger' : 'primary';
   showMessage(formFeedback, '');
   if (editing) {
@@ -468,7 +475,7 @@ async function bookFromRecall(recall) {
 
 async function saveAppointment(event) {
   event.preventDefault();
-  if (saving || !edit) return;
+  if (saving || !edit || edit.mode === 'history') return;
   const { mode, appointment, patient, plan, waitlistId } = edit;
   const labels = formModes[mode];
   const path = '/api/agenda' + (appointment ? '/' + encodeURIComponent(appointment.id) : '');
@@ -598,6 +605,7 @@ const planning = mountAgendaPlanning({
     }
   },
 });
+const appointmentHistory = mountAppointmentHistory({ request, panel: document.querySelector('#appointment-history') });
 const confirmations = mountAgendaConfirmations({
   dialog: document.querySelector('#confirmation-dialog'), request, onChanged: () => loadAgenda(lastDate),
 });
@@ -642,7 +650,7 @@ const modules = {
     mount: options => {
       const panel = mountProcedureTables({
         ...options,
-        onCatalogChange: () => ['clinical', 'treatment', 'account'].forEach(name => stalePatientModules.add(name)),
+        onCatalogChange: () => ['clinical', 'treatment', 'account', 'insurance'].forEach(name => stalePatientModules.add(name)),
         onDocumentTemplatesChange: () => stalePatientModules.add('documents'),
         agendaDate: () => lastDate,
         availabilityContainer: document.querySelector('#tables-availability-editor'),
@@ -794,13 +802,22 @@ function showModule(module) {
 // Orari di apertura dello studio per ombreggiare le ore di chiusura nella griglia.
 let openingHours;
 
-function startAgenda(session) {
+async function startAgenda(session) {
   useStudioZone(session.studio?.timeZone);
   openingHours = session.studio?.openingHours;
   lastDate = studioToday();
   allowed = new Set(session.permissions);
   accessMode = session.mode;
   watchSession(session.session);
+  // Le schermate leggono le voci dalle Definizioni: si caricano prima di costruire i moduli.
+  let definitionsError;
+  if (allowed.has('definitions:read')) await loadDefinitions(request).catch(error => { definitionsError = error; });
+  onDefinitions(() => {
+    for (const name of ['clinical', 'treatment', 'account', 'documents', 'insurance']) stalePatientModules.add(name);
+    renderAgenda();
+  });
+  bindDefinitions(statusFilter, 'confirmation-status', { includeInactive: true });
+  if (definitionsError) showMessage(feedback, definitionsError.message, true);
   document.querySelector('.demo').hidden = session.mode === 'oidc';
   document.querySelector('#patient-panel').hidden = !allowed.has('patients:read');
   document.querySelector('#new-patient').hidden = !allowed.has('patients:write');
@@ -848,7 +865,15 @@ function startAgenda(session) {
     canWrite: allowed.has('patients:write'),
     canMerge: allowed.has('patients:merge'),
     onModule(module) { if (allowed.has(module + ':read')) showModule(module); },
-    onRegistrationChanged: () => { if (allowed.has('agenda:read')) loadAgenda(lastDate); },
+    onRegistrationChanged(before, after) {
+      if (allowed.has('agenda:read')) loadAgenda(lastDate);
+      if ((before.feeScheduleId ?? '') === (after.feeScheduleId ?? '')) return;
+      // Con un altro listino cambiano i prezzi proposti da Contabilità e Piani di cura.
+      for (const name of ['account', 'treatment']) {
+        if (activeModule === name) modules[name].panel.select(selectedPatient, { force: true });
+        else stalePatientModules.add(name);
+      }
+    },
     onSelect(patient) {
       selectedPatient = patient;
       programLinks?.select(patient);

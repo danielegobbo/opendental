@@ -41,12 +41,13 @@ test('studio configuration: chair and appointment type from Tabelle, typed booki
   const { settings } = await api('/api/tables/studio');
   assert.deepEqual(settings.openingHours.slice(5), [{ start: 480, end: 780 }, null]);
   // Definizioni configurabili e dati dello studio.
-  await page.locator('#definitions-payment-method summary').click();
-  await page.locator('#definitions-payment-method-list li').filter({ hasText: '1. Contanti' }).waitFor();
-  await page.locator('#definitions-payment-method-name').fill('Buono welfare');
-  await page.locator('#definitions-payment-method-position').fill('6');
-  await page.locator('#definitions-payment-method-form button[type="submit"]').click();
-  await page.locator('#definitions-payment-method-list li').filter({ hasText: '6. Buono welfare' }).waitFor();
+  await page.locator('#definitions summary').click();
+  await page.locator('#definitions-category').selectOption('payment-method');
+  await page.locator('#definitions-list li').filter({ hasText: '1. Contanti' }).waitFor();
+  await page.locator('#definitions-name').fill('Buono welfare');
+  await page.locator('#definitions-position').fill('6');
+  await page.locator('#definitions-form button[type="submit"]').click();
+  await page.locator('#definitions-list li').filter({ hasText: '6. Buono welfare' }).waitFor();
   await page.locator('#studio-profile summary').click();
   await page.locator('#studio-profile-form input[name="name"]').fill('Studio Fittizio E2E');
   await page.locator('#studio-profile-form input[name="province"]').fill('rm');

@@ -1,3 +1,4 @@
+import { definitionEntries } from './definitions.mjs';
 import { t, translateMarkup } from './i18n.mjs';
 import { priceInputValue } from './account.mjs';
 
@@ -93,7 +94,7 @@ export function mountInsurancePlans({ request, container, onChange, formatCents,
   let version = 0;
   const carriers = () => catalog.carriers.map(item => [item.code, item.name]);
   const procedures = () => catalog.procedures.map(item => [item.code, item.code + ' · ' + item.label]);
-  const categories = () => [...new Set(catalog.procedures.map(item => item.category).filter(Boolean))].sort().map(value => [value, value]);
+  const categories = () => definitionEntries('procedure-category').filter(entry => entry.active).map(({ name }) => [name, t(name)]);
 
   function show(message = '', error = false) {
     feedback.textContent = message;
