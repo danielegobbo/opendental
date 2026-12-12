@@ -254,7 +254,7 @@ export function attachProgramLinks(db, { write, allowedSchemes = () => [] }) {
     launch(id, patient, location) {
       const link = publicRow(byId.get(id));
       if (!link) throw new ProgramLinkError(404, 'Collegamento non trovato.');
-      if (location !== undefined && !link.locations.includes(location)) {
+      if (!link.locations.includes(location)) {
         throw new ProgramLinkError(409, 'Il collegamento non è previsto in questa schermata.');
       }
       return { link, result: renderProgramLink(link, patient, { allowedSchemes: schemes() }) };

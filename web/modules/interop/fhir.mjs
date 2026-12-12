@@ -473,7 +473,7 @@ export async function handleFhir({ request, response, url, user, bearer, permiss
       targetId = outcome.id;
       const patient = store.patientRegistry.get(outcome.id);
       send(201, patientResource(patient), {
-        Location: baseUrl + '/Patient/' + patient.id + '/_history/' + patient.version, ETag: 'W/"' + patient.version + '"',
+        Location: baseUrl + '/Patient/' + patient.id, ETag: 'W/"' + patient.version + '"',
       });
       return;
     }

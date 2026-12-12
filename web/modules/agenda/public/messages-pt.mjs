@@ -1483,6 +1483,7 @@ export const portuguese = {
   "L’interfaccia HL7 in uscita non è configurata.": "A interface HL7 de saída não está configurada.",
   "Filtri del registro HL7 non validi.": "Filtros do registo HL7 inválidos.",
   "Messaggio HL7 non valido: MSH mancante o incompleto.": "Mensagem HL7 inválida: MSH em falta ou incompleto.",
+  "Identificativo del messaggio HL7 troppo lungo.": "Identificador da mensagem HL7 demasiado longo.",
   "Versione HL7 non supportata.": "Versão HL7 não suportada.",
   "Tipo di messaggio non supportato: sono accettati ADT^A04 e ADT^A08.": "Tipo de mensagem não suportado: são aceites ADT^A04 e ADT^A08.",
   "Il numero scheda appartiene a un altro paziente.": "O número de processo pertence a outro paciente.",

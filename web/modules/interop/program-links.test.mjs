@@ -91,6 +91,7 @@ test('configures links in Tabelle, launches them with permission and audits each
   assert.equal((await accounts(launch(link.id))).status, 403);
   assert.equal((await (await desk(launch(link.id))).json()).url, 'https://imaging.example/open?id=' + subject.id + '&n=Ida');
   assert.equal((await desk(launch(link.id, 'documents'))).status, 409);
+  assert.equal((await desk(launch(link.id).split('?')[0])).status, 400, 'posizione obbligatoria');
   const file = await desk(launch(links[0].id));
   assert.match(file.headers.get('content-disposition'), /avvio\.cmd/);
   assert.equal(await file.text(), 'echo Prova');

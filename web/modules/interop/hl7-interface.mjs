@@ -68,6 +68,9 @@ function internalId(text, header) {
   return null;
 }
 
+// Lunghezza massima di MSH-10 nello standard HL7 v2.
+const maxControlId = 199;
+
 export function attachHl7Interface(db, { write, registry }) {
   write(() => {
     db.exec(`CREATE TABLE IF NOT EXISTS hl7_messages (
@@ -212,7 +215,7 @@ export function attachHl7Interface(db, { write, registry }) {
   }
 
   function logInbound({ header, peer, payload, state, ack, ackCode, error = '', patientId = null }) {
-    insert.run(randomUUID(), 'in', header ? (header.messageType + '^' + header.trigger).slice(0, 20) : '?', (header?.controlId ?? '').slice(0, 64),
+    insert.run(randomUUID(), 'in', header ? (header.messageType + '^' + header.trigger).slice(0, 20) : '?', (header?.controlId ?? '').slice(0, maxControlId),
       peer, patientId, null, payload.slice(0, 64 * 1024), state, ackCode, ack, error, null, new Date().toISOString(), new Date().toISOString());
   }
 
@@ -226,6 +229,7 @@ export function attachHl7Interface(db, { write, registry }) {
       return { ack, status, patientId: null };
     };
     if (!header || !header.controlId) return reject('AR', 'Messaggio HL7 non valido: MSH mancante o incompleto.', 400, '100');
+    if (header.controlId.length > maxControlId) return reject('AR', 'Identificativo del messaggio HL7 troppo lungo.', 400, '102');
     if (!/^2\.\d/.test(header.version)) return reject('AR', 'Versione HL7 non supportata.', 400, '203');
     if (header.messageType !== 'ADT' || !['A04', 'A08'].includes(header.trigger)) {
       return reject('AR', 'Tipo di messaggio non supportato: sono accettati ADT^A04 e ADT^A08.', 400, '200');
@@ -243,11 +247,10 @@ export function attachHl7Interface(db, { write, registry }) {
       const existing = (knownId && registry.get(knownId)) || (values.reference && registry.get(byReference.get(values.reference)?.id ?? ''));
       if (existing) {
         // Un numero scheda uguale in due sistemi può indicare persone diverse: senza identificativo interno serve un riscontro.
-        // Vale la data di nascita se è nota a entrambi, altrimenti nome e cognome: due fratelli non si confondono.
-        const samePerson = values.birthDate && existing.birthDate
-          ? values.birthDate === existing.birthDate
-            && (fold(existing.firstName) === fold(values.firstName) || fold(existing.lastName) === fold(values.lastName))
-          : fold(existing.firstName) === fold(values.firstName) && fold(existing.lastName) === fold(values.lastName);
+        // Nome e data di nascita (il cognome può cambiare), oppure nome e cognome se una data manca: due fratelli,
+        // anche gemelli, non si confondono.
+        const samePerson = fold(existing.firstName) === fold(values.firstName) && (values.birthDate && existing.birthDate
+          ? values.birthDate === existing.birthDate : fold(existing.lastName) === fold(values.lastName));
         if (existing.id !== knownId && !samePerson) {
           return reject('AE', 'Il numero scheda appartiene a un altro paziente.', 409, '204');
         }
@@ -283,6 +286,8 @@ export function attachHl7Interface(db, { write, registry }) {
     },
     configuration: () => configuration,
     patientChanged, appointmentChanged, deliver, resend, receive,
+    // Risposta senza elaborazione né scrittura: il mittente può ritentare.
+    unavailable: text => hl7Ack(parseHl7Header(text), 'AE', 'Il registro degli accessi non è disponibile: le modifiche sono sospese.', { errorCode: '207' }),
     get(id) {
       const message = byId.get(id);
       if (!message) throw new Hl7Error(404, 'Messaggio HL7 non trovato.');

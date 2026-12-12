@@ -110,7 +110,8 @@ test('creates a patient with the import validation and rejects duplicates', asyn
   const body = { resourceType: 'Patient', name: [{ family: 'Nuova', given: ['Eva'] }], birthDate: '1985-05-05', gender: 'other' };
   const created = await call('/Patient', desk, { method: 'POST', body });
   assert.equal(created.status, 201);
-  assert.match(created.headers.get('location'), new RegExp('/fhir/R4/Patient/' + created.data.id + '/_history/1$'));
+  assert.match(created.headers.get('location'), new RegExp('/fhir/R4/Patient/' + created.data.id + '$'));
+  assert.equal((await fetch(created.headers.get('location'), { headers: { Authorization: 'Bearer ' + desk } })).status, 200);
   assert.equal(store.patientRegistry.get(created.data.id).sex, 'other');
   const duplicate = await call('/Patient', desk, { method: 'POST', body });
   assert.deepEqual([duplicate.status, duplicate.data.issue[0].code], [409, 'duplicate']);

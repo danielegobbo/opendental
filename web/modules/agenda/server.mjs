@@ -404,14 +404,16 @@ function saved(result) {
 }
 
 // Messaggi HL7 ricevuti via MLLP: elaborazione, registro e audit; restituisce l'ACK da rispedire.
-export function hl7InboundHandler(store) {
+// Come per le richieste HTTP, con il registro degli accessi non disponibile le modifiche sono sospese: il mittente ritenta.
+export function hl7InboundHandler(store, { audit, auditAvailable }) {
+  const record = (targetId, status) => audit({ actor: 'hl7:mllp', operation: 'hl7:inbound', targetId, status });
   return text => {
-    const { ack, status, patientId } = store.hl7.receive(text);
-    try {
-      store.audit.add({ actor: 'hl7:mllp', operation: 'hl7:inbound', targetId: patientId ?? null, status });
-    } catch (error) {
-      console.error('Scrittura audit non riuscita:', error.code ?? error.name);
+    if (!auditAvailable()) {
+      record(null, 503);
+      return store.hl7.unavailable(text);
     }
+    const { ack, status, patientId } = store.hl7.receive(text);
+    record(patientId ?? null, status);
     return ack;
   };
 }
@@ -455,6 +457,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   let hl7Dispatch;
   function deliverHl7({ force = false } = {}) {
     if (!hl7Sender) return Promise.resolve(null);
+    // «Invia ora» durante una consegna in corso: attende e riparte, senza ereditare le attese tra i tentativi.
+    if (force && hl7Dispatch) return hl7Dispatch.catch(() => {}).then(() => deliverHl7({ force }));
     hl7Dispatch ??= store.hl7.deliver(hl7Sender, Date.now(), { force }).finally(() => { hl7Dispatch = undefined; });
     return hl7Dispatch;
   }
@@ -739,7 +743,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const patient = store.patientRegistry.get(patientId);
         if (!patient) throw new HttpError(404, 'Paziente non trovato.');
         const location = url.searchParams.get('location') ?? undefined;
-        if (location !== undefined && !programLinkLocations.includes(location)) throw new HttpError(400, 'Posizione del pulsante non valida.');
+        if (!programLinkLocations.includes(location)) throw new HttpError(400, 'Posizione del pulsante non valida.');
         const { link, result } = store.programLinks.launch(linkId, patient, location);
         response.auditChanges = { collegamento: [null, link.name] };
         if (result.kind === 'file') {
@@ -2557,6 +2561,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   }
   server.deliverHl7 = deliverHl7;
   server.hl7Pending = () => hl7Dispatch;
+  server.receiveHl7 = hl7InboundHandler(store, { audit, auditAvailable: () => auditAvailable });
   return server;
 }
 
@@ -2631,7 +2636,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     server.deliverHl7().catch(error => console.error('Coda HL7:', error.code ?? error.name));
   }, 15_000);
   const hl7Listener = hl7Inbound && createMllpListener({
-    onMessage: hl7InboundHandler(store),
+    onMessage: server.receiveHl7,
     onError: error => console.error('Ascolto HL7:', error.code ?? error.message),
   });
   hl7Listener?.listen(hl7Inbound.port, hl7Inbound.host, () => {
