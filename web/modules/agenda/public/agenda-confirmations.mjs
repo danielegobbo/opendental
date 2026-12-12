@@ -3,8 +3,8 @@ import { bindDefinitions, definitionLabel } from './definitions.mjs';
 import { addDays, zonedFormat } from './studio-zone.mjs';
 
 const smsLabels = new Map([
-  ['off', 'Promemoria disattivato.'], ['pending', 'Promemoria programmato.'], ['sending', 'SMS in invio.'],
-  ['sent', 'SMS inviato.'], ['failed', 'Invio SMS non riuscito.'], ['confirmed', 'Conferma da SMS'],
+  ['off', 'Promemoria disattivato.'], ['pending', 'Promemoria programmato.'], ['sending', 'Promemoria in invio.'],
+  ['sent', 'Promemoria inviato.'], ['failed', 'Invio del promemoria non riuscito.'], ['confirmed', 'Conferma dal promemoria'],
   ['expired', 'Promemoria scaduto.'], ['suppressed', 'Visita già confermata.'],
 ]);
 // Orari nel fuso dello studio.
@@ -111,7 +111,8 @@ export function mountAgendaConfirmations({ dialog, request, onChanged }) {
     find('confirmation-current').textContent = confirmationLabel(appointment.confirmationStatus);
     const historyList = find('confirmation-history');
     historyList.replaceChildren(...events.map(event => node('li', [
-      confirmationLabel(event.status), event.actor === 'patient-reminder' ? t('Conferma da SMS') : event.actorName,
+      confirmationLabel(event.status), event.actor === 'patient-reminder' ? t('Conferma dal promemoria')
+        : event.actor === 'patient-message' ? t('Conferma da messaggio') : event.actorName,
       timestamp.format(new Date(event.occurredAt)),
       ...(event.source === 'rescheduled' ? [t('Orario modificato')] : []),
     ].join(' · '))));

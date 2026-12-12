@@ -91,12 +91,12 @@ test('recall to campaign: add a recall in the UI, preview the campaign and recor
   await page.locator('#recall-items').getByText('Igiene').first().waitFor();
 
   await page.locator('#recall-filter button[type="submit"]').click();
-  await page.locator('.recall-campaign summary').click();
+  await page.locator('.recall-campaign summary').first().click();
   await page.locator('#recall-campaign-form button[type="submit"]').click();
   await page.locator('#recall-campaign-feedback').getByText('1 messaggi pronti, 0 esclusi.').waitFor();
   assert.match(await page.locator('#recall-campaign-list').innerText(), /Caio Prova · SMS 5550003[\s\S]*Gentile Caio/);
   await page.locator('#recall-campaign-send').click();
-  await page.locator('#recall-campaign-feedback').getByText('Invii registrati: 1.').waitFor();
+  await page.locator('#recall-campaign-feedback').getByText('Invii simulati, gateway non configurato: 1.').waitFor();
 
   const recalls = await api('/api/patients/' + patient.id + '/recalls');
   assert.equal(recalls.communications.length, 1);

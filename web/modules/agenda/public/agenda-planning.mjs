@@ -105,12 +105,16 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
       </form>
       <form class="fields" data-panel="reminder">
         <p data-patient></p>
-        <label>Ore di anticipo <input name="leadHours" type="number" min="1" max="168" value="24" required></label>
-        <label class="planning-consent"><input name="consent" type="checkbox" required> Il paziente acconsente a ricevere il promemoria via SMS.</label>
-        <label class="planning-consent"><input name="keepOnMove" type="checkbox"> Riprogramma l’SMS se cambia l’orario</label>
+        <label>Canale <select name="channel"><option value="sms">SMS</option><option value="email">E-mail</option></select></label>
+        <div class="inline-fields">
+          <label>Ore di anticipo <input name="leadHours" type="number" min="1" max="168" value="24" required></label>
+          <label>Secondo promemoria, ore prima (facoltativo) <input name="secondLeadHours" type="number" min="1" max="167"></label>
+        </div>
+        <label class="planning-consent"><input name="consent" type="checkbox" required> Il paziente acconsente a ricevere il promemoria su questo canale.</label>
+        <label class="planning-consent"><input name="keepOnMove" type="checkbox"> Riprogramma il promemoria se cambia l’orario</label>
         <div class="dialog-actions">
           <button type="button" data-disable>Disattiva</button>
-          <button type="submit" class="primary">Programma SMS</button>
+          <button type="submit" class="primary">Programma promemoria</button>
         </div>
       </form>
       <p class="feedback" role="status" hidden></p>
@@ -262,10 +266,17 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
 
   function showReminder(state) {
     reminderSubmit.disabled = !state.enabled || ['sending', 'sent', 'confirmed', 'expired', 'suppressed'].includes(state.state);
-    disableReminder.disabled = state.state === 'off';
+    // Anche senza promemoria si può escludere la visita dalla regola automatica dello studio.
+    disableReminder.disabled = Boolean(state.disabled);
     reminderForm.elements.leadHours.value = state.leadMinutes ? state.leadMinutes / 60 : 24;
     reminderForm.elements.keepOnMove.checked = Boolean(state.keepOnMove);
-    const label = state.enabled ? smsLabel(state.state) : t('Gateway SMS non configurato.');
+    reminderForm.elements.secondLeadHours.value = state.secondLeadMinutes ? state.secondLeadMinutes / 60 : '';
+    for (const option of reminderForm.elements.channel.options) option.disabled = !state.channels?.includes(option.value);
+    reminderForm.elements.channel.value = state.channel ?? state.channels?.[0] ?? 'sms';
+    const label = !state.enabled ? t('Nessun gateway SMS o e-mail configurato.') : [
+      state.disabled ? t('Promemoria escluso per questa visita, anche dalla regola automatica.') : smsLabel(state.state),
+      state.source === 'rule' && t('Dalla regola automatica dello studio.'), state.firstSent && t('Primo promemoria già inviato.'),
+    ].filter(Boolean).join(' ');
     const schedule = state.enabled && state.state === 'pending' && Number.isSafeInteger(state.dueMinute)
       ? ' ' + t('Invio previsto dal {0} ({1}).', zonedFormat(locale, {
         dateStyle: 'short', timeStyle: 'short',
@@ -273,10 +284,10 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
     message(label + schedule);
   }
 
-  function setReminder(leadHours, consent, keepOnMove) {
+  function setReminder(leadHours, details) {
     perform(async () => {
       const state = await request('/api/agenda/' + appointment.id + '/reminder', {
-        method: 'PUT', body: { leadHours, consent, keepOnMove },
+        method: 'PUT', body: { leadHours, ...details },
       });
       showReminder(state);
     });
@@ -284,8 +295,11 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
 
   reminderForm.addEventListener('submit', event => {
     event.preventDefault();
-    setReminder(reminderForm.elements.leadHours.valueAsNumber, reminderForm.elements.consent.checked,
-      reminderForm.elements.keepOnMove.checked);
+    const { leadHours, consent, keepOnMove, channel, secondLeadHours } = reminderForm.elements;
+    setReminder(leadHours.valueAsNumber, {
+      consent: consent.checked, keepOnMove: keepOnMove.checked, channel: channel.value,
+      secondLeadHours: secondLeadHours.value ? secondLeadHours.valueAsNumber : null,
+    });
   });
   disableReminder.addEventListener('click', () => setReminder(null));
   container.querySelector('[data-close]').addEventListener('click', () => { if (!busy) dialog.close(); });
@@ -322,7 +336,7 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
       reminderSubmit.disabled = true;
       disableReminder.disabled = true;
       reminderForm.querySelector('[data-patient]').textContent = visit.patientName;
-      show('Promemoria SMS', reminderForm);
+      show('Promemoria dell’appuntamento', reminderForm);
       perform(async () => showReminder(await request('/api/agenda/' + visit.id + '/reminder')));
     },
   };

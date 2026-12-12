@@ -2,6 +2,7 @@ import { feeScheduleName, fillFeeSchedules } from './definitions.mjs';
 import { locale, t } from './i18n.mjs';
 import { mountPatientHouseholds, mountPatientRelationships } from './patient-relationships.mjs';
 import { mountPatientAlerts } from './patient-alerts.mjs';
+import { mountPatientMessages } from './communications.mjs';
 import { zonedFormat } from './studio-zone.mjs';
 
 // Appuntamenti nel fuso dello studio.
@@ -55,6 +56,8 @@ const mergeLabels = {
   patient_documents: 'Documenti e immagini', patient_document_mounts: 'Montaggi radiografici',
   patient_consents: 'Consensi firmati', patient_insurance: 'Coperture assicurative', insurance_claims: 'Pratiche assicurative',
   patient_recalls: 'Richiami', patient_communications: 'Comunicazioni', patient_alerts: 'Avvisi',
+  outbound_messages: 'Messaggi in uscita', patient_messages: 'Messaggi', online_booking_links: 'Link di prenotazione online',
+  online_booking_requests: 'Richieste online',
   patient_relationships: 'Familiari, tutori e contatti', patient_household_members: 'Nucleo familiare',
 };
 
@@ -68,7 +71,7 @@ function message(element, value = '') {
   element.hidden = !value;
 }
 
-export function mountPatients({ request, canWrite, canMerge = false, onSelect, onAppointment, onRegistrationChanged, onModule }) {
+export function mountPatients({ request, canWrite, canMerge = false, messaging, onSelect, onAppointment, onRegistrationChanged, onModule }) {
   const search = document.querySelector('#patient-search');
   const query = document.querySelector('#patient-query');
   const filter = document.querySelector('#patient-search-filter');
@@ -125,6 +128,7 @@ export function mountPatients({ request, canWrite, canMerge = false, onSelect, o
     request, canWrite, onSelect: select, refresh: id => selectedId === id ? select(id) : undefined,
   });
   const alerts = mountPatientAlerts({ request, canWrite });
+  const messages = messaging && mountPatientMessages({ request, ...messaging });
   let selectedId;
   let selectedPatient;
   let editing;
@@ -208,6 +212,7 @@ export function mountPatients({ request, canWrite, canMerge = false, onSelect, o
       relationships.render(null);
       households.render(null);
       alerts.select(id ?? null);
+      messages?.select(id ?? null);
     }
     for (const button of results.querySelectorAll('button[data-patient]')) {
       button.setAttribute('aria-pressed', String(button.dataset.patient === id));

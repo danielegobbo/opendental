@@ -1,17 +1,20 @@
 import { AvailabilityError } from './availability.mjs';
 
 export function attachArrivals(db, { write, getAppointment }) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS agenda_arrivals (
-      appointment_id TEXT PRIMARY KEY NOT NULL REFERENCES appointments(id) ON DELETE CASCADE,
-      arrived_at TEXT NOT NULL,
-      seated_at TEXT
-    ) STRICT;
-  `);
-  // Uscita dalla sala: registrata dopo l'accomodamento, toglie il paziente dall'elenco della sala d'attesa.
-  if (!db.prepare('PRAGMA table_info(agenda_arrivals)').all().some(column => column.name === 'left_at')) {
-    db.exec('ALTER TABLE agenda_arrivals ADD COLUMN left_at TEXT');
-  }
+  // Migrazione nella transazione di scrittura: due connessioni che aprono lo stesso archivio non aggiungono due volte la colonna.
+  write(() => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS agenda_arrivals (
+        appointment_id TEXT PRIMARY KEY NOT NULL REFERENCES appointments(id) ON DELETE CASCADE,
+        arrived_at TEXT NOT NULL,
+        seated_at TEXT
+      ) STRICT;
+    `);
+    // Uscita dalla sala: registrata dopo l'accomodamento, toglie il paziente dall'elenco della sala d'attesa.
+    if (!db.prepare('PRAGMA table_info(agenda_arrivals)').all().some(column => column.name === 'left_at')) {
+      db.exec('ALTER TABLE agenda_arrivals ADD COLUMN left_at TEXT');
+    }
+  });
   const current = db.prepare('SELECT arrived_at AS arrivedAt, seated_at AS seatedAt, left_at AS leftAt FROM agenda_arrivals WHERE appointment_id = ?');
   const arrive = db.prepare('INSERT INTO agenda_arrivals (appointment_id, arrived_at) VALUES (?, ?)');
   const seat = db.prepare('UPDATE agenda_arrivals SET seated_at = ?, left_at = NULL WHERE appointment_id = ?');

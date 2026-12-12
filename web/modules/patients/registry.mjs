@@ -391,8 +391,19 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     return get(id);
   }
 
+  // Revoca del consenso a un canale da un messaggio del paziente (parola chiave STOP).
+  // Chiamata nella transazione del chiamante; restituisce false se il consenso era già negato.
+  function revokeConsentWithin(id, channel, actor) {
+    const patient = get(id);
+    const key = channel === 'email' ? 'consentEmail' : 'consentSms';
+    if (!patient || patient[key] === 'no') return false;
+    saveExtension({ ...patient, [key]: 'no' }, patient.version + 1, patient.archivedAt);
+    event(id, 'updated', [key], actor);
+    return true;
+  }
+
   return {
-    get, register, update, changeStatus, linkDuplicate, event, importPatients, fillWithin,
+    get, register, update, changeStatus, linkDuplicate, event, importPatients, fillWithin, revokeConsentWithin,
     duplicateCandidates(id) {
       const patient = get(id);
       if (!patient) throw new PatientError(404, 'Paziente non trovato.');

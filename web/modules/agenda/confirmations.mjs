@@ -86,9 +86,10 @@ export function attachConfirmations(db, { write, getAppointment }) {
 
   return {
     detail, update, statusOf, isStatus,
-    confirmFromReminder(id) {
+    // Conferma del paziente dal link del promemoria o con una risposta (attore patient-message).
+    confirmFromReminder(id, actor = { sub: 'patient-reminder', name: 'Conferma da SMS' }) {
       if (statusOf(id) === 'confirmed') return;
-      recordEvent(id, 'confirmed', 'manual', { sub: 'patient-reminder', name: 'Conferma da SMS' });
+      recordEvent(id, 'confirmed', 'manual', actor);
       touch.run(id);
     },
     // Called inside the same transaction that changes the visit time.

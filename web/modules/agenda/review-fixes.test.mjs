@@ -109,7 +109,9 @@ test('failed logins from one address do not lock the same user from another addr
 });
 
 test('SMS reminders explain the missing settings instead of failing on an invalid URL', () => {
-  assert.throws(() => createReminderSender({ endpoint: 'https://sms.example.test/send', key: 'k' }), /OPENDENTAL_PUBLIC_ORIGIN/);
+  // Senza origine pubblica il promemoria parte senza link di conferma.
+  assert.equal(createReminderSender({ endpoint: 'https://sms.example.test/send', key: 'k' }).withLink, false);
+  assert.throws(() => createReminderSender({ endpoint: 'https://sms.example.test/send', key: 'k', publicOrigin: 'http://studio.example.test' }), /OPENDENTAL_PUBLIC_ORIGIN/);
   assert.throws(() => createReminderSender({ key: 'k', publicOrigin: 'https://studio.example.test' }), /AGENDA_SMS_ENDPOINT/);
   assert.equal(typeof createReminderSender({ endpoint: 'https://sms.example.test/send', key: 'k', publicOrigin: 'https://studio.example.test' }), 'function');
 });

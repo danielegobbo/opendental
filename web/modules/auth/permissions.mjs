@@ -1,6 +1,7 @@
 const roles = new Map([
   // programs:launch avvia i collegamenti a programmi terzi (imaging, telecamere intraorali) con i dati del paziente.
-  ['reception', ['patients:read', 'patients:write', 'agenda:read', 'agenda:write', 'recalls:read', 'recalls:write', 'programs:launch']],
+  ['reception', ['patients:read', 'patients:write', 'agenda:read', 'agenda:write', 'recalls:read', 'recalls:write',
+    'messages:read', 'messages:write', 'programs:launch']],
   ['clinico', ['patients:read', 'agenda:read', 'clinical:read', 'clinical:write', 'treatment:read', 'treatment:write',
     'documents:read', 'documents:write', 'workflow:read', 'workflow:write', 'programs:launch']],
   ['contabilita', ['patients:read', 'account:read', 'account:write', 'insurance:read', 'insurance:write', 'reports:read']],
@@ -34,6 +35,8 @@ const resourceRules = [
   [new RegExp('^/api/agenda/(?:arrivals|' + id + '/arrival)$'), 'agenda'],
   [/^\/api\/agenda\/openings$/, 'agenda'],
   [agendaWaitlistPath, 'agenda'],
+  [new RegExp('^/api/agenda/online-requests(?:/' + id + ')?$|' + patient + '/booking-link$'), 'agenda'],
+  [new RegExp(patient + '/messages$|^/api/communications/(?:outbox|inbox)(?:/' + id + ')?$'), 'messages'],
   [agendaViewsPath, 'agenda'],
   [/^\/api\/agenda\/waitlist-matches$/, 'agenda'],
   [new RegExp('^/api/agenda/' + id + '/treatment(?:/complete)?$'), 'workflow'],
@@ -63,7 +66,7 @@ const resourceRules = [
   [new RegExp('^/api/tables/(?:document|prescription)-templates(?:/' + id + ')?$'), 'tables'],
   [/^\/api\/account\/definitions$/, 'account'],
   [/^\/api\/account\/(?:statements|daily-close)$/, 'account'],
-  [/^\/api\/tables\/(?:operatories|providers|message-templates|api-tokens|appointment-types|studio|studio-profile|carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
+  [/^\/api\/tables\/(?:operatories|providers|message-templates|communications|api-tokens|appointment-types|studio|studio-profile|carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
   [agendaAvailabilityPath, 'tables'],
   // Interoperabilità: collegamenti a programmi terzi e interfaccia HL7 v2.
   [/^\/api\/program-links$/, 'programs', 'launch'],

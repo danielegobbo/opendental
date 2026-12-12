@@ -12,6 +12,7 @@ import { mountTreatment } from './treatment.mjs';
 import { mountAccount } from './account.mjs';
 import { mountDocuments } from './documents.mjs';
 import { mountRecalls } from './recalls.mjs';
+import { mountOnlineRequests } from './communications.mjs';
 import { mountInsurance } from './insurance.mjs';
 import { mountReports } from './reports.mjs';
 import { mountExchange } from './exchange.mjs';
@@ -182,7 +183,7 @@ function appointmentActions(appointment) {
       if (appointment.arrivalStatus) actions.push([t('Annulla arrivo'), 'arrival-expected']);
     }
     if (appointment.patientId && allowed.has('agenda:write')) {
-      actions.push([t('Aggiungi alla lista d’attesa'), 'waitlist'], [t('Promemoria SMS'), 'reminder']);
+      actions.push([t('Aggiungi alla lista d’attesa'), 'waitlist'], [t('Promemoria'), 'reminder']);
     }
   }
   actions.push(history);
@@ -639,7 +640,8 @@ const modules = {
   },
   recalls: {
     button: document.querySelector('#recalls-module'), section: document.querySelector('#recalls-section'),
-    mount: options => mountRecalls({ ...options, onBook: allowed.has('agenda:write') ? bookFromRecall : undefined }),
+    mount: options => mountRecalls({ ...options, onBook: allowed.has('agenda:write') ? bookFromRecall : undefined,
+      canReadMessages: allowed.has('messages:read'), canWriteMessages: allowed.has('messages:write') }),
   },
   insurance: { button: document.querySelector('#insurance-module'), section: document.querySelector('#insurance-section'), mount: mountInsurance },
   reports: { button: document.querySelector('#reports-module'), section: document.querySelector('#reports-section'), mount: mountReports, global: true },
@@ -864,6 +866,7 @@ async function startAgenda(session) {
     request,
     canWrite: allowed.has('patients:write'),
     canMerge: allowed.has('patients:merge'),
+    messaging: allowed.has('messages:read') ? { canWrite: allowed.has('messages:write'), canBook: allowed.has('agenda:write') } : undefined,
     onModule(module) { if (allowed.has(module + ':read')) showModule(module); },
     onRegistrationChanged(before, after) {
       if (allowed.has('agenda:read')) loadAgenda(lastDate);
@@ -917,6 +920,15 @@ async function startAgenda(session) {
   waitlist.addEventListener('click', () => planning.openWaitlist());
   document.querySelector('#arrivals-open').addEventListener('click',
     () => planning.openArrivals(lastDate, allowed.has('agenda:write')));
+  const onlineRequests = document.querySelector('#online-requests-open');
+  onlineRequests.hidden = !allowed.has('agenda:write');
+  if (allowed.has('agenda:write')) {
+    mountOnlineRequests({
+      dialog: document.querySelector('#online-requests-dialog'), opener: onlineRequests, request,
+      canWrite: true, canRegister: allowed.has('patients:write'), resources: () => ({ providers, operatories }),
+      onChanged: () => { loadAgenda(lastDate); patientPanel?.refresh(); },
+    });
+  }
   availability.addEventListener('click', () => modules.tables.panel.openAvailability());
   const unscheduledOpen = document.querySelector('#unscheduled-open');
   unscheduledOpen.hidden = !allowed.has('agenda:write');

@@ -26,6 +26,9 @@ import { normalizeLocale, renderLocalizedPage, requestLocale, translate, transla
 import { createAgendaStore } from './store.mjs';
 import { AvailabilityError } from './availability.mjs';
 import { createReminderSender } from './reminders.mjs';
+import { CommunicationError } from '../communications/settings.mjs';
+import { availableChannels, createEmailGateway, createSmsGateway } from '../communications/gateways.mjs';
+import { createCommunicationRoutes, normalizeAddress, runCommunications } from '../communications/routes.mjs';
 import { PatientError } from '../patients/registry.mjs';
 import { ClaimError } from '../insurance/store.mjs';
 import { AllergyWarning } from '../clinical/prescriptions.mjs';
@@ -64,6 +67,10 @@ const staticFiles = new Map([
   ['/studio-zone.mjs', ['studio-zone.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-views.mjs', ['agenda-views.mjs', 'text/javascript; charset=utf-8']],
   ['/confirm-appointment', ['reminder-confirm.html', 'text/html; charset=utf-8']],
+  ['/book', ['booking.html', 'text/html; charset=utf-8']],
+  ['/booking.mjs', ['booking.mjs', 'text/javascript; charset=utf-8']],
+  ['/communications.mjs', ['communications.mjs', 'text/javascript; charset=utf-8']],
+  ['/communications.css', ['communications.css', 'text/css; charset=utf-8']],
   ['/reminder-confirm.mjs', ['reminder-confirm.mjs', 'text/javascript; charset=utf-8']],
   ['/appointment-treatment.mjs', ['appointment-treatment.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-grid.css', ['agenda-grid.css', 'text/css; charset=utf-8']],
@@ -173,7 +180,7 @@ function json(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-async function parseBody(request, byteLimit = maxBodyBytes) {
+async function readBody(request, byteLimit = maxBodyBytes) {
   if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new HttpError(415, 'Il corpo della richiesta deve essere JSON.');
   }
@@ -187,9 +194,14 @@ async function parseBody(request, byteLimit = maxBodyBytes) {
     }
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function parseBody(request, byteLimit = maxBodyBytes) {
+  const raw = await readBody(request, byteLimit);
   let body;
   try {
-    body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    body = JSON.parse(raw.toString('utf8'));
   } catch {
     throw new HttpError(400, 'Richiesta JSON non valida.');
   }
@@ -423,7 +435,7 @@ export function createHl7Sender({ host, port, timeoutMs = 10_000 }) {
   return message => sendMllp({ host, port, message, timeoutMs });
 }
 
-export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender } = {}) {
+export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender, gateways = {}, webhookSecret, rateLimits } = {}) {
   if (localAuth && (oidc || publicOrigin)) throw new TypeError('L’accesso locale richiede l’indirizzo di loopback.');
   if (loopbackPort !== undefined && (!localAuth || !Number.isInteger(loopbackPort) || loopbackPort < 1 || loopbackPort > 65535)) {
     throw new TypeError('La porta pubblicata su loopback richiede account locali e una porta valida.');
@@ -462,6 +474,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
     hl7Dispatch ??= store.hl7.deliver(hl7Sender, Date.now(), { force }).finally(() => { hl7Dispatch = undefined; });
     return hl7Dispatch;
   }
+  const communications = createCommunicationRoutes({ store, gateways, reminderSender, webhookSecret, publicOrigin: oidcOrigin?.origin,
+    json, parseBody, readBody, audit, rateLimits });
+  const reminderChannels = reminderSender ? reminderSender.channels ?? ['sms'] : [];
   const attemptedUser = body => typeof body?.username === 'string'
     ? body.username.replace(/\p{Cc}/gu, '').slice(0, 64) || null : null;
 
@@ -498,11 +513,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         json(response, 200, { confirmed: true });
         return;
       }
-      if (method === 'GET' && ['/', '/login', '/confirm-appointment'].includes(url.pathname)) {
+      if (await communications.handlePublic({ request, response, url, origin, language, auditAvailable })) return;
+      if (method === 'GET' && ['/', '/login', '/confirm-appointment', '/book'].includes(url.pathname)) {
         const selected = normalizeLocale(url.searchParams.get('lang'));
         if (selected) {
           language = selected;
-          if (url.pathname !== '/confirm-appointment') response.appendHeader('Set-Cookie',
+          if (!['/confirm-appointment', '/book'].includes(url.pathname)) response.appendHeader('Set-Cookie',
             `odw-locale=${language}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${oidcOrigin ? '; Secure' : ''}`);
         }
       }
@@ -632,6 +648,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (method !== 'GET' && !user?.api && (auth || headers.origin) && headers.origin !== origin) {
         throw new HttpError(403, 'Origine della richiesta non autorizzata.');
       }
+      if (await communications.handleStaff({ request, response, url, origin, language, user, hasAccounts: Boolean(auth), changesOf: fieldChanges })) return;
       if (/^\/api\/audit(?:\.csv|\/summary|\/verify)?$/.test(url.pathname) && method === 'GET' && auth) {
         const params = url.searchParams;
         if (url.pathname === '/api/audit/verify') {
@@ -1625,7 +1642,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const studioProfile = store.studio.profile.get();
         const plan = applyInput(() => planCampaign(store.recalls.queue(body?.through ?? '', { withDetails: true }),
           id => store.patientRegistry.get(id), {
-            today, channel: body?.channel,
+            today, channel: body?.channel, live: availableChannels(gateways), normalizeAddress,
+            isQueued: id => store.outbox.hasActive(id, 'recall'),
             message(patient, entry) {
               const target = patient.preferredLanguage || language;
               const due = new Intl.DateTimeFormat(target, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(entry.dueDate + 'T00:00:00Z'));
@@ -1640,14 +1658,26 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (method === 'POST') {
           if (!plan.send.length) throw new HttpError(409, 'Nessun richiamo da inviare con questi criteri.');
           if (plan.send.length > 100) throw new HttpError(409, 'La campagna supera 100 messaggi: riduci la data limite.');
-          // Gli invii simulati entrano nello storico con esito "simulato", tutti o nessuno: non contano come contatti.
-          store.recalls.addCommunications({
-            entries: plan.send.map(item => ({ patientId: item.patientId, recallId: item.recallId, channel: item.channel })),
-            channel: 'sms',
-            outcome: 'simulated', note: translate(language, 'Campagna automatica (invio simulato)'),
-          }, { simulated: true });
+          const live = plan.send.filter(item => gateways[item.channel]);
+          const simulated = plan.send.filter(item => !gateways[item.channel]);
+          for (const channel of new Set(live.map(item => item.channel))) communications.requireSender(channel);
+          // Canale senza gateway: nello storico con esito "simulato", tutti o nessuno; non conta come contatto.
+          if (simulated.length) {
+            store.recalls.addCommunications({
+              entries: simulated.map(item => ({ patientId: item.patientId, recallId: item.recallId, channel: item.channel })),
+              channel: 'sms',
+              outcome: 'simulated', note: translate(language, 'Campagna automatica (invio simulato)'),
+            }, { simulated: true });
+          }
+          // Canale con gateway: coda persistente; lo storico registra il contatto solo alla consegna.
+          store.outbox.enqueueAll(live.map(item => ({
+            patientId: item.patientId, kind: 'recall', channel: item.channel, address: item.address, body: item.message, recallId: item.recallId,
+            subject: item.channel === 'email' ? [item.title, studioProfile.name].filter(Boolean).join(' · ') : '',
+          })), user?.name ?? 'Demo locale');
+          plan.queued = live.length;
+          plan.simulated = simulated.length;
         }
-        json(response, method === 'POST' ? 201 : 200, { ...plan, templates: store.messageTemplates.list() });
+        json(response, method === 'POST' ? 201 : 200, { ...plan, channels: availableChannels(gateways), templates: store.messageTemplates.list() });
         return;
       }
 
@@ -2218,20 +2248,29 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (reminderMatch) {
         const [, id] = reminderMatch;
         if (method === 'GET') {
-          json(response, 200, { ...store.reminders.status(id), enabled: Boolean(reminderSender) });
+          json(response, 200, { ...store.reminders.status(id), enabled: Boolean(reminderSender), channels: reminderChannels });
           return;
         }
         if (method === 'PUT') {
-          const { leadHours, consent, keepOnMove = false } = await parseBody(request);
+          const { leadHours, consent, keepOnMove = false, channel = 'sms', secondLeadHours = null } = await parseBody(request);
           if (leadHours !== null && (!Number.isInteger(leadHours) || leadHours < 1 || leadHours > 168
             || consent !== true || typeof keepOnMove !== 'boolean')) {
             throw new HttpError(400, 'Indica da 1 a 168 ore e registra il consenso del paziente.');
           }
-          if (leadHours !== null && !reminderSender) throw new HttpError(409, 'Gateway SMS non configurato.');
+          if (leadHours !== null) {
+            if (!['sms', 'email'].includes(channel)) throw new HttpError(400, 'Scegli SMS o e-mail.');
+            if (secondLeadHours !== null && (!Number.isInteger(secondLeadHours) || secondLeadHours < 1 || secondLeadHours >= leadHours)) {
+              throw new HttpError(400, 'Il secondo promemoria deve partire più vicino alla visita del primo.');
+            }
+            if (!reminderChannels.includes(channel)) {
+              throw new HttpError(409, channel === 'sms' ? 'Gateway SMS non configurato.' : 'Gateway e-mail non configurato.');
+            }
+            if (channel === 'email') communications.requireSender('email');
+          }
           json(response, 200, {
             ...store.reminders.configure(id, leadHours === null ? null : leadHours * 60, language,
-              Math.floor(Date.now() / 60_000), keepOnMove),
-            enabled: Boolean(reminderSender),
+              Math.floor(Date.now() / 60_000), keepOnMove, { channel, secondLeadMinutes: secondLeadHours === null ? null : secondLeadHours * 60 }),
+            enabled: Boolean(reminderSender), channels: reminderChannels,
           });
           return;
         }
@@ -2551,7 +2590,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof ProcedureCatalogError || error instanceof TreatmentWorkflowError
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError
-        || error instanceof ProgramLinkError || error instanceof Hl7Error) {
+        || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);
@@ -2624,14 +2663,21 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const accounts = (await readFile(accountsPath, 'utf8')).replace(/^\uFEFF/, '');
     localAuth = createLocalAuth(JSON.parse(accounts), { idleTimeout, requireMfa: mfaPolicy === 'required', sessionBackend: store.sessions });
   }
-  const smsEndpoint = process.env.AGENDA_SMS_ENDPOINT;
-  const smsKeyPath = process.env.AGENDA_SMS_KEY_FILE;
-  const reminderSender = smsEndpoint || smsKeyPath ? createReminderSender({
-    endpoint: smsEndpoint, key: smsKeyPath ? (await readFile(smsKeyPath, 'utf8')).trim() : undefined, publicOrigin,
+  const keyFrom = async path => path ? (await readFile(path, 'utf8')).trim() : undefined;
+  const gateways = {
+    sms: createSmsGateway({ endpoint: process.env.AGENDA_SMS_ENDPOINT, key: await keyFrom(process.env.AGENDA_SMS_KEY_FILE) }),
+    email: createEmailGateway({
+      endpoint: process.env.AGENDA_EMAIL_ENDPOINT, key: await keyFrom(process.env.AGENDA_EMAIL_KEY_FILE),
+      from: () => store.studio.profile.get().email,
+    }),
+  };
+  const webhookSecret = await keyFrom(process.env.AGENDA_WEBHOOK_SECRET_FILE);
+  const reminderSender = createReminderSender({
+    ...gateways, publicOrigin, replyHint: Boolean(webhookSecret), studioName: () => store.studio.profile.get().name,
     timeZone: () => store.studio.settings.get().timeZone,
-  }) : undefined;
+  });
   const hl7Sender = hl7Outbound ? createHl7Sender(hl7Outbound) : undefined;
-  const server = createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender });
+  const server = createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender, gateways, webhookSecret });
   const hl7Timer = hl7Sender && setInterval(() => {
     server.deliverHl7().catch(error => console.error('Coda HL7:', error.code ?? error.name));
   }, 15_000);
@@ -2645,8 +2691,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   let dispatch;
   const reminderTimer = reminderSender && setInterval(() => {
     if (dispatch) return;
-    dispatch = store.reminders.deliver(reminderSender)
-      .catch(error => console.error('Coda SMS:', error.code ?? error.name))
+    dispatch = runCommunications(store, { reminderSender, gateways })
+      .catch(error => console.error('Coda dei messaggi:', error.code ?? error.name))
       .finally(() => { dispatch = undefined; });
   }, 30_000);
   server.once('close', async () => {

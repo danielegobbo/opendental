@@ -2,6 +2,7 @@ import { formatAmount, parseAmount, priceInputValue } from './account.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { bindDefinitions, definitionEntries, definitionOptions, feeScheduleName, fillFeeSchedules } from './definitions.mjs';
 import { mountDefinitionTables, mountFeeSchedules } from './studio-tables.mjs';
+import { mountCommunicationSettings } from './communications.mjs';
 import { mountAgendaAvailability } from './agenda-availability.mjs';
 
 const endpoint = '/api/tables/procedures';
@@ -137,6 +138,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       <ul id="message-templates-list" class="recall-rules-list" role="list"></ul>
       <p id="message-templates-feedback" class="feedback" role="status" hidden></p>
     </details>
+    <div id="communication-settings"></div>
     <details class="price-tools" id="document-templates">
       <summary>Modelli di consenso e lettera</summary>
       <form id="document-template-form" class="clinical-fields">
@@ -790,6 +792,8 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     find(name).addEventListener('toggle', event => { if (event.target.open) call(); });
     return { call, items: () => items };
   }
+
+  mountCommunicationSettings({ container: find('communication-settings'), request });
 
   let editingChair = null;
   const chairName = find('studio-operatory-name');

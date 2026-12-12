@@ -35,6 +35,10 @@ import { attachWaitlist } from './waitlist.mjs';
 import { attachReminders } from './reminders.mjs';
 import { attachArrivals } from './arrivals.mjs';
 import { attachSavedViews } from './saved-views.mjs';
+import { attachCommunicationSettings } from '../communications/settings.mjs';
+import { attachOutbox } from '../communications/outbox.mjs';
+import { attachPatientMessages } from '../communications/messages.mjs';
+import { attachOnlineBooking } from '../communications/booking.mjs';
 import { attachStudio, weekdayIndex } from '../studio/store.mjs';
 import { addDays, zonedMinute } from './public/studio-zone.mjs';
 import { attachProgramLinks } from '../interop/program-links.mjs';
@@ -183,7 +187,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const futureVisits = db.prepare(`SELECT id FROM appointments WHERE patient_id = ? AND status = 'scheduled'
     AND completed_at IS NULL AND start_minute + length(pattern) * 5 > ? LIMIT 1`);
   const renameVisits = db.prepare('UPDATE appointments SET patient_name = ? WHERE patient_id = ?');
-  const revokePatientReminders = db.prepare(`DELETE FROM agenda_reminders WHERE appointment_id IN
+  // Recapito cambiato: i promemoria del canale si annullano (la regola li ricrea); restano le disattivazioni manuali.
+  const revokePatientReminders = db.prepare(`DELETE FROM agenda_reminders WHERE channel = ? AND source <> 'off' AND appointment_id IN
     (SELECT id FROM appointments WHERE patient_id = ? AND status = 'scheduled' AND completed_at IS NULL)`);
   const patientRegistry = attachPatientRegistry(db, {
     write, patients,
@@ -193,7 +198,11 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       if (previous.firstName !== next.firstName || previous.lastName !== next.lastName) {
         renameVisits.run(next.firstName + ' ' + next.lastName, next.id);
       }
-      if (previous.phone !== next.phone) revokePatientReminders.run(next.id);
+      for (const channel of [previous.phone !== next.phone && 'sms', (previous.email ?? '') !== (next.email ?? '') && 'email']) {
+        if (!channel) continue;
+        revokePatientReminders.run(channel, next.id);
+        outbox.addressChangedWithin(next.id, channel);
+      }
     },
     onSaved: (id, kind) => hl7.patientChanged(id, kind),
   });
@@ -221,7 +230,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
 
   // Giorni e fascia giornaliera nel fuso dello studio (firstDate è il primo giorno locale); senza fuso, giorni UTC.
   function findOpenings({ from, to, providerId, anyProvider, operatoryIds, duration, dailyStart, dailyEnd,
-    notBefore = from, notAfter = to, appointmentId, firstDate, timeZone, openingHours }) {
+    notBefore = from, notAfter = to, appointmentId, firstDate, timeZone, openingHours, held = [], step = 5, limit = 12, distinctTimes = false }) {
     if (providerId) availability.requireActiveProvider(providerId);
     if (appointmentId && byId.get(appointmentId)?.status !== 'scheduled') {
       throw new AvailabilityError(404, 'Appuntamento non trovato.');
@@ -247,16 +256,20 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       if (!open) continue;
       const dayStart = Math.max(dailyStart, open.start);
       const dayEnd = Math.min(dailyEnd, open.end);
-      for (let minute = dayStart; minute + duration <= dayEnd; minute += 5) {
+      for (let minute = dayStart; minute + duration <= dayEnd; minute += step) {
         const startMinute = zonedMinute(date, minute, zone);
         if (startMinute < notBefore || startMinute + duration > notAfter) continue;
         const availableProviders = providerIds.filter(providerId => providerFits({ id: appointmentId, startMinute, providerId, pattern }));
         if (!availableProviders.length) continue;
-        for (const operatoryId of operatoryIds) {
+        const taken = held.filter(slot => slot.startMinute < startMinute + duration && slot.startMinute + slot.duration > startMinute);
+        chairs: for (const operatoryId of operatoryIds) {
+          if (taken.some(slot => slot.operatoryId === operatoryId)) continue;
           if (placementConflicts({ id: appointmentId, startMinute, operatoryId, pattern }, { reservations, blockouts: blocks }).length) continue;
           for (const providerId of availableProviders) {
+            if (providerId && taken.some(slot => slot.providerId === providerId)) continue;
             slots.push({ startMinute, operatoryId, providerId, duration });
-            if (slots.length === 12) return slots;
+            if (slots.length === limit) return slots;
+            if (distinctTimes) break chairs;
           }
         }
       }
@@ -413,6 +426,35 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     });
   }
 
+  // Comunicazioni: impostazioni, coda dei messaggi in uscita, conversazioni e prenotazione online.
+  const communicationSettings = attachCommunicationSettings(db, write, { appointmentType: id => studio.appointmentTypes.get(id) });
+  const outbox = attachOutbox(db, write, {
+    recordDelivery(item) {
+      const entry = { channel: item.channel, outcome: 'message-left', note: item.note };
+      try {
+        recalls.addCommunication(item.patientId, { ...entry, recallId: item.recallId });
+      } catch {
+        recalls.addCommunication(item.patientId, entry);
+      }
+    },
+  });
+  const nextVisit = db.prepare(`SELECT id FROM appointments WHERE patient_id = ? AND status = 'scheduled' AND completed_at IS NULL
+    AND start_minute > ? ORDER BY start_minute LIMIT 1`);
+  const messages = attachPatientMessages(db, write, {
+    outbox,
+    // Risposta C/CONFERMO: conferma il prossimo appuntamento futuro e ferma gli altri promemoria.
+    confirmNext(patientId, now) {
+      const visit = nextVisit.get(patientId, now);
+      if (!visit) return 'no-appointment';
+      if (confirmations.statusOf(visit.id) === 'confirmed') return 'already-confirmed';
+      confirmations.confirmFromReminder(visit.id, { sub: 'patient-message', name: 'Conferma da messaggio' });
+      reminders.markAppointmentConfirmed(visit.id);
+      return 'confirmed';
+    },
+    revokeConsent: (patientId, channel) => patientRegistry.revokeConsentWithin(patientId, channel, { name: 'Messaggio del paziente (STOP)' }),
+  });
+  const onlineBooking = attachOnlineBooking(db, write, { book: candidate => saveWithin(candidate) });
+
   const householdAccount = attachHouseholdAccount(db);
   const hl7 = attachHl7Interface(db, { write, registry: patientRegistry });
   // Dopo tutti i moduli: l'unione dei pazienti legge dallo schema le tabelle collegate ai pazienti.
@@ -421,6 +463,6 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
   const fhir = attachFhirReads(db);
   return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, appointmentHistory, documents, recalls, insurance, reports, exchange,
-    audit, apiTokens, sessions, programLinks, hl7, fhir, availability, waitlist, reminders, arrivals, savedViews, findOpenings, findWaitlistMatches,
+    audit, apiTokens, sessions, programLinks, hl7, fhir, availability, waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
     list, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

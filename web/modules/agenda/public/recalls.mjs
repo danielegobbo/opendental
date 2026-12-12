@@ -1,4 +1,5 @@
 import { addDays, today as studioToday } from './studio-zone.mjs';
+import { mountMessageQueue } from './communications.mjs';
 import { locale, t, translate, translateMarkup } from './i18n.mjs';
 
 const statuses = { pending: t('Da fare'), completed: t('Completato'), cancelled: t('Annullato') };
@@ -29,7 +30,7 @@ function action(text, label, onClick) {
   return button;
 }
 
-export function mountRecalls({ request, container, onPatient, onBook }) {
+export function mountRecalls({ request, container, onPatient, onBook, canReadMessages = false, canWriteMessages = false }) {
   container.classList.add('recalls-panel');
   container.setAttribute('aria-labelledby', 'recalls-title');
   container.innerHTML = translateMarkup(`
@@ -70,16 +71,17 @@ export function mountRecalls({ request, container, onPatient, onBook }) {
         </form>
         <details class="recall-campaign">
           <summary>Campagna automatica</summary>
-          <p class="muted">Prepara un messaggio per ogni paziente con richiami fino alla data scelta, sul canale preferito (SMS o e-mail). Esclude i contatti degli ultimi 14 giorni e chi preferisce telefono o visita. La demo registra l’invio nello storico senza inviare messaggi reali.</p>
+          <p class="muted">Prepara un messaggio per ogni paziente con richiami fino alla data scelta, sul canale preferito (SMS o e-mail). Esclude i contatti degli ultimi 14 giorni e chi preferisce telefono o visita. Con il gateway del canale configurato i messaggi entrano nella coda e partono entro un minuto; senza gateway l’invio viene solo simulato e registrato nello storico come Invio simulato.</p>
           <form id="recall-campaign-form" class="recalls-filter">
             <label>Canale predefinito <select id="recall-campaign-channel"><option value="sms">SMS</option><option value="email">E-mail</option></select></label>
             <label>Modello di messaggio <select id="recall-campaign-template"><option value="">Testo predefinito</option></select></label>
             <button type="submit">Anteprima campagna</button>
-            <button type="button" id="recall-campaign-send" class="primary" disabled>Registra invii</button>
+            <button type="button" id="recall-campaign-send" class="primary" disabled>Invia campagna</button>
           </form>
           <p id="recall-campaign-feedback" class="feedback" role="status" hidden></p>
           <ul id="recall-campaign-list" class="recall-campaign-list"></ul>
         </details>
+        <div id="recall-messages"></div>
       </section>
       <section aria-labelledby="recall-patient-title">
         <header class="recalls-patient-head">
@@ -202,6 +204,7 @@ export function mountRecalls({ request, container, onPatient, onBook }) {
     'recent-contact': 'contattato negli ultimi 14 giorni', 'recent-campaign': 'campagna negli ultimi 14 giorni', 'preferred-manual': 'preferisce telefono o visita',
     'missing-phone': 'telefono mancante', 'missing-email': 'e-mail mancante', 'same-patient': 'incluso nel messaggio precedente',
     deceased: 'paziente deceduto', 'no-consent': 'consenso al canale negato',
+    'invalid-address': 'recapito non valido per il gateway', queued: 'messaggio già in coda o da riprovare',
   };
   // I modelli attivi di Tabelle arrivano con l'anteprima della campagna.
   function renderTemplates(templates = []) {
@@ -215,11 +218,15 @@ export function mountRecalls({ request, container, onPatient, onBook }) {
     campaignFeedback.classList.toggle('error', error);
     campaignFeedback.hidden = !text;
   }
-  function renderCampaign({ send, skipped }) {
+  const messageQueue = canReadMessages && mountMessageQueue({
+    container: $('#recall-messages'), request, canWrite: canWriteMessages, onPatient, selectedPatient: () => selected,
+  });
+  function renderCampaign({ send, skipped, channels: live = [] }) {
     $('#recall-campaign-list').replaceChildren(
       ...send.map(item => {
         const row = element('li');
-        row.append(element('strong', item.name + ' · ' + item.channel.toUpperCase() + ' ' + item.address), element('p', item.message, 'muted'));
+        row.append(element('strong', item.name + ' · ' + item.channel.toUpperCase() + ' ' + item.address
+          + (live.includes(item.channel) ? '' : ' · ' + t('Invio simulato'))), element('p', item.message, 'muted'));
         return row;
       }),
       ...skipped.map(item => element('li', item.name + ' · ' + item.title + ' — ' + t('escluso: {0}', t(skipReasons[item.reason] ?? item.reason)), 'muted')));
@@ -235,9 +242,11 @@ export function mountRecalls({ request, container, onPatient, onBook }) {
         : await request('/api/recalls/campaign?' + new URLSearchParams(choice));
       renderTemplates(plan.templates);
       if (method === 'POST') {
-        campaignMessage(t('Invii registrati: {0}.', plan.send.length));
+        campaignMessage([plan.queued > 0 && t('Messaggi in coda: {0}.', plan.queued),
+          plan.simulated > 0 && t('Invii simulati, gateway non configurato: {0}.', plan.simulated)].filter(Boolean).join(' '));
         campaignSend.disabled = true;
         loadQueue();
+        if (messageQueue) messageQueue.refresh();
       } else {
         renderCampaign(plan);
         campaignMessage(t('{0} messaggi pronti, {1} esclusi.', plan.send.length, plan.skipped.length));

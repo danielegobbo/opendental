@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prenota un appuntamento</title>
+  <link rel="stylesheet" href="/access.css">
+  <link rel="stylesheet" href="/communications.css">
+  <script type="module" src="/booking.mjs"></script>
+</head>
+<body class="access-login">
+  <main class="access-login-card booking-card">
+    <h1>Prenota un appuntamento</h1>
+    <p id="booking-intro" role="status">Caricamento…</p>
+    <form id="booking-form" hidden>
+      <label>Tipo di visita <select name="typeId" required></select></label>
+      <label>Giorno <input name="date" type="date" required></label>
+      <fieldset><legend>Orari disponibili</legend><div id="booking-slots" class="booking-slots"></div></fieldset>
+      <p id="booking-slots-state" role="status"></p>
+      <fieldset id="booking-contact" hidden>
+        <label>Nome <input name="firstName" maxlength="60" autocomplete="given-name"></label>
+        <label>Cognome <input name="lastName" maxlength="60" autocomplete="family-name"></label>
+        <label>Telefono con prefisso internazionale <input name="phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+39 333 1234567"></label>
+        <label>E-mail <input name="email" type="email" maxlength="160" autocomplete="email"></label>
+        <label>Data di nascita (facoltativa) <input name="birthDate" type="date" autocomplete="bday"></label>
+      </fieldset>
+      <label>Nota per lo studio (facoltativa) <textarea name="note" rows="2" maxlength="300"></textarea></label>
+      <button class="access-login-link" type="submit">Invia la richiesta</button>
+    </form>
+    <p id="booking-feedback" role="alert"></p>
+  </main>
+</body>
+</html>

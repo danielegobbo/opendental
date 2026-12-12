@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="./reports.css">
   <link rel="stylesheet" href="./access.css">
   <link rel="stylesheet" href="./procedure-tables.css">
+  <link rel="stylesheet" href="./communications.css">
   <script type="module" src="./agenda.mjs"></script>
 </head>
 <body>
@@ -106,6 +107,9 @@
           <div class="patient-actions" id="patient-primary" hidden>
             <button type="button" id="patient-primary-open">Apri scheda principale</button>
           </div>
+          <details id="patient-messages" hidden>
+            <summary>Messaggi</summary>
+          </details>
           <details id="patient-relationships" hidden>
             <summary>Familiari, tutori e contatti</summary>
             <button type="button" id="patient-add-relationship" hidden>Aggiungi collegamento</button>
@@ -162,6 +166,7 @@
         <button id="waitlist-open" type="button">Lista d’attesa</button>
         <button id="unscheduled-open" type="button" hidden>Da riprogrammare</button>
         <button id="arrivals-open" type="button">Sala d’attesa</button>
+        <button id="online-requests-open" type="button" hidden>Richieste online</button>
         <button id="availability-open" type="button" hidden>Disponibilità agenda</button>
       </div>
       <div id="agenda-filters" class="agenda-views" aria-label="Filtri agenda" hidden>
@@ -337,11 +342,11 @@
         </label>
         <label>Stato SMS
           <select id="confirmation-filter-sms">
-            <option value="">Tutti gli stati SMS</option>
+            <option value="">Tutti gli stati del promemoria</option>
             <option value="pending">Programmato</option>
             <option value="sent">Inviato</option>
             <option value="failed">Invio non riuscito</option>
-            <option value="confirmed">Confermato via SMS</option>
+            <option value="confirmed">Confermato dal promemoria</option>
             <option value="expired">Scaduto</option>
           </select>
         </label>
@@ -375,6 +380,7 @@
       <button id="confirmation-close" type="button">Chiudi</button>
     </div>
   </dialog>
+  <dialog id="online-requests-dialog" aria-labelledby="online-requests-title"></dialog>
   <dialog id="unscheduled-dialog" aria-labelledby="unscheduled-title">
     <h2 id="unscheduled-title">Visite disdette da riprogrammare</h2>
     <p class="muted">Le visite disdette restano qui finché non le riprogrammi o le togli dall’elenco. La disdetta resta nello storico.</p>

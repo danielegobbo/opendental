@@ -72,9 +72,27 @@ Seleziona un paziente e apri **Documenti e immagini**. Carica PDF, PNG o JPEG di
 
 Apri **Richiami e comunicazioni** per vedere la lista dei richiami aperti fino alla data selezionata, con scaduti evidenziati, ultimo contatto con esito e prossimo appuntamento. Seleziona più richiami per registrare lo stesso contatto su tutti in un’unica operazione: se una voce non è valida non viene salvato nulla. Nel pannello paziente puoi registrare una scadenza con ripetizione facoltativa ogni 3, 4, 6, 12 o 24 mesi, completare, rinviare o annullare un richiamo e registrare un contatto con canale, esito e nota.
 
-**Campagna automatica** prepara un messaggio per ogni paziente con richiami fino alla data scelta sul canale preferito (SMS o e-mail), esclude i contatti degli ultimi 14 giorni, chi preferisce telefono o visita e chi non ha il recapito; la conferma registra gli invii simulati nello storico con esito **Invio simulato**, tutti o nessuno. Un invio simulato non conta come contatto, ma esclude lo stesso richiamo da un’altra campagna per 14 giorni. Per un richiamo senza prossimo appuntamento, **Prenota** apre il dialogo dell’Agenda sul paziente alle 9:00 della scadenza (o di oggi, se già scaduta). La campagna esclude i pazienti deceduti e i canali con consenso negato e può usare un **modello di messaggio** di **Tabelle** con i segnaposto `{nome}`, `{cognome}`, `{richiamo}`, `{scadenza}`, `{studio}` e `{telefono_studio}`. **Copia messaggio** prepara il testo del richiamo da incollare nel canale scelto. In **Tabelle → Regole di richiamo** un amministratore associa un codice di prestazione a un richiamo con intervallo in mesi: quando la prestazione viene registrata in cartella, il richiamo aperto con lo stesso titolo viene spostato oppure creato.
+**Campagna automatica** prepara un messaggio per ogni paziente con richiami fino alla data scelta sul canale preferito (SMS o e-mail), esclude i contatti degli ultimi 14 giorni, chi preferisce telefono o visita e chi non ha il recapito; con il gateway del canale configurato **Invia campagna** mette i messaggi nella coda e lo storico registra il contatto solo quando il gateway accetta il messaggio. Senza gateway gli invii sono simulati e compaiono nell’anteprima e nello storico come **Invio simulato**, tutti o nessuno. Un invio simulato non conta come contatto, ma esclude lo stesso richiamo da un’altra campagna per 14 giorni. Per un richiamo senza prossimo appuntamento, **Prenota** apre il dialogo dell’Agenda sul paziente alle 9:00 della scadenza (o di oggi, se già scaduta). La campagna esclude i pazienti deceduti e i canali con consenso negato e può usare un **modello di messaggio** di **Tabelle** con i segnaposto `{nome}`, `{cognome}`, `{richiamo}`, `{scadenza}`, `{studio}` e `{telefono_studio}`. **Copia messaggio** prepara il testo del richiamo da incollare nel canale scelto. In **Tabelle → Regole di richiamo** un amministratore associa un codice di prestazione a un richiamo con intervallo in mesi: quando la prestazione viene registrata in cartella, il richiamo aperto con lo stesso titolo viene spostato oppure creato.
 
-Completare un richiamo ricorrente crea il successivo a partire dalla data di completamento; se il giorno non esiste nel mese di arrivo si usa l’ultimo giorno del mese. La demo conserva tutto in SQLite, usa dati fittizi e non invia email, SMS o telefonate per i richiami.
+Completare un richiamo ricorrente crea il successivo a partire dalla data di completamento; se il giorno non esiste nel mese di arrivo si usa l’ultimo giorno del mese. La demo locale parte senza gateway: conserva tutto in SQLite, usa dati fittizi e non invia e-mail né SMS.
+
+**Coda dei messaggi** mostra i messaggi di campagne, risposte e prenotazioni con stato, tentativi e motivo dell’errore. Il server svuota la coda ogni 30 secondi. Un errore del gateway si riprova fino a cinque volte, a intervalli crescenti; poi il messaggio resta tra i non riusciti e si può riprovare o annullare. Prima di ogni invio il server ricontrolla consenso e decesso. La coda resta nel database e sopravvive al riavvio.
+
+**Messaggi ricevuti** elenca le conversazioni da leggere e i messaggi senza paziente, cioè con recapito sconosciuto o condiviso da più schede. Con il paziente selezionato, **Abbina** sposta il messaggio nella sua conversazione.
+
+### Messaggi del paziente
+
+Nella scheda del paziente, **Messaggi** mostra la conversazione SMS ed e-mail con il numero di messaggi non letti. La risposta passa dalla coda e rispetta consenso, decesso e archiviazione. Dallo stesso riquadro si crea il link personale di prenotazione online. La lettura e la scrittura richiedono i permessi `messages:read` e `messages:write`, assegnati alla reception. Il link richiede `agenda:write`.
+
+Le risposte arrivano con `POST /webhooks/messages`. La rotta è attiva se `AGENDA_WEBHOOK_SECRET_FILE` indica un file con un segreto di almeno 32 caratteri. Il corpo JSON contiene `id` univoco, `channel` (`sms` o `email`), `from`, `text` e `subject` facoltativo. L’intestazione `X-Webhook-Timestamp` riporta i secondi Unix e `X-Webhook-Signature` il valore `sha256=` seguito dall’HMAC-SHA256 esadecimale di `timestamp.corpo`. Il server rifiuta firme errate o più vecchie di cinque minuti e ignora un `id` già ricevuto.
+
+Due parole chiave valgono solo come messaggio intero: `C` o `CONFERMO` conferma il prossimo appuntamento, `STOP` imposta a negato il consenso per quel canale. Lo studio vede l’effetto nella conversazione. Il server non risponde in automatico.
+
+### Prenotazione online
+
+Un amministratore la attiva in **Tabelle → Prenotazione online**, dove sceglie i tipi di appuntamento e i giorni prenotabili (fino a 90). Il paziente apre `/book` dal link personale, valido 14 giorni, e sceglie un posto libero con almeno un’ora di anticipo. Il link generale chiede nome e recapito e funziona solo con `OPENDENTAL_PUBLIC_ORIGIN`. La pagina mostra solo orari, tipi di visita, nome dello studio e nome di battesimo del titolare del link.
+
+La richiesta compare in **Agenda → Richieste online** e occupa il posto solo per le altre prenotazioni online. **Approva** ricontrolla i conflitti e crea l’appuntamento; per il link generale lo staff sceglie prima la scheda o ne registra una nuova. **Rifiuta** accetta un motivo. Con un gateway e un consenso validi il paziente riceve l’esito. Le rotte pubbliche limitano le richieste per indirizzo di rete e per link.
 
 ## Assicurazioni
 
@@ -287,13 +305,22 @@ La ricerca di disponibilità può considerare più poltrone e più operatori, e 
 
 I turni e le fasce di blocco si possono ripetere in giorni della settimana selezionati. Le singole occorrenze rimangono modificabili e il salvataggio della serie è atomico. Le fasce informative si vedono nel calendario e consentono di prenotare. Le fasce bloccanti proteggono la disponibilità della risorsa.
 
-## Promemoria e conferma via SMS
+## Promemoria e conferma via SMS ed e-mail
 
-La demo locale apre la schermata del promemoria con l'invio disattivato. Per abilitarlo, il deployment OIDC con origine pubblica HTTPS richiede `AGENDA_SMS_ENDPOINT` (URL HTTPS del gateway) e `AGENDA_SMS_KEY_FILE` (file con la chiave Bearer). L’orario nel messaggio usa il fuso salvato in **Tabelle → Impostazioni dello studio** (iniziale da `OPENDENTAL_TIMEZONE`, predefinito `Europe/Rome`).
+La demo locale apre la schermata del promemoria con l’invio disattivato. Ogni gateway è un endpoint HTTPS che riceve JSON, con la chiave Bearer letta da un file:
 
-Il gateway riceve una richiesta POST JSON con `to` in formato internazionale e `text`. Deve trattare `Idempotency-Key` come identificatore univoco di invio, così un tentativo ripetuto dopo un timeout non genera un secondo SMS. Una risposta 2xx indica che il gateway ha accettato il messaggio.
+| Variabile | Uso |
+|---|---|
+| `AGENDA_SMS_ENDPOINT`, `AGENDA_SMS_KEY_FILE` | Gateway SMS |
+| `AGENDA_EMAIL_ENDPOINT`, `AGENDA_EMAIL_KEY_FILE` | Gateway e-mail; il mittente è l’e-mail di **Tabelle → Dati dello studio** |
+| `AGENDA_WEBHOOK_SECRET_FILE` | Segreto per la ricezione delle risposte |
+| `OPENDENTAL_PUBLIC_ORIGIN` | Origine HTTPS pubblica, con OIDC: aggiunge il link di conferma e il link generale di prenotazione |
 
-La segreteria registra il consenso e sceglie l'anticipo per la visita. Il promemoria non si attiva, e non parte se già in coda, per un paziente con consenso agli SMS negato in anagrafica o con data del decesso. Lo spostamento o la disdetta revocano il link precedente. Con «Riprogramma l’SMS se cambia l’orario» attivo, lo spostamento crea un nuovo promemoria e un nuovo link, purché il numero del paziente sia invariato. La lista conferme permette di filtrare anche per esito SMS. Il link consente al paziente di confermare con un clic su «Conferma la visita». La conferma compare nello storico dell'appuntamento.
+Il gateway SMS riceve `to` in formato internazionale e `text`; quello e-mail riceve `from`, `to`, `subject` e `text`. Entrambi devono trattare `Idempotency-Key` come identificatore univoco di invio, così un tentativo ripetuto dopo un timeout non genera un doppione. Una risposta 2xx indica che il gateway ha accettato il messaggio. L’orario nel messaggio usa il fuso salvato in **Tabelle → Impostazioni dello studio** (iniziale da `OPENDENTAL_TIMEZONE`, predefinito `Europe/Rome`).
+
+**Tabelle → Promemoria automatici** contiene la regola dello studio: stato, canale (SMS, e-mail o preferito del paziente), ore di anticipo e secondo promemoria facoltativo. Vale per ogni visita futura dei pazienti che in anagrafica hanno dato il consenso esplicito al canale. Senza origine pubblica il messaggio parte senza link.
+
+In agenda, **Promemoria** permette di cambiare canale e anticipo per una visita o di escluderla dalla regola. Il promemoria non si attiva, e non parte se già in coda, per un paziente con consenso negato o con data del decesso. Lo spostamento o la disdetta revocano il link precedente. Con «Riprogramma il promemoria se cambia l’orario» attivo, lo spostamento crea un nuovo promemoria e un nuovo link, purché il recapito del paziente sia invariato. La lista conferme si filtra anche per esito del promemoria. Il link consente al paziente di confermare con un clic su «Conferma la visita». La conferma compare nello storico dell’appuntamento.
 
 ## Prova degli agenti gratuiti del 3 dicembre 2026
 
