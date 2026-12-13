@@ -235,6 +235,29 @@ test('the studio rule queues first and second reminders only with consent and ke
   assert.equal(store.reminders.status(visits[0].id).state, 'sent');
 });
 
+test('a rule moved to another channel stops the second reminder planned on the previous one', async context => {
+  const { store, sent, gateways, reminderSender, request, patient, visit, profile } = await setup(context);
+  profile();
+  const base = now();
+  const ada = await patient({ consentSms: 'yes', consentEmail: 'yes' });
+  const { id } = visit(ada, base + 48 * 60);
+  const path = '/api/tables/communications';
+  const save = async body => request(path, { role: 'admin', method: 'PUT', body: { ...body, version: (await request(path, { role: 'admin' })).data.settings.version } });
+  assert.equal((await save({ reminderEnabled: true, reminderChannel: 'sms', reminderLeadHours: 24, reminderSecondHours: 2 })).status, 200);
+  const tick = minute => runCommunications(store, { reminderSender, gateways }, minute);
+  await tick(base + 25 * 60);
+  assert.equal(sent.length, 1);
+  assert.equal((await save({ reminderChannel: 'email' })).status, 200);
+  await tick(base + 47 * 60);
+  assert.equal(sent.length, 1, 'nessun secondo SMS dopo il passaggio all’e-mail');
+  assert.equal(store.reminders.status(id).state, 'sent');
+
+  const audit = await request('/api/agenda/' + id + '/reminder', { method: 'PUT', body: { leadHours: 12, consent: true, channel: 'sms' } });
+  assert.equal(audit.status, 200);
+  const entry = store.audit.latest().find(item => item.operation === 'agenda:write' && item.targetId === id);
+  assert.equal(entry.changes.consentAttested[1], true);
+});
+
 test('rule reminders follow moved visits and withdrawn consent; e-mail reminders can be set by hand', async context => {
   const { store, sent, gateways, reminderSender, request, patient, visit, profile } = await setup(context);
   const base = now();

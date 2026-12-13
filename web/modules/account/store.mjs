@@ -446,9 +446,16 @@ export function attachAccountStore(db) {
       }
       const snapshot = revisionLog.get(code, body.sourceVersion);
       if (!snapshot) throw new ProcedureCatalogError(404, 'Revisione del listino non trovata.');
+      // Una categoria rinominata o non più esistente nelle Definizioni non torna in vigore: resta quella attuale.
+      let category = current.category;
+      try {
+        category = procedureCategory(snapshot.category, current.category);
+      } catch (error) {
+        if (!(error instanceof TypeError)) throw error;
+      }
       if (snapshot.label !== current.label || snapshot.priceCents !== current.priceCents
-        || snapshot.active !== current.active || snapshot.category !== current.category) {
-        restoreSnapshot.run(snapshot.label, snapshot.priceCents, snapshot.active, snapshot.category, code);
+        || snapshot.active !== current.active || category !== current.category) {
+        restoreSnapshot.run(snapshot.label, snapshot.priceCents, snapshot.active, category, code);
         revisionLog.record(code, 'restored', { sourceVersion: snapshot.version, actor });
       }
       return procedureHistory(code);

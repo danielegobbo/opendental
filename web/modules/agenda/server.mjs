@@ -550,6 +550,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const before = read();
         const result = applyInput(operation);
         response.auditChanges = listChanges(before, read());
+        // Voce nuova senza identificativo nel percorso: il riferimento dell'evento è quello della voce creata.
+        const [was, now] = response.auditChanges?.record ?? [];
+        if (response.auditTarget === undefined && was === null && typeof now === 'string' && /^[A-Za-z0-9:_-]{1,80}$/.test(now)) response.auditTarget = now;
         return result;
       };
       const chartRows = id => {
@@ -2268,6 +2271,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             }
             if (channel === 'email') communications.requireSender('email');
           }
+          const before = store.reminders.status(id);
+          // Il consenso dichiarato dallo staff per questa visita resta nell'audit con autore e ora dell'evento.
+          response.auditChanges = fieldChanges({ leadMinutes: before.leadMinutes ?? null, channel: before.channel ?? null },
+            leadHours === null ? { leadMinutes: null, channel: null }
+              : { leadMinutes: leadHours * 60, channel, secondLeadMinutes: secondLeadHours === null ? null : secondLeadHours * 60, consentAttested: true });
           json(response, 200, {
             ...store.reminders.configure(id, leadHours === null ? null : leadHours * 60, language,
               Math.floor(Date.now() / 60_000), keepOnMove, { channel, secondLeadMinutes: secondLeadHours === null ? null : secondLeadHours * 60 }),
@@ -2601,6 +2609,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   }
   server.deliverHl7 = deliverHl7;
   server.hl7Pending = () => hl7Dispatch;
+  server.auditAvailable = () => auditAvailable;
   server.receiveHl7 = hl7InboundHandler(store, { audit, auditAvailable: () => auditAvailable });
   return server;
 }
@@ -2691,7 +2700,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   });
   let dispatch;
   const reminderTimer = reminderSender && setInterval(() => {
-    if (dispatch) return;
+    // Con il registro degli accessi non disponibile anche gli invii automatici restano sospesi.
+    if (dispatch || !server.auditAvailable()) return;
     dispatch = runCommunications(store, { reminderSender, gateways })
       .catch(error => console.error('Coda dei messaggi:', error.code ?? error.name))
       .finally(() => { dispatch = undefined; });

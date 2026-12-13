@@ -95,6 +95,9 @@ export function attachReminders(db, { write, getAppointment, confirmations, getP
     WHERE source = 'rule' AND stage = 1 AND state = 'pending'`);
   const updateRuleSecond = db.prepare(`UPDATE agenda_reminders SET second_lead_minutes = ?
     WHERE source = 'rule' AND stage = 1 AND state = 'pending'`);
+  // Canale della regola cambiato: il secondo promemoria già programmato sul canale precedente non parte.
+  const closeRuleSecondChannel = db.prepare(`UPDATE agenda_reminders SET state = 'sent', second_lead_minutes = NULL
+    WHERE source = 'rule' AND stage = 1 AND state = 'pending' AND channel <> ?`);
   // Preparata al primo uso: l'anagrafica con consensi e decesso si collega dopo i promemoria.
   let visitQuery;
   const visit = {
@@ -274,6 +277,7 @@ export function attachReminders(db, { write, getAppointment, confirmations, getP
       dropRulePending.run();
       if (!rule.reminderEnabled || !rule.reminderSecondHours) closeRuleSecond.run();
       else updateRuleSecond.run(rule.reminderSecondHours * 60);
+      if (rule.reminderChannel !== 'preferred') closeRuleSecondChannel.run(rule.reminderChannel);
     });
   }
 
