@@ -1,19 +1,63 @@
-const roles = new Map([
+import { addDays } from '../agenda/public/studio-zone.mjs';
+
+// Catalogo dei permessi: i due di modulo (consultare e modificare) e quelli per funzione, che si sommano al permesso
+// del modulo. Un gruppo senza il permesso di una funzione può usare il resto del modulo. Sul modello di GroupPermissions.
+export const permissionCatalog = [
+  ['patients', 'Pazienti', [['read', 'Consultare'], ['write', 'Modificare'],
+    ['archive', 'Archiviare e riattivare schede'], ['merge', 'Unire schede duplicate']]],
+  ['agenda', 'Agenda', [['read', 'Consultare'], ['write', 'Modificare'], ['create', 'Creare appuntamenti'],
+    ['edit', 'Spostare e modificare appuntamenti'], ['break', 'Disdire appuntamenti'], ['delete', 'Eliminare appuntamenti'],
+    ['online', 'Gestire le prenotazioni online']]],
+  ['clinical', 'Cartella clinica', [['read', 'Consultare'], ['write', 'Modificare'], ['sign', 'Validare le note cliniche'],
+    ['void-procedure', 'Annullare una prestazione eseguita'], ['prescribe', 'Emettere e annullare prescrizioni']]],
+  ['treatment', 'Piani di cura', [['read', 'Consultare'], ['write', 'Modificare'], ['accept', 'Accettare e rifiutare piani']]],
+  ['workflow', 'Prestazioni della visita', [['read', 'Consultare'], ['write', 'Modificare'], ['complete', 'Completare la visita']]],
+  ['documents', 'Documenti', [['read', 'Consultare'], ['write', 'Modificare'], ['archive', 'Archiviare e ripristinare allegati'],
+    ['sign', 'Raccogliere consensi firmati']]],
+  ['account', 'Contabilità', [['read', 'Consultare'], ['write', 'Modificare'], ['adjust', 'Registrare rettifiche e rimborsi'],
+    ['void-payment', 'Annullare un pagamento'], ['void-entry', 'Stornare altri movimenti'],
+    ['past', 'Registrare e correggere movimenti di giorni passati'], ['invoice', 'Emettere fatture'],
+    ['void-invoice', 'Annullare fatture'], ['payment-plan', 'Gestire i piani di rateizzazione'], ['close-day', 'Chiudere la giornata contabile']]],
+  ['insurance', 'Assicurazioni', [['read', 'Consultare'], ['write', 'Modificare'], ['collect', 'Registrare i pagamenti delle compagnie'],
+    ['plans', 'Modificare piani e tariffe assicurative']]],
+  ['recalls', 'Richiami', [['read', 'Consultare'], ['write', 'Modificare'], ['campaign', 'Inviare campagne di richiamo']]],
+  ['messages', 'Messaggi', [['read', 'Consultare'], ['write', 'Modificare'], ['send', 'Inviare messaggi ai pazienti']]],
+  ['reports', 'Report', [['read', 'Consultare']]],
+  ['exchange', 'Scambio dati', [['read', 'Consultare'], ['write', 'Importare e reinviare']]],
+  ['data', 'Esportazioni', [['export', 'Esportare dati in file']]],
+  ['programs', 'Programmi collegati', [['launch', 'Avviare i programmi collegati']]],
+  ['tables', 'Tabelle', [['read', 'Consultare'], ['write', 'Modificare'], ['fees', 'Modificare prestazioni e listini'],
+    ['tokens', 'Gestire i token API']]],
+  ['audit', 'Audit accessi', [['read', 'Consultare']]],
+  ['users', 'Accesso', [['manage', 'Gestire utenti e gruppi']]],
+].map(([id, label, entries]) => ({ id, label, permissions: entries.map(([action, name]) => ({ id: id + ':' + action, label: name })) }));
+export const allPermissions = permissionCatalog.flatMap(module => module.permissions.map(permission => permission.id));
+// Permessi con un limite in giorni: i movimenti più vecchi restano bloccati. Senza limite valgono per ogni data.
+export const limitedPermissions = ['account:past'];
+// Amministrazione: riservata alle persone, mai ai token dei sistemi esterni.
+export const reservedPermissions = ['tables:read', 'tables:write', 'tables:fees', 'tables:tokens', 'audit:read', 'users:manage'];
+
+const modulePermissions = (id, excluded = []) => allPermissions.filter(permission => permission.startsWith(id + ':') && !excluded.includes(permission));
+// Gruppi predefiniti: i ruoli delle versioni precedenti, con gli stessi effetti.
+export const defaultGroups = new Map([
   // programs:launch avvia i collegamenti a programmi terzi (imaging, telecamere intraorali) con i dati del paziente.
-  ['reception', ['patients:read', 'patients:write', 'agenda:read', 'agenda:write', 'recalls:read', 'recalls:write',
-    'messages:read', 'messages:write', 'programs:launch']],
-  ['clinico', ['patients:read', 'agenda:read', 'clinical:read', 'clinical:write', 'treatment:read', 'treatment:write',
-    'documents:read', 'documents:write', 'workflow:read', 'workflow:write', 'programs:launch']],
-  ['contabilita', ['patients:read', 'account:read', 'account:write', 'insurance:read', 'insurance:write', 'reports:read']],
+  ['reception', { name: 'Reception', permissions: [...modulePermissions('patients', ['patients:merge']), ...modulePermissions('agenda'),
+    ...modulePermissions('recalls'), ...modulePermissions('messages'), 'programs:launch'] }],
+  ['clinico', { name: 'Clinico', permissions: ['patients:read', 'agenda:read', ...modulePermissions('clinical'), ...modulePermissions('treatment'),
+    ...modulePermissions('documents'), ...modulePermissions('workflow'), 'programs:launch'] }],
+  ['contabilita', { name: 'Contabilità', permissions: ['patients:read', ...modulePermissions('account'), ...modulePermissions('insurance'),
+    'reports:read', 'data:export'] }],
   // L'unione delle schede sposta dati clinici e contabili: permesso distinto, come in Open Dental.
-  ['amministratore', ['audit:read', 'tables:read', 'tables:write', 'patients:merge']],
-  ['esportazione', ['patients:read', 'exchange:read', 'exchange:write']],
+  ['amministratore', { name: 'Amministratore', permissions: ['audit:read', ...modulePermissions('tables'), 'patients:merge', 'users:manage', 'data:export'] }],
+  ['esportazione', { name: 'Esportazione', permissions: ['patients:read', 'exchange:read', 'exchange:write', 'data:export'] }],
 ]);
 
-export function permissionsFor(userRoles) {
-  const granted = [...new Set(userRoles.flatMap(role => roles.get(role) ?? []))];
-  // Le Definizioni e i nomi dei listini servono a ogni schermata: lettura per qualsiasi ruolo valido.
-  return granted.length ? [...granted, 'definitions:read'] : granted;
+// Le Definizioni e i nomi dei listini servono a ogni schermata: lettura per chiunque abbia almeno un permesso.
+export const withDefinitions = granted => granted.length ? [...granted, 'definitions:read'] : granted;
+
+// Permessi dei soli gruppi predefiniti, senza le modifiche fatte in Tabelle (quelle sono in access.mjs).
+export function permissionsFor(groupIds) {
+  return withDefinitions([...new Set(groupIds.flatMap(id => defaultGroups.get(id)?.permissions ?? []))]);
 }
 
 const id = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
@@ -23,7 +67,12 @@ export const procedureHistoryPath = /^\/api\/tables\/procedure-history\/([A-Z0-9
 export const agendaAvailabilityPath = new RegExp('^/api/tables/agenda(?:/(providers|windows|repeat)(?:/(' + id + '))?)?$');
 export const agendaWaitlistPath = new RegExp('^/api/agenda/waitlist(?:/(' + id + '))?$');
 export const agendaViewsPath = new RegExp('^/api/agenda/views(?:/(' + id + '))?$');
+export const usersPath = new RegExp('^/api/tables/users(?:/(' + id + ')(?:/(password|totp-reset|sessions))?)?$');
+export const groupsPath = new RegExp('^/api/tables/groups(?:/([a-z]{1,40}|' + id + ')(?:/(restore))?)?$');
+export const providerGroupsPath = /^\/api\/tables\/provider-groups$/;
+export const profilePath = /^\/api\/profile(?:\/(password|totp|sessions))?$/;
 const resourceRules = [
+  [usersPath, 'users', 'manage'], [groupsPath, 'users', 'manage'], [providerGroupsPath, 'users', 'manage'],
   [new RegExp(patient + '/merge$'), 'patients', 'merge'],
   [new RegExp('^/api/patients(?:/' + id + ')?$'), 'patients'],
   [new RegExp(patient + '/(?:registration-status|duplicates|household|relationships(?:/' + id + ')?|alerts(?:/' + id + ')?)$'), 'patients'],
@@ -76,11 +125,90 @@ const resourceRules = [
 ];
 const firstId = new RegExp('/(' + id + ')(?:/|$)');
 
+// Azioni con un permesso proprio, oltre a quello del modulo. `requires` è un permesso oppure una funzione che lo ricava
+// dal corpo della richiesta (il terzo argomento legge dall'archivio i dati che servono a decidere).
+// `{ permission: 'account:past', date }` chiede il permesso solo per una data passata ed entro i giorni concessi.
+const isDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+const onDate = date => isDate(date) ? [{ permission: 'account:past', date }] : [];
+const exportPaths = /^\/api\/(?:reports[.]csv|audit[.]csv|tables\/procedures[.]csv|tables\/fee-schedules\/[^/]+[.]csv|exchange\/(?:agenda[.](?:csv|ics|hl7)|patients[.]csv)|patients\/[^/]+\/exchange[.](?:json|fhir[.]json|hl7))$/;
+const functionRules = [
+  ['GET', exportPaths, 'data:export'],
+  ['PATCH', new RegExp(patient + '/(?:registration-status|duplicates)$'), 'patients:archive'],
+  ['POST', /^\/api\/agenda$/, 'agenda:create'],
+  ['POST', new RegExp('^/api/agenda/' + id + '/reschedule$'), 'agenda:create'],
+  ['POST', new RegExp('^/api/agenda/' + id + '/unscheduled-close$'), 'agenda:break'],
+  ['PATCH', new RegExp('^/api/agenda/' + id + '$'), body => [Object.hasOwn(body, 'status') ? 'agenda:break' : 'agenda:edit']],
+  ['DELETE', new RegExp('^/api/agenda/' + id + '$'), 'agenda:delete'],
+  ['PATCH', new RegExp('^/api/agenda/online-requests/' + id + '$'), 'agenda:online'],
+  // Con un canale il link parte subito come messaggio al paziente.
+  ['POST', new RegExp(patient + '/booking-link$'), body => ['agenda:online', ...(body.channel ?? null) === null ? [] : ['messages:send']]],
+  ['PUT', new RegExp('^/api/agenda/' + id + '/reminder$'), body => body.leadHours === null ? [] : ['messages:send']],
+  ['POST', new RegExp(patient + '/messages$'), 'messages:send'],
+  ['PATCH', new RegExp('^/api/communications/outbox/' + id + '$'), body => body.action === 'cancel' ? [] : ['messages:send']],
+  ['POST', /^\/api\/recalls\/campaign$/, 'recalls:campaign'],
+  ['POST', new RegExp(patient + '/clinical/notes/' + id + '/validation$'), 'clinical:sign'],
+  ['PATCH', new RegExp(patient + '/clinical/procedures/' + id + '$'), 'clinical:void-procedure'],
+  ['POST', new RegExp(patient + '/clinical/prescriptions$'), 'clinical:prescribe'],
+  ['PATCH', new RegExp(patient + '/clinical/prescriptions/' + id + '$'), 'clinical:prescribe'],
+  ['PATCH', new RegExp(patient + '/treatment$'), body => body.action === 'revise' ? [] : ['treatment:accept']],
+  ['POST', new RegExp('^/api/agenda/' + id + '/treatment/complete$'), 'workflow:complete'],
+  ['PATCH', new RegExp(patient + '/documents/' + id + '$'), body => Object.hasOwn(body, 'archived') ? ['documents:archive'] : []],
+  ['POST', new RegExp(patient + '/documents/consents$'), body => body.action === 'preview' ? [] : ['documents:sign']],
+  ['POST', new RegExp(patient + '/account$'), body => [
+    ...['adjustment', 'refund'].includes(body.kind) ? ['account:adjust'] : [], ...onDate(body.date)]],
+  // Storno: conta il tipo del movimento originale e la sua data, non quella dello storno.
+  ['POST', new RegExp('^/api/patients/(' + id + ')/account/entries/(' + id + ')/reverse$'), (body, [, patientId, entryId], facts) => {
+    const entry = facts.accountEntry(patientId, entryId);
+    if (!entry) return ['account:void-entry'];
+    return [entry.kind === 'payment' && !entry.subtype ? 'account:void-payment' : 'account:void-entry', ...onDate(entry.date), ...onDate(body.date)];
+  }],
+  ['POST', new RegExp(patient + '/account/household-payments$'), body => onDate(body.date)],
+  ['POST', new RegExp('^/api/patients/(' + id + ')/account/household-payments/(' + id + ')/reverse$'), (body, [, patientId, paymentId], facts) =>
+    ['account:void-payment', ...onDate(facts.householdPaymentDate(patientId, paymentId)), ...onDate(body.date)]],
+  ['PUT', new RegExp('^/api/patients/(' + id + ')/account/allocations$'), (body, [, patientId], facts) =>
+    onDate(facts.accountEntry(patientId, body.paymentId)?.date)],
+  ['POST', new RegExp(patient + '/account/invoices$'), body => ['account:invoice', ...onDate(body.date)]],
+  ['PATCH', new RegExp(patient + '/account/invoices/' + id + '$'), 'account:void-invoice'],
+  ['POST', new RegExp(patient + '/account/payment-plans$'), 'account:payment-plan'],
+  ['PATCH', new RegExp(patient + '/account/payment-plans/' + id + '$'), 'account:payment-plan'],
+  ['POST', /^\/api\/account\/daily-close$/, 'account:close-day'],
+  ['PATCH', new RegExp(patient + '/insurance/claims/' + id + '$'), body => body.action === 'pay' ? ['insurance:collect', ...onDate(body.date)] : []],
+  ['POST', /^\/api\/insurance\/remittance$/, body => ['insurance:collect',
+    ...(Array.isArray(body.payments) ? body.payments : []).flatMap(payment => onDate(payment?.date))]],
+  ['PUT', /^\/api\/insurance\/(?:plans|tariffs)$/, 'insurance:plans'],
+  ...['POST', 'PUT', 'PATCH', 'DELETE'].map(method => [method,
+    /^\/api\/tables\/(?:procedures(?:\/|$)|procedure-history\/|price-tools\/|procedure-import\/|fee-schedules(?:\/|$))/, 'tables:fees']),
+  ...['POST', 'PATCH'].map(method => [method, /^\/api\/tables\/api-tokens$/, 'tables:tokens']),
+];
+
+// Regola di una richiesta API. `permission` è il permesso del modulo e il nome dell'operazione nell'audit;
+// `functions` e `requirements(corpo, archivio)` aggiungono i permessi delle singole funzioni. Senza regola la richiesta è respinta.
 export function apiRule(path, method) {
   const match = resourceRules.find(([pattern]) => pattern.test(path));
-  if (!match) return null;
+  if (!match) {
+    // Il proprio profilo: basta essere un utente autenticato.
+    return profilePath.test(path) ? { permission: method === 'GET' ? 'profile:read' : 'profile:write', self: true, functions: [], targetId: null } : null;
+  }
   const resource = match[1];
-  if (match[2]) return { permission: resource + ':' + match[2], targetId: firstId.exec(path)?.[1] ?? null };
-  const action = method === 'GET' || /\/insurance\/(?:coordinated-)?estimate$|\/exchange\/(?:patients\/)?preview$/.test(path) ? 'read' : 'write';
-  return { permission: resource + ':' + action, targetId: firstId.exec(path)?.[1] ?? null };
+  const action = match[2]
+    ?? (method === 'GET' || /\/insurance\/(?:coordinated-)?estimate$|\/exchange\/(?:patients\/)?preview$/.test(path) ? 'read' : 'write');
+  const rules = functionRules.filter(([verb, pattern]) => verb === method && pattern.test(path));
+  const dynamic = rules.filter(([, , requires]) => typeof requires === 'function');
+  return {
+    permission: resource + ':' + action, targetId: firstId.exec(path)?.[1] ?? null,
+    functions: rules.filter(([, , requires]) => typeof requires === 'string').map(([, , requires]) => requires),
+    ...(dynamic.length && { requirements: (body, facts) => dynamic.flatMap(([, pattern, requires]) => requires(body, pattern.exec(path), facts)) }),
+  };
+}
+
+// Primo requisito non soddisfatto oppure null. `limits` contiene i giorni concessi per i permessi con limite.
+export function missingPermission(requirements, { permissions, limits = {}, today }) {
+  for (const requirement of requirements) {
+    const { permission, date } = typeof requirement === 'string' ? { permission: requirement } : requirement;
+    if (date !== undefined && date >= today) continue;
+    if (!permissions.includes(permission)) return { permission };
+    const days = limits[permission];
+    if (date !== undefined && Number.isInteger(days) && date < addDays(today, -days)) return { permission, days };
+  }
+  return null;
 }

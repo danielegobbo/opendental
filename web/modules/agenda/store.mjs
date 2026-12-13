@@ -25,6 +25,7 @@ import { attachPatientRegistry, PatientError } from '../patients/registry.mjs';
 import { attachPatientRelationships } from '../patients/relationships.mjs';
 import { attachPatientHouseholds } from '../patients/households.mjs';
 import { sqliteSessions } from '../auth/session.mjs';
+import { attachAccess } from '../auth/access.mjs';
 import { attachPatientMerge } from '../patients/merge.mjs';
 import { placementConflicts } from './placement.mjs';
 import { attachTreatmentWorkflow } from './treatment-workflow.mjs';
@@ -137,6 +138,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const apiTokens = attachApiTokens(db);
   // Sessioni di accesso nello stesso archivio: restano valide dopo un riavvio.
   const sessions = sqliteSessions(db);
+  const access = attachAccess(db, write, { sessions });
 
   const columns = `id, patient_id AS patientId, patient_name AS patientName, operatory_id AS operatoryId,
     start_minute AS startMinute, pattern, CASE WHEN completed_at IS NOT NULL THEN 'completed' ELSE status END AS status, version,
@@ -463,6 +465,6 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
   const fhir = attachFhirReads(db);
   return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, appointmentHistory, documents, recalls, insurance, reports, exchange,
-    audit, apiTokens, sessions, programLinks, hl7, fhir, availability, waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
+    audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
     list, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

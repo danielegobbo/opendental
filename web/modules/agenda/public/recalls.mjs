@@ -1,6 +1,7 @@
 import { addDays, today as studioToday } from './studio-zone.mjs';
 import { mountMessageQueue } from './communications.mjs';
 import { locale, t, translate, translateMarkup } from './i18n.mjs';
+import { can } from './access.mjs';
 
 const statuses = { pending: t('Da fare'), completed: t('Completato'), cancelled: t('Annullato') };
 const channels = { phone: t('Telefono'), email: 'E-mail', sms: 'SMS', 'in-person': t('Di persona'), other: t('Altro') };
@@ -230,7 +231,8 @@ export function mountRecalls({ request, container, onPatient, onBook, canReadMes
         return row;
       }),
       ...skipped.map(item => element('li', item.name + ' · ' + item.title + ' — ' + t('escluso: {0}', t(skipReasons[item.reason] ?? item.reason)), 'muted')));
-    campaignSend.disabled = send.length === 0;
+    campaignSend.hidden = !can('recalls:campaign');
+    campaignSend.disabled = send.length === 0 || campaignSend.hidden;
   }
   async function campaign(method) {
     const channel = $('#recall-campaign-channel').value;

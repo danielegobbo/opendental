@@ -5,10 +5,11 @@ import { createAgendaStore } from '../modules/agenda/store.mjs';
 import { today as studioToday } from '../modules/agenda/public/studio-zone.mjs';
 
 // Avvia la demo in memoria e un Chrome senza interfaccia. Usa il Chrome installato (canale 'chrome')
-// oppure l'eseguibile indicato in OPENDENTAL_E2E_BROWSER.
+// oppure l'eseguibile indicato in OPENDENTAL_E2E_BROWSER. serverOptions può anche essere una funzione dell'archivio,
+// per usare gli utenti di Tabelle › Utenti e gruppi (store.access.directory).
 export async function startDemo(context, serverOptions = {}) {
   const store = createAgendaStore();
-  const server = createAgendaServer(store, serverOptions);
+  const server = createAgendaServer(store, typeof serverOptions === 'function' ? await serverOptions(store) : serverOptions);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;

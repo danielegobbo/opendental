@@ -1,5 +1,6 @@
 import { today } from './studio-zone.mjs';
 import { t, translateMarkup } from './i18n.mjs';
+import { can } from './access.mjs';
 
 const statementsPath = '/api/account/statements';
 const closePath = '/api/account/daily-close';
@@ -207,7 +208,7 @@ export function mountAccountOperations(container, { request, formatAmount, parse
       contents.append(element('h3', t('Versamenti registrati')), day.deposits.length ? list : element('p', t('Nessun versamento.')));
       return;
     }
-    if (!canWrite) return;
+    if (!canWrite || !can('account:close-day')) return;
     const closeForm = element('form');
     const inputs = [];
     for (const { method, netCents } of day.totals) {

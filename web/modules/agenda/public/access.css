@@ -161,8 +161,18 @@
 .local-login-code { display: grid; gap: .35rem; }
 .local-login-code[hidden] { display: none; }
 .local-login-hint { margin: 0; color: #5b6b64; font-size: .8rem; }
+/* Senza il permesso di esportare, i comandi di scaricamento dei dati non compaiono. */
+.no-data-export .reports-download, .no-data-export .exchange-download, .no-data-export .data-export { display: none !important; }
+.app-access .access-profile { text-decoration: none; display: inline-flex; align-items: center; border: 1px solid #8db4a0; border-radius: .4rem; }
 .session-idle-warning { position: fixed; right: 1rem; bottom: 1rem; z-index: 50; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem;
   max-width: 26rem; padding: .75rem .9rem; border: 1px solid #c9a253; border-radius: .5rem; background: #fff8e6; color: #4b3a12;
   box-shadow: 0 6px 18px rgba(0, 0, 0, .12); font-size: .88rem; }
 .session-idle-warning[hidden] { display: none; }
 .session-idle-warning button { padding: .35rem .7rem; border: 1px solid #23755b; border-radius: .35rem; background: #23755b; color: #fff; font-weight: 600; }
+.access-profile-card h2 { margin: 1.2rem 0 .2rem; font-size: 1.05rem; }
+.access-profile-card .profile-feedback { min-height: 1.4em; margin: .4rem 0 0; color: #145a47; }
+.access-profile-card .profile-feedback.error { color: #8d2923; }
+.access-profile-card [hidden] { display: none !important; }
+.profile-actions { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; margin-top: 1.2rem; }
+.access-permissions { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); }
+.access-permissions fieldset label { display: block; font-weight: 400; }

@@ -1,6 +1,6 @@
 # Test end-to-end e prova di carico
 
-I test end-to-end pilotano l’interfaccia reale con `playwright-core` e il Chrome installato sul computer. Non scaricano browser. Ogni test avvia una demo in memoria su una porta libera e usa solo dati fittizi.
+I test end-to-end pilotano l’interfaccia reale con `playwright-core` e il Chrome installato sul computer. Non scaricano browser. Ogni test avvia una demo in memoria su una porta libera e usa solo dati fittizi. `startDemo(context, options)` accetta anche una funzione dell’archivio che restituisce le opzioni del server, per usare gli utenti dell’archivio.
 
 Dalla cartella `web`, dopo `npm ci`:
 
@@ -19,7 +19,7 @@ Il comando esegue `node --test --test-isolation=none e2e/*.test.mjs`. Per usare 
 | `definitions.test.mjs` | Nuove voci in **Tabelle › Definizioni** usate da avvisi, note, cartelle, conferme e prestazioni; **Storico** dell’appuntamento; listino copiato, modificato, variato e importato da CSV, assegnato a operatore e paziente, con il prezzo risolto in Contabilità e Piani di cura |
 | `communications.test.mjs` | Con un gateway SMS sintetico: campagna nella coda, invio non riuscito e riprovato, risposta del paziente dal webhook, conversazione in **Messaggi**, STOP che blocca l’invio; regola dei promemoria e prenotazione online da **Tabelle**, link personale aperto senza sessione, richiesta approvata da **Richieste online** |
 | `patients.test.mjs` | Unione di due schede duplicate da **Verifica duplicati** con anteprima dei dati spostati; avvisi della scheda con icona ed etichetta per Medico, Attenzione e Informazione |
-| `access.test.mjs` | Account locale con TOTP: codice dopo la password, codice errato, accesso, avviso di inattività, **Resta connesso** e ritorno all’accesso alla scadenza. Usa un orologio simulato nel browser e nel server |
+| `access.test.mjs` | Account locale con TOTP: codice dopo la password, codice errato, accesso, avviso di inattività, **Resta connesso** e ritorno all’accesso alla scadenza (orologio simulato nel browser e nel server). In **Tabelle › Utenti e gruppi** l’amministratore crea un gruppo di sola consultazione e un utente con password provvisoria; al primo accesso l’utente vede solo il **Profilo**, cambia la password e torna all’agenda senza i comandi non consentiti |
 | `interop.test.mjs` | Collegamenti a programmi configurati in **Tabelle**, modello non ammesso rifiutato, avvio dalla scheda in una nuova scheda del browser, file di avvio scaricato da Documenti; coda HL7 in **Scambio dati** consegnata a un ricevitore MLLP locale, dettaglio e reinvio |
 
 ## Prova di carico

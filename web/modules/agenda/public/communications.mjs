@@ -1,4 +1,5 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { can } from './access.mjs';
 import { zonedFormat } from './studio-zone.mjs';
 
 const channelNames = { sms: 'SMS', email: 'E-mail' };
@@ -114,7 +115,7 @@ export function mountPatientMessages({ request, canWrite, canBook }) {
     const chosen = channel.value;
     channel.replaceChildren(...channels.map(code => new Option(channelNames[code], code)));
     if (channels.includes(chosen)) channel.value = chosen;
-    reply.hidden = !canWrite || channels.length === 0;
+    reply.hidden = !canWrite || !can('messages:send') || channels.length === 0;
     find('[data-no-gateway]').hidden = !canWrite || channels.length > 0;
     find('[data-subject]').hidden = channel.value !== 'email';
     booking.hidden = !canBook;

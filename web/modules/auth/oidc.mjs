@@ -1,5 +1,5 @@
 import {
-  AuthHttpError as OidcHttpError, cookieKey, createSessionStore, expires, hash, opaqueToken, sessionLifetime, setCookie,
+  AuthHttpError as OidcHttpError, cookieKey, createSessionStore, defaultIdleTimeout, hash, memorySessions, opaqueToken, sessionLifetime, setCookie,
 } from './session.mjs';
 
 const pendingCookie = '__Host-odw-login';
@@ -40,7 +40,7 @@ function identity(claims, clientId) {
   return Object.freeze({ sub: claims.sub, name, roles: Object.freeze(roles) });
 }
 
-export async function createOidcAuth({ issuer, clientId, clientSecret, origin, requiredAcr }, { adapter, now = Date.now, idleTimeout, sessionBackend } = {}) {
+export async function createOidcAuth({ issuer, clientId, clientSecret, origin, requiredAcr }, { adapter, now = Date.now, idleTimeout = defaultIdleTimeout, sessionBackend = memorySessions(), onIdentity } = {}) {
   const provider = httpsUrl(issuer, 'l’emittente');
   const application = httpsUrl(origin, 'l’origine pubblica');
   if (provider.pathname.includes('/.well-known/')) throw new TypeError('Configurazione OIDC: indica l’emittente senza il percorso di discovery.');
@@ -55,7 +55,8 @@ export async function createOidcAuth({ issuer, clientId, clientSecret, origin, r
   const client = adapter ?? await import('openid-client');
   const configuration = await client.discovery(provider, clientId, { id_token_signed_response_alg: 'RS256' },
     client.ClientSecretBasic(clientSecret), { execute: [client.enableNonRepudiationChecks] });
-  const attempts = new Map();
+  // Passaggi in corso nello stato condiviso: il ritorno dal provider può arrivare a un altro processo.
+  const { pending } = sessionBackend.state;
   const sessions = createSessionStore({ name: sessionCookie, now, idleTimeout, backend: sessionBackend });
   const redirectUri = new URL(callbackPath, application).href;
 
@@ -71,11 +72,10 @@ export async function createOidcAuth({ issuer, clientId, clientSecret, origin, r
     if (url.protocol !== 'https:') throw new OidcHttpError(503, 'Il provider di accesso deve usare HTTPS.');
 
     const startedAt = now();
-    expires(attempts, startedAt);
-    attempts.delete(cookieKey(request, pendingCookie));
-    if (attempts.size >= pendingCapacity) throw new OidcHttpError(503, 'Troppi accessi in corso. Riprova tra qualche minuto.');
     const id = opaqueToken();
-    attempts.set(hash(id), { verifier, state, nonce, used: false, expiresAt: startedAt + pendingLifetime });
+    if (!pending.add(hash(id), { verifier, state, nonce }, {
+      now: startedAt, lifetime: pendingLifetime, capacity: pendingCapacity, previous: cookieKey(request, pendingCookie),
+    })) throw new OidcHttpError(503, 'Troppi accessi in corso. Riprova tra qualche minuto.');
     setCookie(response, pendingCookie, id, pendingLifetime / 1000);
     redirect(response, url.href);
   }
@@ -85,10 +85,10 @@ export async function createOidcAuth({ issuer, clientId, clientSecret, origin, r
     response.setHeader('Referrer-Policy', 'no-referrer');
     setCookie(response, pendingCookie, '', 0);
     const key = cookieKey(request, pendingCookie);
-    const attempt = attempts.get(key);
-    if (!attempt || attempt.used) throw new OidcHttpError(400, 'Richiesta di accesso non valida o scaduta. Riparti dall’accesso.');
+    const attempt = pending.claim(key);
+    if (!attempt) throw new OidcHttpError(400, 'Richiesta di accesso non valida o scaduta. Riparti dall’accesso.');
 
-    attempt.used = true;
+    let open = true;
     try {
       const state = url instanceof URL ? url.searchParams.getAll('state') : [];
       if (state.length !== 1 || attempt.expiresAt <= now() || url.origin !== application.origin || url.pathname !== callbackPath
@@ -108,7 +108,8 @@ export async function createOidcAuth({ issuer, clientId, clientSecret, origin, r
       } catch {
         throw new OidcHttpError(401, 'Il provider non ha confermato l’accesso.');
       }
-      if (attempts.get(key) !== attempt) throw new OidcHttpError(400, 'L’accesso è stato interrotto.');
+      open = false;
+      if (!pending.finish(key)) throw new OidcHttpError(400, 'L’accesso è stato interrotto.');
       const claims = tokens.claims();
       if (claims?.acr !== requiredAcr) throw new OidcHttpError(401, 'Il provider non ha confermato il livello di autenticazione richiesto.');
       const user = identity(claims, clientId);
@@ -118,20 +119,22 @@ export async function createOidcAuth({ issuer, clientId, clientSecret, origin, r
       const maxAge = Math.floor((expiresAt - startedAt) / 1000);
       if (maxAge < 1) throw new OidcHttpError(401, 'L’identità OIDC è già scaduta.');
 
+      // Registra la persona e respinge chi è stato bloccato dall'applicazione.
+      onIdentity?.(user);
       sessions.start(request, response, user, expiresAt, startedAt);
       redirect(response, '/');
       return user;
     } finally {
-      attempts.delete(key);
+      if (open) pending.finish(key);
     }
   }
 
   function logout(request, response) {
-    attempts.delete(cookieKey(request, pendingCookie));
+    pending.finish(cookieKey(request, pendingCookie));
     setCookie(response, pendingCookie, '', 0);
     sessions.clear(request, response);
     redirect(response, '/');
   }
 
-  return { begin, callback, session: sessions.session, timing: sessions.timing, logout };
+  return { begin, callback, session: sessions.session, timing: sessions.timing, logout, sessionScope: sessionCookie, idleTimeout };
 }

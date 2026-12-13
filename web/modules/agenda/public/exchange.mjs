@@ -106,7 +106,7 @@ export function mountExchange({ request, container, canImport = true }) {
       </section>
       <section class="exchange-card" aria-labelledby="exchange-patients-title" id="exchange-patients-card">
         <h3 id="exchange-patients-title">Importa anagrafiche da CSV, FHIR o HL7</h3>
-        <p class="muted">Sono accettati anche un Bundle FHIR R4 o una risorsa Patient in JSON e messaggi HL7 v2 con segmento PID. <a href="/api/exchange/patients.csv" download>Scarica le anagrafiche attive in CSV</a> con le stesse colonne.</p>
+        <p class="muted">Sono accettati anche un Bundle FHIR R4 o una risorsa Patient in JSON e messaggi HL7 v2 con segmento PID. <a class="data-export" href="/api/exchange/patients.csv" download>Scarica le anagrafiche attive in CSV</a> con le stesse colonne.</p>
         <p class="muted">Colonne riconosciute: firstName, lastName (obbligatorie), birthDate (AAAA-MM-GG), phone, email, address, city, postalCode, country, reference. Separatore virgola o punto e virgola, massimo 500 righe. I possibili duplicati vengono saltati; con righe errate non si importa nulla.</p>
         <form id="exchange-patients-form" class="fields">
           <label>File CSV, JSON o HL7 <input type="file" accept=".csv,text/csv,.json,application/json,.hl7,.txt" required></label>
@@ -119,7 +119,7 @@ export function mountExchange({ request, container, canImport = true }) {
         </div>
         <p class="feedback" id="exchange-patients-feedback" role="status" hidden></p>
       </section>
-      <section class="exchange-card" aria-labelledby="exchange-agenda-title">
+      <section class="exchange-card data-export" aria-labelledby="exchange-agenda-title">
         <h3 id="exchange-agenda-title">Esporta l’agenda</h3>
         <p class="muted">CSV con identificativo, inizio UTC, durata, poltrona, stato e identificativo paziente. Nessun nominativo. Massimo 31 giorni.</p>
         <form id="exchange-agenda-form" class="exchange-range">

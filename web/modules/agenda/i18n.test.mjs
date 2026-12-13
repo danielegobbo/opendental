@@ -56,3 +56,17 @@ test('localizes module markup and interpolates API errors in both Portuguese var
   assert.equal(translateError('pt-AO', 'Voce 2: scegli prestazione e priorità valide.'),
     'Item 2: escolha um acto clínico e uma prioridade válidos.');
 });
+
+test('translates the messages of users, groups, profile and function permissions', async () => {
+  const { permissionCatalog, defaultGroups } = await import('../auth/permissions.mjs');
+  const { portuguese } = await import('./public/messages-pt.mjs');
+  const labels = [...permissionCatalog.flatMap(module => [module.label, ...module.permissions.map(item => item.label)]),
+    ...[...defaultGroups.values()].map(group => group.name)];
+  assert.deepEqual(labels.filter(label => !Object.hasOwn(portuguese, label)), []);
+  assert.equal(translateError('pt-PT', 'Il tuo gruppo può registrare e correggere movimenti fino a 7 giorni fa.'),
+    'O seu grupo pode registar e corrigir movimentos até há 7 dias.');
+  assert.equal(translateError('pt-PT', 'Nome del gruppo: inserisci un testo di massimo 60 caratteri senza caratteri di controllo.'),
+    'Nome do grupo: introduza um texto com até 60 caracteres, sem caracteres de controlo.');
+  assert.equal(translateError('pt-AO', 'Non puoi aumentare i tuoi permessi: chiedi a un altro amministratore.'),
+    'Não pode aumentar as suas permissões: peça a outro administrador.');
+});

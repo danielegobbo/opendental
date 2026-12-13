@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { attachAuthState, memoryAuthState } from './state.mjs';
 
 const cookieValue = /^[A-Za-z0-9_-]{43}$/;
 const sessionCapacity = 1024;
@@ -40,12 +41,6 @@ export function setCookie(response, name, value, maxAge, secure = true) {
     `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly${secure ? '; Secure' : ''}; SameSite=Lax`);
 }
 
-export function expires(store, now) {
-  for (const [key, record] of store) {
-    if (record.expiresAt <= now) store.delete(key);
-  }
-}
-
 export function hash(value) {
   return createHash('sha256').update(value).digest('base64url');
 }
@@ -58,6 +53,7 @@ export function opaqueToken() {
 export function memorySessions() {
   const sessions = new Map();
   return {
+    state: memoryAuthState(),
     get: (scope, key) => sessions.get(scope + ':' + key) ?? null,
     set: (scope, key, record) => { sessions.set(scope + ':' + key, { ...record }); },
     touch: (scope, key, lastSeen) => { const record = sessions.get(scope + ':' + key); if (record) record.lastSeen = lastSeen; },
@@ -66,6 +62,11 @@ export function memorySessions() {
       for (const [id, record] of sessions) if (id.startsWith(scope + ':') && record.expiresAt <= now) sessions.delete(id);
     },
     count: scope => [...sessions.keys()].filter(id => id.startsWith(scope + ':')).length,
+    revoke: (scope, sub, except = null) => {
+      for (const [id, { user }] of sessions) {
+        if (id.startsWith(scope + ':') && user?.sub === sub && id !== scope + ':' + except) sessions.delete(id);
+      }
+    },
   };
 }
 
@@ -87,7 +88,12 @@ export function sqliteSessions(db) {
   const remove = db.prepare('DELETE FROM auth_sessions WHERE scope = ? AND key = ?');
   const purge = db.prepare('DELETE FROM auth_sessions WHERE scope = ? AND expires_at <= ?');
   const count = db.prepare('SELECT COUNT(*) AS total FROM auth_sessions WHERE scope = ?');
+  const bySub = db.prepare(`SELECT json_extract(user, '$.sub') AS sub, COUNT(*) AS total FROM auth_sessions
+    WHERE scope = ? AND expires_at > ? AND last_seen > ? GROUP BY 1`);
+  const revoke = db.prepare("DELETE FROM auth_sessions WHERE scope = ? AND json_extract(user, '$.sub') = ? AND key IS NOT ?");
   return {
+    // Tentativi di accesso, codici TOTP usati e passaggi intermedi del login stanno accanto alle sessioni.
+    state: attachAuthState(db),
     get(scope, key) {
       const row = read.get(scope, key);
       return row ? { user: JSON.parse(row.user), expiresAt: row.expiresAt, lastSeen: row.lastSeen } : null;
@@ -97,6 +103,10 @@ export function sqliteSessions(db) {
     delete: (scope, key) => { remove.run(scope, key); },
     purge: (scope, now) => { purge.run(scope, now); },
     count: scope => count.get(scope).total,
+    // Sessioni aperte per persona: non scadute e attive dopo l'istante indicato.
+    countBySub: (scope, now, activeSince) => new Map(bySub.all(scope, now, activeSince).map(row => [row.sub, row.total])),
+    // Chiude le sessioni di una persona, tranne quella indicata.
+    revoke: (scope, sub, except = null) => revoke.run(scope, sub, except).changes,
   };
 }
 
@@ -144,5 +154,8 @@ export function createSessionStore({ name, secure = true, now, idleTimeout = def
     setCookie(response, name, '', 0, secure);
   }
 
-  return { start, session, clear, drop, timing };
+  // Chiude le altre sessioni della stessa persona.
+  const revokeOthers = (request, sub) => backend.revoke(name, sub, cookieKey(request, name));
+
+  return { start, session, clear, drop, timing, revokeOthers };
 }

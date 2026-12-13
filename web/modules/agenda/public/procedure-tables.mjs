@@ -1,5 +1,6 @@
 import { formatAmount, parseAmount, priceInputValue } from './account.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { can } from './access.mjs';
 import { bindDefinitions, definitionEntries, definitionOptions, feeScheduleName, fillFeeSchedules } from './definitions.mjs';
 import { mountDefinitionTables, mountFeeSchedules } from './studio-tables.mjs';
 import { mountCommunicationSettings } from './communications.mjs';
@@ -439,7 +440,8 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       const actions = document.createElement('td');
       const controls = document.createElement('div');
       controls.className = 'procedure-table-actions';
-      if (procedure.active) controls.append(
+      // Prezzi e listini hanno un permesso proprio: senza, l'elenco resta in consultazione.
+      if (!can('tables:fees')) { /* sola consultazione */ } else if (procedure.active) controls.append(
         action(t('Modifica'), t('Modifica prestazione {0}', procedure.code), () => openEditor(procedure)),
         action(t('Elimina'), t('Elimina prestazione {0}', procedure.code), () => remove(procedure)),
       );
@@ -1126,6 +1128,11 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
 
   mountDefinitionTables({ request, container: find('tables-definitions') });
   mountFeeSchedules({ request, container: find('tables-fee-schedules'), onChanged: onCatalogChange });
+  if (!can('tables:fees')) {
+    create.hidden = true;
+    for (const id of ['price-tools-form', 'procedure-import-form', 'fee-schedules']) container.querySelector('#' + id)?.closest('details').setAttribute('hidden', '');
+  }
+  if (!can('tables:tokens')) find('api-tokens').hidden = true;
 
   let settings = null;
   const timeZone = find('studio-time-zone');

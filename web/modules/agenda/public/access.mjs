@@ -1,5 +1,9 @@
 import { t } from './i18n.mjs';
 
+// Permessi della sessione: le schermate nascondono i comandi non consentiti; il server li respinge comunque.
+let granted = new Set();
+export const can = permission => granted.has(permission);
+
 function element(tag, text, className) {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -25,14 +29,16 @@ function displayFailure(container) {
   container?.replaceChildren(status(t('Verifica dell’accesso non disponibile.')), retry);
 }
 
-function showAccount(container, user) {
+function showAccount(container, user, withProfile) {
   if (!container) return;
   const fullName = user.name || t('Utente autenticato');
   const displayName = element('span', fullName, 'access-name');
   const logout = button(t('Esci'));
   const feedback = status('');
   feedback.hidden = true;
-  container.replaceChildren(displayName, logout, feedback);
+  const profile = element('a', t('Profilo'), 'access-button access-profile');
+  profile.href = '/profile';
+  container.replaceChildren(displayName, ...withProfile ? [profile] : [], logout, feedback);
 
   logout.addEventListener('click', async () => {
     logout.disabled = true;
@@ -81,7 +87,13 @@ export async function initializeAccess(container = document.querySelector('#app-
     if (!response.ok) throw new Error(t('Sessione non disponibile'));
     const session = await response.json();
     if (!isSession(session)) throw new Error(t('Sessione non valida'));
-    if (session.mode !== 'demo') showAccount(container, session.user);
+    // Primo accesso da completare: password provvisoria o verifica in due passaggi.
+    if (session.setup) {
+      window.location.replace('/profile');
+      return null;
+    }
+    granted = new Set(session.permissions);
+    if (session.mode !== 'demo') showAccount(container, session.user, session.profile);
     else container?.replaceChildren();
     return session;
   } catch {

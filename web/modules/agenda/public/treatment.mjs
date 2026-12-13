@@ -1,4 +1,5 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { can } from './access.mjs';
 import { priceInputValue } from './account.mjs';
 
 const procedureLabels = { 'DEMO-VISITA': t('Visita'), 'DEMO-IGIENE': t('Igiene'), 'DEMO-RESTAURO': t('Restauro') };
@@ -257,6 +258,7 @@ export function mountTreatment({ request, container, onBook }) {
         footer.append(edit);
         const accept = node('button', t('Accetta piano'));
         accept.type = 'button';
+        accept.hidden = !can('treatment:accept');
         accept.setAttribute('aria-label', t('Accetta piano ') + plan.title);
         accept.addEventListener('click', () => {
           pendingPlan = plan;
@@ -275,6 +277,7 @@ export function mountTreatment({ request, container, onBook }) {
         if (selectedOption) footer.append(node('p', t('Opzione accettata: {0}', selectedOption.title), 'muted'));
         else footer.append(accept);
         const decline = node('button', t('Rifiuta'));
+        decline.hidden = !can('treatment:accept');
         decline.type = 'button';
         decline.setAttribute('aria-label', t('Rifiuta piano ') + plan.title);
         decline.addEventListener('click', () => {

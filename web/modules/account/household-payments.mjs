@@ -114,5 +114,7 @@ export function attachHouseholdPayments(db, { write, requireDate, requireNote, a
     });
   }
 
-  return { create, reverse, list: patient => recent.all({ patient }).map(present), isShare: id => Boolean(share.get(id)) };
+  return { create, reverse, list: patient => recent.all({ patient }).map(present), isShare: id => Boolean(share.get(id)),
+    // Data del pagamento, se riguarda il conto del paziente: serve al limite sui giorni passati.
+    dateOf: (patient, id) => visible.get({ id, patient }) ? payment.get(id).date : null };
 }

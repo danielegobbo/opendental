@@ -1,6 +1,7 @@
 import { today as studioToday } from './studio-zone.mjs';
 import { bindDefinitions, definitionLabel, definitionOptions } from './definitions.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { can } from './access.mjs';
 import { zonedFormat } from './studio-zone.mjs';
 
 const maxBytes = 5 * 1024 * 1024;
@@ -577,6 +578,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
         archive.type = 'button';
         archive.setAttribute('aria-label', t(attachment.archivedAt ? 'Ripristina allegato {0}' : 'Archivia allegato {0}', attachment.name));
         archive.addEventListener('click', () => toggleArchive(attachment));
+        archive.hidden = !can('documents:archive');
         actions.append(edit, archive);
       }
       row.append(information, actions);
@@ -1055,7 +1057,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
       submit.disabled = false;
     }
   });
-  consentForm.hidden = !canEdit;
+  consentForm.hidden = !canEdit || !can('documents:sign');
   const letterFeedback = $('#documents-letter-feedback');
   const letterPreview = $('#documents-letter-preview');
   const letterSave = $('#documents-letter-save');

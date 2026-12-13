@@ -205,9 +205,47 @@ $env:AGENDA_DB = ':memory:'
 node web/modules/agenda/server.mjs
 ```
 
-Il file è un array JSON. Per aggiungere account, genera altre voci e inseriscile nell’array con nomi utente distinti. Riavvia il server dopo ogni modifica. Le sessioni salvate restano valide dopo il riavvio con il nome e i ruoli aggiornati del file; decadono se l’account viene tolto o se ne cambiano password o segreto TOTP. Il login locale è limitato alla demo in loopback con dati fittizi. Include permessi lato server e audit delle richieste. Gli account locali non prevedono recupero password.
+Il file è un array JSON e serve solo come **avvio iniziale**. Alla prima apertura di un archivio senza utenti locali, gli account del file entrano in **Tabelle › Utenti e gruppi** una volta sola (evento di audit `users:import`); da quel momento vale l’archivio. Modifiche successive al file non creano utenti, non riattivano utenti disattivati e non riportano password precedenti: il server segnala all’avvio gli account del file non presenti nell’archivio. Se l’archivio contiene già utenti, il server parte anche con il file mancante o non valido. Le sessioni decadono se l’utente viene disattivato o se cambiano password, segreto TOTP o le sessioni vengono chiuse da Tabelle. Il login locale è limitato alla demo in loopback con dati fittizi.
 
-**Verifica in due passaggi.** Aggiungi `--totp` al comando di creazione: la voce dell’account riceve `totpSecret` e l’URI `otpauth://` da registrare nell’app di autenticazione (codici TOTP a 6 cifre, passo di 30 secondi) viene scritto sull’errore standard, non nel file. Al login, dopo la password corretta compare il campo del codice; si accetta un passo di tolleranza e un codice già usato viene rifiutato, anche dopo un riavvio, perché l’ultimo passo usato è salvato nel database con le sessioni. I tentativi errati di password o codice condividono il limite di 5 ogni 5 minuti per utente e indirizzo, con un limite più largo di 30 per il solo utente: dall’esterno non si blocca l’accesso dell’utente legittimo da un’altra postazione. Con `OPENDENTAL_LOCAL_MFA=required` il server non parte se un account non ha il segreto.
+**Recupero da file.** Se nessun amministratore può più accedere, rigenera la voce dell’account con `local-account.mjs`, inseriscila nel file e, a server fermo, esegui dalla cartella `web`:
+
+```powershell
+$env:AGENDA_DB = 'C:\percorso\agenda.sqlite'
+$env:OPENDENTAL_LOCAL_ACCOUNTS = $accountsPath
+node modules/auth/recover-account.mjs reception-demo
+```
+
+Il comando agisce solo sull’utente indicato: lo riattiva con la password e il segreto TOTP del file, aggiunge i gruppi del file, chiude le sue sessioni e richiede il cambio della password al primo accesso. L’operazione è registrata nell’audit come `users:recover` con attore `recover-account`. Il database deve esistere.
+
+**Verifica in due passaggi.** Aggiungi `--totp` al comando di creazione: la voce dell’account riceve `totpSecret` e l’URI `otpauth://` da registrare nell’app di autenticazione (codici TOTP a 6 cifre, passo di 30 secondi) viene scritto sull’errore standard, non nel file. In alternativa ogni utente la attiva dal **Profilo**. Al login, dopo la password corretta compare il campo del codice; si accetta un passo di tolleranza e un codice già usato viene rifiutato, anche dopo un riavvio e su un altro processo, perché l’ultimo passo usato è salvato nel database (`auth_totp_steps`). I tentativi errati di password o codice condividono il limite di 5 ogni 5 minuti per utente e indirizzo, con un limite più largo di 30 per il solo utente: dall’esterno non si blocca l’accesso dell’utente legittimo da un’altra postazione. I contatori (`auth_attempts`) e i passaggi intermedi del login OIDC (`auth_pending_logins`) sono nel database SQLite, con aggiornamenti atomici e pulizia delle righe scadute: due server sullo stesso file applicano gli stessi limiti. Un nome utente sconosciuto, un utente disattivato e una password errata ricevono la stessa risposta con lo stesso costo di calcolo. Con `OPENDENTAL_LOCAL_MFA=required` gli utenti senza verifica la devono attivare dal Profilo al primo accesso.
+
+**Profilo.** Il link **Profilo** in alto (pagina `/profile`) permette a chi usa un account locale di cambiare la propria password (serve quella attuale; almeno 15 caratteri, 5 diversi, senza il nome utente), attivare, spostare o disattivare la verifica in due passaggi (chiave e indirizzo `otpauth://` da inserire nell’app, poi conferma con un codice entro 10 minuti) e chiudere le altre sessioni. Ogni cambio di credenziali chiude le altre sessioni e rinnova il cookie corrente. Con una password provvisoria, o con la verifica obbligatoria non ancora attiva, l’utente vede solo il Profilo: le API rispondono 403 con `setupRequired`.
+
+## Utenti, gruppi e permessi per funzione
+
+**Tabelle › Utenti e gruppi** compare a chi ha il permesso `users:manage` (gruppo predefinito Amministratore).
+
+- **Utenti (account locali).** Crea un utente con nome utente, nome, gruppi, operatore dell’agenda facoltativo e password provvisoria (**Genera password** la crea nel browser; il server non la restituisce e l’audit registra solo `reimpostata`). Per ogni utente: **Modifica**, **Disattiva/Riattiva**, **Reimposta password** (provvisoria, da cambiare al primo accesso), **Azzera verifica** e **Chiudi sessioni**. Le password sono salvate con l’hash scrypt di `auth/local.mjs`.
+- **Utenti (OIDC).** L’elenco mostra le persone già entrate con il provider, con i gruppi ricevuti. Si possono disattivare (il callback e ogni richiesta vengono rifiutati) e collegare a un operatore; password e verifica restano nel provider.
+- **Gruppi.** I cinque ruoli precedenti sono diventati gruppi predefiniti con gli stessi effetti; si possono creare gruppi propri (al massimo 40). Ogni gruppo ha caselle per modulo e funzione; per **Registrare e correggere movimenti di giorni passati** si indica un limite in giorni (vuoto = senza limite). I gruppi predefiniti si possono modificare e **Ripristinare**; un gruppo in uso da utenti, token o corrispondenze non si elimina.
+- **Gruppi del provider (OIDC).** Un gruppo del provider con lo stesso nome di un gruppo predefinito vale come quel gruppo; qui si abbina ad altri gruppi o a nessuno.
+
+Regole di sicurezza verificate dal server: nessuno può aumentare i propri permessi (neanche allargando un limite di giorni) né cambiare i propri gruppi, la propria password o la propria verifica da Tabelle; non ci si può disattivare; deve restare almeno un utente attivo che gestisce utenti e gruppi; il gruppo Amministratore conserva `users:manage` e `tables:read`. Le modifiche ai gruppi valgono subito anche per le sessioni aperte, perché i permessi si ricalcolano a ogni richiesta; l’audit registra prima e dopo per modulo. I token API conservano i gruppi assegnati, non ricevono mai i permessi di amministrazione (`tables:*`, `audit:read`, `users:manage`) e si creano solo con permessi che chi li crea possiede.
+
+| Funzione | Permesso | Dove si usa |
+|---|---|---|
+| Archiviare e riattivare schede, unire duplicati | `patients:archive`, `patients:merge` | Scheda paziente, Verifica duplicati |
+| Creare, spostare, disdire, eliminare appuntamenti, prenotazioni online | `agenda:create`, `agenda:edit`, `agenda:break`, `agenda:delete`, `agenda:online` | Agenda, Richieste online, Tabelle |
+| Validare note, annullare una prestazione eseguita, prescrizioni | `clinical:sign`, `clinical:void-procedure`, `clinical:prescribe` | Cartella clinica |
+| Accettare e rifiutare piani, completare la visita | `treatment:accept`, `workflow:complete` | Piani di cura, Agenda |
+| Archiviare allegati, consensi firmati | `documents:archive`, `documents:sign` | Documenti |
+| Rettifiche, annullare pagamenti, stornare movimenti, giorni passati, fatture, rateizzazioni, chiusura giornata | `account:adjust`, `account:void-payment`, `account:void-entry`, `account:past`, `account:invoice`, `account:void-invoice`, `account:payment-plan`, `account:close-day` | Contabilità |
+| Pagamenti delle compagnie, piani e tariffe | `insurance:collect`, `insurance:plans` | Assicurazioni |
+| Campagne di richiamo, invio messaggi | `recalls:campaign`, `messages:send` | Richiami, Messaggi |
+| Esportare dati in file | `data:export` | Report, Scambio dati, export FHIR e CSV |
+| Listino e tariffe, token API, utenti e gruppi | `tables:fees`, `tables:tokens`, `users:manage` | Tabelle |
+
+Ogni rotta verifica il permesso del modulo e, nello stesso punto, quello della funzione, anche quando dipende dal corpo della richiesta (per esempio la data del movimento o il tipo di storno). L’interfaccia nasconde o disattiva i comandi non consentiti; se un comando viene rifiutato perché il gruppo è cambiato, la pagina invita a ricaricarla. I permessi negati sono registrati nell’audit.
 
 **Scadenza della sessione.** Le sessioni locali e OIDC durano al massimo 8 ore e scadono dopo `OPENDENTAL_SESSION_IDLE_MINUTES` minuti senza richieste (da 5 a 240, predefinito 15). Ogni richiesta rinnova la scadenza; nell’applicazione tasti, clic e tocchi la rinnovano al massimo una volta al minuto. Negli ultimi 2 minuti compare un avviso con **Resta connesso**; alla scadenza si torna alla pagina di accesso con il motivo. `/api/session` riporta `session.idleTimeoutSeconds`, `idleExpiresAt` ed `expiresAt`.
 
@@ -225,10 +263,10 @@ Il server parte in modalità demo locale quando manca una configurazione OIDC. P
 | `reception` | Ricerca e registrazione pazienti, gestione Agenda e Richiami, avvio dei programmi collegati. |
 | `clinico` | Ricerca pazienti, sola lettura Agenda, Cartella clinica, Piani di cura e Documenti, avvio dei programmi collegati. |
 | `contabilita` | Ricerca pazienti, Contabilità, Assicurazioni e Report operativi. |
-| `amministratore` | Gestione del listino prestazioni e consultazione dell’audit tecnico. L’amministrazione identità avviene in Keycloak. |
+| `amministratore` | Tabelle (listino, token API, configurazione), **Utenti e gruppi**, unione di schede duplicate, esportazione dati e consultazione dell’audit tecnico. Password e secondo fattore restano in Keycloak. |
 | `esportazione` | Ricerca pazienti, esportazioni anagrafiche e FHIR senza appuntamenti né prestazioni. Il JSON completo del paziente richiede anche la lettura di Agenda e Cartella. Permesso assegnabile separatamente. |
 
-Una persona può avere più ruoli. Ogni API verifica il permesso lato server. Le richieste di modifica richiedono l’origine HTTPS configurata. L’app usa lo scambio Authorization Code con PKCE e nonce, poi crea un cookie di sessione opaco, sicuro e HttpOnly. La durata è limitata alla scadenza dei token e comunque a otto ore. Le sessioni sono salvate nel database SQLite dell’app e, con un archivio su file, restano valide dopo un riavvio. L’uscita chiude la sessione dell’app. L’SSO del provider può restare attivo. La modifica di un ruolo in Keycloak entra in vigore dopo il successivo accesso o alla scadenza della sessione corrente.
+Una persona può avere più ruoli. Ogni API verifica il permesso lato server. Le richieste di modifica richiedono l’origine HTTPS configurata. L’app usa lo scambio Authorization Code con PKCE e nonce, poi crea un cookie di sessione opaco, sicuro e HttpOnly. La durata è limitata alla scadenza dei token e comunque a otto ore. Le sessioni sono salvate nel database SQLite dell’app e, con un archivio su file, restano valide dopo un riavvio. L’uscita chiude la sessione dell’app. L’SSO del provider può restare attivo. La modifica di un ruolo in Keycloak entra in vigore dopo il successivo accesso o alla scadenza della sessione corrente; le modifiche fatte nell’app (permessi dei gruppi, corrispondenze dei gruppi del provider, disattivazione della persona) valgono subito. I ruoli sono i gruppi predefiniti di **Utenti e gruppi**: ogni funzione ha un permesso proprio, descritto nella sezione precedente.
 
 Configura questi valori nell’ambiente del servizio. Fornisci il segreto del client tramite il gestore dei segreti del servizio.
 

@@ -1,5 +1,6 @@
 import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { can } from './access.mjs';
 import { mountClinicalRecords } from './clinical-records.mjs';
 import { bindDefinitions, definitionColor, definitionLabel } from './definitions.mjs';
 import { mountNoteTemplates } from './clinical-note-templates.mjs';
@@ -453,7 +454,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     }));
     updateTeeth({ syncSelection: syncTooth });
     appendHistory($('#clinical-note-log'), chart.notes, describeNote, entry => {
-      if (entry.validatedAt) return;
+      if (entry.validatedAt || !canWrite || !can('clinical:sign')) return;
       const button = create('button', t('Valida nota'));
       button.type = 'button';
       button.addEventListener('click', () => mutate(noteForm, {
@@ -462,7 +463,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
       return button;
     });
     appendHistory($('#clinical-procedure-log'), chart.procedures, describeProcedure, entry => {
-      if (!canWrite || !(entry.pendingCharge || entry.voidable)) return;
+      if (!canWrite || !can('clinical:void-procedure') || !(entry.pendingCharge || entry.voidable)) return;
       // Annullamento motivato di una prestazione non ancora addebitata, anche se registrata dal completamento della visita.
       const box = create('span', undefined, 'clinical-void');
       const reason = create('input');

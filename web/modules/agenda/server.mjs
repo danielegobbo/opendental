@@ -11,17 +11,19 @@ import { StudioError } from '../studio/store.mjs';
 import { DefinitionError } from '../studio/definitions.mjs';
 import { renderTemplate, templatePlaceholders, TemplateError } from '../recalls/templates.mjs';
 import { MountError } from '../documents/mounts.mjs';
-import { ApiTokenError, apiTokenRoles } from '../auth/api-tokens.mjs';
+import { ApiTokenError } from '../auth/api-tokens.mjs';
+import { AccessError } from '../auth/access.mjs';
+import { createAccessRoutes } from '../auth/routes.mjs';
 import { addDays, dayRange, localDate, today as studioToday } from './public/studio-zone.mjs';
 import { PaymentPlanError } from '../account/payment-plans.mjs';
 import { InvoiceError } from '../account/invoices.mjs';
 import {
   FatturaPaError, documentNumber, fatturaPaFilename, fatturaPaXml, requireStudio, studioFromEnv, transmissionSequence,
 } from '../account/fatturapa.mjs';
-import { createLocalAuth } from '../auth/local.mjs';
+import { createLocalAuth, readAccounts } from '../auth/local.mjs';
 import { createOidcAuth } from '../auth/oidc.mjs';
 import { AuthHttpError, idleTimeoutFrom } from '../auth/session.mjs';
-import { agendaAvailabilityPath, agendaViewsPath, agendaWaitlistPath, apiRule, permissionsFor, procedureCatalogPath, procedureHistoryPath } from '../auth/permissions.mjs';
+import { agendaAvailabilityPath, agendaViewsPath, agendaWaitlistPath, apiRule, missingPermission, permissionsFor, procedureCatalogPath, procedureHistoryPath } from '../auth/permissions.mjs';
 import { normalizeLocale, renderLocalizedPage, requestLocale, translate, translateError } from './public/i18n.mjs';
 import { createAgendaStore } from './store.mjs';
 import { AvailabilityError } from './availability.mjs';
@@ -54,6 +56,9 @@ const staticFiles = new Map([
   ['/i18n.mjs', ['i18n.mjs', 'text/javascript; charset=utf-8']],
   ['/messages-pt.mjs', ['messages-pt.mjs', 'text/javascript; charset=utf-8']],
   ['/login-local.mjs', ['login-local.mjs', 'text/javascript; charset=utf-8']],
+  ['/profile', ['profile.html', 'text/html; charset=utf-8']],
+  ['/profile.mjs', ['profile.mjs', 'text/javascript; charset=utf-8']],
+  ['/users.mjs', ['users.mjs', 'text/javascript; charset=utf-8']],
   ['/access.mjs', ['access.mjs', 'text/javascript; charset=utf-8']],
   ['/access.css', ['access.css', 'text/css; charset=utf-8']],
   ['/agenda.css', ['agenda.css', 'text/css; charset=utf-8']],
@@ -209,6 +214,8 @@ async function parseBody(request, byteLimit = maxBodyBytes) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new HttpError(400, 'La richiesta deve contenere un oggetto JSON.');
   }
+  // Permessi che dipendono dal contenuto (tipo di movimento, data, azione): si controllano prima di consegnarlo.
+  request.authorizeBody?.(body);
   return body;
 }
 
@@ -477,6 +484,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   }
   const communications = createCommunicationRoutes({ store, gateways, reminderSender, webhookSecret, publicOrigin: oidcOrigin?.origin,
     json, parseBody, readBody, audit, rateLimits });
+  const accessRoutes = createAccessRoutes({ store, auth, mode, json, parseBody });
+  // Dati dell'archivio che servono a decidere un permesso (regole in auth/permissions.mjs).
+  const facts = {
+    accountEntry: (patientId, id) => typeof id === 'string' ? store.account.get(patientId).entries.find(entry => entry.id === id) : undefined,
+    householdPaymentDate: (patientId, id) => store.account.householdPayments.dateOf(patientId, id),
+  };
   const reminderChannels = reminderSender ? reminderSender.channels ?? ['sms'] : [];
   const attemptedUser = body => typeof body?.username === 'string'
     ? body.username.replace(/\p{Cc}/gu, '').slice(0, 64) || null : null;
@@ -515,7 +528,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
       if (await communications.handlePublic({ request, response, url, origin, language, auditAvailable })) return;
-      if (method === 'GET' && ['/', '/login', '/confirm-appointment', '/book'].includes(url.pathname)) {
+      if (method === 'GET' && ['/', '/login', '/profile', '/confirm-appointment', '/book'].includes(url.pathname)) {
         const selected = normalizeLocale(url.searchParams.get('lang'));
         if (selected) {
           language = selected;
@@ -529,10 +542,15 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       let user = bearer !== undefined ? store.apiTokens.authenticate(bearer) : auth?.session(request) ?? null;
       const authenticated = Boolean(auth) || bearer !== undefined;
       // Autore delle scritture per lo storico degli appuntamenti (trigger nella stessa transazione).
+      // Gruppi e permessi attuali: una modifica in Tabelle vale dalla richiesta successiva, anche per le sessioni aperte.
+      const access = user && store.access.resolve(user, mode);
+      if (access && !access.active) user = null;
       actorContext.getStore().user = user;
-      const permissions = authenticated
-        ? permissionsFor(user?.roles ?? [])
-        : [...permissionsFor(['reception', 'clinico', 'contabilita', 'esportazione']), 'patients:merge'];
+      // Password provvisoria o verifica in due passaggi da attivare: fino ad allora si apre solo il profilo.
+      const permissions = !authenticated
+        ? [...permissionsFor(['reception', 'clinico', 'contabilita', 'esportazione']), 'patients:merge']
+        : user && !user.setup ? access.permissions : [];
+      const limits = user && !user.setup ? access.limits : {};
       const chairs = store.studio.operatories.list();
       const operatoryIds = chairs.map(chair => chair.id);
       const agendaOperatories = () => chairs.map(({ id, name }, index) => ({ id, name: name || translate(language, 'Poltrona {0}', index + 1) }));
@@ -597,6 +615,16 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         response.end();
         return;
       }
+      if (url.pathname === '/profile' && !(localAuth?.profile && user)) {
+        response.writeHead(303, { Location: auth && !user ? '/login' : '/' });
+        response.end();
+        return;
+      }
+      if (user?.setup && method === 'GET' && url.pathname === '/') {
+        response.writeHead(303, { Location: '/profile' });
+        response.end();
+        return;
+      }
       if (method === 'GET' && staticFiles.has(url.pathname)) {
         const [defaultFile, type] = staticFiles.get(url.pathname);
         const file = localAuth && url.pathname === '/login' ? 'login-local.html' : defaultFile;
@@ -616,8 +644,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const timing = auth?.timing?.(request);
         json(response, 200, {
           mode,
-          user: { name: user?.name ?? translate(language, 'Demo locale'), roles: user?.roles ?? [] },
-          permissions,
+          user: { name: user?.name ?? translate(language, 'Demo locale'), roles: user?.roles ?? [],
+            ...(access?.providerId && { providerId: access.providerId }) },
+          permissions, limits,
+          ...(localAuth?.profile && user && { profile: true }),
+          ...(user?.setup && { setup: user.setup }),
           studio: { timeZone, openingHours: store.studio.settings.get().openingHours },
           ...(timing && { session: {
             idleTimeoutSeconds: timing.idleTimeout / 1000,
@@ -638,11 +669,28 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           targetId: response.auditTarget ?? rule?.targetId ?? null,
           status: response.statusCode,
           ...(response.statusCode < 400 && response.auditChanges && { changes: response.auditChanges }),
+          // Rifiuto per il permesso di una funzione: il registro indica quale mancava.
+          ...(response.auditDenied && { changes: { permesso: [null, response.auditDenied] } }),
         }));
         if (bearer !== undefined && !user) throw new HttpError(401, 'Token API non valido, scaduto o revocato.');
         if (auth && !user) throw new HttpError(401, 'Accedi per continuare.');
-        if (authenticated && (!rule || !permissions.includes(rule.permission))) {
+        if (user?.setup && !rule?.self) {
+          throw new HttpError(403, 'Completa il primo accesso dal Profilo.', { setupRequired: user.setup });
+        }
+        if (rule?.self ? !localAuth?.profile || user.api : authenticated && (!rule || !permissions.includes(rule.permission))) {
           throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        }
+        // Punto unico dei permessi per funzione: quelli fissi della rotta subito, quelli che dipendono dal corpo in parseBody.
+        if (authenticated && rule) {
+          const authorize = requirements => {
+            const missing = missingPermission(requirements, { permissions, limits, today: studioToday(timeZone) });
+            if (!missing) return;
+            response.auditDenied = missing.permission;
+            throw new HttpError(403, missing.days === undefined ? 'Operazione non consentita per il tuo ruolo.'
+              : `Il tuo gruppo può registrare e correggere movimenti fino a ${missing.days} giorni fa.`);
+          };
+          authorize(rule.functions);
+          if (rule.requirements) request.authorizeBody = body => authorize(rule.requirements(body, facts));
         }
         if (method !== 'GET' && !auditAvailable) {
           throw new HttpError(503, 'Il registro degli accessi non è disponibile: le modifiche sono sospese.');
@@ -652,6 +700,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (method !== 'GET' && !user?.api && (auth || headers.origin) && headers.origin !== origin) {
         throw new HttpError(403, 'Origine della richiesta non autorizzata.');
       }
+      if (await accessRoutes.handle({ request, response, url, user })) return;
       if (await communications.handleStaff({ request, response, url, origin, language, user, hasAccounts: Boolean(auth), changesOf: fieldChanges })) return;
       if (/^\/api\/audit(?:\.csv|\/summary|\/verify)?$/.test(url.pathname) && method === 'GET' && auth) {
         const params = url.searchParams;
@@ -707,10 +756,18 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       // Token dei sistemi esterni: creazione (valore mostrato una volta), elenco e revoca, solo per gli amministratori.
       if (url.pathname === '/api/tables/api-tokens') {
         if (!auth || user?.api) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        const tokenGroups = store.access.tokenGroups();
         let created;
         if (method === 'POST') {
           const body = await parseBody(request);
-          created = applyInput(() => store.apiTokens.create(body, user));
+          created = applyInput(() => {
+            // Un token non può avere permessi che chi lo crea non ha, salvo per chi gestisce gli accessi.
+            const chosen = store.access.grantsOf(Array.isArray(body.roles) ? body.roles : [], { api: true });
+            if (!permissions.includes('users:manage') && chosen.permissions.some(id => !permissions.includes(id))) {
+              throw new HttpError(403, 'Non puoi creare un token con permessi che non hai.');
+            }
+            return store.apiTokens.create(body, user, tokenGroups.map(group => group.id));
+          });
           response.auditTarget = created.id;
         } else if (method === 'PATCH') {
           const body = await parseBody(request);
@@ -719,7 +776,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         } else if (method !== 'GET') {
           throw new HttpError(405, 'Metodo non supportato.');
         }
-        json(response, created ? 201 : 200, { tokens: store.apiTokens.list(), roles: apiTokenRoles, ...(created && { created }) });
+        json(response, created ? 201 : 200, { tokens: store.apiTokens.list(), roles: tokenGroups.map(group => group.id),
+          groups: tokenGroups.map(({ id, name, builtin }) => ({ id, name, builtin })), ...(created && { created }) });
         return;
       }
       // Collegamenti a programmi terzi: configurazione in Tabelle (solo con accesso autenticato), avvio dalla scheda.
@@ -1932,6 +1990,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           }
           const needs = [
             Array.isArray(data?.appointments) && data.appointments.length > 0 && 'agenda:write',
+            Array.isArray(data?.appointments) && data.appointments.length > 0 && 'agenda:create',
             Array.isArray(data?.procedures) && data.procedures.length > 0 && 'clinical:write',
             data?.version === 2 && data.importOptions?.includeRecalls === true && 'recalls:write',
           ].filter(Boolean);
@@ -2598,7 +2657,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (error instanceof HttpError || error instanceof AuthHttpError || error instanceof AccountPriceChangedError
         || error instanceof ProcedureCatalogError || error instanceof TreatmentWorkflowError
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
-        || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError
+        || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
@@ -2666,12 +2725,32 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       clientId: process.env.OPENDENTAL_OIDC_CLIENT_ID,
       clientSecret: secretPath ? (await readFile(secretPath, 'utf8')).replace(/\r?\n$/, '') : secret,
       requiredAcr: process.env.OPENDENTAL_OIDC_ACR,
-    }, { idleTimeout, sessionBackend: store.sessions });
+    }, { idleTimeout, sessionBackend: store.sessions, onIdentity: store.access.recordPerson });
   }
   if (mode === 'local') {
-    if (!accountsPath) throw new TypeError('Imposta OPENDENTAL_LOCAL_ACCOUNTS sul file JSON degli account locali.');
-    const accounts = (await readFile(accountsPath, 'utf8')).replace(/^\uFEFF/, '');
-    localAuth = createLocalAuth(JSON.parse(accounts), { idleTimeout, requireMfa: mfaPolicy === 'required', sessionBackend: store.sessions });
+    // Il file serve alla prima apertura; dopo valgono gli utenti di Tabelle › Utenti e gruppi e un file assente o errato
+    // non ferma il server. Per recuperare un account dal file c'è auth/recover-account.mjs.
+    const existing = store.access.hasLocalUsers();
+    if (!accountsPath && !existing) throw new TypeError('Imposta OPENDENTAL_LOCAL_ACCOUNTS sul file JSON degli account locali.');
+    if (accountsPath) {
+      try {
+        const accounts = readAccounts(JSON.parse((await readFile(accountsPath, 'utf8')).replace(/^\uFEFF/, '')));
+        const { imported, ignored } = store.access.importAccounts(accounts);
+        if (imported) {
+          store.audit.add({ actor: 'local-accounts', operation: 'users:import', status: 200,
+            changes: { utenti: [null, accounts.map(account => account.username).join(', ')] } });
+          console.log('Account locali importati dal file: ' + imported);
+        } else if (ignored.length) {
+          console.warn('Account del file non presenti in Utenti e gruppi (non importati): ' + ignored.join(', '));
+        }
+      } catch (error) {
+        if (!existing) throw error;
+        console.warn('File degli account locali non letto, restano validi gli utenti dell’archivio: ' + (error.code ?? error.message));
+      }
+    }
+    localAuth = createLocalAuth(store.access.directory, {
+      idleTimeout, requireMfa: mfaPolicy === 'required', sessionBackend: store.sessions,
+    });
   }
   const keyFrom = async path => path ? (await readFile(path, 'utf8')).trim() : undefined;
   const gateways = {

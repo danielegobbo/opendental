@@ -19,6 +19,7 @@ import { mountExchange } from './exchange.mjs';
 import { mountProgramLinks, mountProgramLinkTable } from './program-links.mjs';
 import { initializeAccess } from './access.mjs';
 import { mountProcedureTables } from './procedure-tables.mjs';
+import { mountUsers } from './users.mjs';
 import { availabilityLabel } from './agenda-availability.mjs';
 import { arrivalLabel, mountAgendaPlanning, renderWeek, weekStart } from './agenda-planning.mjs';
 import { mountSavedViews } from './agenda-views.mjs';
@@ -141,6 +142,11 @@ async function request(path, { method = 'GET', body } = {}) {
   const data = await response.json().catch(() => null);
   if (response.status === 401 && accessMode !== 'demo') window.location.replace('/login?expired=session');
   else if (accessMode !== 'demo') noteContact();
+  // Un rifiuto inatteso può dipendere da una modifica del gruppo in Tabelle: la pagina lo segnala.
+  if (response.status === 403 && accessMode !== 'demo' && data && !data.setupRequired) {
+    const current = await fetch('/api/session').then(reply => reply.ok ? reply.json() : null).catch(() => null);
+    if (current && current.permissions.join() !== [...allowed].join()) data.error += ' ' + t('I permessi del tuo gruppo sono cambiati: ricarica la pagina.');
+  }
   if (!response.ok || !data) {
     const error = new Error(data?.error || t('Risposta non disponibile. Riprova.'));
     error.status = response.status;
@@ -170,12 +176,13 @@ function appointmentActions(appointment) {
   const history = [t('Storico'), 'history'];
   const actions = [];
   if (appointment.status === 'completed') return [history];
-  if (appointment.unscheduled && allowed.has('agenda:write')) actions.push([t('Riprogramma'), 'reschedule']);
+  if (appointment.unscheduled && allowed.has('agenda:write') && allowed.has('agenda:create')) actions.push([t('Riprogramma'), 'reschedule']);
   if (appointment.status === 'scheduled') {
     actions.push([t('Conferma'), 'confirmation']);
     if (appointment.patientId && allowed.has('workflow:write')) actions.push([t('Prestazioni appuntamento'), 'treatment']);
     if (allowed.has('agenda:write')) {
-      actions.push([t('Modifica'), 'move'], [t('Cerca un altro orario'), 'alternatives'], [t('Annulla'), 'cancel']);
+      if (allowed.has('agenda:edit')) actions.push([t('Modifica'), 'move'], [t('Cerca un altro orario'), 'alternatives']);
+      if (allowed.has('agenda:break')) actions.push([t('Annulla'), 'cancel']);
       if (appointment.arrivalStatus === 'arrived') actions.push([t('Fai accomodare'), 'arrival-seated']);
       else if (appointment.arrivalStatus === 'seated') actions.push([t('Registra uscita'), 'arrival-left'], [t('Riporta in attesa'), 'arrival-arrived']);
       else if (appointment.arrivalStatus === 'left') actions.push([t('Riporta in poltrona'), 'arrival-seated']);
@@ -187,7 +194,7 @@ function appointmentActions(appointment) {
     }
   }
   actions.push(history);
-  if (allowed.has('agenda:write')) actions.push([t('Elimina'), 'delete']);
+  if (allowed.has('agenda:write') && allowed.has('agenda:delete')) actions.push([t('Elimina'), 'delete']);
   return actions;
 }
 
@@ -227,7 +234,7 @@ function renderList(appointments) {
 }
 
 function updateCreateButton() {
-  createButton.disabled = !allowed.has('agenda:write') || !selectedPatient || Boolean(selectedPatient.archivedAt)
+  createButton.disabled = !allowed.has('agenda:write') || !allowed.has('agenda:create') || !selectedPatient || Boolean(selectedPatient.archivedAt)
     || !appointments || operatories.length === 0;
 }
 
@@ -268,7 +275,7 @@ function renderAgenda() {
     return item;
   }));
   if (view === 'grid') {
-    const editable = allowed.has('agenda:write');
+    const editable = allowed.has('agenda:write') && allowed.has('agenda:create');
     renderAgendaGrid(grid, {
       appointments: shown, operatories: visibleChairs, providers, windows: visibleWindows, appointmentTypes,
       date: lastDate, actionsFor: appointmentActions, onAction: openDialog, openingHours,
@@ -659,6 +666,7 @@ const modules = {
         onAvailabilityChange: () => { if (allowed.has('agenda:read')) loadAgenda(lastDate); },
       });
       mountProgramLinkTable({ ...options, onChanged: () => programLinks?.refresh() });
+      if (allowed.has('users:manage')) mountUsers({ request, container: options.container });
       return panel;
     },
   },
@@ -809,6 +817,7 @@ async function startAgenda(session) {
   openingHours = session.studio?.openingHours;
   lastDate = studioToday();
   allowed = new Set(session.permissions);
+  document.body.classList.toggle('no-data-export', !allowed.has('data:export'));
   accessMode = session.mode;
   watchSession(session.session);
   // Le schermate leggono le voci dalle Definizioni: si caricano prima di costruire i moduli.
@@ -823,7 +832,7 @@ async function startAgenda(session) {
   document.querySelector('.demo').hidden = session.mode === 'oidc';
   document.querySelector('#patient-panel').hidden = !allowed.has('patients:read');
   document.querySelector('#new-patient').hidden = !allowed.has('patients:write');
-  createButton.hidden = !allowed.has('agenda:write');
+  createButton.hidden = !allowed.has('agenda:write') || !allowed.has('agenda:create');
   const available = [];
   for (const [name, module] of Object.entries(modules)) {
     const canOpen = allowed.has(name + ':read');
@@ -921,8 +930,8 @@ async function startAgenda(session) {
   document.querySelector('#arrivals-open').addEventListener('click',
     () => planning.openArrivals(lastDate, allowed.has('agenda:write')));
   const onlineRequests = document.querySelector('#online-requests-open');
-  onlineRequests.hidden = !allowed.has('agenda:write');
-  if (allowed.has('agenda:write')) {
+  onlineRequests.hidden = !allowed.has('agenda:write') || !allowed.has('agenda:online');
+  if (allowed.has('agenda:write') && allowed.has('agenda:online')) {
     mountOnlineRequests({
       dialog: document.querySelector('#online-requests-dialog'), opener: onlineRequests, request,
       canWrite: true, canRegister: allowed.has('patients:write'), resources: () => ({ providers, operatories }),

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Profilo | OpenDental Web</title>
+  <link rel="stylesheet" href="/access.css">
+  <script type="module" src="/profile.mjs"></script>
+</head>
+<body class="access-login">
+  <main class="access-login-card access-profile-card">
+    <div class="access-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+    <h1>Profilo</h1>
+    <p data-who></p>
+    <p class="local-login-feedback" data-setup role="alert" hidden></p>
+    <p class="profile-feedback" data-feedback role="status"></p>
+    <form class="local-login-form" data-password-form>
+      <h2>Cambia password</h2>
+      <label for="current-password">Password attuale</label>
+      <input id="current-password" name="currentPassword" type="password" autocomplete="current-password" maxlength="256" required>
+      <label for="new-password">Nuova password</label>
+      <input id="new-password" name="newPassword" type="password" autocomplete="new-password" minlength="15" maxlength="256" required>
+      <label for="repeat-password">Ripeti la nuova password</label>
+      <input id="repeat-password" name="repeatPassword" type="password" autocomplete="new-password" minlength="15" maxlength="256" required>
+      <p class="local-login-hint">Almeno 15 caratteri, senza il nome utente. Le altre sessioni verranno chiuse.</p>
+      <button class="access-login-link" type="submit">Cambia password</button>
+    </form>
+    <form class="local-login-form" data-totp-form>
+      <h2>Verifica in due passaggi</h2>
+      <p data-totp-state></p>
+      <label for="totp-password">Password attuale</label>
+      <input id="totp-password" name="currentPassword" type="password" autocomplete="current-password" maxlength="256" required>
+      <div class="local-login-code" data-current-code hidden>
+        <label for="totp-current">Codice attuale</label>
+        <input id="totp-current" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6">
+      </div>
+      <button class="access-login-link" type="submit" data-totp-start>Attiva la verifica</button>
+      <button type="button" data-totp-disable hidden>Disattiva la verifica</button>
+    </form>
+    <form class="local-login-form" data-confirm-form hidden>
+      <p>Aggiungi questa chiave all’app di autenticazione, poi inserisci il codice che mostra.</p>
+      <label for="totp-secret">Chiave</label>
+      <input id="totp-secret" data-secret readonly spellcheck="false">
+      <label for="totp-uri">Indirizzo per l’app</label>
+      <input id="totp-uri" data-uri readonly spellcheck="false">
+      <label for="totp-code">Codice di verifica</label>
+      <input id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+      <button class="access-login-link" type="submit">Conferma</button>
+    </form>
+    <div class="profile-actions">
+      <button type="button" data-close-sessions>Chiudi le altre sessioni</button>
+      <a href="/" data-back>Torna all’agenda</a>
+    </div>
+    <div data-language-picker></div>
+  </main>
+</body>
+</html>

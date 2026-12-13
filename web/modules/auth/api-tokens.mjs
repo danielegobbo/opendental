@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 
 // Token per i sistemi esterni: l'archivio conserva solo l'impronta SHA-256, il valore si mostra una volta alla creazione.
-// I ruoli sono quelli operativi; l'amministrazione resta riservata agli utenti.
+// I gruppi ammessi li indica il chiamante; l'amministrazione resta riservata agli utenti.
 export const apiTokenRoles = ['reception', 'clinico', 'contabilita', 'esportazione'];
 export const apiTokenPattern = /^odw_[A-Za-z0-9_-]{43}$/;
 const digest = token => createHash('sha256').update(token).digest('hex');
@@ -38,12 +38,12 @@ export function attachApiTokens(db) {
 
   return {
     list: () => all.all().map(publicRow),
-    create({ name, roles, days = 90 } = {}, actor) {
+    create({ name, roles, days = 90 } = {}, actor, allowed = apiTokenRoles) {
       if (typeof name !== 'string' || !name.trim() || name.trim().length > 60 || /\p{Cc}/u.test(name)) {
         throw new TypeError('Indica il nome del sistema esterno, fino a 60 caratteri.');
       }
-      if (!Array.isArray(roles) || !roles.length || roles.some(role => !apiTokenRoles.includes(role)) || new Set(roles).size !== roles.length) {
-        throw new TypeError('Scegli almeno un ruolo tra reception, clinico, contabilita ed esportazione.');
+      if (!Array.isArray(roles) || !roles.length || roles.some(role => !allowed.includes(role)) || new Set(roles).size !== roles.length) {
+        throw new TypeError('Scegli almeno un gruppo senza permessi di amministrazione.');
       }
       if (!Number.isSafeInteger(days) || days < 1 || days > 365) throw new TypeError('La validità va da 1 a 365 giorni.');
       const now = new Date();

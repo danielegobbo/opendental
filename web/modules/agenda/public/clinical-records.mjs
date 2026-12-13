@@ -1,5 +1,6 @@
 import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { can } from './access.mjs';
 
 const permanentTeeth = [
   '18', '17', '16', '15', '14', '13', '12', '11', '21', '22', '23', '24', '25', '26', '27', '28',
@@ -314,6 +315,7 @@ export function mountClinicalRecords({ request, container, onProblemsChange }) {
       reason.placeholder = t('Motivo dell’annullamento');
       reason.setAttribute('aria-label', t('Motivo dell’annullamento'));
       const cancel = create('button', t('Annulla prescrizione'));
+      cancel.hidden = reason.hidden = !can('clinical:prescribe');
       cancel.type = 'button';
       cancel.addEventListener('click', () => {
         if (!reason.value.trim()) {

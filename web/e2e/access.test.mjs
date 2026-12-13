@@ -63,3 +63,68 @@ test('two-step login and idle expiry: code after password, warning, stay connect
   assert.equal((await page.request.get('/api/session')).status(), 401);
   assert.deepEqual(errors, []);
 });
+
+test('users and groups: the administrator creates a group and a user, who changes the provisional password at first login', async context => {
+  const password = randomBytes(18).toString('base64url');
+  const provisional = 'Provvisoria-' + randomBytes(9).toString('base64url');
+  const chosen = 'Scelta-' + randomBytes(12).toString('base64url');
+  const { page, api, errors } = await startDemo(context, async store => {
+    store.access.importAccounts([{
+      username: 'e2e-admin', name: 'Admin E2E', roles: ['amministratore', 'reception'], passwordHash: await hashLocalPassword(password), totpSecret: null,
+    }]);
+    return { localAuth: createLocalAuth(store.access.directory, { requireMfa: false, sessionBackend: store.sessions }) };
+  });
+  const login = async (username, secret) => {
+    await page.goto('/login');
+    await page.getByLabel('Nome utente').fill(username);
+    await page.getByLabel('Password').fill(secret);
+    await page.getByRole('button', { name: 'Accedi' }).click();
+  };
+  await login('e2e-admin', password);
+  await page.waitForURL(url => url.pathname === '/');
+  await api('/api/patients', { method: 'POST', body: { firstName: 'Ugo', lastName: 'Permessi', birthDate: '1980-01-01', phone: '5550101' } });
+
+  await page.locator('#tables-module').click();
+  const panel = page.locator('#access-users');
+  await panel.locator('summary').click();
+  await panel.locator('[data-users] tr').filter({ hasText: 'Admin E2E (tu)' }).waitFor();
+  // Gruppo personalizzato: solo consultazione di pazienti e agenda.
+  await panel.locator('[data-group-form] input[name="name"]').fill('Solo consultazione');
+  await panel.locator('[data-permissions] input[value="patients:read"]').check();
+  await panel.locator('[data-permissions] input[value="agenda:read"]').check();
+  await panel.locator('[data-group-form] button[type="submit"]').click();
+  await panel.getByText('Gruppo salvato.').waitFor();
+  await panel.locator('[data-groups-list] li').filter({ hasText: 'Solo consultazione · 2 permessi' }).waitFor();
+
+  await panel.locator('[data-user-form] input[name="username"]').fill('e2e-lettura');
+  await panel.locator('[data-user-form] input[name="name"]').fill('Lettura E2E');
+  await panel.locator('[data-groups]').getByLabel('Solo consultazione').check();
+  await panel.locator('[data-user-form] input[name="password"]').fill(provisional);
+  await panel.locator('[data-user-form] button[type="submit"]').click();
+  await panel.getByText('Utente creato. Comunica la password provvisoria di persona.').waitFor();
+  await panel.locator('[data-users] tr').filter({ hasText: 'Lettura E2E' }).filter({ hasText: 'Password provvisoria' }).waitFor();
+  // Ultimo amministratore: il proprio account non ha i comandi per disattivarsi.
+  assert.equal(await panel.locator('[data-users] tr').filter({ hasText: 'Admin E2E (tu)' }).getByRole('button', { name: /Disattiva/ }).count(), 0);
+  const audit = await api('/api/audit?limit=50');
+  assert.doesNotMatch(JSON.stringify(audit), new RegExp(provisional));
+
+  await page.getByRole('button', { name: 'Esci' }).click();
+  await page.waitForURL('**/login**');
+  await login('e2e-lettura', provisional);
+  // Primo accesso: solo il Profilo, finché la password provvisoria non è cambiata.
+  await page.waitForURL(url => url.pathname === '/profile');
+  await page.getByText('Stai usando una password provvisoria: scegline una nuova per continuare.').waitFor();
+  assert.equal((await page.request.get('/api/patients?q=Ugo')).status(), 403);
+  await page.getByLabel('Password attuale').first().fill(provisional);
+  await page.getByLabel('Nuova password', { exact: true }).fill(chosen);
+  await page.getByLabel('Ripeti la nuova password').fill(chosen);
+  await page.getByRole('button', { name: 'Cambia password' }).click();
+  await page.waitForURL(url => url.pathname === '/');
+  await page.getByText('Lettura E2E').first().waitFor();
+  // Comandi senza permesso nascosti: niente nuovo appuntamento né Tabelle.
+  await page.locator('#agenda-module').waitFor();
+  assert.equal(await page.locator('#new-appointment').isVisible(), false);
+  assert.equal(await page.locator('#tables-module').isVisible(), false);
+  assert.equal((await page.request.get('/api/tables/users')).status(), 403);
+  assert.deepEqual(errors, []);
+});

@@ -1,5 +1,6 @@
 import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { can } from './access.mjs';
 import { mountAccountOperations } from './account-operations.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
@@ -223,6 +224,8 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
   const form = find('account-form');
   const fields = form.querySelector('fieldset');
   const kindInput = find('account-kind');
+  // Rettifiche e rimborsi richiedono un permesso proprio.
+  if (!can('account:adjust')) for (const option of kindInput.querySelectorAll('option[value="adjustment"], option[value="refund"]')) option.remove();
   const amountInput = find('account-amount');
   const dateInput = find('account-date');
   const procedureInput = find('account-procedure');
@@ -317,7 +320,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       row.append(cell('p', t('Quote: {0}', payment.shares.map(share => share.patientName + ' ' + formatAmount(share.amountCents)).join(', ')), 'account-meta'));
       if (payment.reversedAt) {
         row.append(cell('p', t('Stornato il {0}: {1}', dateLabel(payment.reverseDate), payment.reverseReason), 'account-meta'));
-      } else if (canWrite) {
+      } else if (canWrite && can('account:void-payment')) {
         const reason = document.createElement('input');
         reason.maxLength = 300;
         reason.setAttribute('aria-label', t('Motivo dello storno di {0}', payment.number));
@@ -533,7 +536,9 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       receipt.addEventListener('click', () => printReceipt(entry));
       actions.append(receipt);
     }
-    if (!entry.reversesId && !entry.reversedBy) {
+    // Annullare un pagamento e stornare gli altri movimenti sono permessi distinti.
+    const reversible = can(entry.kind === 'payment' && !entry.subtype ? 'account:void-payment' : 'account:void-entry');
+    if (!entry.reversesId && !entry.reversedBy && reversible) {
       const reverse = cell('button', t('Storna'));
       reverse.type = 'button';
       reverse.addEventListener('click', () => {
@@ -580,7 +585,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     planFeedback.hidden = !message;
   }
   function renderPlans(plans) {
-    find('account-plan-form').hidden = plans.some(plan => plan.status === 'active');
+    find('account-plan-form').hidden = !can('account:payment-plan') || plans.some(plan => plan.status === 'active');
     find('account-plans').replaceChildren(...plans.map(plan => {
       const box = document.createElement('div');
       box.className = 'account-plan';
@@ -597,7 +602,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
         table.append(row);
       }
       box.append(table);
-      if (plan.status === 'active') {
+      if (plan.status === 'active' && can('account:payment-plan')) {
         const close = cell('button', t('Chiudi piano'));
         close.type = 'button';
         close.addEventListener('click', () => planRequest('/' + plan.id, { method: 'PATCH', body: { version: plan.version } }, t('Piano chiuso.')));
@@ -695,7 +700,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       item.append(label);
       return item;
     }));
-    find('account-invoice-form').hidden = invoiceable.length === 0;
+    find('account-invoice-form').hidden = !can('account:invoice') || invoiceable.length === 0;
     find('account-invoices').replaceChildren(...invoices.map(invoice => {
       const item = document.createElement('li');
       if (invoice.voidedAt) item.classList.add('account-invoice-void');
@@ -709,7 +714,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       xml.type = 'button';
       xml.addEventListener('click', () => downloadFatturaPa(invoice));
       item.append(print, xml);
-      if (!invoice.voidedAt) {
+      if (!invoice.voidedAt && can('account:void-invoice')) {
         const reason = cell('input');
         reason.maxLength = 300;
         reason.placeholder = t('Motivo dell’annullamento');

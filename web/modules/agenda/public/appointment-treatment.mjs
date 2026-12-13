@@ -1,4 +1,5 @@
 import { t } from './i18n.mjs';
+import { can } from './access.mjs';
 
 export function mountAppointmentTreatment({ dialog, request, onChanged }) {
   const patient = dialog.querySelector('#visit-treatment-patient');
@@ -36,7 +37,8 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
     lines.disabled = busy || !open || !linked;
     save.disabled = busy || !open || (plan.value || null) === detail?.planId;
     const planned = linked ? selectedPositions().length : 0;
-    complete.disabled = busy || !open || planned + extras.length === 0;
+    complete.hidden = !can('workflow:complete');
+    complete.disabled = busy || !open || planned + extras.length === 0 || complete.hidden;
     extrasBox.disabled = busy || !open || !detail?.catalog?.length;
     add.disabled = extrasBox.disabled || !code.value;
     close.disabled = busy;
