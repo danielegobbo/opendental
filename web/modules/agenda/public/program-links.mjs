@@ -102,7 +102,7 @@ export function mountProgramLinkTable({ request, container, onChanged = () => {}
   details.innerHTML = translateMarkup(`
     <summary>Collegamenti a programmi</summary>
     <p class="muted">Avviano programmi di imaging, telecamere intraorali o altri gestionali passando i dati del paziente aperto.</p>
-    <form id="program-links-form" class="clinical-fields">
+    <form id="program-links-form" class="clinical-fields" hidden>
       <label>Nome <input name="name" maxlength="60" required></label>
       <label>Tipo <select name="kind"></select></label>
       <label>Modello <textarea name="template" rows="3" maxlength="8000" required spellcheck="false"></textarea></label>
@@ -169,6 +169,7 @@ export function mountProgramLinkTable({ request, container, onChanged = () => {}
         return label;
       }));
       edit();
+      form.hidden = false;
     }
     $('#program-links-placeholders').textContent = t('Segnaposto: {0}.', data.placeholders.map(name => '{' + name + '}').join(', '));
     $('#program-links-schemes').textContent = data.allowedSchemes.length
