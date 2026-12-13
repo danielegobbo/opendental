@@ -152,3 +152,16 @@ dialog.documents-preview { width: min(52rem, calc(100% - 1.5rem)); }
 .documents-mount-cell:has(img[style*="hidden"]) { background: linear-gradient(#222, #222) top / 100% 6.5rem no-repeat; }
 .documents-mount-cell select { max-width: 100%; color: #111; background: #fff; }
 .documents-mount-cell { align-content: start; }
+
+/* Fotocamera intraorale e coda delle immagini dai dispositivi. */
+.documents-camera { margin: .6rem 0; border: 1px solid var(--documents-border); border-radius: .55rem; padding: .5rem .6rem; }
+.documents-camera summary, .documents-captures summary { cursor: pointer; font-weight: 600; }
+.documents-camera-video { display: block; width: 100%; max-width: 32rem; margin-top: .5rem; border-radius: .4rem; background: #111; }
+.documents-camera-thumbnail { width: 5rem; height: auto; border-radius: .3rem; }
+.documents-captures { border: 1px solid var(--documents-border); border-radius: .55rem; padding: .5rem .7rem; }
+.documents-captures-waiting summary { color: var(--accent, #9a4b00); }
+.documents-devices { margin: .5rem 0; padding-left: 1.1rem; font-size: .82rem; }
+.documents-capture { align-items: flex-start; }
+.documents-capture-preview { width: 7rem; height: auto; border-radius: .3rem; background: #111; }
+.documents-capture-form { flex: 1 1 100%; }
+.documents-capture-form input[name="reason"] { min-width: 12rem; }

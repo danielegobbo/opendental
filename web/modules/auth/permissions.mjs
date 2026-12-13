@@ -100,6 +100,8 @@ const resourceRules = [
   [new RegExp(patient + '/account/household-payments(?:/' + id + '/reverse)?$'), 'account'],
   [new RegExp(patient + '/documents(?:/' + id + '|/consents|/mounts(?:/' + id + ')?)?$'), 'documents'],
   [new RegExp(patient + '/letters$'), 'documents'],
+  // Immagini ricevute dai dispositivi e non ancora abbinate a un paziente.
+  [new RegExp('^/api/documents/captures(?:/scan|/' + id + ')?$'), 'documents'],
   [new RegExp('^/api/recalls(?:/communications|/campaign)?$|' + patient + '/(?:recalls(?:/' + id + ')?|communications)$'), 'recalls'],
   [/^\/api\/insurance\/(?:claims|remittance|carriers|plans|tariffs)$/, 'insurance'],
   [new RegExp(patient + '/insurance(?:/estimate|/coordinated-estimate|/claims(?:/' + id + ')?|/' + id + ')?$'), 'insurance'],

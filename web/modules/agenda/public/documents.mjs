@@ -1,5 +1,6 @@
 import { today as studioToday } from './studio-zone.mjs';
 import { bindDefinitions, definitionLabel, definitionOptions } from './definitions.mjs';
+import { mountCamera, mountCaptureQueue } from './captures.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
 import { zonedFormat } from './studio-zone.mjs';
@@ -81,6 +82,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     </header>
     <p id="documents-state" class="documents-state" role="status">Seleziona un paziente per consultare i file.</p>
     <button id="documents-retry" type="button" hidden>Riprova</button>
+    <details id="documents-captures" class="documents-consents documents-captures"></details>
     <div id="documents-workspace" class="documents-workspace" hidden>
       <form id="documents-form" class="documents-upload">
         <h3>Acquisisci allegati</h3>
@@ -89,6 +91,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
           <input id="documents-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.dcm,.dicom,application/pdf,image/png,image/jpeg,application/dicom"
             aria-describedby="documents-upload-hint" multiple>
         </label>
+        <details id="documents-camera" class="documents-camera"></details>
         <fieldset id="documents-queue" hidden>
           <legend>Allegati da acquisire</legend>
           <div id="documents-queue-entries"></div>
@@ -251,6 +254,24 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   const closePreview = $('#documents-preview-close');
   const filters = $('#documents-filters');
   const editForm = editor.querySelector('form');
+  const camera = mountCamera({
+    container: $('#documents-camera'),
+    isActive: () => Boolean(selected) && !container.hidden && !saving,
+    onShot: (file, thumbnail) => Boolean(selected) && !saving && stageFiles([file], { folder: 'foto', acquiredOn: studioToday(), thumbnail }),
+  });
+  const captureQueue = mountCaptureQueue({
+    request, container: $('#documents-captures'), canEdit, current: () => selected,
+    onAssigned: async patientId => {
+      if (patientId !== selected?.id || workspace.hidden) return;
+      const token = generation;
+      try {
+        const { documents } = await request(listUrl());
+        if (token === generation) render(documents);
+      } catch (error) {
+        if (token === generation) feedback(uploadFeedback, error.message, true);
+      }
+    },
+  });
   const editFolder = bindDefinitions(editForm.elements.folder, 'document-folder');
   bindDefinitions(filters.querySelector('[name="folder"]'), 'document-folder', { includeInactive: true });
   const editFeedback = editor.querySelector('[role="status"]');
@@ -695,7 +716,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     upload.disabled = saving || pending.size === 0;
   }
 
-  function stageFile(file, details) {
+  function stageFile(file, details, { folder: initialFolder = 'altro', acquiredOn = '', thumbnail = null } = {}) {
     const row = element('div', undefined, 'documents-queue-entry');
     row.innerHTML = translateMarkup(`
       <div class="documents-queue-head"><strong></strong><button type="button">Rimuovi</button></div>
@@ -708,8 +729,11 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     row.querySelector('strong').textContent = file.name + ' · ' + formatSize(file.size);
     const folder = row.querySelector('[name="folder"]');
     folder.append(...definitionOptions('document-folder'));
-    folder.value = 'altro';
-    row.querySelector('[name="acquiredOn"]').max = studioToday();
+    folder.value = [...folder.options].some(option => option.value === initialFolder) ? initialFolder : 'altro';
+    const acquired = row.querySelector('[name="acquiredOn"]');
+    acquired.max = studioToday();
+    acquired.value = acquiredOn;
+    if (thumbnail) row.querySelector('.documents-queue-head').prepend(thumbnail);
     const remove = row.querySelector('button');
     remove.setAttribute('aria-label', t('Rimuovi {0}', file.name));
     remove.addEventListener('click', () => {
@@ -723,9 +747,37 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     entries.append(row);
   }
 
+  // Controlla i limiti dell'acquisizione e aggiunge i file agli allegati da acquisire. Restituisce true se aggiunti.
+  function stageFiles(files, options) {
+    feedback(uploadFeedback);
+    try {
+      if (pending.size + files.length > maxBatchFiles) throw new Error(t('Seleziona da 1 a 10 allegati per acquisizione.'));
+      const currentBytes = [...pending.values()].reduce((sum, { file }) => sum + file.size, 0);
+      if (files.reduce((sum, file) => sum + file.size, currentBytes) > maxBatchBytes) {
+        throw new Error(t('L’acquisizione supera il limite complessivo di 10 MiB.'));
+      }
+      const batch = files.map(file => {
+        try {
+          return { file, details: detailsFor(file) };
+        } catch (error) {
+          throw new Error(file.name + ': ' + error.message);
+        }
+      });
+      for (const { file, details } of batch) stageFile(file, details, options);
+      updateQueue();
+      return true;
+    } catch (error) {
+      feedback(uploadFeedback, error.message, true);
+      return false;
+    }
+  }
+
   async function select(patient, { force = false } = {}) {
+    captureQueue.refresh();
     if (!force && patient?.id === selected?.id) return;
     const token = ++generation;
+    camera.stop();
+    camera.reset();
     selected = patient;
     saving = false;
     editSaving = false;
@@ -893,25 +945,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     feedback(uploadFeedback);
     const files = [...input.files];
     input.value = '';
-    if (!files.length) return;
-    try {
-      if (pending.size + files.length > maxBatchFiles) throw new Error(t('Seleziona da 1 a 10 allegati per acquisizione.'));
-      const currentBytes = [...pending.values()].reduce((sum, { file }) => sum + file.size, 0);
-      if (files.reduce((sum, file) => sum + file.size, currentBytes) > maxBatchBytes) {
-        throw new Error(t('L’acquisizione supera il limite complessivo di 10 MiB.'));
-      }
-      const batch = files.map(file => {
-        try {
-          return { file, details: detailsFor(file) };
-        } catch (error) {
-          throw new Error(file.name + ': ' + error.message);
-        }
-      });
-      for (const { file, details } of batch) stageFile(file, details);
-      updateQueue();
-    } catch (error) {
-      feedback(uploadFeedback, error.message, true);
-    }
+    if (files.length) stageFiles(files);
   });
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -1105,6 +1139,8 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     }
   });
   form.hidden = !canEdit;
+  // Fotocamera e coda dei dispositivi: la fotocamera si spegne quando il modulo viene nascosto.
+  new MutationObserver(() => { if (container.hidden) camera.stop(); }).observe(container, { attributes: true, attributeFilter: ['hidden'] });
   editClose.addEventListener('click', () => editor.close());
   editor.addEventListener('cancel', event => { if (editSaving) event.preventDefault(); });
   editForm.addEventListener('submit', async event => {

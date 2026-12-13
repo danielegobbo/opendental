@@ -7,15 +7,17 @@ import { today as studioToday } from '../modules/agenda/public/studio-zone.mjs';
 // Avvia la demo in memoria e un Chrome senza interfaccia. Usa il Chrome installato (canale 'chrome')
 // oppure l'eseguibile indicato in OPENDENTAL_E2E_BROWSER. serverOptions può anche essere una funzione dell'archivio,
 // per usare gli utenti di Tabelle › Utenti e gruppi (store.access.directory).
-export async function startDemo(context, serverOptions = {}) {
+// Le opzioni del browser consentono di usare fotocamera e autorizzazioni simulate nei test.
+export async function startDemo(context, serverOptions = {}, { args = [], permissions = [] } = {}) {
   const store = createAgendaStore();
   const server = createAgendaServer(store, typeof serverOptions === 'function' ? await serverOptions(store) : serverOptions);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
   const executablePath = process.env.OPENDENTAL_E2E_BROWSER;
-  const browser = await chromium.launch({ headless: process.env.OPENDENTAL_E2E_HEADED !== '1', ...(executablePath ? { executablePath } : { channel: 'chrome' }) });
-  const browserContext = await browser.newContext({ baseURL: origin, locale: 'it-IT', timezoneId: 'UTC', acceptDownloads: true });
+  const browser = await chromium.launch({ headless: process.env.OPENDENTAL_E2E_HEADED !== '1', args,
+    ...(executablePath ? { executablePath } : { channel: 'chrome' }) });
+  const browserContext = await browser.newContext({ baseURL: origin, locale: 'it-IT', timezoneId: 'UTC', acceptDownloads: true, permissions });
   const page = await browserContext.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));

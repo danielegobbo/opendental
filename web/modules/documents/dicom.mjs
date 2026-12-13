@@ -6,6 +6,10 @@ const imageTags = new Set([
   0x00280101, 0x00280102, 0x00280103, 0x00281050, 0x00281051, 0x00281052, 0x00281053,
 ]);
 
+export const implicitLittleEndian = '1.2.840.10008.1.2';
+export const explicitLittleEndian = '1.2.840.10008.1.2.1';
+export const transferSyntaxes = [explicitLittleEndian, implicitLittleEndian];
+
 function invalid() {
   throw new TypeError('Il file DICOM è incompleto o non valido.');
 }
@@ -51,7 +55,8 @@ function pngChunk(type, value) {
   return chunk;
 }
 
-export function dicomPreview(data) {
+// Apre un file DICOM Part 10: verifica il prefisso, legge la sintassi di trasferimento e la posizione dei dati.
+function openFile(data) {
   if (data.toString('ascii', 128, 132) !== 'DICM') invalid();
   let offset = 132;
   let syntax;
@@ -62,8 +67,13 @@ export function dicomPreview(data) {
     offset = end;
   }
   if (!syntax) invalid();
-  if (syntax !== '1.2.840.10008.1.2' && syntax !== '1.2.840.10008.1.2.1') unsupported();
-  const explicit = syntax.endsWith('.2.1');
+  if (!transferSyntaxes.includes(syntax)) unsupported();
+  return { offset, explicit: syntax === explicitLittleEndian };
+}
+
+// Legge gli elementi richiesti fino ai pixel; le sequenze vengono saltate.
+function readValues(data, wanted) {
+  let { offset, explicit } = openFile(data);
   const values = new Map();
   let pixels;
   while (offset < data.length) {
@@ -73,12 +83,48 @@ export function dicomPreview(data) {
       pixels = data.subarray(value, end);
       break;
     }
-    if (imageTags.has(tag)) {
+    if (wanted.has(tag)) {
       if (length === 0xffffffff || values.has(tag)) invalid();
       values.set(tag, data.subarray(value, end));
     }
     offset = length === 0xffffffff ? skipUndefined(data, value, explicit, 0xfffee0dd) : end;
   }
+  return { values, pixels };
+}
+
+const identityTags = new Map([
+  [0x00080005, 'charset'], [0x00080016, 'sopClass'], [0x00080018, 'sopInstance'], [0x00080020, 'studyDate'],
+  [0x00080022, 'acquisitionDate'], [0x00080060, 'modality'], [0x00100010, 'patientName'], [0x00100020, 'patientId'], [0x00100030, 'birthDate'],
+]);
+const identitySet = new Set(identityTags.keys());
+const isoDate = value => {
+  const [, year, month, day] = /^(\d{4})[.]?(\d{2})[.]?(\d{2})$/.exec(value) ?? [];
+  if (!year) return '';
+  const date = year + '-' + month + '-' + day;
+  const time = Date.parse(date + 'T00:00:00Z');
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date ? date : '';
+};
+
+// Dati identificativi dell'oggetto: classe e istanza SOP, date e paziente come indicati dal dispositivo.
+// Caratteri: UTF-8 se dichiarato (ISO_IR 192), altrimenti ISO 8859-1, che comprende l'ASCII predefinito.
+export function dicomIdentity(data) {
+  const { values } = readValues(data, identitySet);
+  const raw = {};
+  for (const [tag, name] of identityTags) raw[name] = values.get(tag);
+  const encoding = /ISO_IR 192/.test(raw.charset?.toString('latin1') ?? '') ? 'utf8' : 'latin1';
+  const text = name => (raw[name]?.toString(encoding) ?? '').replace(/\0+$/, '').replace(/[\p{Cc}\p{Bidi_Control}]/gu, ' ').trim();
+  // Nome DICOM (PN): gruppo alfabetico, componenti cognome^nome^secondo nome.
+  const [lastName = '', firstName = '', middleName = ''] = text('patientName').split('=')[0].split('^').map(part => part.trim());
+  return {
+    sopClass: text('sopClass'), sopInstance: text('sopInstance'), modality: text('modality').slice(0, 16),
+    acquiredOn: isoDate(text('acquisitionDate')) || isoDate(text('studyDate')),
+    patientId: text('patientId').slice(0, 64), lastName: lastName.slice(0, 64), firstName: firstName.slice(0, 64), middleName: middleName.slice(0, 64),
+    birthDate: isoDate(text('birthDate')),
+  };
+}
+
+export function dicomPreview(data) {
+  const { values, pixels } = readValues(data, imageTags);
   const word = tag => {
     const bytes = values.get(tag);
     if (bytes?.length !== 2) invalid();

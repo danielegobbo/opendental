@@ -14,6 +14,7 @@ import { attachHouseholdAccount } from '../account/household.mjs';
 import { attachInsuranceStore } from '../insurance/store.mjs';
 import { attachRecallStore } from '../recalls/store.mjs';
 import { attachDocumentStore } from '../documents/store.mjs';
+import { attachCaptures } from '../documents/captures.mjs';
 import { attachMounts } from '../documents/mounts.mjs';
 import { attachPerioStore } from '../clinical/perio.mjs';
 import { attachPrescriptionStore } from '../clinical/prescriptions.mjs';
@@ -208,6 +209,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     },
     onSaved: (id, kind) => hl7.patientChanged(id, kind),
   });
+  const captures = attachCaptures(db, write, { documents, registry: patientRegistry });
   const patientRelationships = attachPatientRelationships(db, { write, registry: patientRegistry });
   const patientAlerts = attachPatientAlerts(db);
   const carriers = attachCarriers(db);
@@ -464,7 +466,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   // Interoperabilità: collegamenti a programmi terzi, interfaccia HL7 v2 e letture FHIR R4.
   const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
   const fhir = attachFhirReads(db);
-  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, appointmentHistory, documents, recalls, insurance, reports, exchange,
+  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, appointmentHistory, documents, captures, recalls, insurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
     list, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

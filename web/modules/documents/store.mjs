@@ -5,7 +5,7 @@ import { letterTemplates } from './letters.mjs';
 import { dicomPreview } from './dicom.mjs';
 
 const bytesPerMiB = 1024 ** 2;
-const maxFileBytes = 5 * bytesPerMiB;
+export const maxFileBytes = 5 * bytesPerMiB;
 const maxEncodedLength = Math.ceil(maxFileBytes / 3) * 4;
 const maxPatientBytes = 25 * bytesPerMiB;
 const maxPatientDocuments = 50;
@@ -110,6 +110,24 @@ function readName(originalName, format) {
   return name;
 }
 
+// Formato e dimensione del contenuto: stessa verifica per caricamenti, dispositivi DICOM e cartella dello scanner.
+export function checkContent(mimeType, content) {
+  const format = formats.get(mimeType);
+  if (!format) throw new TypeError('Carica un documento PDF oppure un’immagine PNG, JPEG o DICOM.');
+  if (content.length > maxFileBytes) throw new TypeError('L’allegato supera la dimensione massima di 5 MiB.');
+  if (format.signature && !content.subarray(0, format.signature.length).equals(format.signature)) {
+    throw new TypeError('Il contenuto dell’allegato non corrisponde al formato selezionato.');
+  }
+  const preview = mimeType === 'application/dicom' ? dicomPreview(content) : null;
+  if (preview && preview.length > maxFileBytes) throw new TypeError('L’anteprima DICOM supera il limite di 5 MiB.');
+  return { category: format.category, preview };
+}
+
+// Formato dall'estensione del nome, per i file che arrivano senza tipo dichiarato.
+export function mimeTypeOf(name) {
+  return [...formats].find(([, format]) => format.extension.test(name))?.[0] ?? null;
+}
+
 function readDocumentInput(body, today, isFolder) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new TypeError('Inserisci i dati dell’allegato.');
@@ -130,18 +148,11 @@ function readDocumentInput(body, today, isFolder) {
   if (content.toString('base64') !== contentBase64) {
     throw new TypeError('La codifica Base64 dell’allegato non è valida.');
   }
-  if (content.length > maxFileBytes) {
-    throw new TypeError('L’allegato supera la dimensione massima di 5 MiB.');
-  }
-  if (format.signature && !content.subarray(0, format.signature.length).equals(format.signature)) {
-    throw new TypeError('Il contenuto dell’allegato non corrisponde al formato selezionato.');
-  }
+  const { preview } = checkContent(mimeType, content);
   const folder = body.folder === undefined ? 'altro' : readFolder(body.folder, isFolder);
   const description = body.description === undefined ? '' : readDescription(body.description);
   const acquiredOn = body.acquiredOn === undefined ? '' : readAcquiredOn(body.acquiredOn, today);
   const teeth = body.teeth === undefined ? [] : readTeeth(body.teeth);
-  const preview = mimeType === 'application/dicom' ? dicomPreview(content) : null;
-  if (preview && preview.length > maxFileBytes) throw new TypeError('L’anteprima DICOM supera il limite di 5 MiB.');
   return { name, category, mimeType, content, preview, folder, description, acquiredOn, teeth };
 }
 
@@ -291,23 +302,19 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     return store(patientId, entries);
   }
 
+  // Allegato già verificato (coda delle immagini da abbinare), con la transazione di scrittura aperta dal chiamante.
+  function addWithin(patientId, { name, mimeType, content, preview = null, folder = 'altro', description = '', acquiredOn = '', teeth = [] }) {
+    const format = formats.get(mimeType);
+    return storeWithin(patientId, [{
+      name: readName(name, format), category: format.category, mimeType, content, preview, folder: readFolder(folder, isFolder),
+      description: readDescription(description), acquiredOn: readAcquiredOn(acquiredOn, clock.today()), teeth: readTeeth(teeth),
+    }])[0];
+  }
+
   function store(patientId, entries, beforeCommit) {
-    const totalBytes = entries.reduce((sum, entry) => sum + entry.content.length + (entry.preview?.length ?? 0), 0);
-    const createdAt = new Date().toISOString();
     db.exec('BEGIN IMMEDIATE');
     try {
-      const { count, bytes } = usage.get(patientId);
-      if (count + entries.length > maxPatientDocuments || bytes + totalBytes > maxPatientBytes) {
-        throw new TypeError('Hai raggiunto il limite per paziente di 50 allegati o 25 MiB complessivi.');
-      }
-      const added = entries.map(({ name, category, mimeType, content, preview, folder, description, acquiredOn, teeth }) => {
-        const metadata = { id: randomUUID(), name, category, mimeType, sizeBytes: content.length, createdAt };
-        const stored = preview ?? content;
-        insert.run(metadata.id, patientId, name, category, preview ? 'image/png' : mimeType, stored.length, createdAt, stored, folder, description,
-          acquiredOn, JSON.stringify(teeth));
-        if (preview) insertDicom.run(metadata.id, content);
-        return metadata;
-      });
+      const added = storeWithin(patientId, entries);
       beforeCommit?.(added[0]);
       db.exec('COMMIT');
       return added;
@@ -315,6 +322,23 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
       db.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  function storeWithin(patientId, entries) {
+    const totalBytes = entries.reduce((sum, entry) => sum + entry.content.length + (entry.preview?.length ?? 0), 0);
+    const createdAt = new Date().toISOString();
+    const { count, bytes } = usage.get(patientId);
+    if (count + entries.length > maxPatientDocuments || bytes + totalBytes > maxPatientBytes) {
+      throw new TypeError('Hai raggiunto il limite per paziente di 50 allegati o 25 MiB complessivi.');
+    }
+    return entries.map(({ name, category, mimeType, content, preview, folder, description, acquiredOn, teeth }) => {
+      const metadata = { id: randomUUID(), name, category, mimeType, sizeBytes: content.length, createdAt };
+      const stored = preview ?? content;
+      insert.run(metadata.id, patientId, name, category, preview ? 'image/png' : mimeType, stored.length, createdAt, stored, folder, description,
+        acquiredOn, JSON.stringify(teeth));
+      if (preview) insertDicom.run(metadata.id, content);
+      return metadata;
+    });
   }
 
   function get(patientId, documentId, { preview = false } = {}) {
@@ -430,5 +454,5 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
   }
 
   const previewConsent = (body, patientName) => prepareConsent(body, { patientName, date: new Date().toISOString().slice(0, 10) });
-  return { list, add, addBatch, get, edit, getAnnotations, annotate, templates, configuredLetters, settings, previewConsent, sign, consents };
+  return { list, add, addBatch, addWithin, isFolder, get, edit, getAnnotations, annotate, templates, configuredLetters, settings, previewConsent, sign, consents };
 }
