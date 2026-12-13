@@ -14,7 +14,7 @@ const csvMessages = {
   active: 'Valore della colonna Attiva non valido.',
 };
 
-export function readRows(csv) {
+export function readRows(csv, { limit = maxRows, rowsMessage = csvMessages.rows } = {}) {
   const rows = [];
   let fields = [];
   let cell = '';
@@ -29,7 +29,7 @@ export function readRows(csv) {
   const endRow = () => {
     endCell();
     if (fields.length !== 1 || fields[0].trim()) rows.push({ row: rowLine, fields });
-    if (rows.length > maxRows + 1) throw new TypeError(csvMessages.rows);
+    if (rows.length > limit + 1) throw new TypeError(rowsMessage);
     fields = [];
   };
   for (let i = 0; i < csv.length; i++) {

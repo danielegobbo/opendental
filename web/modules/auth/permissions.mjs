@@ -113,6 +113,7 @@ const resourceRules = [
   [/^\/api\/tables\/fee-schedules(?:\/(?:studio|[0-9a-f-]{36})(?:[.]csv|\/prices|\/(?:adjust|import)\/(?:preview|apply))?)?$/, 'tables'],
   [/^\/api\/definitions$/, 'definitions'],
   [new RegExp('^/api/tables/(?:document|prescription)-templates(?:/' + id + ')?$'), 'tables'],
+  [/^\/api\/tables\/prescription-drugs(?:[.]csv|\/import\/(?:preview|apply)|\/[A-Za-z0-9-]{1,64})?$/, 'tables'],
   [/^\/api\/account\/definitions$/, 'account'],
   [/^\/api\/account\/(?:statements|daily-close)$/, 'account'],
   [/^\/api\/tables\/(?:operatories|providers|message-templates|communications|api-tokens|appointment-types|studio|studio-profile|carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],

@@ -35,6 +35,7 @@ import { normalizeAddress } from '../communications/address.mjs';
 import { PatientError } from '../patients/registry.mjs';
 import { ClaimError } from '../insurance/store.mjs';
 import { AllergyWarning } from '../clinical/prescriptions.mjs';
+import { drugsCsv } from '../clinical/drugs.mjs';
 import { ExchangeError } from '../exchange/store.mjs';
 import { planCampaign } from '../recalls/campaign.mjs';
 import { renderLetter, textPdf } from '../documents/letters.mjs';
@@ -46,6 +47,7 @@ import { FeeScheduleError } from '../account/fee-schedules.mjs';
 import { odontogramOverlay } from '../clinical/odontogram.mjs';
 import { ProgramLinkError, parseAllowedSchemes, programLinkKinds, programLinkLocations, programLinkPlaceholders } from '../interop/program-links.mjs';
 import { Hl7Error, hl7States } from '../interop/hl7-interface.mjs';
+import { auditCategoryLabel, isAuditCategory } from '../audit/categories.mjs';
 import { createMllpListener, sendMllp } from '../interop/mllp.mjs';
 import { fhirBase, handleFhir } from '../interop/fhir.mjs';
 
@@ -107,6 +109,7 @@ const staticFiles = new Map([
   ['/reports.css', ['reports.css', 'text/css; charset=utf-8']],
   ['/exchange.mjs', ['exchange.mjs', 'text/javascript; charset=utf-8']],
   ['/hl7-interface.mjs', ['hl7-interface.mjs', 'text/javascript; charset=utf-8']],
+  ['/drug-tables.mjs', ['drug-tables.mjs', 'text/javascript; charset=utf-8']],
   ['/program-links.mjs', ['program-links.mjs', 'text/javascript; charset=utf-8']],
 ]);
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
@@ -709,7 +712,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           return;
         }
         if (url.pathname === '/api/audit' && !params.has('page')
-          && !['before', 'actor', 'operation', 'targetId', 'from', 'to', 'outcome'].some(key => params.has(key))) {
+          && !['before', 'actor', 'operation', 'targetId', 'from', 'to', 'outcome', 'category'].some(key => params.has(key))) {
           json(response, 200, { events: store.audit.latest() });
           return;
         }
@@ -718,12 +721,14 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const operation = params.get('operation')?.trim() || null;
         const targetId = params.get('targetId')?.trim().toLowerCase() || null;
         const outcome = params.get('outcome') || null;
+        const category = params.get('category') || null;
         const start = params.get('from') ? requestDate(params.get('from')).date : null;
         const end = params.get('to') ? requestDate(params.get('to')) : null;
         if ((before !== null && (!Number.isSafeInteger(before) || before < 1))
           || [actor, operation].some(value => value && (value.length > 200 || /\p{Cc}/u.test(value)))
           || (targetId !== null && !new RegExp('^' + uuid + '$').test(targetId))
           || (outcome !== null && !['ok', 'denied', 'error'].includes(outcome))
+          || (category !== null && !isAuditCategory(category))
           || (start && end && start > end.date)) throw new HttpError(400, 'Filtri del registro non validi.');
         // Giorni del filtro nel fuso dello studio, confrontati con gli istanti UTC registrati.
         const from = start ? new Date(dayRange(start, timeZone).start * 60_000).toISOString() : null;
@@ -733,15 +738,16 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           return;
         }
         if (url.pathname === '/api/audit.csv') {
-          const { events, truncated } = store.audit.export({ actor, operation, targetId, from, to, outcome });
+          const { events, truncated } = store.audit.export({ actor, operation, targetId, from, to, outcome, category });
           const cell = value => {
             const raw = String(value ?? '');
             const text = /^[=+\-@\t\r]/.test(raw) ? "'" + raw : raw;
             return /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
           };
-          const lines = ['sequence,occurredAt,actor,operation,targetId,status,changes',
+          const lines = ['sequence,occurredAt,actor,operation,targetId,status,changes,category,categoryLabel',
             ...events.map(event => [event.sequence, event.occurredAt, event.actor, event.operation, event.targetId, event.status,
-              event.changes ? JSON.stringify(event.changes) : ''].map(cell).join(','))];
+              event.changes ? JSON.stringify(event.changes) : '', event.category,
+              translate(language, auditCategoryLabel(event.category))].map(cell).join(','))];
           response.writeHead(200, {
             'Content-Type': 'text/csv; charset=utf-8',
             'Content-Disposition': 'attachment; filename="audit-accessi.csv"',
@@ -750,7 +756,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           response.end(lines.join('\r\n') + '\r\n');
           return;
         }
-        json(response, 200, store.audit.page({ before, actor, operation, targetId, from, to, outcome }));
+        json(response, 200, store.audit.page({ before, actor, operation, targetId, from, to, outcome, category }));
         return;
       }
       // Token dei sistemi esterni: creazione (valore mostrato una volta), elenco e revoca, solo per gli amministratori.
@@ -867,6 +873,43 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           throw new HttpError(405, 'Metodo non supportato.');
         }
         json(response, method === 'POST' ? 201 : 200, { templates: templates.list() });
+        return;
+      }
+
+      // Farmaci: elenco, importazione ed esportazione CSV, in Tabelle → Farmaci.
+      const drugTableMatch = /^\/api\/tables\/prescription-drugs(?:([.]csv)|\/import\/(preview|apply)|\/([A-Za-z0-9-]{1,64}))?$/.exec(url.pathname);
+      if (drugTableMatch) {
+        if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        const [, csv, step, id] = drugTableMatch;
+        const drugs = store.prescriptions.drugTable;
+        if (csv) {
+          if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+          response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="farmaci.csv"' });
+          response.end(drugsCsv(drugs.list(), label => translate(language, label)));
+          return;
+        }
+        if (step) {
+          if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+          const body = await parseBody(request, 262_144);
+          const headerNames = label => [label, ...['pt-PT', 'pt-AO'].map(tag => translate(tag, label))];
+          const outcome = recorded(() => drugs.list(), () => drugs.importCsv(body, { apply: step === 'apply', headerNames }));
+          if (outcome === 'stale') throw new HttpError(409, 'L’elenco dei farmaci è cambiato. Ripeti l’anteprima.');
+          for (const item of outcome.items) if (item.error) item.error = translateError(language, item.error);
+          json(response, 200, outcome);
+          return;
+        }
+        if (method === 'POST' && !id) {
+          const body = await parseBody(request, 16_384);
+          response.auditTarget = recorded(() => drugs.list(), () => drugs.create(body));
+        } else if (method === 'PATCH' && id) {
+          const body = await parseBody(request, 16_384);
+          const outcome = recorded(() => drugs.list(), () => drugs.update(id, body));
+          if (outcome === 'missing') throw new HttpError(404, 'Farmaco non trovato.');
+          if (outcome === 'stale') throw new HttpError(409, 'Il farmaco è cambiato. Aggiorna e riprova.');
+        } else if (method !== 'GET' || id) {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, method === 'POST' ? 201 : 200, { drugs: drugs.list() });
         return;
       }
 

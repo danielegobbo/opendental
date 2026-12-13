@@ -176,3 +176,6 @@
 .profile-actions { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; margin-top: 1.2rem; }
 .access-permissions { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); }
 .access-permissions fieldset label { display: block; font-weight: 400; }
+
+.audit-categories { margin-bottom: 1rem; }
+.audit-categories summary { cursor: pointer; font-weight: 700; }

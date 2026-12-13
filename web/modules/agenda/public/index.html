@@ -248,6 +248,7 @@
         <label>Al <input name="to" type="date" min="2000-01-01" max="2099-12-31"></label>
         <label>Identificativo utente <input name="actor" maxlength="200"></label>
         <label>Operazione <input name="operation" maxlength="200"></label>
+        <label>Categoria <select name="category"><option value="">Tutte le categorie</option></select></label>
         <label>Identificativo paziente o appuntamento <input name="targetId" maxlength="36" spellcheck="false" autocomplete="off"></label>
         <label>Esito <select name="outcome"><option value="">Tutti</option><option value="ok">Riuscite</option>
           <option value="denied">Accessi negati</option><option value="error">Errori</option></select></label>
@@ -257,7 +258,7 @@
       <p class="feedback" id="audit-state" role="status" hidden></p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th scope="col">Data UTC</th><th scope="col">Identificativo utente</th><th scope="col">Operazione</th><th scope="col">Riferimento</th><th scope="col">Esito HTTP</th><th scope="col">Valori prima e dopo</th></tr></thead>
+          <thead><tr><th scope="col">Data UTC</th><th scope="col">Identificativo utente</th><th scope="col">Categoria</th><th scope="col">Operazione</th><th scope="col">Riferimento</th><th scope="col">Esito HTTP</th><th scope="col">Valori prima e dopo</th></tr></thead>
           <tbody id="audit-list"></tbody>
         </table>
       </div>
@@ -267,6 +268,14 @@
       </div>
       <section class="audit-summary" aria-labelledby="audit-summary-title">
         <h3 id="audit-summary-title">Riepilogo del periodo</h3>
+        <details id="audit-categories-panel" class="audit-categories" open>
+          <summary>Categorie di sicurezza</summary>
+          <p class="muted">Ogni operazione registrata appartiene a una sola categoria. I totali seguono periodo e riferimento scelti nei filtri.</p>
+          <div class="table-wrap"><table>
+            <thead><tr><th scope="col">Categoria</th><th scope="col">Descrizione</th><th scope="col">Eventi</th><th scope="col">Negati</th><th scope="col">Errori</th></tr></thead>
+            <tbody id="audit-categories"></tbody>
+          </table></div>
+        </details>
         <div class="audit-summary-grid">
           <div class="table-wrap"><table>
             <caption>Operazioni</caption>

@@ -113,6 +113,9 @@ const dynamicErrors = [
     (language, [number, detail]) => translate(language, 'Voce {0}: ' + detail, number)],
   [/^([^:]+): (inserisci un testo valido\.|campo obbligatorio\.)$/,
     (language, [field, detail]) => translate(language, '{0}: ' + detail, translate(language, field))],
+  [/^([^:]+): (obbligatorio, )?massimo (\d+) caratteri\.$/,
+    (language, [field, required = '', maximum]) =>
+      translate(language, '{0}: ' + required + 'massimo {1} caratteri.', translate(language, field), maximum)],
   [/^([^:]+): (inserisci al massimo|inserisci un testo di massimo) (\d+) (caratteri(?: senza caratteri di controllo)?\.)$/,
     (language, [field, detail, maximum, unit]) =>
       translate(language, '{0}: ' + detail + ' {1} ' + unit, translate(language, field), maximum)],

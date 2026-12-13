@@ -1,23 +1,6 @@
 import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
-
-// Farmaci dimostrativi con le parole chiave di allergia da controllare nell'anamnesi.
-export const demoDrugs = [
-  { id: 'amoxicillina-1g', name: 'Amoxicillina 1 g compresse', sig: '1 compressa ogni 12 ore per 6 giorni', quantity: '12 compresse',
-    allergyKeywords: ['amoxicillin', 'penicillin', 'betalattam', 'beta-lattam'] },
-  { id: 'amoxi-clav', name: 'Amoxicillina + acido clavulanico 875/125 mg', sig: '1 compressa ogni 12 ore per 6 giorni', quantity: '12 compresse',
-    allergyKeywords: ['amoxicillin', 'penicillin', 'clavulan', 'betalattam', 'beta-lattam'] },
-  { id: 'clindamicina-300', name: 'Clindamicina 300 mg capsule', sig: '1 capsula ogni 8 ore per 5 giorni', quantity: '15 capsule',
-    allergyKeywords: ['clindamicin', 'lincosamid'] },
-  { id: 'ibuprofene-600', name: 'Ibuprofene 600 mg compresse', sig: '1 compressa a stomaco pieno al bisogno, massimo 3 al giorno', quantity: '10 compresse',
-    allergyKeywords: ['ibuprofen', 'fans', 'antinfiammator', 'aspirin', 'acido acetilsalicilico'] },
-  { id: 'paracetamolo-1000', name: 'Paracetamolo 1000 mg compresse', sig: '1 compressa al bisogno, almeno 6 ore di intervallo, massimo 3 al giorno', quantity: '10 compresse',
-    allergyKeywords: ['paracetamol', 'acetaminof'] },
-  { id: 'clorexidina-012', name: 'Clorexidina collutorio 0,12%', sig: 'Sciacquare con 10 ml per 1 minuto 2 volte al giorno per 10 giorni', quantity: '1 flacone',
-    allergyKeywords: ['clorexidin', 'chlorhexidin'] },
-  { id: 'metronidazolo-250', name: 'Metronidazolo 250 mg compresse', sig: '1 compressa ogni 8 ore per 7 giorni', quantity: '21 compresse',
-    allergyKeywords: ['metronidazol', 'nitroimidazol'] },
-];
+import { allergyKeywordList, attachDrugStore, demoDrugs, drugText as text, fold, prescriptionName } from './drugs.mjs';
 
 export class AllergyWarning extends Error {
   constructor(matches) {
@@ -26,17 +9,6 @@ export class AllergyWarning extends Error {
     this.matches = matches;
   }
 }
-
-function text(value, label, max, required = false) {
-  if (typeof value !== 'string') throw new TypeError(`${label}: inserisci un testo valido.`);
-  const trimmed = value.trim();
-  if ((required && !trimmed) || trimmed.length > max || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(trimmed)) {
-    throw new TypeError(`${label}: ${required ? 'obbligatorio, ' : ''}massimo ${max} caratteri.`);
-  }
-  return trimmed;
-}
-
-const fold = value => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 
 // Nomi commerciali comuni ricondotti al farmaco dell'elenco con le stesse parole chiave di allergia.
 const brandNames = new Map([
@@ -48,10 +20,10 @@ const brandNames = new Map([
 
 // Farmaco fuori elenco: parole del nome più le parole chiave dei farmaci dell'elenco riconosciuti nel nome
 // (principio attivo o nome commerciale), così un'allergia di classe è segnalata anche per i nomi liberi.
-function freeTextKeywords(drugName) {
+function freeTextKeywords(drugName, list) {
   const words = fold(drugName).split(/[^a-z]+/).filter(word => word.length >= 4);
   const keywords = words.filter(word => word.length >= 6).map(word => word.slice(0, 8));
-  for (const drug of demoDrugs) {
+  for (const drug of list) {
     const ingredients = drug.allergyKeywords.map(fold);
     const named = words.some(word => brandNames.get(word) === drug.id || ingredients.some(keyword => word.startsWith(keyword)));
     if (named) keywords.push(...drug.allergyKeywords);
@@ -59,11 +31,17 @@ function freeTextKeywords(drugName) {
   return keywords;
 }
 
-export function allergyMatches(drugName, allergies, configuredKeywords = []) {
+// Principio attivo: le parole lunghe entrano nel controllo anche senza parole chiave compilate.
+const ingredientKeywords = ({ activeIngredient = '', allergyKeywords }) =>
+  fold(activeIngredient).split(/[^a-z]+/).filter(word => word.length >= 6
+    && !allergyKeywords.some(keyword => word.startsWith(fold(keyword)))).map(word => word.slice(0, 8));
+
+export function allergyMatches(drugName, allergies, configuredKeywords = [], list = demoDrugs) {
   const allergyText = fold(allergies ?? '');
   if (!allergyText.trim()) return [];
-  const known = demoDrugs.find(drug => drug.name === drugName);
-  const keywords = known ? known.allergyKeywords : freeTextKeywords(drugName);
+  const key = fold(drugName).trim();
+  const known = list.filter(drug => [drug.name, prescriptionName(drug)].some(name => fold(name) === key));
+  const keywords = known.length ? known.flatMap(drug => [...drug.allergyKeywords, ...ingredientKeywords(drug)]) : freeTextKeywords(drugName, list);
   return [...new Set([...keywords, ...configuredKeywords].filter(keyword => allergyText.includes(fold(keyword))))];
 }
 
@@ -79,17 +57,13 @@ function prescriptionFields(body) {
 
 function templateFields(body) {
   const title = text(body?.title, 'Titolo', 120, true);
-  const keywords = body.allergyKeywords ?? [];
-  if (!Array.isArray(keywords) || keywords.length > 20 || keywords.some(keyword =>
-    typeof keyword !== 'string' || keyword.trim().length < 3 || keyword.trim().length > 40 || /[\p{Cc},;]/u.test(keyword))) {
-    throw new TypeError('Indica al massimo 20 parole chiave per le allergie, da 3 a 40 caratteri ciascuna.');
-  }
-  const allergyKeywords = [...new Set(keywords.map(keyword => fold(keyword.trim())))];
+  const allergyKeywords = allergyKeywordList(body.allergyKeywords);
   return { title, ...prescriptionFields(body), allergyKeywords };
 }
 
 export function attachPrescriptionStore(db, { readAllergies }) {
   const clock = studioClock(db);
+  const drugTable = attachDrugStore(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS clinical_prescriptions (
       id TEXT PRIMARY KEY NOT NULL,
@@ -164,7 +138,7 @@ export function attachPrescriptionStore(db, { readAllergies }) {
     }
     const { drug, sig, quantity, note, refills } = prescriptionFields(body);
     const keywords = extraKeywords.all(fold(drug)).flatMap(row => JSON.parse(row.keywords));
-    const matches = allergyMatches(drug, readAllergies(patientId), keywords);
+    const matches = allergyMatches(drug, readAllergies(patientId), keywords, drugTable.list());
     if (matches.length && body.acknowledgeAllergy !== true) throw new AllergyWarning(matches);
     const id = randomUUID();
     insert.run(id, patientId, date, drug, sig, quantity, refills, note, prescriber,
@@ -208,7 +182,10 @@ export function attachPrescriptionStore(db, { readAllergies }) {
   function drugs() {
     const configured = templates.list().filter(row => !row.archived)
       .map(({ version, archived, allergyKeywords, ...draft }) => draft);
-    return [...demoDrugs.map(({ allergyKeywords, ...drug }) => drug), ...configured];
+    // Dai farmaci attivi delle Tabelle: nome completo di dosaggio e forma, posologia, quantità e note predefinite.
+    const listed = drugTable.list().filter(drug => drug.active)
+      .map(drug => ({ id: drug.id, name: prescriptionName(drug), sig: drug.sig, quantity: drug.quantity, note: drug.note }));
+    return [...listed, ...configured];
   }
-  return { list, add, cancel, drugs, templates };
+  return { list, add, cancel, drugs, templates, drugTable };
 }

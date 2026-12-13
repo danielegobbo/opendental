@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { localMinuteOfDay } from '../agenda/public/studio-zone.mjs';
 import { studioClock } from '../studio/clock.mjs';
+import { auditCategory, isAuditCategory, summarizeCategories } from '../audit/categories.mjs';
 
 const genesis = '0'.repeat(64);
 const outcomes = {
@@ -28,7 +29,8 @@ function auditDetail(changes) {
 
 // Il dettaglio è un oggetto { campo: [prima, dopo] }; senza modifiche registrate il campo manca.
 function publicEvent({ detail, ...row }) {
-  return detail ? { ...row, changes: JSON.parse(detail) } : { ...row };
+  const event = { ...row, category: auditCategory(row.operation) };
+  return detail ? { ...event, changes: JSON.parse(detail) } : event;
 }
 
 export function attachAuditStore(db) {
@@ -84,10 +86,12 @@ export function attachAuditStore(db) {
     WHERE ($before IS NULL OR sequence < $before)
       AND ($actor IS NULL OR actor = $actor)
       AND ($operation IS NULL OR operation = $operation)
+      AND ($operations IS NULL OR operation IN (SELECT value FROM json_each($operations)))
       AND ${targetFilter}
       AND ($from IS NULL OR occurred_at >= $from)
       AND ($to IS NULL OR occurred_at < $to)
       ${outcome ? 'AND ' + outcomes[outcome] : ''}`;
+  const knownOperations = db.prepare('SELECT DISTINCT operation FROM access_audit');
   const pages = new Map();
   const pageFor = (outcome, limit) => {
     const key = (outcome ?? '') + ':' + limit;
@@ -130,9 +134,14 @@ export function attachAuditStore(db) {
     ];
   }
 
-  function readFilters({ before = null, actor = null, operation = null, targetId = null, from = null, to = null, outcome = null }) {
-    if (outcome !== null && !Object.hasOwn(outcomes, outcome)) throw new TypeError('Filtri del registro non validi.');
-    return { params: { before, actor, operation, targetId, from, to }, outcome };
+  function readFilters({ before = null, actor = null, operation = null, targetId = null, from = null, to = null, outcome = null, category = null }) {
+    if ((outcome !== null && !Object.hasOwn(outcomes, outcome)) || (category !== null && !isAuditCategory(category))) {
+      throw new TypeError('Filtri del registro non validi.');
+    }
+    // La categoria seleziona le operazioni registrate che le appartengono.
+    const operations = category === null ? null
+      : JSON.stringify(knownOperations.all().map(row => row.operation).filter(name => auditCategory(name) === category));
+    return { params: { before, actor, operation, operations, targetId, from, to }, outcome };
   }
 
   return {
@@ -167,8 +176,9 @@ export function attachAuditStore(db) {
       return { events: events.slice(0, limit), truncated: events.length > limit };
     },
     summary({ targetId = null, from = null, to = null } = {}) {
+      const operations = byOperation.all({ targetId, from, to }).map(row => ({ ...row, category: auditCategory(row.operation) }));
       return {
-        operations: byOperation.all({ targetId, from, to }).map(row => ({ ...row })),
+        operations, categories: summarizeCategories(operations),
         deniedActors: deniedByActor.all({ targetId, from, to }).map(row => ({ ...row, actor: row.actor || null })),
         ...(targetId === null && { alerts: alerts({ from, to }) }),
       };

@@ -677,6 +677,7 @@ let activeModule;
 let programLinks;
 let auditGeneration = 0;
 let auditNext = null;
+const auditCategoryNames = new Map();
 
 async function showAudit(before = null) {
   const generation = ++auditGeneration;
@@ -697,12 +698,17 @@ async function showAudit(before = null) {
   csv.removeAttribute('href');
   list.replaceChildren();
   showMessage(state, t('Caricamento degli eventi…'));
+  // Riepilogo e nomi delle categorie arrivano insieme, prima dell'elenco.
+  const filtersOnly = new URLSearchParams(query);
+  for (const key of ['page', 'before']) filtersOnly.delete(key);
+  await showAuditSummary(filtersOnly, generation);
+  if (generation !== auditGeneration) return;
   try {
     const { events, next } = await request('/api/audit?' + query);
     if (generation !== auditGeneration) return;
     list.replaceChildren(...events.map(event => {
       const row = document.createElement('tr');
-      for (const value of [auditDate.format(new Date(event.occurredAt)), event.actor ?? '—', event.operation]) {
+      for (const value of [auditDate.format(new Date(event.occurredAt)), event.actor ?? '—', t(auditCategoryNames.get(event.category) ?? 'Altre operazioni'), event.operation]) {
         appendCell(row, value);
       }
       if (event.targetId) {
@@ -738,10 +744,7 @@ async function showAudit(before = null) {
       return row;
     }));
     auditNext = next;
-    const filtersOnly = new URLSearchParams(query);
-    for (const key of ['page', 'before']) filtersOnly.delete(key);
     csv.href = '/api/audit.csv?' + filtersOnly;
-    showAuditSummary(filtersOnly, generation);
     first.disabled = before === null;
     older.disabled = next === null;
     showMessage(state, events.length ? '' : t('Nessun evento registrato.'));
@@ -754,8 +757,28 @@ async function showAuditSummary(filters, generation) {
   const range = new URLSearchParams();
   for (const key of ['from', 'to', 'targetId']) if (filters.get(key)) range.set(key, filters.get(key));
   try {
-    const { operations, deniedActors, alerts = [] } = await request('/api/audit/summary?' + range);
+    const { operations, categories = [], deniedActors, alerts = [] } = await request('/api/audit/summary?' + range);
     if (generation !== auditGeneration) return;
+    const categoryFilter = document.querySelector('#audit-filters').elements.category;
+    if (categoryFilter.options.length === 1) {
+      categoryFilter.append(...categories.map(({ id, label }) => new Option(t(label), id)));
+      for (const { id, label } of categories) auditCategoryNames.set(id, label);
+    }
+    document.querySelector('#audit-categories').replaceChildren(...categories.map(({ id, label, description, total, denied, errors }) => {
+      const row = document.createElement('tr');
+      const filter = document.createElement('button');
+      filter.type = 'button';
+      filter.textContent = t(label);
+      filter.setAttribute('aria-label', t('Filtra per categoria {0}', t(label)));
+      filter.addEventListener('click', () => {
+        categoryFilter.value = id;
+        categoryFilter.focus();
+        showAudit();
+      });
+      row.insertCell().append(filter);
+      for (const value of [t(description), total, denied, errors]) appendCell(row, value);
+      return row;
+    }));
     const alertText = {
       'many-targets': entry => t('{0}: {1} schede diverse in un’ora ({2})', entry.actor, entry.total, auditDate.format(new Date(entry.at))),
       'off-hours': entry => t('{0}: {1} eventi fuori orario, ultimo {2}', entry.actor, entry.total, auditDate.format(new Date(entry.at))),

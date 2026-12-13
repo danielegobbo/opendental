@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { attachPatientStore } from '../patients/store.mjs';
 import { attachPerioStore, summarize } from './perio.mjs';
+import { drugsCsv } from './drugs.mjs';
 import { AllergyWarning, allergyMatches, attachPrescriptionStore } from './prescriptions.mjs';
 import { attachClinicalStore } from './store.mjs';
 
@@ -140,4 +141,74 @@ test('prescription templates feed the drug list and add allergy keywords for the
   assert.equal(prescriptions.templates.update(id, { archived: true, version: 2 }), 'stale');
   assert.equal(prescriptions.templates.update(id, { archived: true, version: 1 }), 'saved');
   assert.ok(prescriptions.drugs().every(drug => drug.id !== id), 'archived templates are not proposed');
+});
+
+test('manages the drug table and checks allergies on active ingredients and configured keywords', () => {
+  const db = new DatabaseSync(':memory:');
+  const patients = attachPatientStore(db);
+  const { id: patient } = patients.create({ firstName: 'Dora', lastName: 'Farmaci' });
+  let allergies = '';
+  const prescriptions = attachPrescriptionStore(db, { readAllergies: () => allergies });
+  const { drugTable } = prescriptions;
+  assert.equal(drugTable.list().length, 7);
+  const id = drugTable.create({ name: 'Fittizolo', activeIngredient: 'sinteticolo', form: 'bustine', strength: '20 mg',
+    sig: '1 bustina al giorno', quantity: '6 bustine', note: 'A digiuno' });
+  assert.deepEqual(prescriptions.drugs().find(drug => drug.id === id),
+    { id, name: 'Fittizolo 20 mg bustine', sig: '1 bustina al giorno', quantity: '6 bustine', note: 'A digiuno' });
+  assert.throws(() => drugTable.create({ name: ' FITTIZOLO ', activeIngredient: 'altro' }), /Esiste già un farmaco/);
+  assert.throws(() => drugTable.create({ name: 'Senza principio', activeIngredient: ' ' }), /Principio attivo: obbligatorio/);
+
+  // Il principio attivo basta per la segnalazione, anche senza parole chiave; le parole configurate si aggiungono.
+  allergies = 'Reazione a sinteticolo; intolleranza ai macrolidi';
+  const body = { date: '2026-01-10', drug: 'Fittizolo 20 mg bustine', sig: '1 al giorno', quantity: '1' };
+  assert.throws(() => prescriptions.add(patient, body), AllergyWarning);
+  assert.equal(drugTable.update(id, { name: 'Fittizolo', activeIngredient: 'altra sostanza', form: 'bustine', strength: '20 mg',
+    allergyKeywords: ['Macrolid'], version: 1 }), 'saved');
+  assert.throws(() => prescriptions.add(patient, body), error => error.matches.join() === 'macrolid');
+  assert.equal(drugTable.update(id, { active: false, version: 1 }), 'stale');
+  assert.equal(drugTable.update(id, { active: false, version: 2 }), 'saved');
+  assert.ok(prescriptions.drugs().every(drug => drug.id !== id), 'inactive drugs are not proposed');
+  assert.throws(() => prescriptions.add(patient, body), AllergyWarning, 'inactive drugs still protect typed prescriptions');
+  assert.equal(drugTable.update(id, { quantity: '2 bustine', version: 3 }), 'saved');
+  const updated = drugTable.list().find(drug => drug.id === id);
+  assert.deepEqual([updated.quantity, updated.active, updated.allergyKeywords], ['2 bustine', false, ['macrolid']]);
+  assert.equal(drugTable.update('assente', { active: true, version: 1 }), 'missing');
+
+  // Riaprire l'archivio non ripristina i farmaci iniziali modificati.
+  drugTable.update('ibuprofene-600', { active: false, version: 1 });
+  assert.equal(attachPrescriptionStore(db, { readAllergies: () => '' }).drugTable.list().find(drug => drug.id === 'ibuprofene-600').active, false);
+  db.close();
+});
+
+test('exports and imports drugs as CSV with a preview, formula protection and concurrency checks', () => {
+  const db = new DatabaseSync(':memory:');
+  attachPatientStore(db);
+  const { drugTable } = attachPrescriptionStore(db, { readAllergies: () => '' });
+  drugTable.create({ name: '=Formula "x"; y', activeIngredient: '+sale', note: "'-nota" });
+  const csv = drugsCsv(drugTable.list());
+  assert.match(csv, /"'=Formula ""x""; y";'\+sale/);
+  const same = drugTable.importCsv({ csv });
+  assert.deepEqual(same.totals, { create: 0, update: 0, unchanged: 8, invalid: 0 });
+
+  const changes = 'Nome;Principio attivo;Attivo\r\nParacetamolo 1000 mg compresse;paracetamolo;No\r\nNuovo fittizio;nuovolo;Sì\r\n';
+  const preview = drugTable.importCsv({ csv: changes });
+  assert.deepEqual(preview.items.map(item => item.action), ['update', 'create']);
+  assert.equal(drugTable.list().length, 8, 'the preview does not write');
+  const outdated = { ...preview.expected, 'paracetamolo 1000 mg compresse': 9 };
+  assert.equal(drugTable.importCsv({ csv: changes, expected: outdated }, { apply: true }), 'stale');
+  drugTable.importCsv({ csv: changes, expected: preview.expected }, { apply: true });
+  const updated = drugTable.list().find(drug => drug.id === 'paracetamolo-1000');
+  assert.equal(updated.active, false);
+  assert.equal(updated.quantity, '10 compresse', 'columns missing from the file keep their values');
+
+  const invalid = drugTable.importCsv({ csv: 'Nome;Principio attivo;Parole chiave allergie\nUno;a;xy\nDue;b;\nDue;b;\nTre;\n' });
+  assert.deepEqual(invalid.items.map(item => item.action), ['invalid', 'create', 'invalid', 'invalid']);
+  assert.throws(() => drugTable.importCsv({ csv: 'Nome;Principio attivo\nUno;\n', expected: {} }, { apply: true }), /Correggi le righe/);
+  assert.throws(() => drugTable.importCsv({ csv: 'Nome;Colore\nUno;rosso\n' }), /almeno le colonne/);
+  const specialName = 'Nome;Principio attivo\n__proto__;sostanza\n';
+  const expected = JSON.parse(JSON.stringify(drugTable.importCsv({ csv: specialName }).expected));
+  assert.equal(Object.hasOwn(expected, '__proto__'), true);
+  assert.equal(drugTable.importCsv({ csv: specialName, expected }, { apply: true }).totals.create, 1);
+  assert.equal(drugTable.importCsv({ csv: specialName, expected }, { apply: true }), 'stale');
+  db.close();
 });

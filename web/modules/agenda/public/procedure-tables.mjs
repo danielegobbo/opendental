@@ -2,6 +2,7 @@ import { formatAmount, parseAmount, priceInputValue } from './account.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
 import { bindDefinitions, definitionEntries, definitionOptions, feeScheduleName, fillFeeSchedules } from './definitions.mjs';
+import { mountDrugTables } from './drug-tables.mjs';
 import { mountDefinitionTables, mountFeeSchedules } from './studio-tables.mjs';
 import { mountCommunicationSettings } from './communications.mjs';
 import { mountAgendaAvailability } from './agenda-availability.mjs';
@@ -154,12 +155,13 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       <ul id="document-templates-list" class="recall-rules-list" role="list"></ul>
       <p id="document-templates-feedback" class="feedback" role="status" hidden></p>
     </details>
+    <div id="prescription-drugs-tables"></div>
     <details class="price-tools" id="prescription-templates">
       <summary>Modelli di prescrizione</summary>
       <p class="muted">I modelli attivi compaiono tra i farmaci proposti in Cartella › Prescrizioni. Le parole chiave si aggiungono al controllo delle allergie per lo stesso farmaco.</p>
       <form id="prescription-template-form" class="clinical-fields">
         <label>Titolo del modello <input name="title" maxlength="120" required></label>
-        <label>Farmaco <input name="drug" maxlength="160" required></label>
+        <label>Farmaco <input name="drug" maxlength="160" list="prescription-drug-names" required></label>
         <label>Posologia <input name="sig" maxlength="400" required></label>
         <label>Quantità <input name="quantity" maxlength="80" required></label>
         <label>Ripetizioni <input name="refills" type="number" min="0" max="11" step="1" value="0" required></label>
@@ -984,6 +986,8 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       onDocumentTemplatesChange?.();
     }
   });
+
+  mountDrugTables({ request, container: find('prescription-drugs-tables') });
 
   // Modelli di prescrizione: farmaco, posologia e parole chiave aggiuntive per il controllo delle allergie.
   const prescriptionForm = find('prescription-template-form');
