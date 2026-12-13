@@ -39,8 +39,10 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
     JOIN appointments AS visit ON visit.id = link.appointment_id
     WHERE visit.patient_id = ? AND visit.id <> ? AND visit.status = 'scheduled' AND visit.completed_at IS NULL
   `);
+  // Voci eseguite: completate in Agenda oppure registrate come eseguite in Cartella dalla prestazione da eseguire collegata.
   const completedPositions = db.prepare(`
-    SELECT position FROM completed_appointment_procedures WHERE plan_id = ?
+    SELECT position FROM completed_appointment_procedures WHERE plan_id = $plan
+    UNION SELECT plan_position FROM clinical_procedures WHERE plan_id = $plan AND source = 'chart' AND status = 'done' AND voided_at IS NULL
   `);
   const link = db.prepare(`
     INSERT INTO appointment_treatment_plans (appointment_id, plan_id) VALUES (?, ?)
@@ -59,10 +61,10 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
   const chargeFields = 'done.id, done.code, done.label, done.date, done.quantity, done.unit_cents AS unitCents, done.charge_id AS chargeId';
   const chartFields = `id, code, COALESCE(label, code) AS label, date, quantity, unit_cents AS unitCents, charge_id AS chargeId`;
   const pendingChart = db.prepare(`SELECT ${chartFields} FROM clinical_procedures
-    WHERE patient_id = ? AND source = 'chart' AND charge_id IS NULL AND voided_at IS NULL AND unit_cents IS NOT NULL
+    WHERE patient_id = ? AND source = 'chart' AND status = 'done' AND charge_id IS NULL AND voided_at IS NULL AND unit_cents IS NOT NULL
     ORDER BY date, rowid`);
   const chartProcedure = db.prepare(`SELECT ${chartFields} FROM clinical_procedures
-    WHERE patient_id = ? AND id = ? AND source = 'chart' AND voided_at IS NULL AND unit_cents IS NOT NULL`);
+    WHERE patient_id = ? AND id = ? AND source = 'chart' AND status = 'done' AND voided_at IS NULL AND unit_cents IS NOT NULL`);
   const setChartCharge = db.prepare('UPDATE clinical_procedures SET charge_id = ? WHERE id = ? AND charge_id IS NULL');
   const pendingForPatient = db.prepare(`
     SELECT ${chargeFields} FROM completed_appointment_procedures AS done
@@ -95,7 +97,7 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
     return plans
       .filter(plan => plan.status === 'accepted' && !unavailable.has(plan.id))
       .map(plan => {
-        const done = new Set(completedPositions.all(plan.id).map(row => row.position));
+        const done = new Set(completedPositions.all({ plan: plan.id }).map(row => row.position));
         const lines = plan.lines.map((line, position) => ({ ...line, position })).filter(line => !done.has(line.position));
         return { id: plan.id, title: plan.title, lines };
       })
@@ -136,7 +138,7 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
 
   // Completa la visita con le voci eseguite del piano collegato e/o con prestazioni aggiunte dal listino,
   // che restano in Cartella da addebitare come quelle inserite direttamente.
-  function complete(id, version, positions = [], extras = []) {
+  function complete(id, version, positions = [], extras = [], actor) {
     if (!Array.isArray(positions) || positions.length > 30
       || positions.some(position => !Number.isInteger(position) || position < 0)) {
       throw new TreatmentWorkflowError(400, 'Seleziona le prestazioni eseguite del piano collegato.');
@@ -168,8 +170,13 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
         const description = label ?? account.findActiveProcedure(code)?.label ?? code;
         const lineId = randomUUID();
         recordCompleted.run(lineId, id, planId, position, code, description, date, quantity, unitCents);
-        clinical.recordProcedure(visit.patientId, { code, label: description, tooth, surfaces, quantity, date, providerId: visit.providerId ?? null },
-          { completedLineId: lineId });
+        // La voce già presente in Cartella come da eseguire passa a eseguita: una sola prestazione per voce.
+        const providerId = visit.providerId ?? null;
+        if (!clinical.completePlannedLine(visit.patientId, planId, position,
+          { code, label: description, quantity, date, providerId, completedLineId: lineId }, actor)) {
+          clinical.recordProcedure(visit.patientId, { code, label: description, tooth, surfaces, quantity, date, providerId },
+            { completedLineId: lineId });
+        }
       }
       completeVisit.run(new Date().toISOString(), id);
       onCompleted(id);

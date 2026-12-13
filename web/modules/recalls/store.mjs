@@ -154,8 +154,9 @@ export function attachRecallStore(db) {
       `);
       const remaining = column => `(SELECT ${column} FROM recall_procedure_dates
         WHERE recall_id = patient_recalls.id ORDER BY due_date DESC, procedure_id LIMIT 1)`;
-      db.exec(`DROP TRIGGER IF EXISTS clinical_procedures_recall_rules;
-        CREATE TRIGGER clinical_procedures_recall_rules AFTER INSERT ON clinical_procedures
+      // Le prestazioni da eseguire, riferite o le condizioni non spostano i richiami: conta l'esecuzione,
+      // anche quando una prestazione da eseguire passa a eseguita.
+      const ruleBody = `
         BEGIN
           UPDATE patient_recalls SET due_date = (SELECT ${due} FROM recall_rules r WHERE r.code = NEW.code), version = version + 1,
             base_due_date = CASE WHEN rule_procedure_id IS NULL THEN due_date ELSE base_due_date END, rule_procedure_id = NEW.id
@@ -172,7 +173,15 @@ export function attachRecallStore(db) {
           INSERT INTO recall_procedure_dates (recall_id, procedure_id, due_date)
             SELECT id, NEW.id, due_date FROM patient_recalls
             WHERE patient_id = NEW.patient_id AND status = 'pending' AND rule_procedure_id = NEW.id;
-        END;
+        END;`;
+      db.exec(`DROP TRIGGER IF EXISTS clinical_procedures_recall_rules;
+        CREATE TRIGGER clinical_procedures_recall_rules AFTER INSERT ON clinical_procedures
+        WHEN NEW.status NOT IN ('planned', 'referred', 'condition')
+        ${ruleBody}
+        DROP TRIGGER IF EXISTS clinical_procedures_recall_rules_completed;
+        CREATE TRIGGER clinical_procedures_recall_rules_completed AFTER UPDATE OF status ON clinical_procedures
+        WHEN OLD.status = 'planned' AND NEW.status = 'done'
+        ${ruleBody}
         DROP TRIGGER IF EXISTS clinical_procedures_recall_rules_void;
         CREATE TRIGGER clinical_procedures_recall_rules_void AFTER UPDATE OF voided_at ON clinical_procedures
         WHEN OLD.voided_at IS NULL AND NEW.voided_at IS NOT NULL

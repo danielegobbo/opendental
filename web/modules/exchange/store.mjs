@@ -163,7 +163,7 @@ export function attachExchangeStore(db, { availability, onAppointmentImported = 
   `);
   const proceduresFor = db.prepare(`
     SELECT id, code, tooth, date, quantity, surfaces
-    FROM clinical_procedures WHERE patient_id = ? ORDER BY date, id
+    FROM clinical_procedures WHERE patient_id = ? AND status NOT IN ('planned', 'referred', 'condition') ORDER BY date, id
   `);
   const appointmentById = db.prepare(`
     SELECT patient_id AS patientId, start_minute AS startMinute, length(pattern) * 5 AS durationMinutes,

@@ -80,7 +80,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const medications = attachMedicationStore(db);
   const messageTemplates = attachMessageTemplates(db, write);
   const prescriptions = attachPrescriptionStore(db, { readAllergies: patientId => clinical.get(patientId).profile.allergies });
-  const treatment = attachTreatmentStore(db, account.findActiveProcedure);
+  const treatment = attachTreatmentStore(db, account.findActiveProcedure, { onLinesSaved: clinical.relinkPlan });
   const recalls = attachRecallStore(db);
   const insurance = attachInsuranceStore(db, { account, findProcedure: account.findActiveProcedure });
   // Categorie del listino: i nomi già usati diventano Definizioni; rinominare una voce aggiorna listino e piani.

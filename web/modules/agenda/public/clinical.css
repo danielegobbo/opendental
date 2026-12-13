@@ -313,3 +313,8 @@
 
 .clinical-void { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .35rem; }
 .clinical-void input { flex: 1 1 12rem; min-width: 0; }
+
+/* Prestazioni da eseguire: voci dei piani da riportare e filtro per stato */
+.clinical-filter { display: inline-grid; gap: .2rem; margin: .5rem 0; font-size: .85rem; font-weight: 650; }
+.clinical-plan-lines { margin: .5rem 0; padding: .5rem .75rem; border: 1px dashed #b9c9c0; border-radius: 6px; }
+.clinical-plan-lines h4 { margin: 0 0 .35rem; font-size: .9rem; }

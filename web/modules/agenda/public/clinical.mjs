@@ -79,13 +79,30 @@ function describeNote(entry) {
   };
 }
 
+// Stati delle prestazioni come in Open Dental: eseguita, da eseguire, esistente, eseguita altrove, riferita, condizione.
+export const procedureStatusLabels = {
+  done: 'Eseguita nello studio', planned: 'Da eseguire', existing: 'Esistente', 'existing-other': 'Eseguita altrove',
+  referred: 'Riferita ad altro studio', condition: 'Condizione',
+};
+
+/** Filtro del registro delle prestazioni per stato; «voided» mostra le sole annullate. */
+export function filterProcedures(procedures, status = '') {
+  if (!status) return procedures;
+  if (status === 'voided') return procedures.filter(entry => entry.voidedAt);
+  return procedures.filter(entry => !entry.voidedAt && (entry.status ?? 'done') === status);
+}
+
 function describeProcedure(entry) {
+  const status = entry.status ?? 'done';
   return {
     heading: (entry.label ? t(entry.label) : procedureLabels[entry.code] ?? entry.code)
       + (entry.quantity ? ' × ' + entry.quantity : ''),
     metadata: dayFormat.format(new Date(entry.date + 'T00:00:00Z')) + (entry.tooth ? t(' · Dente ') + entry.tooth : '')
       + (entry.surfaces ? ' ' + entry.surfaces : '')
-      + (entry.status === 'existing' ? ' · ' + t('Esistente') : entry.status === 'existing-other' ? ' · ' + t('Eseguita altrove') : '')
+      + (status !== 'done' ? ' · ' + t(procedureStatusLabels[status] ?? status) : '')
+      + (entry.planTitle ? ' · ' + t('Piano: {0}', entry.planTitle) : '')
+      + (entry.statusHistory?.length ? ' · ' + entry.statusHistory.map(event => t('{0} → {1} il {2} ({3})', t(procedureStatusLabels[event.fromStatus]),
+        t(procedureStatusLabels[event.toStatus]), dayFormat.format(new Date(event.date + 'T00:00:00Z')), event.actor)).join(' · ') : '')
       + (entry.providerName ? ' · ' + entry.providerName : '')
       + (entry.voidedAt ? ' · ' + t('Annullata da {0}: {1}', entry.voidedBy, entry.voidReason)
         : entry.charged ? ' · ' + t('Addebitata') : entry.pendingCharge ? ' · ' + t('Da addebitare in Contabilità') : ''),
@@ -134,6 +151,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
             <label for="clinical-tooth-status">Stato del dente</label>
             <select id="clinical-tooth-status" disabled></select>
             <button class="primary" type="submit" disabled>Registra stato</button>
+            <button id="clinical-tooth-plan" type="button" disabled>Pianifica prestazione sul dente</button>
           </div>
           <p class="feedback" role="status" hidden></p>
         </form>
@@ -180,6 +198,9 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
                 <option value="done">Eseguita nello studio</option>
                 <option value="existing">Esistente</option>
                 <option value="existing-other">Eseguita altrove</option>
+                <option value="planned">Da eseguire</option>
+                <option value="referred">Riferita ad altro studio</option>
+                <option value="condition">Condizione</option>
               </select>
             </label>
             <label for="clinical-procedure-provider">Operatore
@@ -191,6 +212,22 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
           <button class="primary" type="submit">Registra prestazione</button>
           <p class="feedback" role="status" hidden></p>
         </form>
+        <div id="clinical-plan-lines" class="clinical-plan-lines" hidden>
+          <h4 id="clinical-plan-lines-title">Voci dei piani da riportare in Cartella</h4>
+          <ul class="clinical-history" aria-labelledby="clinical-plan-lines-title"></ul>
+        </div>
+        <label class="clinical-filter" for="clinical-procedure-filter">Mostra
+          <select id="clinical-procedure-filter">
+            <option value="">Tutte le prestazioni</option>
+            <option value="done">Eseguite nello studio</option>
+            <option value="planned">Da eseguire</option>
+            <option value="existing">Esistenti</option>
+            <option value="existing-other">Eseguite altrove</option>
+            <option value="referred">Riferite ad altro studio</option>
+            <option value="condition">Condizioni</option>
+            <option value="voided">Annullate</option>
+          </select>
+        </label>
         <ul id="clinical-procedure-log" class="clinical-history" aria-label="Registro delle prestazioni"></ul>
         <p class="clinical-empty">Nessuna prestazione registrata.</p>
       </section>
@@ -290,6 +327,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     for (const form of forms) form.querySelector('button[type="submit"]').disabled = !chart || saving;
     profileForm.querySelector('button[type="submit"]').disabled ||= !profileDirty() || profileStale;
     toothForm.querySelector('button[type="submit"]').disabled ||= !tooth;
+    $('#clinical-tooth-plan').disabled = !canWrite || !chart || saving || !tooth;
     procedureForm.querySelector('button[type="submit"]').disabled ||= code.options.length === 0;
     toothStatus.disabled = !tooth;
     reload.disabled = saving;
@@ -462,10 +500,30 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
       }));
       return button;
     });
-    appendHistory($('#clinical-procedure-log'), chart.procedures, describeProcedure, entry => {
-      if (!canWrite || !can('clinical:void-procedure') || !(entry.pendingCharge || entry.voidable)) return;
+    renderPlanLines();
+    const filtered = filterProcedures(chart.procedures, $('#clinical-procedure-filter').value);
+    appendHistory($('#clinical-procedure-log'), filtered, describeProcedure, entry => {
+      const canVoid = can('clinical:void-procedure') && (entry.pendingCharge || entry.voidable);
+      if (!canWrite || !(canVoid || entry.completable)) return;
       // Annullamento motivato di una prestazione non ancora addebitata, anche se registrata dal completamento della visita.
       const box = create('span', undefined, 'clinical-void');
+      if (entry.completable) {
+        // Da eseguire → eseguita: la stessa prestazione diventa addebitabile, con la data di esecuzione.
+        const doneOn = create('input');
+        doneOn.type = 'date';
+        doneOn.value = studioToday();
+        doneOn.max = studioToday();
+        doneOn.min = entry.date;
+        doneOn.setAttribute('aria-label', t('Data di esecuzione'));
+        const complete = create('button', t('Segna come eseguita'));
+        complete.type = 'button';
+        complete.addEventListener('click', () => mutate(procedureForm, {
+          suffix: '/procedures/' + entry.id, method: 'PATCH', body: { action: 'complete', date: doneOn.value },
+          message: t('Prestazione registrata come eseguita: da addebitare in Contabilità.'), accept: () => onBillingChange?.(),
+        }));
+        box.append(doneOn, complete);
+      }
+      if (!canVoid) return box;
       const reason = create('input');
       reason.maxLength = 300;
       reason.placeholder = t('Motivo dell’annullamento');
@@ -479,7 +537,33 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
       box.append(reason, button);
       return box;
     });
+    if (filtered.length === 0 && chart.procedures.length) $('#clinical-procedure-log').nextElementSibling.textContent = t('Nessuna prestazione con questo stato.');
+    else $('#clinical-procedure-log').nextElementSibling.textContent = t('Nessuna prestazione registrata.');
     if (progressDialog.open) renderProgress();
+  }
+
+  // Voci aperte dei piani di trattamento: si riportano in Cartella come prestazioni da eseguire collegate, senza doppioni.
+  function renderPlanLines() {
+    const box = $('#clinical-plan-lines');
+    const lines = chart?.planLines ?? [];
+    box.hidden = !lines.length;
+    box.querySelector('ul').replaceChildren(...lines.map(line => {
+      const item = create('li');
+      item.append(create('strong', (line.label ? t(line.label) : line.code) + (line.quantity > 1 ? ' × ' + line.quantity : '')),
+        create('p', [t('Piano: {0}', line.planTitle), line.tooth && t('Dente {0}', line.tooth) + (line.surfaces ? ' ' + line.surfaces : ''),
+          line.planStatus === 'accepted' ? t('Accettato') : t('Proposto')].filter(Boolean).join(' · '), 'clinical-meta'));
+      if (canWrite) {
+        const add = create('button', t('Registra da eseguire'));
+        add.type = 'button';
+        add.addEventListener('click', () => mutate(procedureForm, {
+          suffix: '/procedures', body: { code: line.code, tooth: line.tooth, surfaces: line.surfaces ?? '', date: studioToday(), note: '',
+            status: 'planned', planId: line.planId, planPosition: line.position },
+          message: t('Prestazione da eseguire registrata.'),
+        }));
+        item.append(add);
+      }
+      return item;
+    }));
   }
 
   function renderProgress() {
@@ -665,6 +749,16 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     });
   }
   toothStatus.addEventListener('change', () => setFeedback(toothForm.querySelector('.feedback')));
+  // Dall'odontogramma: prepara il modulo delle prestazioni come «da eseguire» sul dente selezionato.
+  $('#clinical-tooth-plan').addEventListener('click', () => {
+    if (!tooth) return;
+    procedureTooth.value = tooth;
+    $('#clinical-procedure-status').value = 'planned';
+    procedureDate.value = studioToday();
+    code.focus();
+    setFeedback(procedureForm.querySelector('.feedback'), t('Scegli la prestazione da eseguire sul dente {0} e registrala.', tooth));
+  });
+  $('#clinical-procedure-filter').addEventListener('change', () => chart && renderChart(chart));
   toothForm.addEventListener('submit', event => {
     event.preventDefault();
     if (!tooth) return;

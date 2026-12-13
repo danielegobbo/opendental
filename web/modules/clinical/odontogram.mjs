@@ -17,6 +17,16 @@ export function odontogramOverlay({ procedures = [], plans = [], problems = [] }
   for (const procedure of procedures) {
     if (!procedure.tooth) continue;
     const item = entry(procedure.tooth);
+    // Da eseguire tra le prestazioni pianificate, condizioni tra i problemi; le prestazioni riferite non segnano il dente.
+    if (procedure.status === 'planned') {
+      item.planned.push(procedure.label ?? procedure.code);
+      continue;
+    }
+    if (procedure.status === 'condition') {
+      item.problems.push(procedure.label ?? procedure.code);
+      continue;
+    }
+    if (procedure.status === 'referred') continue;
     item.treated += 1;
     item.surfaces = normalizeSurfaces(item.surfaces + (procedure.surfaces ?? ''));
   }

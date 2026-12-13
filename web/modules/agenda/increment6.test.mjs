@@ -145,3 +145,22 @@ test('runs, saves and duplicates custom reports within the permissions of each d
   assert.ok(changes.some(change => change?.name?.[0] === null && change.name[1] === 'Addebiti' && change.dataset[1] === 'entries'));
   assert.deepEqual(changes.find(change => change?.name?.[1] === 'Addebiti 2026')?.name, ['Addebiti', 'Addebiti 2026']);
 });
+
+test('records a planned procedure from the chart and completes it once through the API', async context => {
+  const { store, request, ok, patient } = await setup(context);
+  const id = await patient('Teo', 'Pianificato');
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: store.studio.settings.get().timeZone }).format(new Date());
+  const path = '/api/patients/' + id + '/clinical';
+  const plan = store.treatment.create(id, { title: 'Piano sintetico', lines: [{ code: 'DEMO-RESTAURO', tooth: '11', priority: 'normal', quantity: 1 }] });
+  const chart = await ok(path + '/procedures', { method: 'POST', roles: ['clinico'], body: { code: 'DEMO-RESTAURO', tooth: '11', date: today, note: '', status: 'planned' } });
+  const planned = chart.procedures.find(item => item.status === 'planned');
+  assert.deepEqual([planned.planId, planned.completable, chart.planLines], [plan.id, true, undefined]);
+  assert.deepEqual(chart.odontogram.find(item => item.tooth === '11').planned, ['Restauro']);
+  const done = await ok(path + '/procedures/' + planned.id, { method: 'PATCH', roles: ['clinico'], body: { action: 'complete', date: today } });
+  const completed = done.procedures.find(item => item.id === planned.id);
+  assert.deepEqual([completed.status, completed.pendingCharge, completed.statusHistory.length], [undefined, true, 1]);
+  const again = await request(path + '/procedures/' + planned.id, { method: 'PATCH', roles: ['clinico'], language: 'pt-PT', body: { action: 'complete', date: today } });
+  assert.deepEqual([again.status, again.data.error], [409, 'O procedimento já não está por executar: atualize a Ficha clínica.']);
+  const events = (await ok('/api/audit?operation=clinical:write', { roles: ['amministratore'] })).events;
+  assert.ok(events.some(event => event.changes?.status?.[0] === 'planned' && event.changes.status[1] === null));
+});

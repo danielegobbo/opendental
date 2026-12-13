@@ -14,7 +14,8 @@ const fhirJson = 'application/fhir+json; charset=utf-8';
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const appointmentStatus = { scheduled: 'booked', completed: 'fulfilled', broken: 'cancelled' };
 const appointmentStatusBack = { booked: 'scheduled', fulfilled: 'completed', cancelled: 'broken' };
-const procedureStatus = { done: 'Eseguita nello studio', existing: 'Esistente', 'existing-other': 'Eseguita altrove' };
+const procedureStatus = { done: 'Eseguita nello studio', existing: 'Esistente', 'existing-other': 'Eseguita altrove',
+  referred: 'Riferita ad altro studio' };
 
 export class FhirError extends Error {
   constructor(status, code, message) {
@@ -112,7 +113,7 @@ export function appointmentResource(row) {
 export function procedureResource(row) {
   return {
     resourceType: 'Procedure', id: row.id,
-    status: row.voidedAt ? 'entered-in-error' : 'completed',
+    status: row.voidedAt ? 'entered-in-error' : row.status === 'referred' ? 'not-done' : 'completed',
     code: { coding: [{ system: system.procedure, code: row.code, ...(row.label && { display: row.label }) }], ...(row.label && { text: row.label }) },
     subject: { reference: 'Patient/' + row.patientId },
     performedDateTime: row.date,
@@ -287,13 +288,15 @@ export function attachFhirReads(db) {
 
   function searchProcedures(search, paging) {
     const params = new Map();
-    const conditions = [];
+    // Le prestazioni da eseguire e le condizioni non sono procedure eseguite: restano fuori dalla risorsa Procedure.
+    const conditions = ["status NOT IN ('planned', 'condition')"];
     for (const [key, , value] of search) {
       if (key === 'patient') conditions.push('patient_id = ' + bind(params, patientReference(value)));
       else if (key === '_id') conditions.push('(' + value.split(',').map(item => 'id = ' + bind(params, item)).join(' OR ') + ')');
       else if (key === 'date') conditions.push('(' + value.split(',').map(item => '(' + dateCondition('date', item, params) + ')').join(' OR ') + ')');
       else if (key === 'status') {
-        conditions.push('(' + value.split(',').map(item => item === 'completed' ? 'voided_at IS NULL'
+        conditions.push('(' + value.split(',').map(item => item === 'completed' ? "(voided_at IS NULL AND status <> 'referred')"
+          : item === 'not-done' ? "(voided_at IS NULL AND status = 'referred')"
           : item === 'entered-in-error' ? 'voided_at IS NOT NULL' : '0').join(' OR ') + ')');
       }
     }

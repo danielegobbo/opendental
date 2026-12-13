@@ -72,7 +72,8 @@ function readLine(line, index, findProcedure, template, context) {
   return template ? details : { ...details, label: procedure.label, unitCents, totalCents: quantity * unitCents };
 }
 
-export function attachTreatmentStore(db, findProcedure = demoProcedure) {
+// onLinesSaved(patientId, planId) collega, nella stessa transazione, le prestazioni da eseguire della Cartella alle voci salvate.
+export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLinesSaved = () => {} } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS treatment_plan_templates (
       id TEXT PRIMARY KEY NOT NULL,
@@ -198,11 +199,15 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
   // Avanzamento dalle prestazioni completate in Agenda, se il flusso appuntamenti è collegato.
   let completedLines;
   function completedFor(patientId) {
+    // Anche le voci eseguite in Cartella dalla prestazione da eseguire collegata.
+    const chart = db.prepare('PRAGMA table_info(clinical_procedures)').all().some(column => column.name === 'plan_id')
+      ? ` UNION SELECT c.plan_id, c.plan_position FROM clinical_procedures c WHERE c.patient_id = $patient AND c.plan_id IS NOT NULL
+          AND c.source = 'chart' AND c.status = 'done' AND c.voided_at IS NULL` : '';
     completedLines ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'completed_appointment_procedures'").get()
       ? db.prepare(`SELECT DISTINCT c.plan_id AS planId, c.position FROM completed_appointment_procedures c
-          JOIN treatment_plans p ON p.id = c.plan_id WHERE p.patient_id = ?`)
-      : null;
-    return new Set((completedLines?.all(patientId) ?? []).map(row => row.planId + ':' + row.position));
+          JOIN treatment_plans p ON p.id = c.plan_id WHERE p.patient_id = $patient${chart}`)
+      : chart ? db.prepare(chart.replace(' UNION ', '').replace('c.plan_id, c.plan_position', 'c.plan_id AS planId, c.plan_position AS position')) : null;
+    return new Set((completedLines?.all({ patient: patientId }) ?? []).map(row => row.planId + ':' + row.position));
   }
 
   function write(operation) {
@@ -277,6 +282,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
       }
       insertPlan.run(id, patientId, title, createdAt, alternativeFor);
       saveLines(id, lines);
+      onLinesSaved(patientId, id);
       return { id, patientId, title, status: 'proposed', version: 1, createdAt, acceptedAt: null,
         ...(alternativeFor !== null && { alternativeFor }), lines, totalCents };
     });
@@ -295,6 +301,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure) {
       }));
       deleteLines.run(planId);
       saveLines(planId, lines);
+      onLinesSaved(patientId, planId);
       return 'revised';
     });
   }

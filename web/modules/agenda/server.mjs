@@ -39,6 +39,7 @@ import { PatientError } from '../patients/registry.mjs';
 import { ClaimError } from '../insurance/store.mjs';
 import { AllergyWarning } from '../clinical/prescriptions.mjs';
 import { drugsCsv } from '../clinical/drugs.mjs';
+import { ClinicalProcedureError } from '../clinical/store.mjs';
 import { ExchangeError } from '../exchange/store.mjs';
 import { planCampaign } from '../recalls/campaign.mjs';
 import { renderLetter, textPdf } from '../documents/letters.mjs';
@@ -1284,8 +1285,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (method !== 'PATCH') throw new HttpError(405, 'Metodo non supportato.');
         if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
         const body = await parseBody(request);
-        const outcome = recorded(() => chartRows(id), () => store.clinical.voidProcedure(id, procedureId, body, user));
+        // Da eseguire → eseguita, oppure annullamento con motivazione.
+        const outcome = recorded(() => chartRows(id), () => body.action === 'complete'
+          ? store.clinical.completeProcedure(id, procedureId, body, user) : store.clinical.voidProcedure(id, procedureId, body, user));
         if (outcome === 'missing') throw new HttpError(404, 'Prestazione non trovata.');
+        if (outcome === 'not-planned') throw new HttpError(409, 'La prestazione non è più da eseguire: aggiorna la Cartella.');
         if (outcome === 'charged') throw new HttpError(409, 'La prestazione è già addebitata: storna prima l’addebito in Contabilità.');
         if (outcome === 'not-editable') throw new HttpError(409, 'La prestazione viene da un’importazione o da una visita registrata prima del collegamento al piano e non si annulla dalla Cartella.');
         if (outcome === 'voided-already') throw new HttpError(409, 'La prestazione è già annullata.');
@@ -2698,7 +2702,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const version = versionFrom(body);
           const { patientId } = store.get(id) ?? {};
           const result = recorded(() => patientId ? [store.get(id), ...chartRows(patientId)] : [], () => completion
-            ? store.workflow.complete(id, version, body.positions ?? [], body.procedures ?? [])
+            ? store.workflow.complete(id, version, body.positions ?? [], body.procedures ?? [], user)
             : store.workflow.assign(id, version, body.planId));
           json(response, 200, result);
           return;
@@ -2786,7 +2790,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof ProcedureCatalogError || error instanceof TreatmentWorkflowError
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
-        || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError) {
+        || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
+        || error instanceof ClinicalProcedureError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);

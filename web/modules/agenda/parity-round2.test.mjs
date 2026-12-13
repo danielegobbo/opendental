@@ -63,7 +63,7 @@ test('records procedure status and operator, and reports production and collecti
   assert.equal(done.status, 201);
   const existing = await request(path, { method: 'POST', body: { code, date: '2020-01-01', tooth: '16', status: 'existing-other' } });
   assert.equal(existing.status, 201);
-  assert.equal((await request(path, { method: 'POST', body: { code, date: '2026-03-02', status: 'planned' } })).status, 400);
+  assert.equal((await request(path, { method: 'POST', body: { code, date: '2026-03-02', status: 'tp' } })).status, 400);
   assert.equal((await request(path, { method: 'POST', body: { code, date: '2026-03-02', providerId: crypto.randomUUID() } })).status, 400);
   const procedures = existing.data.procedures;
   const outside = procedures.find(item => item.status === 'existing-other');
