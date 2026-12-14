@@ -651,7 +651,10 @@ const modules = {
       canReadMessages: allowed.has('messages:read'), canWriteMessages: allowed.has('messages:write') }),
   },
   insurance: { button: document.querySelector('#insurance-module'), section: document.querySelector('#insurance-section'), mount: mountInsurance },
-  reports: { button: document.querySelector('#reports-module'), section: document.querySelector('#reports-section'), mount: mountReports, global: true },
+  reports: { button: document.querySelector('#reports-module'), section: document.querySelector('#reports-section'), global: true,
+    // Le pratiche in sospeso mostrano pazienti e compagnie: si aprono dalla riga nel modulo Assicurazioni.
+    mount: options => mountReports({ ...options, outstandingClaims: allowed.has('insurance:read') && allowed.has('patients:read'),
+      onClaim: allowed.has('insurance:read') && allowed.has('patients:read') ? openClaim : undefined }) },
   exchange: { button: document.querySelector('#exchange-module'), section: document.querySelector('#exchange-section'),
     mount: options => mountExchange({ ...options, canImport: allowed.has('exchange:write') }) },
   tables: {
@@ -814,6 +817,13 @@ async function verifyAudit() {
   } catch (error) {
     showMessage(output, error.message, true);
   }
+}
+
+// Apre la pratica dal report delle pratiche in sospeso: scheda del paziente, poi modulo Assicurazioni sulla pratica.
+async function openClaim(patientId, claimId) {
+  await patientPanel?.select(patientId);
+  modules.insurance.panel?.focusClaim(claimId);
+  showModule('insurance');
 }
 
 function showModule(module) {

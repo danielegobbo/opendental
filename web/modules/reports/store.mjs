@@ -1,6 +1,8 @@
 import { attachAnalytics } from './analytics.mjs';
 import { studioClock } from '../studio/clock.mjs';
 import { customReport } from './custom.mjs';
+import { attachOutstandingClaims } from './outstanding-claims.mjs';
+import { attachReportBuilder } from './builder.mjs';
 
 const dayMs = 86_400_000;
 
@@ -104,5 +106,8 @@ export function attachReportStore(db) {
   }
 
   const analytics = attachAnalytics(db);
-  return { get, run: (type, params) => type === 'custom' ? customReport(get, params) : analytics.run(type, params) };
+  const outstandingClaims = attachOutstandingClaims(db);
+  const builder = attachReportBuilder(db);
+  return { get, outstandingClaims, builder, run: (type, params) => type === 'custom' ? customReport(get, params)
+    : type === 'outstanding-claims' ? outstandingClaims(params) : analytics.run(type, params) };
 }

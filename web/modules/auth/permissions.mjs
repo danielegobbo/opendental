@@ -106,6 +106,8 @@ const resourceRules = [
   [/^\/api\/insurance\/(?:claims|remittance|carriers|plans|tariffs)$/, 'insurance'],
   [new RegExp(patient + '/insurance(?:/estimate|/coordinated-estimate|/claims(?:/' + id + ')?|/' + id + ')?$'), 'insurance'],
   [/^\/api\/reports(?:\.csv)?$/, 'reports'],
+  // Report personalizzati: eseguire e salvare definizioni richiede la lettura dei report; i dati restano soggetti ai permessi dei moduli.
+  [new RegExp('^/api/reports/builder(?:/run(?:[.]csv)?|/' + id + '(?:/duplicate)?)?$'), 'reports', 'read'],
   [new RegExp(patient + '/exchange(?:[.]json|[.]fhir[.]json|[.]hl7|/preview|/import)$'), 'exchange'],
   [/^\/api\/exchange\/(?:agenda[.](?:csv|ics|hl7)|patients[.]csv|patients\/(?:preview|import))$/, 'exchange'],
   [/^\/api\/audit(?:\.csv|\/summary|\/verify)?$/, 'audit'],

@@ -1,4 +1,5 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { mountReportBuilder } from './report-builder.mjs';
 import { today as studioToday } from './studio-zone.mjs';
 
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -65,7 +66,7 @@ function element(tag, text, className) {
   return node;
 }
 
-export function mountReports({ request, container }) {
+export function mountReports({ request, container, outstandingClaims = false, onClaim }) {
   container.classList.add('reports-panel');
   container.setAttribute('aria-labelledby', 'reports-title');
   container.innerHTML = translateMarkup(`
@@ -90,6 +91,7 @@ export function mountReports({ request, container }) {
             <option value="treatment">Accettazione piani di cura</option>
             <option value="payments">Incassi per metodo</option>
             <option value="providers">Produzione e incassi per operatore</option>
+            <option value="outstanding-claims">Pratiche assicurative in sospeso</option>
             <option value="custom">Report personalizzato</option>
           </select>
         </label>
@@ -109,6 +111,16 @@ export function mountReports({ request, container }) {
           </select>
         </label>
         <label id="reports-compare-label" class="reports-check"><input id="reports-compare" type="checkbox"> Confronta con il periodo precedente</label>
+        <fieldset id="reports-claims" hidden>
+          <legend>Filtri delle pratiche in sospeso</legend>
+          <label>Stato della pratica <select id="reports-claims-status">
+            <option value="sent">Inviate in attesa di esito</option><option value="denied">Respinte da ripresentare</option>
+            <option value="draft">Bozze da inviare</option><option value="all">Tutte le pratiche in sospeso</option>
+          </select></label>
+          <label>Compagnia <select id="reports-claims-insurer"><option value="">Tutte le compagnie</option></select></label>
+          <label>Operatore della pratica <select id="reports-claims-provider"><option value="">Tutti gli operatori</option>
+            <option value="unassigned">Senza operatore assegnato</option></select></label>
+        </fieldset>
         <fieldset id="reports-custom" hidden>
           <legend>Impostazioni del report personalizzato</legend>
           <label>Raggruppa per <select id="reports-group">
@@ -176,9 +188,11 @@ export function mountReports({ request, container }) {
           </table>
         </div>
       </section>
-    </div>`);
+    </div>
+    <div id="reports-builder"></div>`);
 
   const $ = (selector) => container.querySelector(selector);
+  mountReportBuilder({ request, container: $('#reports-builder') });
   const form = $('#reports-filter');
   const from = $('#reports-from');
   const to = $('#reports-to');
@@ -208,6 +222,7 @@ export function mountReports({ request, container }) {
     treatment: 'Piani di cura per mese di proposta: accettati, rifiutati e in attesa, con valori e percentuale di accettazione sui piani decisi.',
     payments: 'Incassi del periodo per metodo di pagamento; i rimborsi riducono il netto, rettifiche e movimenti stornati sono esclusi.',
     providers: 'Produzione: addebiti del periodo attribuiti all’operatore della visita o della prestazione. Incassato: pagamenti del periodo imputati a quegli addebiti; la parte non imputata è indicata a parte.',
+    'outstanding-claims': 'Pratiche non ancora pagate né chiuse, per anzianità dall’invio (le bozze dalla creazione) alla data di oggi. Le fasce sommano l’importo atteso dalla compagnia. Apri la pratica dalla riga per registrare esito o sollecito.',
     custom: 'I totali includono solo i giorni selezionati, anche quando il report raggruppa per settimana o mese.',
   };
   const reportQuery = (params, type, format) => {
@@ -216,8 +231,8 @@ export function mountReports({ request, container }) {
     for (const metric of metrics ?? []) query.append('metric', metric);
     return query;
   };
-  const formatValue = (kind, value) => value === null || value === undefined ? '—'
-    : kind === 'cents' ? formatCents(value) : kind === 'count' ? integer.format(value)
+  const formatValue = (kind, value) => value === null || value === undefined || value === '' ? '—'
+    : kind === 'date' ? formatDate(value) : kind === 'cents' ? formatCents(value) : kind === 'count' ? integer.format(value)
       : kind === 'percent' ? decimal.format(value) + '%' : t(String(value));
   let currentRange = { from: today.slice(0, 8) + '01', to: today };
   let comparedReports;
@@ -312,27 +327,43 @@ export function mountReports({ request, container }) {
         ? 'Quantità registrate in cartella al di fuori del completamento di una visita.'
         : 'Quantità delle prestazioni collegate a visite concluse. Addebiti e incassi sono consultabili nei report complessivi.';
     }
-    $('#reports-analytic-note').textContent = t(note);
+    note = t(note);
+    const claimsReport = report.type === 'outstanding-claims';
+    if (claimsReport) {
+      note += ' ' + t('Pratiche: {0}', report.claims ?? report.rows.length) + ' · ' + report.columns.filter(column => column.key.startsWith('days'))
+        .map(column => t(column.label) + ': ' + integer.format(report.counts[column.key])).join(' · ');
+      if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe, anche nel CSV; i totali comprendono tutte le pratiche.', report.rows.length);
+    }
+    const numeric = kind => ['cents', 'count', 'percent'].includes(kind);
     $('#reports-analytic-columns').replaceChildren(...report.columns.map(column => {
       const cell = element('th', t(column.label));
       cell.scope = 'col';
-      if (column.kind !== 'text') cell.className = 'numeric';
+      if (numeric(column.kind)) cell.className = 'numeric';
       return cell;
-    }));
+    }), ...(claimsReport && onClaim ? [Object.assign(element('th', t('Azioni')), { scope: 'col' })] : []));
     $('#reports-analytic-rows').replaceChildren(...report.rows.map(entry => {
       const row = element('tr');
       row.append(...report.columns.map(column => {
-        const cell = element('td', formatValue(column.kind, entry[column.key]));
-        if (column.kind !== 'text') cell.className = 'numeric';
+        const cell = element('td', formatValue(column.kind, column.kind === 'enum' ? t(entry[column.key]) : entry[column.key]));
+        if (numeric(column.kind)) cell.className = 'numeric';
         return cell;
       }));
+      if (claimsReport && onClaim) {
+        const open = element('button', t('Apri pratica'));
+        open.type = 'button';
+        open.setAttribute('aria-label', t('Apri la pratica di {0}', entry.patient));
+        open.addEventListener('click', () => onClaim(entry.patientId, entry.id));
+        row.insertCell().append(open);
+      }
       return row;
     }));
     $('#reports-analytic-totals').replaceChildren(...report.columns.map((column, index) => {
-      const cell = element(index === 0 ? 'th' : 'td', index === 0 ? t('Totale') : column.kind === 'text' ? '' : formatValue(column.kind, report.totals[column.key]));
-      if (column.kind !== 'text') cell.className = 'numeric';
+      const label = index === 0 && !numeric(column.kind);
+      const cell = element(label ? 'th' : 'td', label ? t('Totale') : !numeric(column.kind) ? '' : formatValue(column.kind, report.totals[column.key]));
+      if (numeric(column.kind)) cell.className = 'numeric';
       return cell;
-    }));
+    }), ...(claimsReport && onClaim ? [element('td')] : []));
+    $('#reports-analytic-note').textContent = note;
     renderBars(report);
     const emptyResult = $('#reports-analytic-empty');
     const emptyMessage = report.type === 'production' && (params.procedure || params.provider) ? 'Nessuna prestazione corrisponde al filtro.'
@@ -356,6 +387,12 @@ export function mountReports({ request, container }) {
       if (providerFilter.value) params.provider = providerFilter.value;
       params.include = 'providers';
     }
+    if (type.value === 'outstanding-claims') {
+      delete params.from;
+      delete params.to;
+      params.status = $('#reports-claims-status').value;
+      for (const key of ['insurer', 'provider']) if ($('#reports-claims-' + key).value) params[key] = $('#reports-claims-' + key).value;
+    }
     if (type.value === 'custom') {
       params.group = $('#reports-group').value;
       params.metrics = [...new FormData(form).getAll('metric')];
@@ -365,7 +402,14 @@ export function mountReports({ request, container }) {
       const report = await request('/api/reports?' + reportQuery(params, type.value));
       if (token !== generation) return;
       currentRange = range;
-      if (report.providers) {
+      if (report.type === 'outstanding-claims') {
+        for (const [key, entries, first] of [['insurer', report.insurers.map(name => [name, name]), t('Tutte le compagnie')],
+          ['provider', [['unassigned', t('Senza operatore assegnato')], ...report.providers.map(({ id, name }) => [id, name])], t('Tutti gli operatori')]]) {
+          const select = $('#reports-claims-' + key);
+          select.replaceChildren(new Option(first, ''), ...entries.map(([value, name]) => new Option(name, value)));
+          select.value = params[key] ?? '';
+        }
+      } else if (report.providers) {
         const production = report.type === 'production';
         const choices = [
           ['', t(production ? 'Tutta la produzione' : 'Tutti gli operatori')],
@@ -492,11 +536,14 @@ export function mountReports({ request, container }) {
     const aging = type.value === 'aging';
     $('#reports-compare-label').hidden = type.value !== 'daily';
     $('#reports-custom').hidden = type.value !== 'custom';
+    $('#reports-claims').hidden = type.value !== 'outstanding-claims';
+    fromLabel.hidden = aging || type.value === 'outstanding-claims';
+    to.closest('label').hidden = type.value === 'outstanding-claims';
     $('#reports-procedure-label').hidden = type.value !== 'production';
     $('#reports-provider-label').hidden = type.value !== 'operatories' && type.value !== 'production';
     if (type.value !== 'production' && providerFilter.value === 'untracked') providerFilter.value = '';
-    fromLabel.hidden = aging;
-    from.required = !aging;
+    from.required = !aging && type.value !== 'outstanding-claims';
+    to.required = type.value !== 'outstanding-claims';
     toText.textContent = t(aging ? 'Alla data' : 'Al');
     download.hidden = true;
     load({ from: from.value, to: to.value });
@@ -516,5 +563,7 @@ export function mountReports({ request, container }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
+  if (!outstandingClaims) $('#reports-type option[value="outstanding-claims"]').remove();
+  for (const id of ['status', 'insurer', 'provider']) $('#reports-claims-' + id).addEventListener('change', () => load(currentRange));
   return { select: () => load(currentRange) };
 }

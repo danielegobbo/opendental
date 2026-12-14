@@ -479,8 +479,11 @@ export function mountInsurance({ request, container, onPatient }) {
     return details;
   }
 
+  let pendingClaim = null;
   function claimRow(claim) {
     const row = element('li', undefined, 'insurance-claim');
+    row.dataset.claim = claim.id;
+    row.tabIndex = -1;
     const head = element('p');
     head.append(element('strong', claim.insurer), ' · ' + t(statusLabels[claim.status]) + ' · ' + formatDate(claim.serviceDate));
     const amounts = [
@@ -583,6 +586,16 @@ export function mountInsurance({ request, container, onPatient }) {
     claimsEmpty.textContent = hasCoverage ? t('Il tuo ruolo non consente di leggere gli addebiti.') : t('Registra una copertura per creare una pratica.');
     if (!claimForm.hidden) renderCharges();
     claimList.replaceChildren(...claimData.claims.map(claimRow));
+    // Pratica aperta da un report: evidenziata e messa a fuoco appena l'elenco è pronto.
+    const target = pendingClaim && claimList.querySelector(`[data-claim="${pendingClaim}"]`);
+    if (target) {
+      pendingClaim = null;
+      target.classList.add('insurance-claim-focus');
+      requestAnimationFrame(() => {
+        target.scrollIntoView({ block: 'center' });
+        target.focus();
+      });
+    }
   }
 
   function acceptClaims(data) {
@@ -875,5 +888,5 @@ export function mountInsurance({ request, container, onPatient }) {
     },
   });
 
-  return { select };
+  return { select, focusClaim(id) { pendingClaim = /^[0-9a-f-]{36}$/.test(id) ? id : null; } };
 }

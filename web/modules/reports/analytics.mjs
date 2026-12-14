@@ -491,16 +491,17 @@ export function analyticsCsv(report, { spreadsheet = false, translate = text => 
     if (value === null || value === undefined) return '';
     if (column.kind === 'cents') return spreadsheet ? euro(value) : value;
     if (column.kind === 'percent') return spreadsheet ? String(value).replace('.', ',') : value;
+    if (column.kind === 'enum') return text(translate(String(value)));
     // Un testo che inizia come una formula resta testo nel foglio di calcolo.
     return /^[=+\-@\t\r]/.test(String(value)) ? "'" + value : value;
   };
   const heading = report.columns.map(column => spreadsheet
     ? translate(column.label) + (column.kind === 'cents' ? ' (EUR)' : '')
     : column.key);
-  const lines = [heading.map(quote).join(separator)];
   const text = value => /^[=+\-@\t\r]/.test(String(value)) ? "'" + value : value;
+  const lines = [heading.map(quote).join(separator)];
   for (const row of report.rows) lines.push(report.columns.map(column => quote(format(column, row[column.key]))).join(separator));
-  const totals = report.columns.map((column, index) => index === 0 ? text(translate('Totale')) : format(column, report.totals[column.key]));
+  const totals = report.columns.map((column, index) => index === 0 && !['cents', 'count', 'percent'].includes(column.kind) ? text(translate('Totale')) : format(column, report.totals[column.key]));
   lines.push(totals.map(quote).join(separator));
   return (spreadsheet ? '﻿' : '') + lines.join('\r\n') + '\r\n';
 }

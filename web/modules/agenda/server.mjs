@@ -44,6 +44,7 @@ import { planCampaign } from '../recalls/campaign.mjs';
 import { renderLetter, textPdf } from '../documents/letters.mjs';
 import { fhirBundle, hl7Adt, hl7Siu, icalendar, parseCsv, patientsCsv, patientsFromFhir, patientsFromHl7 } from '../exchange/formats.mjs';
 import { analyticsCsv } from '../reports/analytics.mjs';
+import { readDefinition, ReportBuilderError, reportRowLimit } from '../reports/builder.mjs';
 import { TreatmentWorkflowError } from './treatment-workflow.mjs';
 import { actorContext } from './history.mjs';
 import { FeeScheduleError } from '../account/fee-schedules.mjs';
@@ -114,6 +115,7 @@ const staticFiles = new Map([
   ['/exchange.mjs', ['exchange.mjs', 'text/javascript; charset=utf-8']],
   ['/hl7-interface.mjs', ['hl7-interface.mjs', 'text/javascript; charset=utf-8']],
   ['/drug-tables.mjs', ['drug-tables.mjs', 'text/javascript; charset=utf-8']],
+  ['/report-builder.mjs', ['report-builder.mjs', 'text/javascript; charset=utf-8']],
   ['/program-links.mjs', ['program-links.mjs', 'text/javascript; charset=utf-8']],
 ]);
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
@@ -1917,12 +1919,89 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      // Report personalizzati: insiemi di dati e colonne da elenchi ammessi, ognuno con i permessi di lettura del proprio modulo.
+      const builderMatch = /^\/api\/reports\/builder(?:\/(run(?:[.]csv)?)|\/([0-9a-f-]{36})(\/duplicate)?)?$/.exec(url.pathname);
+      if (builderMatch) {
+        const [, runPath, definitionId, duplicate] = builderMatch;
+        const builder = store.reports.builder;
+        const builderCall = operation => {
+          try {
+            return applyInput(operation);
+          } catch (error) {
+            if (error instanceof ReportBuilderError) throw new HttpError(error.status, error.message);
+            throw error;
+          }
+        };
+        if (runPath) {
+          if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+          const body = await parseBody(request);
+          const report = builderCall(() => builder.run(readDefinition(body?.definition, permissions)));
+          if (runPath === 'run.csv') {
+            response.writeHead(200, {
+              'Content-Type': 'text/csv; charset=utf-8',
+              'Content-Disposition': `attachment; filename="report-${report.dataset}.csv"`,
+            });
+            response.end(analyticsCsv(report, { spreadsheet: body?.format === 'spreadsheet', translate: text => translate(language, text) }));
+          } else {
+            json(response, 200, report);
+          }
+          return;
+        }
+        if (!definitionId) {
+          if (method === 'GET') {
+            json(response, 200, { datasets: builder.datasets(permissions), reports: builder.list(permissions, user), rowLimit: reportRowLimit });
+            return;
+          }
+          if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+          const body = await parseBody(request);
+          const saved = builderCall(() => builder.create(body, user, permissions));
+          response.auditTarget = saved.id;
+          response.auditChanges = fieldChanges({}, { name: saved.name, dataset: saved.dataset });
+          json(response, 201, saved);
+          return;
+        }
+        if (duplicate) {
+          if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+          const copy = builderCall(() => builder.duplicate(definitionId, user, permissions));
+          response.auditTarget = copy.id;
+          response.auditChanges = fieldChanges({}, { name: copy.name, dataset: copy.dataset, duplicateOf: definitionId });
+          json(response, 201, copy);
+          return;
+        }
+        if (method === 'GET') {
+          json(response, 200, builderCall(() => builder.get(definitionId, permissions)));
+          return;
+        }
+        if (method === 'PUT') {
+          const body = await parseBody(request);
+          const { before, after } = builderCall(() => builder.update(definitionId, body, user, permissions));
+          const summary = ({ name, dataset, definition }) => ({ name, dataset, definition: JSON.stringify(definition) });
+          response.auditChanges = fieldChanges(summary(before), summary(after));
+          json(response, 200, after);
+          return;
+        }
+        if (method === 'DELETE') {
+          const body = await parseBody(request);
+          const removed = builderCall(() => builder.remove(definitionId, body, user, permissions));
+          response.auditChanges = fieldChanges({ name: removed.name, dataset: removed.dataset }, {});
+          json(response, 200, { deleted: removed.id });
+          return;
+        }
+        throw new HttpError(405, 'Metodo non supportato.');
+      }
+
       if (url.pathname === '/api/reports' || url.pathname === '/api/reports.csv') {
         if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
         const type = url.searchParams.get('type') ?? 'daily';
         if (type !== 'daily') {
+          // Le pratiche in sospeso mostrano pazienti e compagnie: servono anche le letture di anagrafica e assicurazioni.
+          if (type === 'outstanding-claims' && !['patients:read', 'insurance:read'].every(name => permissions.includes(name))) {
+            throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+          }
           const report = applyInput(() => store.reports.run(type, type === 'aging'
             ? { asOf: url.searchParams.get('asOf') }
+            : type === 'outstanding-claims' ? { status: url.searchParams.get('status') ?? 'sent',
+              insurer: url.searchParams.get('insurer') ?? '', provider: url.searchParams.get('provider') ?? '' }
             : { from: url.searchParams.get('from'), to: url.searchParams.get('to'),
               procedure: url.searchParams.get('procedure') ?? '', provider: url.searchParams.get('provider') ?? '',
               includeProviders: url.searchParams.get('include') === 'providers',

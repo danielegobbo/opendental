@@ -83,3 +83,65 @@ test('configures drugs in Tables and proposes them in patient prescriptions', as
   const invalid = await request(path, { method: 'POST', language: 'pt-PT', body: { name: '', activeIngredient: 'x' } });
   assert.deepEqual([invalid.status, invalid.data.error], [400, 'Nome: obrigatório, no máximo 100 caracteres.']);
 });
+
+test('serves the outstanding claims report only with patient and insurance access', async context => {
+  const { store, request, ok, patient } = await setup(context);
+  const id = await patient('Lia', 'Pratica');
+  const coverage = store.insurance.add(id, { insurer: '=Mutua Sintetica', coverageBps: 8000, validFrom: '2026-01-01' });
+  const entry = store.account.add(id, { kind: 'debit', amountCents: 12000, date: '2026-01-15', label: 'Visita' });
+  const claim = store.insurance.createClaim(id, { coverageId: coverage.id, entryIds: [entry.id] });
+  store.insurance.changeClaimStatus(id, claim, { action: 'send', version: 1 });
+  const path = '/api/reports?type=outstanding-claims';
+  const report = await ok(path, { roles: ['contabilita'] });
+  assert.deepEqual(report.rows.map(row => [row.id, row.patientId, row.ageDays, row.estimateCents]), [[claim, id, 0, 9600]]);
+  assert.equal(report.totals.days0to30, 9600);
+  // Il ruolo clinico non legge le pratiche; un ruolo senza assicurazioni non vede il report.
+  assert.equal((await request(path, { roles: ['clinico'] })).status, 403);
+  assert.equal((await request(path + '&status=boh', { roles: ['contabilita'] })).status, 400);
+  const csv = await ok('/api/reports.csv?type=outstanding-claims&format=spreadsheet', { roles: ['contabilita'], language: 'pt-PT' });
+  assert.match(csv, /Pratica Lia;'=Mutua Sintetica;Enviado;/);
+  assert.match(csv, /Valor esperado/);
+});
+
+test('runs, saves and duplicates custom reports within the permissions of each dataset', async context => {
+  const { store, request, ok, patient } = await setup(context);
+  const id = await patient('Rita', 'Report');
+  store.account.add(id, { kind: 'debit', amountCents: 15000, date: '2026-02-03', label: 'Igiene sintetica' });
+  const accountant = { roles: ['contabilita'], sub: 'local:conti' };
+  const catalog = await ok('/api/reports/builder', accountant);
+  assert.deepEqual(catalog.datasets.map(dataset => dataset.id), ['patients', 'entries', 'claims']);
+  assert.equal(catalog.rowLimit, 5000);
+  const definition = { dataset: 'entries', columns: ['patient', 'amountCents'], filters: [{ column: 'kind', op: 'in', value: ['debit'] }] };
+  const result = await ok('/api/reports/builder/run', { ...accountant, method: 'POST', body: { definition } });
+  assert.deepEqual([result.rows, result.totals], [[{ patient: 'Report Rita', amountCents: 15000 }], { count: 1, amountCents: 15000 }]);
+  // La contabilità non legge i dati clinici; il ruolo clinico non legge i movimenti.
+  const clinical = await request('/api/reports/builder/run', { ...accountant, method: 'POST', body: { definition: { dataset: 'procedures', columns: ['code'] } } });
+  assert.deepEqual([clinical.status, clinical.data.error], [403, 'Il tuo ruolo non consente di leggere questo insieme di dati.']);
+  assert.equal((await request('/api/reports/builder', { roles: ['clinico'] })).status, 403);
+  const invalid = await request('/api/reports/builder/run', { ...accountant, method: 'POST', language: 'pt-PT',
+    body: { definition: { ...definition, columns: ['amount_cents; DROP TABLE patients'] } } });
+  assert.deepEqual([invalid.status, invalid.data.error], [400, 'Coluna do relatório inválida.']);
+
+  const csv = await ok('/api/reports/builder/run.csv', { ...accountant, method: 'POST', language: 'pt-PT', body: { definition, format: 'spreadsheet' } });
+  assert.match(csv, /^Paciente;Montante \(EUR\)\r\nReport Rita;150,00\r\nTotal;150,00\r\n$/);
+
+  const saved = await ok('/api/reports/builder', { ...accountant, method: 'POST', body: { name: 'Addebiti', definition } });
+  assert.equal((await request('/api/reports/builder', { ...accountant, method: 'POST', body: { name: 'addebiti', definition } })).status, 409);
+  const copy = await ok('/api/reports/builder/' + saved.id + '/duplicate', { roles: ['contabilita'], sub: 'local:altro', method: 'POST' });
+  assert.equal(copy.name, 'Addebiti (copia)');
+  const foreign = await request('/api/reports/builder/' + saved.id, { roles: ['contabilita'], sub: 'local:altro', method: 'PUT',
+    body: { name: 'Altro', definition, version: 1 } });
+  assert.equal(foreign.status, 403);
+  const renamed = await ok('/api/reports/builder/' + saved.id, { ...accountant, method: 'PUT', body: { name: 'Addebiti 2026', definition, version: 1 } });
+  assert.equal(renamed.version, 2);
+  assert.equal((await request('/api/reports/builder/' + saved.id, { ...accountant, method: 'DELETE', body: { version: 1 } })).status, 409);
+  assert.equal((await request('/api/reports/builder/' + saved.id, { ...accountant, method: 'DELETE', body: { version: 2 } })).status, 200);
+  const list = await ok('/api/reports/builder', accountant);
+  assert.deepEqual(list.reports.map(report => [report.name, report.editable]), [['Addebiti (copia)', false]]);
+
+  const events = (await ok('/api/audit?operation=reports:read', { roles: ['amministratore'] })).events;
+  const changes = events.filter(event => event.targetId === saved.id).map(event => event.changes);
+  assert.ok(changes.some(change => change?.name?.[0] === 'Addebiti 2026' && change.name[1] === null));
+  assert.ok(changes.some(change => change?.name?.[0] === null && change.name[1] === 'Addebiti' && change.dataset[1] === 'entries'));
+  assert.deepEqual(changes.find(change => change?.name?.[1] === 'Addebiti 2026')?.name, ['Addebiti', 'Addebiti 2026']);
+});
