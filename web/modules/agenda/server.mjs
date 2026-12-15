@@ -1481,9 +1481,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
         const [, id] = statementMatch;
         if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
-        json(response, 200, applyInput(() => store.account.statement(id, {
+        const statement = applyInput(() => store.account.statement(id, {
           from: url.searchParams.get('from'), to: url.searchParams.get('to'),
-        })));
+        }));
+        // Estratto intestato al garante del nucleo in vigore alla data finale.
+        json(response, 200, { ...statement, recipient: store.statementRecipient(id, statement.to) });
         return;
       }
 
@@ -2384,11 +2386,20 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           return;
         }
         if (method === 'PATCH') {
-          const { action, version, memberId } = await parseBody(request);
-          if (!['add', 'contact', 'remove'].includes(action) || typeof memberId !== 'string' || !recordId.test(memberId)) {
+          const { action, version, memberId, validFrom, note, targetId = null } = await parseBody(request);
+          if (!['add', 'contact', 'remove', 'guarantor', 'move'].includes(action) || typeof memberId !== 'string' || !recordId.test(memberId)
+            || (targetId !== null && (typeof targetId !== 'string' || !recordId.test(targetId)))) {
             throw new HttpError(400, 'Scegli un’azione e un membro del nucleo validi.');
           }
-          const household = store.patientHouseholds.change(id, { action, memberId, version: registrationVersion(version) }, user);
+          // Audit: referente, garante e membri prima e dopo la modifica.
+          const summary = value => value && { household: value.id, contact: value.contactId, guarantor: value.guarantor?.id ?? null,
+            guarantorFrom: value.guarantor?.validFrom ?? null, scheduledGuarantor: value.scheduledGuarantor?.id ?? null,
+            scheduledFrom: value.scheduledGuarantor?.validFrom ?? null, members: value.members.map(member => member.id).sort().join(',') };
+          const before = store.patientHouseholds.get(id);
+          const household = store.patientHouseholds.change(id, {
+            action, memberId, version: registrationVersion(version), validFrom, note, targetId,
+          }, user);
+          response.auditChanges = fieldChanges(summary(before) ?? {}, summary(household) ?? {});
           json(response, 200, { household });
           return;
         }

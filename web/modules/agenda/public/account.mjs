@@ -412,7 +412,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       householdForm.hidden = false;
       const list = document.createElement('ul');
       for (const member of household.members) {
-        const label = [member.firstName + ' ' + member.lastName, member.isContact ? t('Referente') : '',
+        const label = [member.firstName + ' ' + member.lastName, member.isContact ? t('Referente') : '', member.isGuarantor ? t('Garante') : '',
           member.archived ? t('Archiviato') : '', formatAmount(member.balanceCents)].filter(Boolean).join(' · ');
         const row = cell('li', label);
         if (member.id !== patient.id && onPatient) {
@@ -795,10 +795,10 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     }
     try {
       const { statements } = await load();
-      statements.forEach(({ patient, statement }, index) => {
+      statements.forEach(({ patient, recipient, statement }, index) => {
         const section = page.add('section');
         if (index > 0) section.style.breakBefore = 'page';
-        printStatement(page, section, patient.firstName + ' ' + patient.lastName, statement);
+        printStatement(page, section, patient.firstName + ' ' + patient.lastName, { ...statement, recipient });
       });
       page.view.print();
     } catch (error) {
@@ -824,6 +824,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       }
       const range = [from, to].map(date => day.format(new Date(date + 'T00:00:00Z'))).join(' – ');
       page.add('h1', title);
+      printRecipient(page, undefined, household.guarantor && { ...household.guarantor, role: 'guarantor' });
       page.add('p', t('Periodo: {0}', range));
       const table = page.add('table');
       table.style.width = '100%';
@@ -877,9 +878,19 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     }
   });
 
+  // Intestazione al garante del nucleo (se diverso dal paziente), con l'indirizzo registrato in anagrafica.
+  function printRecipient(page, section, recipient) {
+    if (!recipient) return;
+    const name = recipient.firstName + ' ' + recipient.lastName;
+    page.add('p', recipient.role === 'guarantor' ? t('Destinatario: {0} (garante del nucleo)', name) : t('Destinatario: {0}', name), section);
+    const address = [recipient.address, [recipient.postalCode, recipient.city].filter(Boolean).join(' '), recipient.country].filter(Boolean).join(', ');
+    if (address) page.add('p', address, section);
+  }
+
   function printStatement(page, section, name, statement) {
     const range = dateLabel(statement.from) + ' – ' + dateLabel(statement.to);
     page.add('h1', t('Estratto conto'), section);
+    printRecipient(page, section, statement.recipient);
     page.add('p', t('Paziente: {0}', name), section);
     page.add('p', t('Periodo: {0}', range), section);
     const table = page.add('table', undefined, section);

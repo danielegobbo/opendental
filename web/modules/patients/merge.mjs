@@ -3,7 +3,7 @@ import { PatientError } from './registry.mjs';
 // Tabelle con regole proprie: chiavi uniche sul paziente o dati da riconciliare con la scheda di destinazione.
 const handled = new Set([
   'patient_registration', 'patient_registration_events', 'clinical_profiles', 'clinical_profile_revisions',
-  'clinical_teeth', 'patient_household_members', 'patient_households', 'patient_relationships',
+  'clinical_teeth', 'patient_household_members', 'patient_households', 'patient_household_history', 'patient_relationships',
 ]);
 // Campi di contatto (e il listino del paziente) copiati dalla scheda unita solo se vuoti nella destinazione.
 const contactFields = ['phone', 'birthDate', 'sex', 'email', 'address', 'city', 'postalCode', 'country', 'reference', 'referralSource', 'feeScheduleId'];
@@ -34,7 +34,7 @@ function patientReferences(db) {
   return references;
 }
 
-export function attachPatientMerge(db, { write, registry, clinical }) {
+export function attachPatientMerge(db, { write, registry, clinical, households }) {
   const references = patientReferences(db);
   const count = new Map(references.map(({ table, column }) => [table + '.' + column,
     db.prepare(`SELECT count(*) AS total FROM ${quoted(table)} WHERE ${quoted(column)} = ?`)]));
@@ -98,6 +98,10 @@ export function attachPatientMerge(db, { write, registry, clinical }) {
     const targetHome = membership.get(target.id);
     if (contactOf.get(source.id) && targetHome && targetHome.householdId !== sourceHome?.householdId) {
       issues.push('La scheda unita è referente di un nucleo diverso da quello della destinazione: sostituisci prima il referente.');
+    }
+    // Il garante esplicito segue la scheda: in un nucleo diverso da quello della destinazione resterebbe fuori dal proprio nucleo.
+    if (targetHome && targetHome.householdId !== sourceHome?.householdId && households.isGuarantor(source.id)) {
+      issues.push('La scheda unita è garante di un nucleo diverso da quello della destinazione: assegna prima un altro garante.');
     }
     const from = profileOf.get(source.id);
     const into = profileOf.get(target.id);
@@ -179,6 +183,7 @@ export function attachPatientMerge(db, { write, registry, clinical }) {
         else leaveHousehold.run(sourceId);
         if (sourceHome.contactId === sourceId) setContact.run(targetId, sourceHome.householdId);
         else touchHousehold.run(sourceHome.householdId);
+        households.recordMergeWithin(sourceId, targetId, sourceHome, targetHome, actor);
       }
 
       for (const { table, column } of references) move.get(table + '.' + column).run(targetId, sourceId);

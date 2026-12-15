@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { statementRecipientReader } from '../patients/households.mjs';
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const pageSize = 25;
 
 export function attachStatementBatches(db, { write, requireDate, statement, AccountEntryError }) {
+  const recipientOf = statementRecipientReader(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS account_statement_batches (
       id TEXT PRIMARY KEY NOT NULL,
@@ -58,7 +60,9 @@ export function attachStatementBatches(db, { write, requireDate, statement, Acco
       const statements = patientIds.map(id => {
         const selected = patient.get(id, to);
         if (!selected) throw new AccountEntryError(409, 'Un paziente selezionato non ha movimenti fino alla data finale.');
-        return { patient: selected, statement: statement(id, { from, to, exact: true }) };
+        // Destinatario: il garante del nucleo in vigore alla data finale, altrimenti il paziente.
+        const recipient = recipientOf(id, to);
+        return { patient: selected, ...(recipient && { recipient }), statement: statement(id, { from, to, exact: true }) };
       });
       const id = randomUUID();
       insert.run(id, from, to, new Date().toISOString(), actor?.name ?? 'Demo locale', statements.length, JSON.stringify(statements));

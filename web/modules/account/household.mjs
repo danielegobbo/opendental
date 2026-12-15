@@ -1,3 +1,6 @@
+import { householdGuarantorReader } from '../patients/households.mjs';
+import { studioClock } from '../studio/clock.mjs';
+
 const parts = ['openingCents', 'debitsCents', 'creditsCents'];
 const amounts = () => ({ openingCents: 0n, debitsCents: 0n, creditsCents: 0n });
 const asStrings = values => Object.fromEntries(Object.entries(values).map(([field, amount]) => [field, String(amount)]));
@@ -17,6 +20,8 @@ export function attachHouseholdAccount(db) {
     ORDER BY p.id = h.contact_id DESC, p.last_name COLLATE NOCASE, p.first_name COLLATE NOCASE, p.id
   `);
   rows.setReadBigInts(true);
+  const clock = studioClock(db);
+  const guarantorAt = householdGuarantorReader(db);
   return function householdAccount(patientId, { from, to } = {}) {
     const balances = new Map();
     for (const { id, firstName, lastName, contactId, archivedAt, amountCents, kind, date } of rows.iterate(to ?? '9999-12-31', patientId)) {
@@ -40,7 +45,10 @@ export function attachHouseholdAccount(db) {
       for (const field of parts) period[field] += totals[field];
       return { ...member, balanceCents: String(balance), ...(from && asStrings(totals)) };
     });
-    return { members, debitCents: String(debit), creditCents: String(credit), netCents: String(debit - credit),
+    // Destinatario dell'estratto del nucleo: il garante in vigore alla data finale (oggi senza intervallo).
+    const { householdId, ...guarantor } = guarantorAt(patientId, to ?? clock.today()) ?? {};
+    return { members: members.map(member => ({ ...member, isGuarantor: member.id === guarantor.id })),
+      ...(guarantor.id && { guarantor }), debitCents: String(debit), creditCents: String(credit), netCents: String(debit - credit),
       ...(from && { from, to, ...asStrings(period) }) };
   };
 }

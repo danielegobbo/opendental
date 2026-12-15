@@ -44,6 +44,7 @@ const changeLabels = {
   'household-created': 'Nucleo familiare creato', 'household-joined': 'Aggiunta al nucleo familiare',
   'household-left': 'Rimozione dal nucleo familiare', 'household-updated': 'Nucleo familiare aggiornato',
   'household-contact-changed': 'Referente del nucleo aggiornato',
+  'household-guarantor-changed': 'Garante del nucleo assegnato', 'household-moved': 'Spostamento in un altro nucleo familiare',
 };
 
 // Dati spostati dall'unione delle schede, per tabella dell'archivio.

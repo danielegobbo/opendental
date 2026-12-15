@@ -126,7 +126,25 @@
               <label>Membro del nucleo <select name="memberId" required></select></label>
               <button type="submit">Aggiungi al nucleo</button>
             </form>
+            <p data-guarantor class="muted" hidden></p>
+            <form data-guarantor-form class="fields" hidden>
+              <label>Garante dei pagamenti <select name="guarantorId" required></select></label>
+              <label>Decorrenza <input type="date" name="validFrom" required></label>
+              <label>Nota sul garante <input name="note" maxlength="200"></label>
+              <button type="submit">Assegna garante</button>
+            </form>
+            <form data-move-form class="fields" hidden>
+              <label>Membro da spostare <select name="moveId" required></select></label>
+              <label>Cerca il nucleo di destinazione <input type="search" name="targetQuery" maxlength="120"></label>
+              <button type="button" data-target-search>Cerca nucleo</button>
+              <label>Destinazione <select name="targetId"><option value="">Nuovo nucleo familiare</option></select></label>
+              <button type="submit">Sposta membro</button>
+            </form>
             <p class="feedback error" role="status" hidden></p>
+            <details data-history hidden>
+              <summary>Storico del nucleo e dei garanti</summary>
+              <ul class="patient-relationship-list"></ul>
+            </details>
           </details>
           <details id="patient-changes" hidden>
             <summary>Storico anagrafica</summary>

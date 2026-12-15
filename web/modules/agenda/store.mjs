@@ -24,7 +24,7 @@ import { attachClinicalStore } from '../clinical/store.mjs';
 import { attachPatientStore } from '../patients/store.mjs';
 import { attachPatientRegistry, PatientError } from '../patients/registry.mjs';
 import { attachPatientRelationships } from '../patients/relationships.mjs';
-import { attachPatientHouseholds } from '../patients/households.mjs';
+import { attachPatientHouseholds, statementRecipientReader } from '../patients/households.mjs';
 import { sqliteSessions } from '../auth/session.mjs';
 import { attachAccess } from '../auth/access.mjs';
 import { attachPatientMerge } from '../patients/merge.mjs';
@@ -196,7 +196,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const patientRegistry = attachPatientRegistry(db, {
     write, patients,
     hasFutureVisits: id => Boolean(futureVisits.get(id, Math.floor(Date.now() / 60_000))),
-    isHouseholdContact: id => patientHouseholds.isContact(id),
+    isHouseholdContact: id => patientHouseholds.isContact(id) || patientHouseholds.isGuarantor(id),
     onChanged(previous, next) {
       if (previous.firstName !== next.firstName || previous.lastName !== next.lastName) {
         renameVisits.run(next.firstName + ' ' + next.lastName, next.id);
@@ -460,13 +460,14 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const onlineBooking = attachOnlineBooking(db, write, { book: candidate => saveWithin(candidate) });
 
   const householdAccount = attachHouseholdAccount(db);
+  const statementRecipient = statementRecipientReader(db);
   const hl7 = attachHl7Interface(db, { write, registry: patientRegistry });
   // Dopo tutti i moduli: l'unione dei pazienti legge dallo schema le tabelle collegate ai pazienti.
-  const patientMerge = attachPatientMerge(db, { write, registry: patientRegistry, clinical });
+  const patientMerge = attachPatientMerge(db, { write, registry: patientRegistry, clinical, households: patientHouseholds });
   // Interoperabilità: collegamenti a programmi terzi, interfaccia HL7 v2 e letture FHIR R4.
   const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
   const fhir = attachFhirReads(db);
-  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, workflow, confirmations, appointmentHistory, documents, captures, recalls, insurance, reports, exchange,
+  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, confirmations, appointmentHistory, documents, captures, recalls, insurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
     list, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

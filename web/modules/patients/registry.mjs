@@ -300,7 +300,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   function assertCanArchive(id) {
     if (hasFutureVisits(id)) throw new PatientError(409, 'Annulla o completa gli appuntamenti in programma prima di archiviare il paziente.');
     if (incomingDuplicates.get(id)) throw new PatientError(409, 'La scheda principale ha duplicati collegati.');
-    if (isHouseholdContact(id)) throw new PatientError(409, 'Sostituisci o rimuovi il referente del nucleo prima di archiviare.');
+    if (isHouseholdContact(id)) throw new PatientError(409, 'Sostituisci o rimuovi il referente o il garante del nucleo prima di archiviare.');
   }
 
   function changeStatus(id, version, archived, actor) {

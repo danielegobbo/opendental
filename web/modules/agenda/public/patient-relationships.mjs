@@ -1,4 +1,13 @@
-import { t } from './i18n.mjs';
+import { locale, t } from './i18n.mjs';
+import { today as studioToday } from './studio-zone.mjs';
+
+const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
+const formatDay = value => day.format(new Date(value + 'T00:00:00Z'));
+const historyLabels = {
+  created: 'Nucleo creato', joined: 'Aggiunta al nucleo', left: 'Uscita dal nucleo', 'moved-in': 'Arrivo da un altro nucleo',
+  'moved-out': 'Spostamento in un altro nucleo', contact: 'Nuovo referente', guarantor: 'Nuovo garante dal {0}', dissolved: 'Nucleo sciolto',
+};
+const guarantorStatus = { current: 'in vigore', scheduled: 'programmato', past: 'concluso', superseded: 'sostituito' };
 
 const typeLabels = { family: 'Familiare', guardian: 'Tutore', emergency: 'Contatto di emergenza' };
 
@@ -186,10 +195,15 @@ export function mountPatientHouseholds({ request, canWrite, onSelect, refresh })
   const search = panel.querySelector('[data-search]');
   const list = panel.querySelector('ul');
   const feedback = panel.querySelector('[role="status"]');
+  const guarantorText = panel.querySelector('[data-guarantor]');
+  const guarantorForm = panel.querySelector('[data-guarantor-form]');
+  const moveForm = panel.querySelector('[data-move-form]');
+  const historyPanel = panel.querySelector('[data-history]');
   let patientId;
   let household;
   let busy = false;
   let sequence = 0;
+  let targetSequence = 0;
 
   function message(text = '') {
     feedback.hidden = !text;
@@ -231,6 +245,75 @@ export function mountPatientHouseholds({ request, canWrite, onSelect, refresh })
     }
   }
 
+  // Destinazione dello spostamento: il nucleo di un paziente trovato con la ricerca, oppure un nucleo nuovo.
+  async function searchTargets() {
+    const token = ++targetSequence;
+    const { targetId, targetQuery } = moveForm.elements;
+    targetId.replaceChildren(new Option(t('Nuovo nucleo familiare'), ''));
+    message();
+    try {
+      const { patients } = await request('/api/patients?' + new URLSearchParams({ q: targetQuery.value }));
+      if (targetSequence !== token) return;
+      const members = new Set(household?.members.map(member => member.id));
+      const available = patients.filter(patient => !members.has(patient.id));
+      for (const patient of available) targetId.add(new Option(t('Nucleo di {0}', patient.firstName + ' ' + patient.lastName), patient.id));
+      if (!available.length) message(t('Nessun paziente trovato.'));
+    } catch (error) {
+      if (token === targetSequence) message(error.message);
+    }
+  }
+  guarantorForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const { guarantorId, validFrom, note } = guarantorForm.elements;
+    if (household) change('PATCH', { action: 'guarantor', memberId: guarantorId.value, validFrom: validFrom.value, note: note.value, version: household.version });
+  });
+  moveForm.elements.targetQuery.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); searchTargets(); }
+  });
+  moveForm.querySelector('[data-target-search]').addEventListener('click', searchTargets);
+  moveForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const { moveId, targetId } = moveForm.elements;
+    if (household && moveId.value) change('PATCH', { action: 'move', memberId: moveId.value, targetId: targetId.value || null, version: household.version });
+  });
+
+  function renderGuarantor(value) {
+    const name = person => person.firstName + ' ' + person.lastName;
+    const parts = [];
+    if (value?.guarantor) {
+      parts.push(value.guarantor.explicit
+        ? t('Garante dei pagamenti: {0} dal {1}', name(value.guarantor), formatDay(value.guarantor.validFrom))
+        : t('Garante dei pagamenti: {0} (referente, nessun garante assegnato)', name(value.guarantor)));
+    }
+    if (value?.scheduledGuarantor) parts.push(t('Dal {0} il garante sarà {1}.', formatDay(value.scheduledGuarantor.validFrom), name(value.scheduledGuarantor)));
+    guarantorText.textContent = parts.join(' · ');
+    guarantorText.hidden = !parts.length;
+    const active = (value?.members ?? []).filter(member => !member.archivedAt);
+    guarantorForm.hidden = !canWrite || !value;
+    moveForm.hidden = !canWrite || !value;
+    if (value) {
+      guarantorForm.reset();
+      guarantorForm.elements.guarantorId.replaceChildren(...active.map(member => new Option(name(member), member.id)));
+      guarantorForm.elements.guarantorId.value = value.guarantor?.id ?? active[0]?.id ?? '';
+      guarantorForm.elements.validFrom.value = studioToday();
+      moveForm.reset();
+      moveForm.elements.moveId.replaceChildren(new Option(t('Seleziona un membro'), ''), ...active.map(member => new Option(name(member), member.id)));
+      moveForm.elements.targetId.replaceChildren(new Option(t('Nuovo nucleo familiare'), ''));
+    }
+    const rows = [
+      ...(value?.guarantors ?? []).map(row => t('Garante {0} dal {1} ({2})', name(row), formatDay(row.validFrom), t(guarantorStatus[row.status]))
+        + (row.note ? ' · ' + row.note : '') + ' · ' + row.actor),
+      ...(value?.history ?? []).map(row => [new Date(row.occurredAt).toLocaleDateString(locale), name(row),
+        t(historyLabels[row.action] ?? row.action, row.action === 'guarantor' ? formatDay(row.detail) : ''), row.actor].join(' · ')),
+    ];
+    historyPanel.querySelector('ul').replaceChildren(...rows.map(text => {
+      const item = document.createElement('li');
+      item.textContent = text;
+      return item;
+    }));
+    historyPanel.hidden = !rows.length;
+  }
+
   create.addEventListener('click', () => change('POST'));
   search.addEventListener('click', searchMembers);
   query.addEventListener('keydown', event => {
@@ -252,11 +335,12 @@ export function mountPatientHouseholds({ request, canWrite, onSelect, refresh })
       form.reset();
       memberId.replaceChildren(new Option(t('Seleziona un paziente'), ''));
       message();
+      renderGuarantor(value);
       list.replaceChildren(...(value?.members ?? []).map(member => {
         const row = document.createElement('li');
         const name = member.firstName + ' ' + member.lastName;
         const contact = member.id === value.contactId;
-        row.append(document.createTextNode([name, contact && t('Referente del nucleo'),
+        row.append(document.createTextNode([name, contact && t('Referente del nucleo'), member.id === value.guarantor?.id && t('Garante'),
           member.archivedAt && t('Archiviato')].filter(Boolean).join(' · ')));
         const controls = document.createElement('div');
         controls.className = 'patient-actions';

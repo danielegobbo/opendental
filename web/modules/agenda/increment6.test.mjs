@@ -164,3 +164,34 @@ test('records a planned procedure from the chart and completes it once through t
   const events = (await ok('/api/audit?operation=clinical:write', { roles: ['amministratore'] })).events;
   assert.ok(events.some(event => event.changes?.status?.[0] === 'planned' && event.changes.status[1] === null));
 });
+
+test('assigns the household guarantor, moves members and addresses the statement through the API', async context => {
+  const { request, ok, patient } = await setup(context);
+  const anna = await patient('Anna', 'Garanzia');
+  const bruno = await patient('Bruno', 'Garanzia');
+  const dario = await patient('Dario', 'Altrove');
+  const path = id => '/api/patients/' + id + '/household';
+  let { household } = await ok(path(anna), { method: 'POST' });
+  ({ household } = await ok(path(anna), { method: 'PATCH', body: { action: 'add', memberId: bruno, version: household.version } }));
+  await ok(path(dario), { method: 'POST' });
+  ({ household } = await ok(path(anna), { method: 'PATCH', body: { action: 'guarantor', memberId: bruno, note: 'Paga il padre', version: household.version } }));
+  assert.deepEqual([household.contactId, household.guarantor.id, household.guarantor.explicit], [anna, bruno, true]);
+  const from = household.guarantor.validFrom;
+  const statement = await ok('/api/patients/' + anna + '/account/statement?' + new URLSearchParams({ from, to: from }));
+  assert.deepEqual([statement.recipient.id, statement.recipient.role], [bruno, 'guarantor']);
+  const balance = await ok('/api/patients/' + anna + '/account?view=household');
+  assert.equal(balance.household.guarantor.id, bruno);
+
+  const blocked = await request(path(anna), { method: 'PATCH', language: 'pt-PT',
+    body: { action: 'move', memberId: bruno, targetId: dario, version: household.version } });
+  assert.deepEqual([blocked.status, blocked.data.error], [409, 'Atribua outro fiador antes de remover ou mover esta pessoa.']);
+  ({ household } = await ok(path(anna), { method: 'PATCH', body: { action: 'guarantor', memberId: anna, version: household.version } }));
+  ({ household } = await ok(path(anna), { method: 'PATCH', body: { action: 'move', memberId: bruno, targetId: dario, version: household.version } }));
+  assert.deepEqual(household.members.map(member => member.id), [anna]);
+  assert.equal((await request(path(anna), { method: 'PATCH', body: { action: 'move', memberId: anna, targetId: 'x', version: household.version } })).status, 400);
+
+  const events = (await ok('/api/audit?operation=patients:write', { roles: ['amministratore'] })).events;
+  const moved = events.find(event => event.targetId === anna && event.changes?.members);
+  assert.deepEqual(moved.changes.members, [[anna, bruno].sort().join(','), anna]);
+  assert.ok(events.some(event => event.changes?.guarantor?.[1] === bruno));
+});
