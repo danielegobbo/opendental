@@ -132,6 +132,11 @@ dialog .feedback { margin-top: .8rem; }
 .broken-fields legend { font-weight: 600; padding: 0 .3rem; }
 .fields.broken-fields label:has(input[type="radio"]) { display: flex; align-items: center; gap: .45rem; font-weight: 400; }
 .fields.broken-fields input[type="radio"] { width: auto; min-height: auto; }
+.card-fields { border: 1px solid #d6e0d9; border-radius: .4rem; padding: .6rem .8rem; display: grid; gap: .5rem; }
+.card-fields legend { font-weight: 600; padding: 0 .3rem; }
+.card-fields__flags { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
+.fields .card-fields label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: .45rem; font-weight: 400; }
+.fields .card-fields input[type="checkbox"] { width: auto; min-height: auto; }
 
 @media (max-width: 640px) {
   .topbar-inner, .app-shell { width: calc(100% - 1.5rem); }

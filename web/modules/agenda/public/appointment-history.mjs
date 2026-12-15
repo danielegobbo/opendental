@@ -9,7 +9,10 @@ const actionLabels = {
 const fieldLabels = {
   startMinute: 'Orario', operatoryId: 'Poltrona', providerId: 'Operatore', pattern: 'Durata', status: 'Stato', note: 'Note',
   typeId: 'Tipo di appuntamento', confirmation: 'Conferma', brokenKind: 'Motivo dell’annullamento', brokenOutcome: 'Esito dell’annullamento',
+  hygienistId: 'Igienista', assistantId: 'Assistente', isHygiene: 'Visita di igiene', color: 'Colore proprio',
+  isNewPatient: 'Nuovo paziente', timeLocked: 'Orario bloccato', requestedArrival: 'Arrivo richiesto',
 };
+const flags = new Set(['isHygiene', 'isNewPatient', 'timeLocked']);
 const brokenKinds = { missed: 'Mancato', cancelled: 'Disdetto' };
 const brokenOutcomes = { unscheduled: 'Inviato a Da riprogrammare', kept: 'Lasciato in agenda', removed: 'Tolto dall’agenda' };
 // Orari nel fuso dello studio.
@@ -21,7 +24,9 @@ function describePattern(pattern) {
 }
 
 function describe(field, value, names) {
+  if (flags.has(field)) return value ? t('Sì') : t('No');
   if (value === null || value === undefined || value === '') return '—';
+  if (field === 'requestedArrival') return instant(value * 60_000);
   if (field === 'startMinute') return instant(value * 60_000);
   if (field === 'pattern') return describePattern(value);
   if (field === 'status') return appointmentStatusLabel(value);

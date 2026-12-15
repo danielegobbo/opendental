@@ -202,6 +202,8 @@
             <option value="left">Uscito</option>
             <option value="broken">Annullato</option>
             <option value="completed">Appuntamento completato</option>
+            <option value="hygiene">Visite di igiene</option>
+            <option value="new-patient">Nuovi pazienti</option>
           </select>
         </label>
         <button id="agenda-clear-filters" type="button">Azzera filtri</button>
@@ -336,6 +338,21 @@
           <label>Assistente dopo (minuti) <input id="assistant-after" type="number" min="0" max="535" step="5" value="0" required></label>
         </div>
         <label id="appointment-note-field">Note dell’appuntamento <textarea id="appointment-note" maxlength="500" rows="2"></textarea></label>
+        <fieldset id="appointment-card-fields" class="card-fields">
+          <legend>Scheda dell’appuntamento</legend>
+          <label>Igienista <select id="appointment-hygienist"></select></label>
+          <label>Assistente <select id="appointment-assistant"></select></label>
+          <label>Arrivo richiesto <input id="appointment-arrival" type="time"></label>
+          <div class="card-fields__flags">
+            <label><input id="appointment-hygiene" type="checkbox"> Visita di igiene</label>
+            <label><input id="appointment-new-patient" type="checkbox"> Nuovo paziente</label>
+            <label><input id="appointment-time-locked" type="checkbox"> Orario bloccato</label>
+          </div>
+          <div class="inline-fields">
+            <label><input id="appointment-own-color" type="checkbox"> Colore proprio</label>
+            <label>Colore <input id="appointment-color" type="color" value="#2f6f9f"></label>
+          </div>
+        </fieldset>
       </div>
       <fieldset id="broken-fields" class="fields broken-fields" hidden>
         <legend>Motivo dell’annullamento</legend>

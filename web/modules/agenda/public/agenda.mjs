@@ -83,6 +83,15 @@ function buildPattern() {
 }
 const appointmentNote = document.querySelector('#appointment-note');
 const appointmentType = document.querySelector('#appointment-type');
+const cardFields = document.querySelector('#appointment-card-fields');
+const hygienistSelect = document.querySelector('#appointment-hygienist');
+const assistantSelect = document.querySelector('#appointment-assistant');
+const arrivalTime = document.querySelector('#appointment-arrival');
+const hygieneFlag = document.querySelector('#appointment-hygiene');
+const newPatientFlag = document.querySelector('#appointment-new-patient');
+const timeLockedFlag = document.querySelector('#appointment-time-locked');
+const ownColor = document.querySelector('#appointment-own-color');
+const colorInput = document.querySelector('#appointment-color');
 const appointmentZone = document.querySelector('#appointment-zone');
 const submit = document.querySelector('#save-appointment');
 const close = document.querySelector('#close-dialog');
@@ -249,9 +258,12 @@ function renderAgenda() {
   const providerId = providerFilter.value;
   const operatoryId = chairFilter.value;
   const status = statusFilter.value;
+  // Il filtro della persona comprende le visite in cui è igienista o assistente; igiene e nuovi pazienti sono filtri della scheda.
   const shown = appointments.filter(appointment =>
-    (!providerId || appointment.providerId === providerId) && (!operatoryId || appointment.operatoryId === operatoryId)
-    && (!status || appointment.status === status || appointment.confirmationStatus === status || appointment.arrivalStatus === status));
+    (!providerId || [appointment.providerId, appointment.hygienistId, appointment.assistantId].includes(providerId))
+    && (!operatoryId || appointment.operatoryId === operatoryId)
+    && (!status || appointment.status === status || appointment.confirmationStatus === status || appointment.arrivalStatus === status
+      || (status === 'hygiene' && appointment.isHygiene) || (status === 'new-patient' && appointment.isNewPatient)));
   const visibleChairs = operatories.filter(chair => !operatoryId || chair.id === operatoryId);
   const visibleWindows = windows.filter(window =>
     (!providerId || !window.providerId || window.providerId === providerId)
@@ -384,8 +396,13 @@ function openDialog(mode, appointment, slot, plan) {
   showMessage(formFeedback, '');
   if (editing) {
     operatory.replaceChildren(...operatories.filter(chair => !chair.inactive).map(({ id, name }) => new Option(name, id)));
+    // Ruoli: gli assistenti non sono operatori della visita; ogni elenco tiene la persona già assegnata.
+    const people = (roles, current) => providers.filter(person => roles.includes(person.role ?? 'dentist') || person.id === current)
+      .map(({ id, name }) => new Option(name, id));
     providerSelect.replaceChildren(new Option(t('Nessun operatore assegnato'), ''),
-      ...providers.map(({ id, name }) => new Option(name, id)));
+      ...people(['dentist', 'hygienist'], appointment?.providerId));
+    hygienistSelect.replaceChildren(new Option(t('Nessun igienista'), ''), ...people(['hygienist'], appointment?.hygienistId));
+    assistantSelect.replaceChildren(new Option(t('Nessun assistente'), ''), ...people(['assistant'], appointment?.assistantId));
     const booking = slot ?? appointment;
     operatory.value = booking?.operatoryId ?? (chairFilter.value || operatories[0]?.id || '');
     if (!operatory.value) operatory.selectedIndex = -1;
@@ -408,6 +425,19 @@ function openDialog(mode, appointment, slot, plan) {
     appointmentNote.value = mode === 'move' ? appointment?.note ?? '' : '';
     document.querySelector('#appointment-note-field').hidden = mode === 'reschedule';
     appointmentNote.disabled = mode === 'reschedule';
+    // Scheda dell'appuntamento: nella riprogrammazione la nuova visita parte senza questi campi.
+    const card = mode === 'move' ? appointment ?? {} : {};
+    cardFields.hidden = mode === 'reschedule';
+    for (const control of cardFields.querySelectorAll('input, select')) control.disabled = mode === 'reschedule';
+    hygienistSelect.value = card.hygienistId ?? '';
+    assistantSelect.value = card.assistantId ?? '';
+    arrivalTime.value = Number.isSafeInteger(card.requestedArrival) ? timeOfDay(localMinuteOfDay(card.requestedArrival)) : '';
+    hygieneFlag.checked = Boolean(card.isHygiene);
+    newPatientFlag.checked = Boolean(card.isNewPatient);
+    timeLockedFlag.checked = Boolean(card.timeLocked);
+    ownColor.checked = Boolean(card.color);
+    colorInput.value = card.color ?? appointmentTypes.find(type => type.id === card.typeId)?.color ?? '#2f6f9f';
+    colorInput.disabled = mode === 'reschedule' || !ownColor.checked;
   }
   dialog.showModal();
   if (mode === 'reschedule') appointmentDate.value = date.value > appointmentDate.value ? date.value : appointmentDate.value;
@@ -498,6 +528,17 @@ async function saveAppointment(event) {
     startMinute: zonedMinute(appointmentDate.value, clockMinute(appointmentTime.value)),
   };
   const typeChoice = appointmentType.value || null;
+  const card = {
+    hygienistId: hygienistSelect.value || null, assistantId: assistantSelect.value || null,
+    isHygiene: hygieneFlag.checked, isNewPatient: newPatientFlag.checked, timeLocked: timeLockedFlag.checked,
+    color: ownColor.checked ? colorInput.value : null,
+    // Arrivo richiesto nello stesso giorno della visita, nel fuso dello studio.
+    requestedArrival: arrivalTime.value ? zonedMinute(appointmentDate.value, clockMinute(arrivalTime.value)) : null,
+  };
+  // In creazione solo i campi compilati; nello spostamento quelli cambiati, con l'arrivo sempre esplicito.
+  const cardChanges = previous => Object.fromEntries(Object.entries(card).filter(([key, value]) => previous
+    ? key === 'requestedArrival' ? value !== null || Number.isSafeInteger(previous[key]) : (previous[key] ?? (typeof value === 'boolean' ? false : null)) !== value
+    : value !== null && value !== false));
   let updatedVisit;
   const pattern = ['create', 'move', 'reschedule'].includes(mode) ? buildPattern() : '';
   if (pattern === null) {
@@ -518,7 +559,7 @@ async function saveAppointment(event) {
         await request(path, { method: 'POST', body: {
           ...slot, patientId: patient.id, pattern,
           ...(plan && { planId: plan.id }), ...(typeChoice && { typeId: typeChoice }),
-          ...(appointmentNote.value.trim() && { note: appointmentNote.value }),
+          ...(appointmentNote.value.trim() && { note: appointmentNote.value }), ...cardChanges(),
         } });
         break;
       case 'move':
@@ -526,7 +567,7 @@ async function saveAppointment(event) {
           ...slot, version: appointment.version, waitlistId,
           ...((appointment.typeId ?? null) !== typeChoice && { typeId: typeChoice }),
           ...((appointment.note ?? '') !== appointmentNote.value.trim() && { note: appointmentNote.value }),
-          ...(appointment.pattern && !keepPattern && { pattern }),
+          ...(appointment.pattern && !keepPattern && { pattern }), ...cardChanges(appointment),
         } }));
         break;
       case 'cancel':
@@ -986,6 +1027,7 @@ async function startAgenda(session) {
   document.querySelector('#unscheduled-close').addEventListener('click', () => document.querySelector('#unscheduled-dialog').close());
 
   form.addEventListener('submit', saveAppointment);
+  ownColor.addEventListener('change', () => { colorInput.disabled = !ownColor.checked; });
   appointmentType.addEventListener('change', () => {
     const type = appointmentTypes.find(item => item.id === appointmentType.value);
     if (type && !duration.readOnly) duration.value = type.minutes;

@@ -116,6 +116,8 @@
 }
 
 .agenda-grid__event-name { font-size: .78rem; font-weight: 700; }
+.agenda-grid__event-badges { font-size: .68rem; font-weight: 600; letter-spacing: .02em; opacity: .85; }
+.agenda-grid__event[data-time-locked] { outline: 1px dashed currentColor; outline-offset: -3px; }
 .agenda-grid__event[data-confirmation] .agenda-grid__event-name::before {
   content: '';
   display: inline-block;

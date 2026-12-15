@@ -176,9 +176,14 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     </details>
     <details class="price-tools" id="studio-providers">
       <summary>Operatori</summary>
-      <p class="muted">Scheda degli operatori dell’agenda: sigla, specialità, colore, iscrizione all’albo e codice fiscale. Un operatore disattivato non è proposto in cartella; i nuovi operatori si aggiungono da Disponibilità agenda.</p>
+      <p class="muted">Scheda degli operatori dell’agenda: ruolo, sigla, specialità, colore, iscrizione all’albo e codice fiscale. Gli assistenti non sono operatori della visita: si indicano nel campo Assistente dell’appuntamento. Un operatore disattivato non è proposto in cartella; i nuovi operatori si aggiungono da Disponibilità agenda.</p>
       <form id="studio-providers-form" class="agenda-views" hidden>
         <label>Nome <input id="studio-provider-name" maxlength="80" required></label>
+        <label>Ruolo
+          <select id="studio-provider-role">
+            <option value="dentist">Dentista</option><option value="hygienist">Igienista</option><option value="assistant">Assistente</option>
+          </select>
+        </label>
         <label>Sigla <input id="studio-provider-abbreviation" maxlength="6"></label>
         <label>Specialità <input id="studio-provider-specialty" maxlength="60" list="studio-provider-specialties"></label>
         <datalist id="studio-provider-specialties">
@@ -1042,6 +1047,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   });
 
   let editingProvider = null;
+  const roleLabel = role => t({ dentist: 'Dentista', hygienist: 'Igienista', assistant: 'Assistente' }[role ?? 'dentist']);
   const providerForm = find('studio-providers-form');
   const providerField = id => find('studio-provider-' + id);
   const providerSection = studioSection({
@@ -1052,13 +1058,14 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
         const swatch = element('span', '■');
         swatch.style.color = provider.color;
         swatch.setAttribute('aria-hidden', 'true');
-        item.append(swatch, element('span', [provider.name, provider.abbreviation, provider.specialty,
+        item.append(swatch, element('span', [provider.name, roleLabel(provider.role), provider.abbreviation, provider.specialty,
           provider.registration && t('Albo {0}', provider.registration),
           provider.feeScheduleId && t('Listino: {0}', feeScheduleName(provider.feeScheduleId)), !provider.active && t('Disattivato')].filter(Boolean).join(' · ')),
         action(t('Modifica'), t('Modifica operatore {0}', provider.name), () => {
           editingProvider = provider;
           for (const [id, key] of [['name', 'name'], ['abbreviation', 'abbreviation'], ['specialty', 'specialty'],
             ['color', 'color'], ['registration', 'registration'], ['tax-code', 'taxCode']]) providerField(id).value = provider[key];
+          providerField('role').value = provider.role ?? 'dentist';
           fillFeeSchedules(providerField('fee-schedule'), provider.feeScheduleId ?? '');
           providerForm.hidden = false;
           providerField('name').focus();
@@ -1079,7 +1086,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     const body = { ...editingProvider, name: providerField('name').value, abbreviation: providerField('abbreviation').value,
       specialty: providerField('specialty').value, color: providerField('color').value,
       registration: providerField('registration').value, taxCode: providerField('tax-code').value,
-      feeScheduleId: providerField('fee-schedule').value };
+      feeScheduleId: providerField('fee-schedule').value, role: providerField('role').value };
     if (await providerSection.call({ method: 'PUT', body }, t('Operatore salvato.'))) {
       editingProvider = null;
       providerForm.hidden = true;

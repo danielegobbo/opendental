@@ -308,6 +308,38 @@ function appointmentNote(body) {
   return { note: note.trim() };
 }
 
+// Campi della scheda dell'appuntamento (fase 2 dell'Agenda): igienista, assistente, igiene, colore proprio,
+// nuovo paziente, orario bloccato e ora di arrivo richiesta. Solo i campi presenti nella richiesta.
+function appointmentDetails(body) {
+  const details = {};
+  for (const field of ['hygienistId', 'assistantId']) {
+    if (!Object.hasOwn(body, field)) continue;
+    const value = body[field];
+    if (value !== null && (typeof value !== 'string' || !recordId.test(value))) throw new HttpError(400, 'Operatore non disponibile.');
+    details[field] = value;
+  }
+  for (const field of ['isHygiene', 'isNewPatient', 'timeLocked']) {
+    if (!Object.hasOwn(body, field)) continue;
+    if (typeof body[field] !== 'boolean') throw new HttpError(400, 'Dati dell’appuntamento non validi.');
+    details[field] = body[field];
+  }
+  if (Object.hasOwn(body, 'color')) {
+    const { color } = body;
+    if (color !== null && (typeof color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(color))) {
+      throw new HttpError(400, 'Il colore deve essere nel formato #RRGGBB.');
+    }
+    details.color = color && color.toLowerCase();
+  }
+  if (Object.hasOwn(body, 'requestedArrival')) {
+    const { requestedArrival } = body;
+    if (requestedArrival !== null && !Number.isSafeInteger(requestedArrival)) {
+      throw new HttpError(400, 'L’ora di arrivo richiesta deve precedere l’inizio della visita, al massimo di 12 ore.');
+    }
+    details.requestedArrival = requestedArrival;
+  }
+  return details;
+}
+
 // Intestazione delle lettere dai dati dello studio, se compilati.
 // Valori prima e dopo dei campi cambiati, per il dettaglio dell'audit (versioni escluse).
 function fieldChanges(before, after) {
@@ -421,6 +453,8 @@ function saved(result) {
   if (result.stale) throw new HttpError(409, 'L’appuntamento è cambiato. Aggiorna l’agenda e riprova.');
   if (result.broken) throw new HttpError(409, 'L’appuntamento è già disdetto.');
   if (result.completed) throw new HttpError(409, 'L’appuntamento è già completato.');
+  if (result.timeLocked) throw new HttpError(409, 'L’orario dell’appuntamento è bloccato: sbloccalo prima di spostarlo o cambiarne la durata.');
+  if (result.arrivalInvalid) throw new HttpError(400, 'L’ora di arrivo richiesta deve precedere l’inizio della visita, al massimo di 12 ore.');
   if (result.conflicts) {
     if (result.conflicts.some(conflict => conflict.kind === 'blockout')) {
       throw new HttpError(409, 'La poltrona ha un blocco in questa fascia.', { conflicts: result.conflicts });
@@ -2597,7 +2631,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const { name, view, providerId = null, operatoryId = null, status = '' } = await parseBody(request);
           if (typeof name !== 'string' || !name.trim() || name.trim().length > 50 || /\p{Cc}/u.test(name)
             || !['grid', 'list', 'week'].includes(view) || (operatoryId !== null && !operatoryIds.includes(operatoryId))
-            || (!['', 'scheduled', 'broken', 'completed', 'arrived', 'seated', 'left'].includes(status)
+            || (!['', 'scheduled', 'broken', 'completed', 'arrived', 'seated', 'left', 'hygiene', 'new-patient'].includes(status)
               && !store.confirmations.isStatus(status, { includeInactive: true }))
             || (providerId !== null && (typeof providerId !== 'string' || !recordId.test(providerId)))) {
             throw new HttpError(400, 'Nome o filtri della vista non validi.');
@@ -2692,7 +2726,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           response.auditTarget = patient.id;
           const patientName = patient.firstName + ' ' + patient.lastName;
           const result = store.save({
-            ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body), patientId: patient.id, patientName, pattern, status: 'scheduled',
+            ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body), ...appointmentDetails(body), patientId: patient.id, patientName, pattern, status: 'scheduled',
           }, { planId });
           if (result.appointment) response.auditChanges = fieldChanges({}, result.appointment);
           json(response, 201, saved(result));
@@ -2732,6 +2766,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           operatoryId: names(store.studio.operatories.list({ includeInactive: true })
             .map((chair, index) => ({ id: chair.id, name: chair.name || translate(language, 'Poltrona {0}', index + 1) }))),
           providerId: names(store.availability.providers()),
+          hygienistId: names(store.availability.providers()),
+          assistantId: names(store.availability.providers()),
           typeId: names(store.studio.appointmentTypes.list({ includeInactive: true })),
           confirmation: names(store.studio.definitions.list('confirmation-status', { includeInactive: true })
             .map(row => ({ id: row.id, name: translate(language, row.name) }))),
@@ -2777,7 +2813,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
         let change;
         if (Object.hasOwn(body, 'status')) {
-          if (body.status !== 'broken' || ['startMinute', 'operatoryId', 'providerId', 'pattern', 'typeId', 'note'].some(key => Object.hasOwn(body, key))) {
+          if (body.status !== 'broken' || ['startMinute', 'operatoryId', 'providerId', 'pattern', 'typeId', 'note', 'hygienistId', 'assistantId', 'isHygiene', 'color',
+            'isNewPatient', 'timeLocked', 'requestedArrival'].some(key => Object.hasOwn(body, key))) {
             throw new HttpError(400, 'La disdetta deve essere inviata separatamente dallo spostamento.');
           }
           // Mancato o disdetto ed esito, come nel desktop; senza indicazioni vale il comportamento precedente.
@@ -2788,7 +2825,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           }
           change = { status: 'broken', brokenKind, brokenOutcome };
         } else {
-          change = { ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body) };
+          change = { ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body), ...appointmentDetails(body) };
           if (Object.hasOwn(body, 'pattern')) change.pattern = visitPattern(body.pattern);
         }
         const { waitlistId } = body;

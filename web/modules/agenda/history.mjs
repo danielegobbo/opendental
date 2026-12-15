@@ -8,6 +8,8 @@ const tracked = [
   ['startMinute', 'start_minute'], ['operatoryId', 'operatory_id'], ['providerId', 'provider_id'], ['pattern', 'pattern'],
   ['status', "CASE WHEN {}.completed_at IS NOT NULL THEN 'completed' ELSE {}.status END"], ['note', 'note'], ['typeId', 'type_id'],
   ['brokenKind', 'broken_kind'], ['brokenOutcome', 'broken_outcome'],
+  ['hygienistId', 'hygienist_id'], ['assistantId', 'assistant_id'], ['isHygiene', 'NULLIF({}.is_hygiene, 0)'], ['color', 'color'],
+  ['isNewPatient', 'NULLIF({}.is_new_patient, 0)'], ['timeLocked', 'NULLIF({}.time_locked, 0)'], ['requestedArrival', 'requested_arrival'],
 ];
 const column = (expression, row) => expression.includes('{}') ? expression.replaceAll('{}', row) : row + '.' + expression;
 const pairs = (from, to) => tracked.map(([field, expression]) =>
@@ -17,7 +19,8 @@ const actorColumns = "history_actor('sub'), history_actor('name'), strftime('%Y-
 
 // Trigger temporanei: appartengono a questa connessione, così altri programmi che aprono l'archivio
 // (o una versione precedente dopo un ripristino) scrivono senza la funzione history_actor.
-// Storico dell'appuntamento: orario, poltrona, operatore, durata, stato con tipo ed esito della disdetta, nota, tipo e conferma.
+// Storico dell'appuntamento: orario, poltrona, operatore, durata, stato con tipo ed esito della disdetta, nota, tipo, conferma
+// e campi della scheda (igienista, assistente, igiene, colore, nuovo paziente, orario bloccato, arrivo richiesto).
 export function attachAppointmentHistory(db) {
   db.function('history_actor', { deterministic: false }, key => {
     const actor = actorContext.getStore()?.user;

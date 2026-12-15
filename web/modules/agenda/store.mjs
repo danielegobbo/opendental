@@ -47,9 +47,13 @@ import { attachProgramLinks } from '../interop/program-links.mjs';
 import { attachHl7Interface } from '../interop/hl7-interface.mjs';
 import { attachFhirReads } from '../interop/fhir.mjs';
 
-function publicAppointment({ providerId, unscheduled, typeId, note, brokenKind, brokenOutcome, ...appointment }) {
+function publicAppointment({ providerId, unscheduled, typeId, note, brokenKind, brokenOutcome, hygienistId, assistantId, isHygiene, color,
+  isNewPatient, timeLocked, requestedArrival, ...appointment }) {
   return { ...appointment, ...(providerId && { providerId }), ...(typeId && { typeId }), ...(note && { note }), ...(unscheduled && { unscheduled: true }),
-    ...(brokenKind && { brokenKind }), ...(brokenOutcome && { brokenOutcome }) };
+    ...(brokenKind && { brokenKind }), ...(brokenOutcome && { brokenOutcome }),
+    ...(hygienistId && { hygienistId }), ...(assistantId && { assistantId }), ...(isHygiene && { isHygiene: true }), ...(color && { color }),
+    ...(isNewPatient && { isNewPatient: true }), ...(timeLocked && { timeLocked: true }),
+    ...(Number.isSafeInteger(requestedArrival) && { requestedArrival }) };
 }
 
 // programLinkSchemes: schemi dei protocolli personalizzati ammessi per i collegamenti a programmi terzi.
@@ -128,8 +132,20 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       db.exec("ALTER TABLE appointments ADD COLUMN broken_kind TEXT CHECK (broken_kind IN ('missed', 'cancelled'))");
       db.exec("ALTER TABLE appointments ADD COLUMN broken_outcome TEXT CHECK (broken_outcome IN ('unscheduled', 'kept', 'removed'))");
     }
+    // Scheda dell'appuntamento come nel desktop: igienista e assistente, visita di igiene, colore proprio,
+    // nuovo paziente, orario bloccato e ora di arrivo richiesta (minuto UTC, come l'inizio).
+    if (!columns.some(column => column.name === 'hygienist_id')) {
+      db.exec('ALTER TABLE appointments ADD COLUMN hygienist_id TEXT REFERENCES agenda_providers(id)');
+      db.exec('ALTER TABLE appointments ADD COLUMN assistant_id TEXT REFERENCES agenda_providers(id)');
+      db.exec('ALTER TABLE appointments ADD COLUMN is_hygiene INTEGER NOT NULL DEFAULT 0 CHECK (is_hygiene IN (0, 1))');
+      db.exec('ALTER TABLE appointments ADD COLUMN color TEXT');
+      db.exec('ALTER TABLE appointments ADD COLUMN is_new_patient INTEGER NOT NULL DEFAULT 0 CHECK (is_new_patient IN (0, 1))');
+      db.exec('ALTER TABLE appointments ADD COLUMN time_locked INTEGER NOT NULL DEFAULT 0 CHECK (time_locked IN (0, 1))');
+      db.exec('ALTER TABLE appointments ADD COLUMN requested_arrival INTEGER');
+    }
     db.exec('CREATE INDEX IF NOT EXISTS appointments_patient ON appointments(patient_id, start_minute)');
     db.exec('CREATE INDEX IF NOT EXISTS appointments_provider ON appointments(provider_id, status, start_minute)');
+    db.exec('CREATE INDEX IF NOT EXISTS appointments_hygienist ON appointments(hygienist_id, status, start_minute) WHERE hygienist_id IS NOT NULL');
   });
   const laboratory = attachLaboratory(db, write);
   const availability = attachAvailability(db, write);
@@ -151,6 +167,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const columns = `id, patient_id AS patientId, patient_name AS patientName, operatory_id AS operatoryId,
     start_minute AS startMinute, pattern, CASE WHEN completed_at IS NOT NULL THEN 'completed' ELSE status END AS status, version,
     provider_id AS providerId, type_id AS typeId, note, broken_kind AS brokenKind, broken_outcome AS brokenOutcome,
+    hygienist_id AS hygienistId, assistant_id AS assistantId, is_hygiene AS isHygiene, color, is_new_patient AS isNewPatient,
+    time_locked AS timeLocked, requested_arrival AS requestedArrival,
     status = 'broken' AND completed_at IS NULL AND rescheduled_to IS NULL AND unscheduled_closed_at IS NULL
       AND COALESCE(broken_outcome, 'unscheduled') = 'unscheduled' AND patient_id IS NOT NULL AS unscheduled`;
   const byId = db.prepare(`SELECT ${columns} FROM appointments WHERE id = ?`);
@@ -176,13 +194,15 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     ORDER BY start_minute, id
   `);
   const insert = db.prepare(`
-    INSERT INTO appointments (id, patient_id, patient_name, operatory_id, start_minute, pattern, status, provider_id, type_id, note, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    INSERT INTO appointments (id, patient_id, patient_name, operatory_id, start_minute, pattern, status, provider_id, type_id, note,
+      hygienist_id, assistant_id, is_hygiene, color, is_new_patient, time_locked, requested_arrival, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `);
   const update = db.prepare(`
     UPDATE appointments
     SET patient_id = ?, patient_name = ?, operatory_id = ?, start_minute = ?, pattern = ?, status = ?, provider_id = ?, type_id = ?, note = ?,
-      broken_kind = ?, broken_outcome = ?, version = version + 1
+      broken_kind = ?, broken_outcome = ?, hygienist_id = ?, assistant_id = ?, is_hygiene = ?, color = ?, is_new_patient = ?,
+      time_locked = ?, requested_arrival = ?, version = version + 1
     WHERE id = ?
   `);
   const deleteById = db.prepare('DELETE FROM appointments WHERE id = ?');
@@ -348,8 +368,18 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       const { patientId = null, operatoryId, startMinute, pattern, status, providerId = null, typeId = null, note = '' } = proposed;
       const brokenKind = status === 'broken' ? proposed.brokenKind ?? null : null;
       const brokenOutcome = status === 'broken' ? proposed.brokenOutcome ?? null : null;
+      const { hygienistId = null, assistantId = null, color = null } = proposed;
+      const [isHygiene, isNewPatient, timeLocked] = [proposed.isHygiene, proposed.isNewPatient, proposed.timeLocked].map(flag => flag ? 1 : 0);
+      // Ora di arrivo richiesta: segue lo spostamento della visita se non viene indicata di nuovo.
+      let requestedArrival = proposed.requestedArrival ?? null;
+      if (existing && requestedArrival !== null && !Object.hasOwn(candidate, 'requestedArrival')) {
+        requestedArrival += startMinute - existing.startMinute;
+      }
       let { patientName } = proposed;
       if (status === 'scheduled') {
+        // Orario bloccato: niente spostamenti di orario né cambi di durata finché non viene sbloccato.
+        if (existing?.timeLocked && timeLocked && (existing.startMinute !== startMinute || existing.pattern !== pattern)) return { timeLocked: true };
+        if (requestedArrival !== null && (requestedArrival > startMinute || requestedArrival < startMinute - 720)) return { arrivalInvalid: true };
         if (patientId && (id === undefined || existing.startMinute !== startMinute)) {
           const patient = patientRegistry.get(patientId);
           if (patient?.archivedAt) throw new PatientError(409, 'Riattiva il paziente prima di prenotare.');
@@ -361,7 +391,9 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
           allowOverlap,
         });
         if (conflicts.length > 0) return { conflicts };
-        if (providerId && (id === undefined || existing.providerId !== providerId)) availability.requireActiveProvider(providerId);
+        for (const [field, person] of [['providerId', providerId], ['hygienistId', hygienistId], ['assistantId', assistantId]]) {
+          if (person && (id === undefined || existing[field] !== person)) availability.requireRole(person, field);
+        }
         availability.checkProvider(proposed, allowOverlap);
         // Dopo poltrona e operatore: il paziente occupato in un'altra poltrona nella stessa fascia.
         const busy = patientId && !allowOverlap && patientOverlap.get({ patientId, id: id ?? '', start: startMinute, end: startMinute + pattern.length * 5 });
@@ -372,11 +404,13 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       // La lista d'attesa riguarda visite esistenti: in creazione la richiesta non corrisponde e il modulo risponde 409.
       if (waitlistId) waitlist.fulfill(waitlistId, proposed, existing?.startMinute);
       if (id === undefined) {
-        insert.run(appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, note);
+        insert.run(appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, note,
+          hygienistId, assistantId, isHygiene, color, isNewPatient, timeLocked, requestedArrival);
         if (planId !== undefined) workflow.linkBookablePlan({ id: appointmentId, patientId }, planId);
         hl7.appointmentChanged(appointmentId, 'S12');
       } else {
-        update.run(patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, note, brokenKind, brokenOutcome, id);
+        update.run(patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, note, brokenKind, brokenOutcome,
+          hygienistId, assistantId, isHygiene, color, isNewPatient, timeLocked, requestedArrival, id);
         if (existing.startMinute !== startMinute) confirmations.resetAfterMove(id, actor);
         if (existing.startMinute !== startMinute || status === 'broken') arrivals.invalidate(id);
         if (status === 'broken') reminders.invalidate(id);
@@ -388,6 +422,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
         appointment: publicAppointment({
           id: appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status,
           version: id === undefined ? 1 : version + 1, providerId, typeId, note, brokenKind, brokenOutcome,
+          hygienistId, assistantId, isHygiene, color, isNewPatient, timeLocked, requestedArrival,
           unscheduled: status === 'broken' && Boolean(patientId) && (brokenOutcome ?? 'unscheduled') === 'unscheduled',
         }),
       };

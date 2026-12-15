@@ -79,7 +79,22 @@ export function appointmentStatusLabel(status, brokenKind) {
   return brokenKind === 'missed' ? t('Mancato') : brokenKind === 'cancelled' ? t('Disdetto') : t('Annullato');
 }
 
-function showActions(popover, button, item, chairName, provider, day, actionsFor, onAction) {
+// Campi della scheda: igienista, assistente, arrivo richiesto e indicatori (igiene, nuovo paziente, orario bloccato).
+function cardDetails(appointment, people) {
+  const hygienist = people.get(appointment.hygienistId);
+  const assistant = people.get(appointment.assistantId);
+  return [
+    hygienist && t('Igienista: {0}', hygienist), assistant && t('Assistente: {0}', assistant),
+    Number.isSafeInteger(appointment.requestedArrival) && t('Arrivo richiesto {0}', zonedTime().format(appointment.requestedArrival * millisecondsPerMinute)),
+    appointment.isHygiene && t('Igiene'), appointment.isNewPatient && t('Nuovo paziente'), appointment.timeLocked && t('Orario bloccato'),
+  ].filter(Boolean);
+}
+
+function cardBadges(appointment) {
+  return [appointment.isNewPatient && t('NP'), appointment.isHygiene && t('IG'), appointment.timeLocked && '🔒'].filter(Boolean).join(' ');
+}
+
+function showActions(popover, button, item, chairName, provider, day, actionsFor, onAction, people) {
   const { appointment, start, end } = item;
   const heading = element('h3', 'agenda-grid__popover-name', appointment.patientName);
   const when = minuteLabel(start, day) + '–' + minuteLabel(end, day);
@@ -109,13 +124,15 @@ function showActions(popover, button, item, chairName, provider, day, actionsFor
     button.focus();
   });
   const note = appointment.note ? [element('p', 'agenda-grid__popover-details', t('Nota: {0}', appointment.note))] : [];
-  popover.replaceChildren(heading, details, status, ...note, actions, close);
+  const card = cardDetails(appointment, people);
+  const extra = card.length ? [element('p', 'agenda-grid__popover-details', card.join(' · '))] : [];
+  popover.replaceChildren(heading, details, status, ...extra, ...note, actions, close);
   popover.showPopover({ source: button });
   const initialFocus = actions.firstElementChild ?? close;
   initialFocus.focus();
 }
 
-function renderCard(item, chairName, provider, day, popover, actionsFor, onAction, type) {
+function renderCard(item, chairName, provider, day, popover, actionsFor, onAction, type, people) {
   const { appointment, start, end, top, height, lane, lanes } = item;
   const broken = appointment.status === 'broken';
   const range = (start < day.start ? '← ' : '') + zonedTime().format(Math.max(start, day.start) * millisecondsPerMinute)
@@ -132,10 +149,13 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
   button.style.setProperty('--event-height', height + 'px');
   button.style.setProperty('--event-lane', lane);
   button.style.setProperty('--event-lanes', lanes);
-  if (type) {
-    button.style.setProperty('--event-type-color', type.color);
+  // Il colore proprio dell'appuntamento prevale su quello del tipo.
+  const color = appointment.color ?? type?.color;
+  if (color) {
+    button.style.setProperty('--event-type-color', color);
     button.classList.add('agenda-grid__event--typed');
   }
+  if (appointment.timeLocked) button.dataset.timeLocked = 'true';
   const realRange = minuteLabel(start, day) + '–' + minuteLabel(end, day);
   const confirmation = appointment.confirmationStatus ? confirmationLabel(appointment.confirmationStatus) : '';
   const arrival = appointment.arrivalStatus && arrivalLabel(appointment.arrivalStatus);
@@ -154,14 +174,17 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
     button.append(shade);
   });
   const description = [appointment.patientName, type?.name, chairName, provider, realRange,
-    appointmentStatusLabel(appointment.status, appointment.brokenKind), assistant, arrival, confirmation].filter(Boolean).join(', ');
+    appointmentStatusLabel(appointment.status, appointment.brokenKind), assistant, ...cardDetails(appointment, people), arrival, confirmation]
+    .filter(Boolean).join(', ');
   button.setAttribute('aria-label', t('Azioni per ') + description);
   button.title = description;
   const title = element('span', 'agenda-grid__event-name', appointment.patientName);
   const prefix = appointment.status === 'scheduled' ? '' : appointmentStatusLabel(appointment.status, appointment.brokenKind) + ' · ';
   const time = element('span', 'agenda-grid__event-time', [prefix + range, type?.name, provider, arrival, confirmation].filter(Boolean).join(' · '));
+  const badges = cardBadges(appointment);
+  if (badges) title.append(' ', element('span', 'agenda-grid__event-badges', badges));
   button.prepend(title, time);
-  button.addEventListener('click', () => showActions(popover, button, item, chairName, provider, day, actionsFor, onAction));
+  button.addEventListener('click', () => showActions(popover, button, item, chairName, provider, day, actionsFor, onAction, people));
   return button;
 }
 
@@ -255,7 +278,7 @@ export function renderAgendaGrid(container, {
     for (const item of items) {
       first = Math.min(first, item.top);
       track.append(renderCard(item, name, providerNames.get(item.appointment.providerId), day, popover, actionsFor, onAction,
-        types.get(item.appointment.typeId)));
+        types.get(item.appointment.typeId), providerNames));
     }
     column.append(heading, track);
     canvas.append(column);

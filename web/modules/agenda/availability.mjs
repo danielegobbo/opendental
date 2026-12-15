@@ -58,17 +58,21 @@ export function attachAvailability(db, write) {
       ['version', 'INTEGER NOT NULL DEFAULT 1'],
       // Listino predefinito dell'operatore (vuoto = listino dello studio).
       ['fee_schedule_id', "TEXT NOT NULL DEFAULT ''"],
+      // Ruolo: dentista, igienista o assistente (gli assistenti non sono l'operatore della visita).
+      ['role', "TEXT NOT NULL DEFAULT 'dentist' CHECK (role IN ('dentist', 'hygienist', 'assistant'))"],
     ]) if (!providerColumns.includes(name)) db.exec(`ALTER TABLE agenda_providers ADD COLUMN ${name} ${definition}`);
   });
-  const providerFields = `id, name, abbreviation, specialty, color, registration, tax_code AS taxCode, fee_schedule_id AS feeScheduleId, active, version`;
+  const providerFields = `id, name, abbreviation, specialty, color, registration, tax_code AS taxCode, fee_schedule_id AS feeScheduleId, role, active, version`;
   const providerRows = db.prepare(`SELECT ${providerFields} FROM agenda_providers ORDER BY name, id`);
   const providerById = db.prepare(`SELECT ${providerFields} FROM agenda_providers WHERE id = ?`);
   const updateProvider = db.prepare(`UPDATE agenda_providers SET name = ?, abbreviation = ?, specialty = ?, color = ?,
-    registration = ?, tax_code = ?, fee_schedule_id = ?, active = ?, version = version + 1 WHERE id = ? AND version = ?`);
+    registration = ?, tax_code = ?, fee_schedule_id = ?, role = ?, active = ?, version = version + 1 WHERE id = ? AND version = ?`);
   const publicProvider = ({ active, ...row }) => ({ ...row, active: active === 1 });
   const providers = { all: () => providerRows.all().map(publicProvider) };
   const provider = db.prepare('SELECT id FROM agenda_providers WHERE id = ?');
   const providerName = db.prepare('SELECT id FROM agenda_providers WHERE name = ?');
+  const providerAssigned = db.prepare(`SELECT 1 FROM appointments WHERE status = 'scheduled' AND completed_at IS NULL
+    AND (provider_id = ? OR hygienist_id = ?1) LIMIT 1`);
   const insertProvider = db.prepare('INSERT INTO agenda_providers (id, name) VALUES (?, ?)');
   const windowColumns = `id, kind, provider_id AS providerId, operatory_id AS operatoryId,
     start_minute AS startMinute, end_minute AS endMinute, reason, version, blocking`;
@@ -86,6 +90,12 @@ export function attachAvailability(db, write) {
   const identicalWindow = db.prepare(`SELECT id FROM agenda_windows WHERE kind = ? AND provider_id IS ? AND operatory_id IS ?
     AND start_minute = ? AND end_minute = ? AND reason = ? AND blocking = ?`);
 
+  // Visite in cui la persona lavora sugli slot X, come operatore o come igienista.
+  const personBookings = db.prepare(`
+    SELECT id, start_minute AS startMinute, pattern FROM appointments
+    WHERE status = 'scheduled' AND completed_at IS NULL AND (provider_id = $person OR hygienist_id = $person)
+      AND start_minute < $end AND start_minute + length(pattern) * 5 > $start
+  `);
   const bookings = db.prepare(`
     SELECT id, start_minute AS startMinute, start_minute + length(pattern) * 5 AS endMinute, pattern, operatory_id AS operatoryId
     FROM appointments WHERE status = 'scheduled' AND completed_at IS NULL
@@ -115,25 +125,41 @@ export function attachAvailability(db, write) {
     if (row.active !== 1) throw new AvailabilityError(409, 'L’operatore non è attivo: scegli un altro operatore.');
   }
 
+  // Ruolo richiesto per le nuove assegnazioni: operatore della visita (non assistente), igienista, assistente.
+  const roleRules = {
+    providerId: { allowed: ['dentist', 'hygienist'], message: 'Un assistente non può essere l’operatore della visita.' },
+    hygienistId: { allowed: ['hygienist'], message: 'Scegli un operatore con il ruolo di igienista.' },
+    assistantId: { allowed: ['assistant'], message: 'Scegli un operatore con il ruolo di assistente.' },
+  };
+  function requireRole(id, field) {
+    requireActiveProvider(id);
+    const rule = roleRules[field];
+    if (!rule.allowed.includes(providerById.get(id).role)) throw new AvailabilityError(409, rule.message);
+  }
+
   // Turno, blocchi e sovrapposizioni dell'operatore valgono solo per gli slot X; gli slot / impegnano l'assistente e la poltrona.
-  function checkProvider({ id, providerId, startMinute, pattern }, allowOverlap) {
-    if (!providerId) return;
-    requireProvider(providerId);
+  // L'igienista della visita è impegnato negli stessi slot X: blocchi e sovrapposizioni valgono anche per lui, il turno no.
+  function checkProvider({ id, providerId, hygienistId, startMinute, pattern }, allowOverlap) {
     const runs = providerRuns(startMinute, pattern);
+    const people = [[providerId, 'operator'], [hygienistId !== providerId && hygienistId, 'hygienist']].filter(([person]) => person);
+    for (const [person] of people) requireProvider(person);
     if (!runs.length) return;
     const start = runs[0][0];
     const end = runs.at(-1)[1];
     const overlaps = (from, to) => runs.some(([runStart, runEnd]) => runStart < to && runEnd > from);
-    if (windows.all(end, start).some(window => window.kind === 'block' && window.blocking && window.providerId === providerId
-      && overlaps(window.startMinute, window.endMinute))) {
-      throw new AvailabilityError(409, 'L’operatore ha un blocco in questa fascia.');
-    }
-    if (!runs.every(([runStart, runEnd]) => covered(providerId, runStart, runEnd))) {
-      throw new AvailabilityError(409, 'L’appuntamento deve rientrare nel turno dell’operatore.');
-    }
-    if (!allowOverlap && bookings.all(providerId, null, end, start).some(booking => booking.id !== id
-      && providerRuns(booking.startMinute, booking.pattern).some(([from, to]) => overlaps(from, to)))) {
-      throw new AvailabilityError(409, 'L’operatore è già occupato in questa fascia.');
+    for (const [person, role] of people) {
+      const operator = role === 'operator';
+      if (windows.all(end, start).some(window => window.kind === 'block' && window.blocking && window.providerId === person
+        && overlaps(window.startMinute, window.endMinute))) {
+        throw new AvailabilityError(409, operator ? 'L’operatore ha un blocco in questa fascia.' : 'L’igienista ha un blocco in questa fascia.');
+      }
+      if (operator && !runs.every(([runStart, runEnd]) => covered(person, runStart, runEnd))) {
+        throw new AvailabilityError(409, 'L’appuntamento deve rientrare nel turno dell’operatore.');
+      }
+      if (!allowOverlap && personBookings.all({ person, start, end }).some(booking => booking.id !== id
+        && providerRuns(booking.startMinute, booking.pattern).some(([from, to]) => overlaps(from, to)))) {
+        throw new AvailabilityError(409, operator ? 'L’operatore è già occupato in questa fascia.' : 'L’igienista è già occupato in questa fascia.');
+      }
     }
   }
 
@@ -157,6 +183,8 @@ export function attachAvailability(db, write) {
     const specialty = text(body.specialty, 'La specialità ha al massimo 60 caratteri.', 60);
     const color = text(body.color, 'Il colore deve essere nel formato #RRGGBB.', 7, /^#[0-9a-fA-F]{6}$/) || '#2f6f9f';
     const registration = text(body.registration, 'Il numero di iscrizione all’albo ha al massimo 30 caratteri.', 30);
+    const role = body.role ?? null;
+    if (role !== null && !['dentist', 'hygienist', 'assistant'].includes(role)) throw new AvailabilityError(400, 'Scegli il ruolo dell’operatore.');
     const taxCode = text(body.taxCode, 'Il codice fiscale ha 16 caratteri alfanumerici.', 16, /^[A-Za-z0-9]{16}$/).toUpperCase();
     if (typeof body.active !== 'boolean' || !Number.isSafeInteger(body.version)) throw new AvailabilityError(400, 'Dati dell’operatore non validi.');
     const feeScheduleId = body.feeScheduleId ?? null;
@@ -168,9 +196,13 @@ export function attachAvailability(db, write) {
       if (!current) throw new AvailabilityError(404, 'Operatore non trovato.');
       const schedule = feeScheduleId ?? current.feeScheduleId;
       if (schedule && schedule !== current.feeScheduleId && !activeSchedule(schedule)) throw new AvailabilityError(400, 'Scegli un listino attivo.');
+      const nextRole = role ?? current.role;
+      if (nextRole === 'assistant' && current.role !== 'assistant' && providerAssigned.get(body.id)) {
+        throw new AvailabilityError(409, 'L’operatore ha visite in agenda come operatore o igienista: non può diventare assistente.');
+      }
       const sameName = providerName.get(name);
       if (sameName && sameName.id !== body.id) throw new AvailabilityError(409, 'Esiste già un operatore con questo nome.');
-      if (!updateProvider.run(name, abbreviation, specialty, color.toLowerCase(), registration, taxCode, schedule, Number(body.active), body.id, body.version).changes) {
+      if (!updateProvider.run(name, abbreviation, specialty, color.toLowerCase(), registration, taxCode, schedule, nextRole, Number(body.active), body.id, body.version).changes) {
         throw new AvailabilityError(409, 'L’operatore è cambiato. Ricarica l’elenco e riprova.');
       }
       return publicProvider(providerById.get(body.id));
@@ -188,7 +220,11 @@ export function attachAvailability(db, write) {
 
   function validateWindow({ kind, providerId, operatoryId, startMinute, endMinute, blocking }) {
     if (providerId) requireProvider(providerId);
-    if (kind === 'block' && blocking && bookings.all(providerId, operatoryId, endMinute, startMinute).some(booking =>
+    // Il blocco dell'operatore considera anche le visite in cui lavora come igienista.
+    const affected = kind === 'block' && blocking ? (providerId
+      ? personBookings.all({ person: providerId, start: startMinute, end: endMinute })
+      : bookings.all(null, operatoryId, endMinute, startMinute)) : [];
+    if (affected.some(booking =>
       (operatoryId && booking.operatoryId === operatoryId)
       || providerRuns(booking.startMinute, booking.pattern).some(([from, to]) => from < endMinute && to > startMinute))) {
       throw new AvailabilityError(409, 'La fascia contiene già un appuntamento.');
@@ -287,7 +323,7 @@ export function attachAvailability(db, write) {
     chairBlocks: ({ operatoryId, startMinute, pattern }) => windows.all(startMinute + pattern.length * 5, startMinute)
       .filter(window => window.kind === 'block' && window.blocking && window.operatoryId === operatoryId)
       .map(window => ({ ...window, noSchedule: true })),
-    requireProvider, requireActiveProvider, checkProvider, addProvider, saveProvider, providers: () => providers.all(), addWindow: window => write(() => insert(window)), addSeries,
+    requireProvider, requireActiveProvider, requireRole, checkProvider, addProvider, saveProvider, providers: () => providers.all(), addWindow: window => write(() => insert(window)), addSeries,
     editWindow, removeWindow, repeatWeek,
   };
 }
