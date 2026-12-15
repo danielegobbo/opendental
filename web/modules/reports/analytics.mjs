@@ -74,6 +74,7 @@ export function attachAnalytics(db) {
       SUM(CASE WHEN a.status = 'scheduled' AND a.completed_at IS NULL THEN 1 ELSE 0 END) AS scheduled,
       SUM(CASE WHEN a.completed_at IS NOT NULL THEN 1 ELSE 0 END) AS completed,
       SUM(CASE WHEN a.status = 'broken' THEN 1 ELSE 0 END) AS broken,
+      SUM(CASE WHEN a.status = 'broken' AND a.broken_kind = 'missed' THEN 1 ELSE 0 END) AS missed,
       SUM(CASE WHEN a.status = 'scheduled' THEN length(a.pattern) * 5 ELSE 0 END) AS minutes
     FROM appointments a LEFT JOIN agenda_providers p ON p.id = a.provider_id
     WHERE a.start_minute >= $start AND a.start_minute < $end
@@ -189,7 +190,7 @@ export function attachAnalytics(db) {
     }).map(row => ({
       ...row, provider: row.provider || '—', brokenPercent: percent(row.broken, row.scheduled + row.completed + row.broken),
     }));
-    const totals = { scheduled: 0, completed: 0, broken: 0, minutes: 0 };
+    const totals = { scheduled: 0, completed: 0, broken: 0, missed: 0, minutes: 0 };
     for (const row of rows) for (const key of Object.keys(totals)) totals[key] += row[key];
     totals.brokenPercent = percent(totals.broken, totals.scheduled + totals.completed + totals.broken);
     return {
@@ -197,7 +198,8 @@ export function attachAnalytics(db) {
       columns: [
         { key: 'operatoryId', label: 'Poltrona', kind: 'text' }, { key: 'provider', label: 'Operatore', kind: 'text' },
         { key: 'scheduled', label: 'In programma', kind: 'count' }, { key: 'completed', label: 'Completati', kind: 'count' },
-        { key: 'broken', label: 'Disdetti', kind: 'count' }, { key: 'brokenPercent', label: 'Disdette %', kind: 'percent' },
+        { key: 'broken', label: 'Disdetti', kind: 'count' }, { key: 'missed', label: 'Di cui mancati', kind: 'count' },
+        { key: 'brokenPercent', label: 'Disdette %', kind: 'percent' },
         { key: 'minutes', label: 'Minuti prenotati', kind: 'count' },
       ],
       rows, totals, ...(includeProviders && { providers: reportProviders.all() }),

@@ -337,6 +337,18 @@
         </div>
         <label id="appointment-note-field">Note dell’appuntamento <textarea id="appointment-note" maxlength="500" rows="2"></textarea></label>
       </div>
+      <fieldset id="broken-fields" class="fields broken-fields" hidden>
+        <legend>Motivo dell’annullamento</legend>
+        <label><input type="radio" name="broken-kind" value="missed" required disabled> Mancato: il paziente non si è presentato</label>
+        <label><input type="radio" name="broken-kind" value="cancelled" required disabled> Disdetto: il paziente ha avvisato</label>
+        <label>Dopo l’annullamento
+          <select name="broken-outcome" disabled>
+            <option value="unscheduled">Invia a Da riprogrammare</option>
+            <option value="kept">Lascia in agenda, segnato</option>
+            <option value="removed">Togli dall’agenda</option>
+          </select>
+        </label>
+      </fieldset>
       <details id="appointment-history" class="appointment-history" hidden>
         <summary>Storico</summary>
         <p class="muted" role="status"></p>

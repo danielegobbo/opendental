@@ -2661,7 +2661,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const days = url.searchParams.get('days');
           if (days !== null && days !== '7') throw new HttpError(400, 'Periodo agenda non valido.');
           const until = days ? Math.min(lastMinute, agendaDay(addDays(date, 7), timeZone).start) : end;
-          let appointments = store.list(start, until);
+          let appointments = store.agendaList(start, until);
           const include = (url.searchParams.get('include') ?? '').split(',');
           if (include.includes('confirmations')) appointments = store.confirmations.decorate(appointments);
           if (include.includes('arrivals')) appointments = store.arrivals.decorate(appointments);
@@ -2780,7 +2780,13 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           if (body.status !== 'broken' || ['startMinute', 'operatoryId', 'providerId', 'pattern', 'typeId', 'note'].some(key => Object.hasOwn(body, key))) {
             throw new HttpError(400, 'La disdetta deve essere inviata separatamente dallo spostamento.');
           }
-          change = { status: 'broken' };
+          // Mancato o disdetto ed esito, come nel desktop; senza indicazioni vale il comportamento precedente.
+          const { brokenKind = null, brokenOutcome = null } = body;
+          if ((brokenKind !== null && !['missed', 'cancelled'].includes(brokenKind))
+            || (brokenOutcome !== null && !['unscheduled', 'kept', 'removed'].includes(brokenOutcome))) {
+            throw new HttpError(400, 'Indica se la visita è mancata o disdetta e dove va l’appuntamento.');
+          }
+          change = { status: 'broken', brokenKind, brokenOutcome };
         } else {
           change = { ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body) };
           if (Object.hasOwn(body, 'pattern')) change.pattern = visitPattern(body.pattern);

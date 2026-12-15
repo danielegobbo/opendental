@@ -273,7 +273,7 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
         button.type = 'button';
         button.textContent = dateTime.format(appointment.startMinute * 60_000)
           + (appointment.status === 'completed' ? t(' · Completato')
-            : appointment.status === 'broken' ? t(' · Disdetto') : t(' · Prenotato'));
+            : appointment.status === 'broken' ? t(appointment.brokenKind === 'missed' ? ' · Mancato' : ' · Disdetto') : t(' · Prenotato'));
         button.addEventListener('click', () => onAppointment(appointment));
         row.append(button);
         return row;

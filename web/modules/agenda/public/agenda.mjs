@@ -46,6 +46,7 @@ const formTitle = document.querySelector('#form-title');
 const formContext = document.querySelector('#form-context');
 const formFeedback = document.querySelector('#form-feedback');
 const fields = document.querySelector('#edit-fields');
+const brokenFields = document.querySelector('#broken-fields');
 const grid = document.querySelector('#agenda-grid');
 const gridButton = document.querySelector('#grid-view');
 const listButton = document.querySelector('#list-view');
@@ -213,7 +214,7 @@ function renderList(appointments) {
     const status = document.createElement('span');
     const broken = appointment.status === 'broken';
     status.className = broken ? 'status broken' : 'status';
-    status.textContent = appointmentStatusLabel(appointment.status);
+    status.textContent = appointmentStatusLabel(appointment.status, appointment.brokenKind);
     const statusCell = row.insertCell();
     statusCell.append(status);
     if (appointment.arrivalStatus) {
@@ -365,6 +366,9 @@ function openDialog(mode, appointment, slot, plan) {
   form.reset();
   fields.hidden = !editing;
   for (const control of fields.querySelectorAll('input, select, textarea')) control.disabled = !editing;
+  // Annullamento: mancato o disdetto e destinazione dell'appuntamento, come nel desktop.
+  brokenFields.hidden = mode !== 'cancel';
+  for (const control of brokenFields.querySelectorAll('input, select')) control.disabled = mode !== 'cancel';
   duration.readOnly = Boolean(slot?.waitlistId);
   document.querySelector('#duration-field').hidden = !editing;
   document.querySelector('#assistant-time-field').hidden = !editing;
@@ -408,6 +412,7 @@ function openDialog(mode, appointment, slot, plan) {
   dialog.showModal();
   if (mode === 'reschedule') appointmentDate.value = date.value > appointmentDate.value ? date.value : appointmentDate.value;
   if (editing) (mode === 'create' ? operatory : appointmentDate).focus();
+  else if (mode === 'cancel') brokenFields.querySelector('input').focus();
   else close.focus();
 }
 
@@ -525,7 +530,10 @@ async function saveAppointment(event) {
         } }));
         break;
       case 'cancel':
-        await request(path, { method: 'PATCH', body: { status: 'broken', version: appointment.version } });
+        await request(path, { method: 'PATCH', body: {
+          status: 'broken', version: appointment.version,
+          brokenKind: form.elements['broken-kind'].value, brokenOutcome: form.elements['broken-outcome'].value,
+        } });
         break;
       case 'reschedule':
         await request(path + '/reschedule', { method: 'POST', body: {

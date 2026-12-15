@@ -7,6 +7,7 @@ export const actorContext = new AsyncLocalStorage();
 const tracked = [
   ['startMinute', 'start_minute'], ['operatoryId', 'operatory_id'], ['providerId', 'provider_id'], ['pattern', 'pattern'],
   ['status', "CASE WHEN {}.completed_at IS NOT NULL THEN 'completed' ELSE {}.status END"], ['note', 'note'], ['typeId', 'type_id'],
+  ['brokenKind', 'broken_kind'], ['brokenOutcome', 'broken_outcome'],
 ];
 const column = (expression, row) => expression.includes('{}') ? expression.replaceAll('{}', row) : row + '.' + expression;
 const pairs = (from, to) => tracked.map(([field, expression]) =>
@@ -16,7 +17,7 @@ const actorColumns = "history_actor('sub'), history_actor('name'), strftime('%Y-
 
 // Trigger temporanei: appartengono a questa connessione, così altri programmi che aprono l'archivio
 // (o una versione precedente dopo un ripristino) scrivono senza la funzione history_actor.
-// Storico dell'appuntamento: orario, poltrona, operatore, durata, stato, nota, tipo e conferma, con prima e dopo.
+// Storico dell'appuntamento: orario, poltrona, operatore, durata, stato con tipo ed esito della disdetta, nota, tipo e conferma.
 export function attachAppointmentHistory(db) {
   db.function('history_actor', { deterministic: false }, key => {
     const actor = actorContext.getStore()?.user;

@@ -99,13 +99,13 @@ test('filters chair utilization by operator ID and unassigned visits with matchi
   assert.deepEqual(filtered.providers, [ana, bia, unused]);
   assert.deepEqual(filtered.rows.map(row => [row.operatoryId, row.provider, row.minutes, row.brokenPercent]),
     [['chair-a', ana.name, 20, 0], ['chair-b', ana.name, 30, 50]]);
-  assert.deepEqual(filtered.totals, { scheduled: 2, completed: 0, broken: 1, minutes: 50, brokenPercent: 33.3 });
-  assert.deepEqual((await read('unassigned')).totals, { scheduled: 1, completed: 0, broken: 0, minutes: 15, brokenPercent: 0 });
+  assert.deepEqual(filtered.totals, { scheduled: 2, completed: 0, broken: 1, missed: 0, minutes: 50, brokenPercent: 33.3 });
+  assert.deepEqual((await read('unassigned')).totals, { scheduled: 1, completed: 0, broken: 0, missed: 0, minutes: 15, brokenPercent: 0 });
   assert.deepEqual((await read(unused.id)).rows, []);
-  assert.deepEqual((await read('')).totals, { scheduled: 4, completed: 0, broken: 1, minutes: 75, brokenPercent: 20 });
+  assert.deepEqual((await read('')).totals, { scheduled: 4, completed: 0, broken: 1, missed: 0, minutes: 75, brokenPercent: 20 });
 
   const csv = await (await fetch(url + '.csv' + query(ana.id))).text();
-  assert.match(csv, /Totale;;2;0;1;33,3;50/);
+  assert.match(csv, /Totale;;2;0;1;0;33,3;50/);
   assert.doesNotMatch(csv, /Operatrice Bia|;—;/);
   assert.equal((await fetch(url + query('00000000-0000-4000-8000-000000000001'))).status, 400);
 });
@@ -140,7 +140,7 @@ test('counts operatory load, recalls, new patients and insurance claims', t => {
   store.save({ id: appointment.id, version: 1, status: 'broken' });
   const operatories = store.reports.run('operatories', range);
   assert.deepEqual(operatories.rows[0], {
-    operatoryId: 'chair-a', provider: '—', scheduled: 1, completed: 0, broken: 1, minutes: 20, brokenPercent: 50,
+    operatoryId: 'chair-a', provider: '—', scheduled: 1, completed: 0, broken: 1, missed: 0, minutes: 20, brokenPercent: 50,
   });
 
   store.recalls.addRecall(patient, { title: 'Igiene', dueDate: '2026-02-10' });

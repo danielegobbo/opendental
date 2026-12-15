@@ -47,8 +47,9 @@ import { attachProgramLinks } from '../interop/program-links.mjs';
 import { attachHl7Interface } from '../interop/hl7-interface.mjs';
 import { attachFhirReads } from '../interop/fhir.mjs';
 
-function publicAppointment({ providerId, unscheduled, typeId, note, ...appointment }) {
-  return { ...appointment, ...(providerId && { providerId }), ...(typeId && { typeId }), ...(note && { note }), ...(unscheduled && { unscheduled: true }) };
+function publicAppointment({ providerId, unscheduled, typeId, note, brokenKind, brokenOutcome, ...appointment }) {
+  return { ...appointment, ...(providerId && { providerId }), ...(typeId && { typeId }), ...(note && { note }), ...(unscheduled && { unscheduled: true }),
+    ...(brokenKind && { brokenKind }), ...(brokenOutcome && { brokenOutcome }) };
 }
 
 // programLinkSchemes: schemi dei protocolli personalizzati ammessi per i collegamenti a programmi terzi.
@@ -121,6 +122,12 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     if (!columns.some(column => column.name === 'provider_id')) db.exec('ALTER TABLE appointments ADD COLUMN provider_id TEXT REFERENCES agenda_providers(id)');
     if (!columns.some(column => column.name === 'type_id')) db.exec('ALTER TABLE appointments ADD COLUMN type_id TEXT REFERENCES studio_appointment_types(id)');
     if (!columns.some(column => column.name === 'note')) db.exec("ALTER TABLE appointments ADD COLUMN note TEXT NOT NULL DEFAULT ''");
+    // Disdetta: mancato o disdetto e destinazione (da riprogrammare, lasciato in agenda, tolto dall'agenda).
+    // NULL per le disdette precedenti: restano in agenda e nell'elenco da riprogrammare, come prima.
+    if (!columns.some(column => column.name === 'broken_kind')) {
+      db.exec("ALTER TABLE appointments ADD COLUMN broken_kind TEXT CHECK (broken_kind IN ('missed', 'cancelled'))");
+      db.exec("ALTER TABLE appointments ADD COLUMN broken_outcome TEXT CHECK (broken_outcome IN ('unscheduled', 'kept', 'removed'))");
+    }
     db.exec('CREATE INDEX IF NOT EXISTS appointments_patient ON appointments(patient_id, start_minute)');
     db.exec('CREATE INDEX IF NOT EXISTS appointments_provider ON appointments(provider_id, status, start_minute)');
   });
@@ -143,9 +150,9 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
 
   const columns = `id, patient_id AS patientId, patient_name AS patientName, operatory_id AS operatoryId,
     start_minute AS startMinute, pattern, CASE WHEN completed_at IS NOT NULL THEN 'completed' ELSE status END AS status, version,
-    provider_id AS providerId, type_id AS typeId, note,
+    provider_id AS providerId, type_id AS typeId, note, broken_kind AS brokenKind, broken_outcome AS brokenOutcome,
     status = 'broken' AND completed_at IS NULL AND rescheduled_to IS NULL AND unscheduled_closed_at IS NULL
-      AND patient_id IS NOT NULL AS unscheduled`;
+      AND COALESCE(broken_outcome, 'unscheduled') = 'unscheduled' AND patient_id IS NOT NULL AS unscheduled`;
   const byId = db.prepare(`SELECT ${columns} FROM appointments WHERE id = ?`);
   const byInterval = db.prepare(`
     SELECT ${columns} FROM appointments
@@ -174,7 +181,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   `);
   const update = db.prepare(`
     UPDATE appointments
-    SET patient_id = ?, patient_name = ?, operatory_id = ?, start_minute = ?, pattern = ?, status = ?, provider_id = ?, type_id = ?, note = ?, version = version + 1
+    SET patient_id = ?, patient_name = ?, operatory_id = ?, start_minute = ?, pattern = ?, status = ?, provider_id = ?, type_id = ?, note = ?,
+      broken_kind = ?, broken_outcome = ?, version = version + 1
     WHERE id = ?
   `);
   const deleteById = db.prepare('DELETE FROM appointments WHERE id = ?');
@@ -230,6 +238,11 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
 
   function list(startMinute, endMinute) {
     return byInterval.all(endMinute, startMinute).map(publicAppointment);
+  }
+
+  // Viste dell'agenda: le disdette inviate a «Da riprogrammare» o tolte dall'agenda non occupano la griglia.
+  function agendaList(startMinute, endMinute) {
+    return list(startMinute, endMinute).filter(item => item.status !== 'broken' || !['unscheduled', 'removed'].includes(item.brokenOutcome));
   }
 
   // Giorni e fascia giornaliera nel fuso dello studio (firstDate è il primo giorno locale); senza fuso, giorni UTC.
@@ -333,6 +346,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       }
 
       const { patientId = null, operatoryId, startMinute, pattern, status, providerId = null, typeId = null, note = '' } = proposed;
+      const brokenKind = status === 'broken' ? proposed.brokenKind ?? null : null;
+      const brokenOutcome = status === 'broken' ? proposed.brokenOutcome ?? null : null;
       let { patientName } = proposed;
       if (status === 'scheduled') {
         if (patientId && (id === undefined || existing.startMinute !== startMinute)) {
@@ -361,7 +376,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
         if (planId !== undefined) workflow.linkBookablePlan({ id: appointmentId, patientId }, planId);
         hl7.appointmentChanged(appointmentId, 'S12');
       } else {
-        update.run(patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, note, id);
+        update.run(patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, note, brokenKind, brokenOutcome, id);
         if (existing.startMinute !== startMinute) confirmations.resetAfterMove(id, actor);
         if (existing.startMinute !== startMinute || status === 'broken') arrivals.invalidate(id);
         if (status === 'broken') reminders.invalidate(id);
@@ -372,7 +387,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       return {
         appointment: publicAppointment({
           id: appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status,
-          version: id === undefined ? 1 : version + 1, providerId, typeId, note,
+          version: id === undefined ? 1 : version + 1, providerId, typeId, note, brokenKind, brokenOutcome,
+          unscheduled: status === 'broken' && Boolean(patientId) && (brokenOutcome ?? 'unscheduled') === 'unscheduled',
         }),
       };
     }
@@ -380,17 +396,18 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
 
   const unscheduledRows = db.prepare(`
     SELECT a.id, a.patient_id AS patientId, a.patient_name AS patientName, a.operatory_id AS operatoryId,
-      a.start_minute AS startMinute, a.pattern, a.provider_id AS providerId, a.version
+      a.start_minute AS startMinute, a.pattern, a.provider_id AS providerId, a.version, a.broken_kind AS brokenKind
     FROM appointments a LEFT JOIN patient_registration r ON r.patient_id = a.patient_id
     WHERE a.status = 'broken' AND a.completed_at IS NULL AND a.rescheduled_to IS NULL AND a.unscheduled_closed_at IS NULL
-      AND a.patient_id IS NOT NULL AND r.archived_at IS NULL
+      AND COALESCE(a.broken_outcome, 'unscheduled') = 'unscheduled' AND a.patient_id IS NOT NULL AND r.archived_at IS NULL
     ORDER BY a.start_minute DESC LIMIT 200`);
   const markRescheduled = db.prepare('UPDATE appointments SET rescheduled_to = ?, version = version + 1 WHERE id = ? AND version = ?');
   // Se l'appuntamento di riprogrammazione viene eliminato, la visita disdetta torna nell'elenco da riprogrammare.
   const unlinkRescheduled = db.prepare('UPDATE appointments SET rescheduled_to = NULL, version = version + 1 WHERE rescheduled_to = ?');
   const closeUnscheduled = db.prepare(`UPDATE appointments SET unscheduled_closed_at = ?, version = version + 1
-    WHERE id = ? AND version = ? AND status = 'broken' AND rescheduled_to IS NULL AND unscheduled_closed_at IS NULL`);
-  const brokenState = db.prepare('SELECT status, version, rescheduled_to AS rescheduledTo, unscheduled_closed_at AS closedAt, patient_id AS patientId, pattern, provider_id AS providerId FROM appointments WHERE id = ?');
+    WHERE id = ? AND version = ? AND status = 'broken' AND rescheduled_to IS NULL AND unscheduled_closed_at IS NULL
+      AND COALESCE(broken_outcome, 'unscheduled') = 'unscheduled'`);
+  const brokenState = db.prepare("SELECT status, version, rescheduled_to AS rescheduledTo, unscheduled_closed_at AS closedAt, patient_id AS patientId, pattern, provider_id AS providerId, COALESCE(broken_outcome, 'unscheduled') AS outcome FROM appointments WHERE id = ?");
 
   // Elenco delle visite disdette ancora da riprogrammare (come l'Unscheduled List di Open Dental).
   function unscheduled() {
@@ -403,7 +420,9 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       const broken = brokenState.get(id);
       if (!broken) return { missing: true };
       if (broken.version !== version) return { stale: true };
-      if (broken.status !== 'broken' || broken.rescheduledTo || broken.closedAt || !broken.patientId) return { notUnscheduled: true };
+      if (broken.status !== 'broken' || broken.rescheduledTo || broken.closedAt || !broken.patientId || broken.outcome !== 'unscheduled') {
+        return { notUnscheduled: true };
+      }
       const result = saveWithin({ patientId: broken.patientId, operatoryId, startMinute, providerId,
         pattern: pattern ?? broken.pattern, status: 'scheduled' }, { actor });
       if (result.appointment) markRescheduled.run(result.appointment.id, id, version);
@@ -469,5 +488,5 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const fhir = attachFhirReads(db);
   return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, confirmations, appointmentHistory, documents, captures, recalls, insurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
-    list, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
+    list, agendaList, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

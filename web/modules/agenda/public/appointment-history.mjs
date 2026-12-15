@@ -8,8 +8,10 @@ const actionLabels = {
 };
 const fieldLabels = {
   startMinute: 'Orario', operatoryId: 'Poltrona', providerId: 'Operatore', pattern: 'Durata', status: 'Stato', note: 'Note',
-  typeId: 'Tipo di appuntamento', confirmation: 'Conferma',
+  typeId: 'Tipo di appuntamento', confirmation: 'Conferma', brokenKind: 'Motivo dell’annullamento', brokenOutcome: 'Esito dell’annullamento',
 };
+const brokenKinds = { missed: 'Mancato', cancelled: 'Disdetto' };
+const brokenOutcomes = { unscheduled: 'Inviato a Da riprogrammare', kept: 'Lasciato in agenda', removed: 'Tolto dall’agenda' };
 // Orari nel fuso dello studio.
 const instant = value => zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(value);
 
@@ -24,6 +26,8 @@ function describe(field, value, names) {
   if (field === 'pattern') return describePattern(value);
   if (field === 'status') return appointmentStatusLabel(value);
   if (field === 'confirmation') return confirmationLabel(value);
+  if (field === 'brokenKind') return t(brokenKinds[value] ?? value);
+  if (field === 'brokenOutcome') return t(brokenOutcomes[value] ?? value);
   return names[field]?.[value] ?? String(value);
 }
 

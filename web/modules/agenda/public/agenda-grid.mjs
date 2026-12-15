@@ -72,9 +72,11 @@ function minuteLabel(minute, day) {
     : zonedTime().format(minute * millisecondsPerMinute);
 }
 
-export function appointmentStatusLabel(status) {
+// Annullato: mancato (il paziente non si è presentato) o disdetto; senza tipo per le disdette precedenti.
+export function appointmentStatusLabel(status, brokenKind) {
   if (status === 'completed') return t('Appuntamento completato');
-  return status === 'broken' ? t('Annullato') : t('Prenotato');
+  if (status !== 'broken') return t('Prenotato');
+  return brokenKind === 'missed' ? t('Mancato') : brokenKind === 'cancelled' ? t('Disdetto') : t('Annullato');
 }
 
 function showActions(popover, button, item, chairName, provider, day, actionsFor, onAction) {
@@ -83,7 +85,7 @@ function showActions(popover, button, item, chairName, provider, day, actionsFor
   const when = minuteLabel(start, day) + '–' + minuteLabel(end, day);
   const details = element('p', 'agenda-grid__popover-details', [chairName, when, provider].filter(Boolean).join(' · '));
   const status = element('p', 'agenda-grid__popover-status', [
-    appointmentStatusLabel(appointment.status),
+    appointmentStatusLabel(appointment.status, appointment.brokenKind),
     ...(appointment.arrivalStatus ? [arrivalLabel(appointment.arrivalStatus)] : []),
     ...(appointment.confirmationStatus ? [confirmationLabel(appointment.confirmationStatus)] : []),
   ].join(' · '));
@@ -152,11 +154,11 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
     button.append(shade);
   });
   const description = [appointment.patientName, type?.name, chairName, provider, realRange,
-    appointmentStatusLabel(appointment.status), assistant, arrival, confirmation].filter(Boolean).join(', ');
+    appointmentStatusLabel(appointment.status, appointment.brokenKind), assistant, arrival, confirmation].filter(Boolean).join(', ');
   button.setAttribute('aria-label', t('Azioni per ') + description);
   button.title = description;
   const title = element('span', 'agenda-grid__event-name', appointment.patientName);
-  const prefix = appointment.status === 'scheduled' ? '' : appointmentStatusLabel(appointment.status) + ' · ';
+  const prefix = appointment.status === 'scheduled' ? '' : appointmentStatusLabel(appointment.status, appointment.brokenKind) + ' · ';
   const time = element('span', 'agenda-grid__event-time', [prefix + range, type?.name, provider, arrival, confirmation].filter(Boolean).join(' · '));
   button.prepend(title, time);
   button.addEventListener('click', () => showActions(popover, button, item, chairName, provider, day, actionsFor, onAction));
