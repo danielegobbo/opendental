@@ -3,6 +3,7 @@ import { locale, t } from './i18n.mjs';
 
 import { appointmentStatusLabel, gridSlotAt, renderAgendaGrid } from './agenda-grid.mjs';
 import { createPinboard } from './agenda-pinboard.mjs';
+import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
 import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
 import { mountAppointmentTreatment } from './appointment-treatment.mjs';
 import { mountAppointmentHistory } from './appointment-history.mjs';
@@ -206,6 +207,10 @@ function appointmentActions(appointment) {
     }
   }
   if (pinboard && appointment.patientId) actions.push([t('Copia nel pinboard'), 'pinboard']);
+  if (appointment.patientId && appointment.status === 'scheduled') {
+    actions.push([t('Foglio di percorso'), 'route-sheet']);
+    if (allowed.has('patients:read')) actions.push([t('Etichetta paziente'), 'label-patient'], [t('Etichetta del nucleo'), 'label-household']);
+  }
   actions.push(history);
   if (allowed.has('agenda:write') && allowed.has('agenda:delete')) actions.push([t('Elimina'), 'delete']);
   return actions;
@@ -251,6 +256,21 @@ function updateCreateButton() {
     || !appointments || operatories.length === 0;
 }
 
+// Il filtro della persona comprende le visite in cui è igienista o assistente; igiene e nuovi pazienti sono filtri della scheda.
+function filteredAgenda(operatoryId) {
+  const providerId = providerFilter.value;
+  const status = statusFilter.value;
+  const shown = appointments.filter(appointment =>
+    (!providerId || [appointment.providerId, appointment.hygienistId, appointment.assistantId].includes(providerId))
+    && (!operatoryId || appointment.operatoryId === operatoryId)
+    && (!status || appointment.status === status || appointment.confirmationStatus === status || appointment.arrivalStatus === status
+      || (status === 'hygiene' && appointment.isHygiene) || (status === 'new-patient' && appointment.isNewPatient)));
+  const visibleWindows = windows.filter(window =>
+    (!providerId || !window.providerId || window.providerId === providerId)
+    && (!operatoryId || !window.operatoryId || window.operatoryId === operatoryId));
+  return { shown, visibleWindows };
+}
+
 function renderAgenda() {
   if (!appointments) return;
   for (const [select, values, label] of [[providerFilter, providers, 'Qualsiasi operatore'], [chairFilter, operatories, 'Qualsiasi poltrona']]) {
@@ -261,16 +281,8 @@ function renderAgenda() {
   const providerId = providerFilter.value;
   const operatoryId = chairFilter.value;
   const status = statusFilter.value;
-  // Il filtro della persona comprende le visite in cui è igienista o assistente; igiene e nuovi pazienti sono filtri della scheda.
-  const shown = appointments.filter(appointment =>
-    (!providerId || [appointment.providerId, appointment.hygienistId, appointment.assistantId].includes(providerId))
-    && (!operatoryId || appointment.operatoryId === operatoryId)
-    && (!status || appointment.status === status || appointment.confirmationStatus === status || appointment.arrivalStatus === status
-      || (status === 'hygiene' && appointment.isHygiene) || (status === 'new-patient' && appointment.isNewPatient)));
+  const { shown, visibleWindows } = filteredAgenda(operatoryId);
   const visibleChairs = operatories.filter(chair => !operatoryId || chair.id === operatoryId);
-  const visibleWindows = windows.filter(window =>
-    (!providerId || !window.providerId || window.providerId === providerId)
-    && (!operatoryId || !window.operatoryId || window.operatoryId === operatoryId));
   agendaFilters.hidden = false;
   presets.hidden = !allowed.has('agenda:write');
   clearFilters.disabled = !(providerId || operatoryId || status);
@@ -423,6 +435,7 @@ function openDialog(mode, appointment, slot, plan) {
   }
   if (mode === 'treatment') return visitTreatment.open(appointment);
   if (mode === 'pinboard') return pinAppointment('copy', appointment);
+  if (mode === 'route-sheet' || mode.startsWith('label-')) return printAppointment(mode, appointment);
   if (mode === 'waitlist') return planning.addWaitlist(appointment);
   if (mode === 'reminder') return planning.openReminder(appointment);
   if (mode === 'alternatives') return planning.openSearch(dayOf(appointment.startMinute), undefined, appointment);
@@ -556,6 +569,85 @@ async function openUnscheduled() {
     showMessage(message, error.message, true);
   }
 }
+
+// Foglio di percorso ed etichette dal menu della scheda: i dati arrivano dal server secondo i permessi dell'utente.
+async function printAppointment(mode, appointment) {
+  showMessage(feedback, '');
+  try {
+    const sheet = await request('/api/agenda/' + encodeURIComponent(appointment.id) + '/route-sheet');
+    if (mode === 'route-sheet') {
+      printSheet('route-sheet', root => renderRouteSheet(root, sheet));
+      return;
+    }
+    const person = mode === 'label-patient' ? sheet.patient : sheet.household;
+    const lines = labelLines(person);
+    if (!lines) {
+      throw new Error(t('Nella scheda di {0} manca l’indirizzo.', person ? person.firstName + ' ' + person.lastName : appointment.patientName));
+    }
+    printSheet('label', root => renderLabel(root, lines));
+  } catch (error) {
+    showMessage(feedback, error.message, true);
+  }
+}
+
+// Stampa dell'agenda del giorno: poltrone, fascia oraria, nota e telefono; vale il filtro di operatore e stato della griglia.
+const printDialog = document.querySelector('#agenda-print-dialog');
+const printForm = document.querySelector('#agenda-print-form');
+const printFeedback = document.querySelector('#agenda-print-feedback');
+
+function openAgendaPrint() {
+  if (!appointments || !lastDate) return;
+  const chairs = document.querySelector('#agenda-print-chairs');
+  const legend = chairs.querySelector('legend');
+  chairs.replaceChildren(legend, ...operatories.map(chair => {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.name = 'chair';
+    box.value = chair.id;
+    box.checked = !chairFilter.value || chairFilter.value === chair.id;
+    label.append(box, ' ' + chair.name);
+    return label;
+  }));
+  const opening = Array.isArray(openingHours) ? openingHours[(new Date(lastDate + 'T00:00:00Z').getUTCDay() + 6) % 7] : null;
+  printForm.elements.from.value = timeOfDay(opening?.start ?? 8 * 60);
+  printForm.elements.to.value = timeOfDay(Math.min(opening?.end ?? 19 * 60, 24 * 60 - 5));
+  printForm.elements.phone.disabled = !allowed.has('patients:read');
+  printForm.elements.phone.checked = false;
+  document.querySelector('#agenda-print-context').textContent = dayFormat.format(new Date(lastDate + 'T00:00:00Z'));
+  showMessage(printFeedback, '');
+  printDialog.showModal();
+}
+
+printDialog.querySelector('[data-close]').addEventListener('click', () => printDialog.close());
+printForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const day = lastDate;
+  const data = new FormData(printForm);
+  const from = clockMinute(data.get('from'));
+  const to = clockMinute(data.get('to'));
+  const note = data.get('note') === 'on';
+  const phone = data.get('phone') === 'on';
+  try {
+    let { shown, visibleWindows } = filteredAgenda('');
+    if (phone) {
+      const fresh = await request('/api/agenda?' + new URLSearchParams({ date: day, include: 'phones' }));
+      const phones = new Map(fresh.appointments.map(item => [item.id, item.patientPhone]));
+      shown = shown.map(item => ({ ...item, patientPhone: phones.get(item.id) }));
+    }
+    const model = agendaPrintModel({
+      appointments: shown, operatories, providers, windows: visibleWindows, appointmentTypes, date: day,
+      operatoryIds: data.getAll('chair'), from, to, note, phone,
+    });
+    printDialog.close();
+    printSheet('agenda', root => renderAgendaPrint(root, model, {
+      title: dayFormat.format(new Date(day + 'T00:00:00Z')),
+      subtitle: t('Dalle {0} alle {1} · fuso orario {2}', timeOfDay(from), timeOfDay(to), studioTimeZone()),
+    }));
+  } catch (error) {
+    showMessage(printFeedback, error.message, true);
+  }
+});
 
 async function bookFromPlan(plan) {
   const patient = selectedPatient;
@@ -1074,6 +1166,7 @@ async function startAgenda(session) {
   availability.hidden = !allowed.has('tables:write');
   openings.addEventListener('click', () => planning.openSearch(lastDate));
   waitlist.addEventListener('click', () => planning.openWaitlist());
+  document.querySelector('#agenda-print-open').addEventListener('click', openAgendaPrint);
   document.querySelector('#arrivals-open').addEventListener('click',
     () => planning.openArrivals(lastDate, allowed.has('agenda:write')));
   const onlineRequests = document.querySelector('#online-requests-open');

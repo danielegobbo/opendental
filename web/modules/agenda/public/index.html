@@ -184,6 +184,7 @@
         <button id="waitlist-open" type="button">Lista d’attesa</button>
         <button id="unscheduled-open" type="button" hidden>Da riprogrammare</button>
         <button id="arrivals-open" type="button">Sala d’attesa</button>
+        <button id="agenda-print-open" type="button">Stampa agenda</button>
         <button id="online-requests-open" type="button" hidden>Richieste online</button>
         <button id="availability-open" type="button" hidden>Disponibilità agenda</button>
       </div>
@@ -443,6 +444,24 @@
     </div>
   </dialog>
   <dialog id="online-requests-dialog" aria-labelledby="online-requests-title"></dialog>
+  <dialog id="agenda-print-dialog" aria-labelledby="agenda-print-title">
+    <form id="agenda-print-form">
+      <h2 id="agenda-print-title">Stampa agenda</h2>
+      <p id="agenda-print-context" class="muted"></p>
+      <fieldset id="agenda-print-chairs" class="agenda-print-chairs"><legend>Poltrone</legend></fieldset>
+      <div class="agenda-print-times">
+        <label>Dalle <input name="from" type="time" step="300" required></label>
+        <label>Alle <input name="to" type="time" step="300" required></label>
+      </div>
+      <label class="agenda-print-option"><input name="note" type="checkbox"> Con la nota dell’appuntamento</label>
+      <label class="agenda-print-option"><input name="phone" type="checkbox"> Con il telefono del paziente</label>
+      <p id="agenda-print-feedback" class="feedback error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" data-close>Chiudi</button>
+        <button type="submit" class="primary">Stampa</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="unscheduled-dialog" aria-labelledby="unscheduled-title">
     <h2 id="unscheduled-title">Visite disdette da riprogrammare</h2>
     <p class="muted">Le visite disdette restano qui finché non le riprogrammi o le togli dall’elenco. La disdetta resta nello storico.</p>

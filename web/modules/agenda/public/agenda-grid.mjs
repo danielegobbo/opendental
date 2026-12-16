@@ -15,7 +15,7 @@ const minimumCardHeight = 32;
 const zonedTime = () => zonedFormat(locale, { timeStyle: 'short' });
 const zonedDateTime = () => zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' });
 
-function wallPosition(minute, day) {
+export function wallPosition(minute, day) {
   if (minute <= day.start) return 0;
   if (minute >= day.end) return minutesPerDay;
   return localMinuteOfDay(minute);
@@ -28,7 +28,8 @@ function element(tag, className, text) {
   return node;
 }
 
-function trackAppointments(appointments, day) {
+// Corsie delle visite sovrapposte: le usa anche la stampa dell'agenda.
+export function trackAppointments(appointments, day) {
   const items = [];
   for (const appointment of appointments) {
     const start = appointment.startMinute;

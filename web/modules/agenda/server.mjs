@@ -76,6 +76,7 @@ const staticFiles = new Map([
   ['/agenda-grid.mjs', ['agenda-grid.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-grid-move.mjs', ['agenda-grid-move.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-pinboard.mjs', ['agenda-pinboard.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-print.mjs', ['agenda-print.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-confirmations.mjs', ['agenda-confirmations.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-availability.mjs', ['agenda-availability.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-planning.mjs', ['agenda-planning.mjs', 'text/javascript; charset=utf-8']],
@@ -165,6 +166,7 @@ const reschedulePath = new RegExp('^/api/agenda/(' + uuid + ')/(reschedule|unsch
 const procedureVoidPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/procedures/(' + uuid + ')$');
 const appointmentPath = new RegExp('^/api/agenda/(' + uuid + ')$');
 const appointmentHistoryPath = new RegExp('^/api/agenda/(' + uuid + ')/history$');
+const routeSheetPath = new RegExp('^/api/agenda/(' + uuid + ')/route-sheet$');
 const appointmentConfirmationPath = new RegExp('^/api/agenda/(' + uuid + ')/confirmation$');
 const appointmentReminderPath = new RegExp('^/api/agenda/(' + uuid + ')/reminder$');
 const appointmentArrivalPath = new RegExp('^/api/agenda/(' + uuid + ')/arrival$');
@@ -2775,6 +2777,15 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const include = (url.searchParams.get('include') ?? '').split(',');
           if (include.includes('confirmations')) appointments = store.confirmations.decorate(appointments);
           if (include.includes('arrivals')) appointments = store.arrivals.decorate(appointments);
+          // Stampa dell'agenda: telefono del paziente solo per chi consulta le anagrafiche.
+          if (include.includes('phones') && permissions.includes('patients:read')) {
+            const phones = new Map();
+            appointments = appointments.map(item => {
+              if (!item.patientId) return item;
+              if (!phones.has(item.patientId)) phones.set(item.patientId, store.patients.get(item.patientId)?.phone ?? '');
+              return { ...item, patientPhone: phones.get(item.patientId) };
+            });
+          }
           // Le poltrone disattivate compaiono solo se hanno appuntamenti nel periodo, così lo storico resta visibile.
           const shownChairs = agendaOperatories(language);
           const extraChairs = new Set(appointments.map(item => item.operatoryId).filter(id => !operatoryIds.includes(id)));
@@ -2835,6 +2846,54 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           return;
         }
         throw new HttpError(405, 'Metodo non supportato.');
+      }
+      // Foglio di percorso della visita: ogni sezione compare solo con il permesso del modulo da cui proviene.
+      const routeSheetMatch = routeSheetPath.exec(url.pathname);
+      if (routeSheetMatch) {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        const visit = store.get(routeSheetMatch[1]);
+        if (!visit) throw new HttpError(404, 'Appuntamento non trovato.');
+        if (!visit.patientId) throw new HttpError(409, 'L’appuntamento non è collegato a una scheda paziente.');
+        const { patientId } = visit;
+        const chairs = store.studio.operatories.list({ includeInactive: true });
+        const chairIndex = chairs.findIndex(chair => chair.id === visit.operatoryId);
+        const people = new Map(store.availability.providers().map(person => [person.id, person.name]));
+        const type = visit.typeId ? store.studio.appointmentTypes.list({ includeInactive: true }).find(item => item.id === visit.typeId) : null;
+        const sheet = {
+          appointment: {
+            id: visit.id, startMinute: visit.startMinute, endMinute: visit.startMinute + visit.pattern.length * 5, status: visit.status,
+            patientName: visit.patientName, note: visit.note ?? '',
+            operatory: chairIndex === -1 ? '' : chairs[chairIndex].name || translate(language, 'Poltrona {0}', chairIndex + 1),
+            provider: people.get(visit.providerId) ?? '', hygienist: people.get(visit.hygienistId) ?? '',
+            assistant: people.get(visit.assistantId) ?? '', type: type?.name ?? '',
+          },
+        };
+        if (permissions.includes('patients:read')) {
+          const patient = store.patientRegistry.get(patientId);
+          if (patient) {
+            sheet.patient = Object.fromEntries(['id', 'firstName', 'lastName', 'birthDate', 'phone', 'address', 'postalCode', 'city', 'country']
+              .map(field => [field, patient[field] ?? '']));
+          }
+          sheet.alerts = store.patientAlerts.list(patientId).map(({ text, severity }) => ({ text, severity }));
+          // Etichetta del nucleo: garante oggi, altrimenti il paziente stesso.
+          const recipient = store.statementRecipient(patientId, studioToday(timeZone));
+          if (recipient) {
+            sheet.household = Object.fromEntries(['firstName', 'lastName', 'address', 'postalCode', 'city', 'country', 'role']
+              .map(field => [field, recipient[field] ?? '']));
+          }
+        }
+        if (permissions.includes('clinical:read')) sheet.allergies = store.clinical.get(patientId).profile.allergies ?? '';
+        if (permissions.includes('workflow:read') && visit.status === 'scheduled') {
+          const detail = store.workflow.detail(visit.id);
+          const plan = detail.plans.find(item => item.id === detail.planId);
+          sheet.procedures = (plan?.lines ?? []).map(line => ({ code: line.code, label: line.label ?? line.code,
+            tooth: line.tooth ?? '', surfaces: line.surfaces ?? '' }));
+          sheet.plan = plan?.title ?? '';
+        }
+        if (permissions.includes('account:read')) sheet.balanceCents = store.account.get(patientId).balanceCents;
+        if (permissions.includes('recalls:read')) sheet.nextRecall = store.recalls.nextPending(patientId);
+        json(response, 200, sheet);
+        return;
       }
       // Storico dell'appuntamento, anche dopo l'eliminazione, con i nomi attuali di poltrone, operatori e tipi.
       const historyPathMatch = appointmentHistoryPath.exec(url.pathname);
