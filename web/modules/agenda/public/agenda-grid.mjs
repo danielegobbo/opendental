@@ -192,6 +192,17 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
   return button;
 }
 
+// Poltrona e ora della griglia sotto il puntatore, a passi di 5 minuti: serve a posare le voci del pinboard.
+export function gridSlotAt(x, y) {
+  const track = document.elementsFromPoint(x, y).find(node => node.classList?.contains('agenda-grid__track'));
+  const date = track?.closest('.agenda-grid__viewport')?.dataset.date;
+  if (!date || track.dataset.inactive) return null;
+  const minute = Math.floor((y - track.getBoundingClientRect().top) / pixelsPerMinute / 5) * 5;
+  if (minute < 0 || minute >= minutesPerDay) return null;
+  const clock = String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
+  return { operatoryId: track.dataset.operatoryId, startMinute: zonedMinute(date, minute), date, label: track.dataset.name + ' · ' + clock };
+}
+
 function renderRuler() {
   const ruler = element('div', 'agenda-grid__ruler');
   ruler.setAttribute('aria-hidden', 'true');
@@ -256,6 +267,9 @@ export function renderAgendaGrid(container, {
     const heading = element('h3', 'agenda-grid__heading', name);
     const track = element('div', 'agenda-grid__track');
     tracks.push(track);
+    track.dataset.operatoryId = id;
+    track.dataset.name = name;
+    if (inactive) track.dataset.inactive = 'true';
     const chairIndex = tracks.length - 1;
     if (onSlot && !inactive) {
       const add = element('button', 'agenda-grid__add', '+');

@@ -1,7 +1,8 @@
 import { noteContact, watchSession } from './session-idle.mjs';
 import { locale, t } from './i18n.mjs';
 
-import { appointmentStatusLabel, renderAgendaGrid } from './agenda-grid.mjs';
+import { appointmentStatusLabel, gridSlotAt, renderAgendaGrid } from './agenda-grid.mjs';
+import { createPinboard } from './agenda-pinboard.mjs';
 import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
 import { mountAppointmentTreatment } from './appointment-treatment.mjs';
 import { mountAppointmentHistory } from './appointment-history.mjs';
@@ -126,6 +127,7 @@ let loadId = 0;
 let edit;
 let saving = false;
 let vacancy;
+let pinboard;
 
 function useStudioZone(timeZone) {
   if (typeof timeZone === 'string' && timeZone !== studioTimeZone()) setStudioTimeZone(timeZone);
@@ -203,6 +205,7 @@ function appointmentActions(appointment) {
       actions.push([t('Aggiungi alla lista d’attesa'), 'waitlist'], [t('Promemoria'), 'reminder']);
     }
   }
+  if (pinboard && appointment.patientId) actions.push([t('Copia nel pinboard'), 'pinboard']);
   actions.push(history);
   if (allowed.has('agenda:write') && allowed.has('agenda:delete')) actions.push([t('Elimina'), 'delete']);
   return actions;
@@ -382,12 +385,44 @@ async function moveAppointment(appointment, change) {
   return true;
 }
 
+function pinAppointment(kind, appointment) {
+  if (pinboard.add(kind, appointment)) {
+    showMessage(feedback, t('{0} nel pinboard.', appointment.patientName));
+    return true;
+  }
+  showMessage(feedback, t('Il pinboard contiene già 20 voci: posane o togline qualcuna.'), true);
+  return false;
+}
+
+// Posa una voce del pinboard: la copia crea una nuova visita dalla struttura dell'originale (il server collega
+// il piano di cura solo se è libero), la disdetta viene riprogrammata con la versione letta dall'elenco.
+async function placePinned(item, { operatoryId, startMinute, date: day }) {
+  let result;
+  try {
+    result = item.kind === 'copy'
+      ? await request('/api/agenda', { method: 'POST', body: { copyOf: item.appointmentId, operatoryId, startMinute } })
+      : await request('/api/agenda/' + encodeURIComponent(item.appointmentId) + '/reschedule', {
+        method: 'POST', body: { version: item.version, operatoryId, startMinute, pattern: item.pattern } });
+  } catch (error) {
+    showMessage(feedback, error.message, true);
+    return false;
+  }
+  stalePatientModules.add('treatment');
+  if (await loadAgenda(day)) {
+    showMessage(feedback, item.kind === 'copy'
+      ? t('Copia posata in agenda.') + (result.planSkipped ? ' ' + t('Il piano di cura resta collegato alla visita di origine.') : '')
+      : t('Visita riprogrammata.'));
+  }
+  return true;
+}
+
 function openDialog(mode, appointment, slot, plan) {
   if (mode.startsWith('arrival-')) return changeArrival(appointment, mode.slice('arrival-'.length));
   if (mode === 'confirmation') {
     return confirmations.openAppointment(appointment.id, allowed.has('agenda:write'));
   }
   if (mode === 'treatment') return visitTreatment.open(appointment);
+  if (mode === 'pinboard') return pinAppointment('copy', appointment);
   if (mode === 'waitlist') return planning.addWaitlist(appointment);
   if (mode === 'reminder') return planning.openReminder(appointment);
   if (mode === 'alternatives') return planning.openSearch(dayOf(appointment.startMinute), undefined, appointment);
@@ -500,7 +535,14 @@ async function openUnscheduled() {
           showMessage(message, error.message, true);
         }
       });
-      item.append(text, again, drop);
+      const pin = document.createElement('button');
+      pin.type = 'button';
+      pin.textContent = t('Nel pinboard');
+      pin.hidden = !pinboard;
+      pin.addEventListener('click', () => {
+        if (pinAppointment('reschedule', appointment)) unscheduledDialog.close();
+      });
+      item.append(text, again, pin, drop);
       return item;
     }));
     document.querySelector('#unscheduled-empty').hidden = appointments.length > 0;
@@ -1044,6 +1086,12 @@ async function startAgenda(session) {
     });
   }
   availability.addEventListener('click', () => modules.tables.panel.openAvailability());
+  if (allowed.has('agenda:write') && allowed.has('agenda:create')) {
+    pinboard = createPinboard({
+      section: document.querySelector('#agenda-pinboard'), storageKey: 'opendental-pinboard:' + (session.user?.name ?? ''),
+      chairs: () => operatories, currentDate: () => lastDate, slotAt: gridSlotAt, onPlace: placePinned,
+    });
+  }
   const unscheduledOpen = document.querySelector('#unscheduled-open');
   unscheduledOpen.hidden = !allowed.has('agenda:write');
   unscheduledOpen.addEventListener('click', openUnscheduled);

@@ -225,6 +225,12 @@
       <div class="agenda-views" id="released-slot" hidden>
         <button type="button">Cerca pazienti per la fascia liberata</button>
       </div>
+      <section id="agenda-pinboard" class="pinboard" aria-labelledby="pinboard-title" hidden>
+        <h3 id="pinboard-title" tabindex="-1">Pinboard</h3>
+        <p class="muted">Trascina una voce sulla griglia oppure usa Posa per scegliere poltrona, data e ora. Il pinboard si svuota chiudendo la scheda del browser.</p>
+        <p class="pinboard__feedback feedback" role="status" hidden></p>
+        <ul class="pinboard__list"></ul>
+      </section>
       <div id="results" aria-busy="true">
         <details id="day-availability" class="day-availability" hidden>
           <summary>Turni e blocchi del giorno</summary>

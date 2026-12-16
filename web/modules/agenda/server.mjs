@@ -75,6 +75,7 @@ const staticFiles = new Map([
   ['/appointment-history.mjs', ['appointment-history.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-grid.mjs', ['agenda-grid.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-grid-move.mjs', ['agenda-grid-move.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-pinboard.mjs', ['agenda-pinboard.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-confirmations.mjs', ['agenda-confirmations.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-availability.mjs', ['agenda-availability.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-planning.mjs', ['agenda-planning.mjs', 'text/javascript; charset=utf-8']],
@@ -394,6 +395,35 @@ function appointmentType(body, studio) {
   const type = studio.appointmentTypes.get(typeId);
   if (!type || !type.active) throw new HttpError(400, 'Tipo di appuntamento non disponibile.');
   return { typeId };
+}
+
+// Nuova visita dalla struttura di un appuntamento: stesso paziente, tipo (se ancora attivo), pattern, nota, operatori,
+// indicatori e colore; l'arrivo richiesto mantiene l'anticipo sull'inizio. L'orario bloccato non si copia.
+// Il piano di cura segue la copia solo se è libero: un piano si collega a una sola visita aperta.
+const copiedFields = ['providerId', 'hygienistId', 'assistantId', 'isHygiene', 'isNewPatient', 'color', 'note'];
+function copiedAppointment(body, store, permissions) {
+  const { copyOf } = body;
+  if (typeof copyOf !== 'string' || !recordId.test(copyOf)) throw new HttpError(400, 'Appuntamento da copiare non valido.');
+  if (Object.keys(body).some(key => !['copyOf', 'operatoryId', 'startMinute'].includes(key))) {
+    throw new HttpError(400, 'La copia indica solo poltrona e ora: il resto viene dall’appuntamento di origine.');
+  }
+  const source = store.get(copyOf);
+  if (!source?.patientId) throw new HttpError(404, 'Appuntamento da copiare non trovato.');
+  const copied = { patientId: source.patientId, pattern: source.pattern, operatoryId: body.operatoryId, startMinute: body.startMinute };
+  for (const field of copiedFields) if (source[field] !== undefined && source[field] !== null && source[field] !== '') copied[field] = source[field];
+  const type = source.typeId && store.studio.appointmentTypes.get(source.typeId);
+  if (type?.active) copied.typeId = source.typeId;
+  if (Number.isSafeInteger(source.requestedArrival) && Number.isSafeInteger(body.startMinute)) {
+    copied.requestedArrival = body.startMinute - (source.startMinute - source.requestedArrival);
+  }
+  const planId = store.workflow.detail(copyOf).planId;
+  let planSkipped = false;
+  if (planId) {
+    const free = permissions.includes('workflow:write') && store.workflow.bookablePlanIds(source.patientId).includes(planId);
+    if (free) copied.planId = planId;
+    else planSkipped = true;
+  }
+  return { body: copied, planSkipped };
 }
 
 function versionFrom(body) {
@@ -2715,7 +2745,13 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           return;
         }
         if (method === 'POST') {
-          const body = await parseBody(request);
+          let body = await parseBody(request);
+          // Copia della struttura (pinboard): il server legge l'appuntamento di origine e prepara la nuova visita.
+          let copy;
+          if (Object.hasOwn(body, 'copyOf')) {
+            copy = copiedAppointment(body, store, permissions);
+            body = copy.body;
+          }
           const { planId } = body;
           if (planId !== undefined) {
             if (!permissions.includes('workflow:write')) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
@@ -2730,7 +2766,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body), ...appointmentDetails(body), patientId: patient.id, patientName, pattern, status: 'scheduled',
           }, { planId });
           if (result.appointment) response.auditChanges = fieldChanges({}, result.appointment);
-          json(response, 201, saved(result));
+          json(response, 201, { ...saved(result), ...(copy && { planLinked: copy.body.planId !== undefined, planSkipped: copy.planSkipped }) });
           return;
         }
         throw new HttpError(405, 'Metodo non supportato.');
