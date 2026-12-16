@@ -74,6 +74,7 @@ const staticFiles = new Map([
   ['/studio-tables.mjs', ['studio-tables.mjs', 'text/javascript; charset=utf-8']],
   ['/appointment-history.mjs', ['appointment-history.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-grid.mjs', ['agenda-grid.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-grid-move.mjs', ['agenda-grid-move.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-confirmations.mjs', ['agenda-confirmations.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-availability.mjs', ['agenda-availability.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-planning.mjs', ['agenda-planning.mjs', 'text/javascript; charset=utf-8']],

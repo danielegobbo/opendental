@@ -3,6 +3,7 @@ import { confirmationLabel } from './agenda-confirmations.mjs';
 import { definitionColor } from './definitions.mjs';
 import { availabilityLabel } from './agenda-availability.mjs';
 import { arrivalLabel } from './agenda-planning.mjs';
+import { canMove, enableMoving } from './agenda-grid-move.mjs';
 import { dayRange, localMinuteOfDay, studioTimeZone, zonedFormat, zonedMinute } from './studio-zone.mjs';
 
 const minutesPerDay = 24 * 60;
@@ -132,7 +133,7 @@ function showActions(popover, button, item, chairName, provider, day, actionsFor
   initialFocus.focus();
 }
 
-function renderCard(item, chairName, provider, day, popover, actionsFor, onAction, type, people) {
+function renderCard(item, chairName, provider, day, popover, actionsFor, onAction, type, people, mover) {
   const { appointment, start, end, top, height, lane, lanes } = item;
   const broken = appointment.status === 'broken';
   const range = (start < day.start ? '← ' : '') + zonedTime().format(Math.max(start, day.start) * millisecondsPerMinute)
@@ -140,6 +141,7 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
     + (end > day.end ? ' →' : '');
   const button = element('button', 'agenda-grid__event' + (broken ? ' agenda-grid__event--broken' : ''));
   button.type = 'button';
+  button.dataset.appointmentId = appointment.id;
   if (appointment.confirmationStatus) {
     button.dataset.confirmation = appointment.confirmationStatus;
     const color = definitionColor('confirmation-status', appointment.confirmationStatus);
@@ -184,6 +186,8 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
   const badges = cardBadges(appointment);
   if (badges) title.append(' ', element('span', 'agenda-grid__event-badges', badges));
   button.prepend(title, time);
+  // Prima del clic delle azioni: il rilascio di un trascinamento non deve aprire il fumetto.
+  if (mover && canMove(appointment, day)) enableMoving(button, item, mover);
   button.addEventListener('click', () => showActions(popover, button, item, chairName, provider, day, actionsFor, onAction, people));
   return button;
 }
@@ -207,7 +211,7 @@ function closedRanges(openingHours, date) {
 }
 
 export function renderAgendaGrid(container, {
-  appointments, operatories, providers = [], windows = [], appointmentTypes = [], date, actionsFor, onAction, onSlot, openingHours,
+  appointments, operatories, providers = [], windows = [], appointmentTypes = [], date, actionsFor, onAction, onSlot, onMove, openingHours,
 }) {
   const oldViewport = container.querySelector('.agenda-grid__viewport');
   const keepScroll = oldViewport?.dataset.date === date;
@@ -231,6 +235,17 @@ export function renderAgendaGrid(container, {
   popover.setAttribute('aria-label', t('Azioni appuntamento'));
 
   canvas.append(renderRuler());
+  // Spostamento in griglia: istruzioni per la tastiera e annuncio della posizione proposta.
+  const hint = element('p', 'agenda-grid__hint', t('Frecce: sposta di 5 minuti o di una poltrona. Maiusc+frecce su e giù: cambia la durata. Invio conferma, Esc annulla.'));
+  hint.id = 'agenda-grid-move-hint';
+  hint.hidden = true;
+  const live = element('p', 'agenda-grid__live');
+  live.setAttribute('aria-live', 'polite');
+  const tracks = [];
+  const mover = onMove ? {
+    chairs: operatories, tracks, date, viewport, move: onMove, hintId: hint.id, pixelsPerMinute, minimumHeight: minimumCardHeight,
+    announce(text) { live.textContent = text; },
+  } : undefined;
   const closed = closedRanges(openingHours, date);
   let first = Infinity;
   for (const { id, name, inactive } of operatories) {
@@ -240,6 +255,8 @@ export function renderAgendaGrid(container, {
     column.setAttribute('aria-label', name);
     const heading = element('h3', 'agenda-grid__heading', name);
     const track = element('div', 'agenda-grid__track');
+    tracks.push(track);
+    const chairIndex = tracks.length - 1;
     if (onSlot && !inactive) {
       const add = element('button', 'agenda-grid__add', '+');
       add.type = 'button';
@@ -278,12 +295,12 @@ export function renderAgendaGrid(container, {
     for (const item of items) {
       first = Math.min(first, item.top);
       track.append(renderCard(item, name, providerNames.get(item.appointment.providerId), day, popover, actionsFor, onAction,
-        types.get(item.appointment.typeId), providerNames));
+        types.get(item.appointment.typeId), providerNames, mover && { ...mover, chairIndex }));
     }
     column.append(heading, track);
     canvas.append(column);
   }
-  viewport.append(canvas, popover);
+  viewport.append(canvas, popover, hint, live);
   container.replaceChildren(viewport);
   const opening = Array.isArray(openingHours) ? openingHours[(new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7] : null;
   const initialHour = Number.isFinite(first) ? Math.max(0, Math.floor(first / 72) - 1) : opening ? Math.floor(opening.start / 60) : 8;

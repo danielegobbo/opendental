@@ -292,6 +292,7 @@ function renderAgenda() {
     renderAgendaGrid(grid, {
       appointments: shown, operatories: visibleChairs, providers, windows: visibleWindows, appointmentTypes,
       date: lastDate, actionsFor: appointmentActions, onAction: openDialog, openingHours,
+      onMove: allowed.has('agenda:write') ? moveAppointment : undefined,
       onSlot: editable ? slot => {
         if (!selectedPatient) {
           showMessage(feedback, t('Seleziona un paziente per prenotare.'));
@@ -313,6 +314,8 @@ function renderAgenda() {
 
 async function loadAgenda(selectedDate) {
   const id = ++loadId;
+  // Ricaricando lo stesso giorno la griglia resta visibile: la pagina non perde la posizione.
+  const refreshing = view === 'grid' && !grid.hidden && selectedDate === lastDate;
   releasedSlot.hidden = true;
   vacancy = undefined;
   lastDate = selectedDate;
@@ -327,13 +330,15 @@ async function loadAgenda(selectedDate) {
   results.setAttribute('aria-busy', 'true');
   appointments = undefined;
   updateCreateButton();
-  grid.hidden = true;
-  week.hidden = true;
-  presets.hidden = true;
-  dayAvailability.hidden = true;
-  tableWrap.hidden = true;
-  empty.hidden = false;
-  emptyTitle.textContent = t('Caricamento appuntamenti…');
+  if (!refreshing) {
+    grid.hidden = true;
+    week.hidden = true;
+    presets.hidden = true;
+    dayAvailability.hidden = true;
+    tableWrap.hidden = true;
+    empty.hidden = false;
+    emptyTitle.textContent = t('Caricamento appuntamenti…');
+  }
   showMessage(feedback, '');
   try {
     const agenda = await request('/api/agenda?' + new URLSearchParams({
@@ -357,6 +362,24 @@ async function loadAgenda(selectedDate) {
   } finally {
     if (id === loadId) results.setAttribute('aria-busy', 'false');
   }
+}
+
+// Trascinamento o frecce in griglia: stessa modifica del dialogo, con la versione letta. Se il server rifiuta
+// (sovrapposizione, orario bloccato, fuori turno, versione superata) la scheda torna al suo posto con il messaggio.
+async function moveAppointment(appointment, change) {
+  try {
+    await request('/api/agenda/' + encodeURIComponent(appointment.id), {
+      method: 'PATCH', body: { version: appointment.version, ...change },
+    });
+  } catch (error) {
+    showMessage(feedback, error.message, true);
+    return false;
+  }
+  if (await loadAgenda(lastDate)) {
+    showMessage(feedback, t('Appuntamento spostato.'));
+    grid.querySelector('[data-appointment-id="' + CSS.escape(appointment.id) + '"]')?.focus();
+  }
+  return true;
 }
 
 function openDialog(mode, appointment, slot, plan) {

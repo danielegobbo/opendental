@@ -143,6 +143,16 @@
   box-shadow: 0 .4rem 1.6rem #172e2a2b;
 }
 
+/* Dove il browser lo consente, il fumetto si apre accanto alla scheda che l'ha aperto. */
+@supports (position-area: bottom) {
+  .agenda-grid__popover {
+    inset: auto;
+    margin: .3rem;
+    position-area: bottom span-right;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+
 .agenda-grid__popover-name { margin: 0 0 .25rem; overflow-wrap: anywhere; font-size: 1.04rem; }
 .agenda-grid__popover-details, .agenda-grid__popover-status { margin-top: .15rem; color: #4c605a; font-size: .84rem; }
 .agenda-grid__popover-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .65rem; }
@@ -194,8 +204,57 @@
   background: repeating-linear-gradient(135deg, #eef0f3 0 6px, #e3e6ea 6px 12px);
 }
 
-/* Colore del tipo di appuntamento sul bordo sinistro; gli annullati mantengono il colore di stato. */
-.agenda-grid__event--typed:not(.agenda-grid__event--broken) { border-left: 6px solid var(--event-type-color); }
+/* Colore proprio o del tipo: bordo sinistro e fondo tenue su tutto il blocco, come nel desktop;
+   gli annullati mantengono il colore di stato. */
+.agenda-grid__event--typed:not(.agenda-grid__event--broken) {
+  border-left: 6px solid var(--event-type-color);
+  border-color: color-mix(in srgb, var(--event-type-color) 45%, #fff);
+  border-left-color: var(--event-type-color);
+  background: color-mix(in srgb, var(--event-type-color) 20%, #fff);
+}
+.agenda-grid__event--typed:not(.agenda-grid__event--broken):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--event-type-color) 30%, #fff);
+}
+
+/* Spostamento in griglia: maniglia della durata sul bordo inferiore e anteprima della nuova posizione. */
+.agenda-grid__event[data-movable] { cursor: grab; }
+.agenda-grid__resize {
+  position: absolute;
+  inset: auto 0 0;
+  height: 6px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.agenda-grid__event[data-movable]:hover .agenda-grid__resize,
+.agenda-grid__event--moving .agenda-grid__resize { background: rgb(23 60 46 / 0.18); }
+.agenda-grid__event--moving {
+  z-index: 3;
+  cursor: grabbing;
+  opacity: .9;
+  box-shadow: 0 .35rem 1rem #172e2a40;
+  outline: 2px solid #267758;
+  outline-offset: 0;
+}
+.agenda-grid__event[aria-busy='true'] { cursor: progress; opacity: .6; }
+.agenda-grid__move-label {
+  position: relative;
+  margin-top: .1rem;
+  padding: 0 .25rem;
+  border-radius: .2rem;
+  background: #173c2e;
+  color: #fff;
+  font-size: .68rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.agenda-grid__live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 /* Tempo dell'assistente: tratteggio sotto il testo della scheda. */
 .agenda-grid__assistant {

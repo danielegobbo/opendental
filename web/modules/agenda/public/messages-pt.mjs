@@ -3135,4 +3135,9 @@ export const portuguese = {
   "L’operatore ha visite in agenda come operatore o igienista: non può diventare assistente.": "O profissional tem consultas na agenda como profissional ou higienista: não pode passar a assistente.",
   "L’ora di arrivo richiesta deve precedere l’inizio della visita, al massimo di 12 ore.": "A hora de chegada pedida deve anteceder o início da consulta, no máximo 12 horas.",
   "L’orario dell’appuntamento è bloccato: sbloccalo prima di spostarlo o cambiarne la durata.": "O horário da marcação está bloqueado: desbloqueie-o antes de o mover ou alterar a duração.",
+  "Trascina per cambiare la durata": "Arraste para alterar a duração",
+  "Nuova posizione: {0}": "Nova posição: {0}",
+  "La durata deve lasciare almeno 5 minuti all’operatore.": "A duração deve deixar pelo menos 5 minutos ao profissional.",
+  "Spostamento annullato.": "Deslocação cancelada.",
+  "Frecce: sposta di 5 minuti o di una poltrona. Maiusc+frecce su e giù: cambia la durata. Invio conferma, Esc annulla.": "Setas: desloca 5 minutos ou uma cadeira. Shift+setas para cima e para baixo: altera a duração. Enter confirma, Esc cancela.",
 };
