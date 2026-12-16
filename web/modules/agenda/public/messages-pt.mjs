@@ -1,4 +1,11 @@
 export const portuguese = {
+  "Apri {0}": "Abrir {0}",
+  "1 visita": "1 consulta",
+  "{0} visite": "{0} consultas",
+  "{0} liberi": "{0} livres",
+  "{0} h {1} min": "{0} h {1} min",
+  "{0} h": "{0} h",
+  "Vista mensile in sola lettura · fuso orario {0}": "Vista mensal só de leitura · fuso horário {0}",
   "Scegli una fascia oraria valida.": "Escolha um intervalo horário válido.",
   "Scegli almeno una poltrona.": "Escolha pelo menos uma cadeira.",
   "Tel. {0}": "Tel. {0}",

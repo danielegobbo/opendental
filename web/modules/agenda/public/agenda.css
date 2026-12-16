@@ -274,6 +274,19 @@ dialog .feedback { margin-top: .8rem; }
 .week-columns p { font-size: .82rem; padding: .4rem; margin: .4rem 0; background: #e8f3ed; border-radius: .25rem; overflow-wrap: anywhere; }
 .week-columns .week-window { background: #f7ebd8; }
 .week-columns .week-typed { border-left: 5px solid var(--event-type-color); padding-left: .35rem; }
+/* Vista mensile: una casella per giorno; i giorni chiusi in grigio, oggi evidenziato. */
+.agenda-month-wrap { overflow-x: auto; padding: 0 1.25rem 1rem; }
+.agenda-month { width: 100%; min-width: 46rem; table-layout: fixed; border-collapse: collapse; }
+.agenda-month th { padding: .3rem; font-size: .8rem; text-transform: capitalize; color: var(--muted, #5b6b62); }
+.agenda-month__day { height: 6.5rem; padding: .3rem; vertical-align: top; border: 1px solid var(--border); }
+.agenda-month__day--outside { background: #fafafa; }
+.agenda-month__day--closed { background: repeating-linear-gradient(135deg, #eef0ef 0 6px, #f6f7f6 6px 12px); color: #5b6560; }
+.agenda-month__day--today { outline: 2px solid var(--accent, #1d5c48); outline-offset: -2px; }
+.agenda-month__open { min-width: 2rem; padding: .1rem .4rem; font-weight: 700; }
+.agenda-month__closed { margin-left: .4rem; font-size: .78rem; }
+.agenda-month__chairs { margin: .3rem 0 0; padding: 0; list-style: none; font-size: .75rem; line-height: 1.3; }
+.agenda-month__chairs li { overflow-wrap: anywhere; }
+.agenda-month__full { color: #8a2c1f; }
 .fields .planning-consent { display: flex; align-items: center; }
 .fields .planning-consent input { width: auto; min-height: auto; }
 .availability-weekdays { display: flex; flex-wrap: wrap; gap: .55rem; margin-block: .55rem; }

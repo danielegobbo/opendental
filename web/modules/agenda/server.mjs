@@ -30,6 +30,7 @@ import { agendaAvailabilityPath, agendaViewsPath, agendaWaitlistPath, apiRule, m
 import { normalizeLocale, renderLocalizedPage, requestLocale, translate, translateError } from './public/i18n.mjs';
 import { createAgendaStore } from './store.mjs';
 import { AvailabilityError } from './availability.mjs';
+import { monthDates, monthSummary } from './month.mjs';
 import { createReminderSender } from './reminders.mjs';
 import { CommunicationError } from '../communications/settings.mjs';
 import { availableChannels, createEmailGateway, createSmsGateway } from '../communications/gateways.mjs';
@@ -77,6 +78,7 @@ const staticFiles = new Map([
   ['/agenda-grid-move.mjs', ['agenda-grid-move.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-pinboard.mjs', ['agenda-pinboard.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-print.mjs', ['agenda-print.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-month.mjs', ['agenda-month.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-confirmations.mjs', ['agenda-confirmations.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-availability.mjs', ['agenda-availability.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-planning.mjs', ['agenda-planning.mjs', 'text/javascript; charset=utf-8']],
@@ -2767,6 +2769,21 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      // Vista mensile: riepilogo per giorno e poltrona, calcolato con le stesse letture della settimana.
+      if (url.pathname === '/api/agenda/month') {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        const { date } = agendaDay(url.searchParams.get('date') ?? undefined, timeZone);
+        const dates = monthDates(date);
+        const start = agendaDay(dates[0], timeZone).start;
+        const end = agendaDay(dates.at(-1), timeZone).end;
+        const operatories = agendaOperatories(language);
+        json(response, 200, {
+          month: date.slice(0, 7), date, timeZone, operatories,
+          days: monthSummary({ date, appointments: store.agendaList(start, end), windows: store.availability.list(start, end).windows,
+            operatories, openingHours: store.studio.settings.get().openingHours, timeZone }),
+        });
+        return;
+      }
       if (url.pathname === '/api/agenda') {
         if (method === 'GET') {
           const { date, start, end } = agendaDay(url.searchParams.get('date') ?? undefined, timeZone);

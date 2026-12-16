@@ -3,6 +3,7 @@ import { locale, t } from './i18n.mjs';
 
 import { appointmentStatusLabel, gridSlotAt, renderAgendaGrid } from './agenda-grid.mjs';
 import { createPinboard } from './agenda-pinboard.mjs';
+import { renderMonth } from './agenda-month.mjs';
 import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
 import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
 import { mountAppointmentTreatment } from './appointment-treatment.mjs';
@@ -53,6 +54,8 @@ const grid = document.querySelector('#agenda-grid');
 const gridButton = document.querySelector('#grid-view');
 const listButton = document.querySelector('#list-view');
 const weekButton = document.querySelector('#week-view');
+const monthButton = document.querySelector('#month-view');
+const monthView = document.querySelector('#agenda-month');
 const week = document.querySelector('#agenda-week');
 const agendaFilters = document.querySelector('#agenda-filters');
 const providerFilter = document.querySelector('#agenda-provider');
@@ -129,6 +132,8 @@ let edit;
 let saving = false;
 let vacancy;
 let pinboard;
+let monthDays;
+const monthFormat = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 function useStudioZone(timeZone) {
   if (typeof timeZone === 'string' && timeZone !== studioTimeZone()) setStudioTimeZone(timeZone);
@@ -284,19 +289,26 @@ function renderAgenda() {
   const { shown, visibleWindows } = filteredAgenda(operatoryId);
   const visibleChairs = operatories.filter(chair => !operatoryId || chair.id === operatoryId);
   agendaFilters.hidden = false;
-  presets.hidden = !allowed.has('agenda:write');
+  presets.hidden = !allowed.has('agenda:write') || view === 'month';
+  // La vista mensile riassume tutte le visite: valgono solo le poltrone scelte; la stampa resta per il giorno.
+  providerFilter.disabled = view === 'month';
+  statusFilter.disabled = view === 'month';
+  document.querySelector('#agenda-print-open').hidden = view === 'month';
   clearFilters.disabled = !(providerId || operatoryId || status);
   const count = shown.length;
-  dayContext.textContent = (count === 1 ? t('1 appuntamento') : count + t(' appuntamenti')) + t(' · fuso orario {0}', studioTimeZone());
+  dayContext.textContent = view === 'month' ? t('Vista mensile in sola lettura · fuso orario {0}', studioTimeZone())
+    : (count === 1 ? t('1 appuntamento') : count + t(' appuntamenti')) + t(' · fuso orario {0}', studioTimeZone());
   gridButton.setAttribute('aria-pressed', String(view === 'grid'));
   listButton.setAttribute('aria-pressed', String(view === 'list'));
   weekButton.setAttribute('aria-pressed', String(view === 'week'));
+  monthButton.setAttribute('aria-pressed', String(view === 'month'));
+  monthView.hidden = view !== 'month';
   week.hidden = view !== 'week';
   grid.hidden = view !== 'grid';
   tableWrap.hidden = view !== 'list' || count === 0;
   empty.hidden = view !== 'list' || count > 0;
   emptyTitle.textContent = t('Nessun appuntamento per questa data');
-  dayAvailability.hidden = view === 'week' || visibleWindows.length === 0;
+  dayAvailability.hidden = view === 'week' || view === 'month' || visibleWindows.length === 0;
   dayAvailability.querySelector('ul').replaceChildren(...visibleWindows.map(window => {
     const item = document.createElement('li');
     item.textContent = availabilityLabel(window, providers, operatories);
@@ -316,6 +328,11 @@ function renderAgenda() {
         }
         openDialog('create', undefined, { ...slot, providerId: providerId || null });
       } : undefined,
+    });
+  } else if (view === 'month') {
+    renderMonth(monthView, {
+      days: monthDays, operatories: visibleChairs, today: studioToday(),
+      onDay(day) { view = 'grid'; loadAgenda(day); },
     });
   } else if (view === 'week') {
     renderWeek(week.querySelector('#week-columns'), {
@@ -340,7 +357,8 @@ async function loadAgenda(selectedDate) {
   const startOfWeek = weekStart(selectedDate);
   const start = view === 'week' && startOfWeek >= date.min ? startOfWeek : selectedDate;
   heading.textContent = view === 'week' ? t('Settimana del {0}', dayFormat.format(new Date(start + 'T00:00:00Z')))
-    : dayFormat.format(new Date(selectedDate + 'T00:00:00Z'));
+    : view === 'month' ? monthFormat.format(new Date(selectedDate + 'T00:00:00Z'))
+      : dayFormat.format(new Date(selectedDate + 'T00:00:00Z'));
   dayContext.textContent = t('Fuso orario {0}', studioTimeZone());
   results.setAttribute('aria-busy', 'true');
   appointments = undefined;
@@ -349,6 +367,7 @@ async function loadAgenda(selectedDate) {
     grid.hidden = true;
     week.hidden = true;
     presets.hidden = true;
+    monthView.hidden = true;
     dayAvailability.hidden = true;
     tableWrap.hidden = true;
     empty.hidden = false;
@@ -356,6 +375,18 @@ async function loadAgenda(selectedDate) {
   }
   showMessage(feedback, '');
   try {
+    if (view === 'month') {
+      const summary = await request('/api/agenda/month?' + new URLSearchParams({ date: selectedDate }));
+      if (id !== loadId) return false;
+      useStudioZone(summary.timeZone);
+      operatories = summary.operatories;
+      monthDays = summary.days;
+      windows = [];
+      appointments = [];
+      renderAgenda();
+      updateCreateButton();
+      return true;
+    }
     const agenda = await request('/api/agenda?' + new URLSearchParams({
       date: start, include: 'confirmations,availability,arrivals', ...(view === 'week' && { days: 7 }),
     }));
@@ -793,8 +824,15 @@ async function changeArrival(appointment, status) {
   }
 }
 
+// Mese precedente o successivo nella vista mensile: si parte dal primo del mese.
+function shiftMonth(day, months) {
+  const [year, month] = day.split('-').map(Number);
+  const first = new Date(Date.UTC(year, month - 1 + months, 1));
+  return first.toISOString().slice(0, 10);
+}
+
 function moveDay(days) {
-  const adjacentDate = addDays(lastDate, days * (view === 'week' ? 7 : 1));
+  const adjacentDate = view === 'month' ? shiftMonth(lastDate, days) : addDays(lastDate, days * (view === 'week' ? 7 : 1));
   if (adjacentDate >= date.min && adjacentDate <= date.max) loadAgenda(adjacentDate);
 }
 
@@ -1139,7 +1177,7 @@ async function startAgenda(session) {
       heading.scrollIntoView({ block: 'center' });
     },
   });
-  for (const [button, selectedView] of [[gridButton, 'grid'], [listButton, 'list'], [weekButton, 'week']]) {
+  for (const [button, selectedView] of [[gridButton, 'grid'], [listButton, 'list'], [weekButton, 'week'], [monthButton, 'month']]) {
     button.addEventListener('click', () => applyAgendaView(selectedView));
   }
   if (allowed.has('agenda:write')) mountSavedViews(presets, {
@@ -1214,7 +1252,9 @@ async function startAgenda(session) {
 }
 
 function applyAgendaView(selectedView) {
-  const reload = (view === 'week') !== (selectedView === 'week');
+  // Giorno, settimana e mese leggono dati diversi: cambiando gruppo si ricarica.
+  const span = name => name === 'week' || name === 'month' ? name : 'day';
+  const reload = span(view) !== span(selectedView);
   view = selectedView;
   if (reload) loadAgenda(lastDate);
   else renderAgenda();

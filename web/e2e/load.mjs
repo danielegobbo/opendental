@@ -61,6 +61,8 @@ const checks = [
   ['Ricerca pazienti', '/api/patients?q=Rosa'],
   ['Ricerca per telefono', '/api/patients?q=' + sample.phone],
   ['Agenda del giorno', '/api/agenda?date=' + weekday],
+  ['Agenda della settimana', '/api/agenda?days=7&date=' + weekday],
+  ['Vista mensile', '/api/agenda/month?date=' + weekday],
   ['Scheda contabile', '/api/patients/' + sample.id + '/account'],
   ['Report giornaliero 366 giorni', `/api/reports?from=${yearAgo}&to=${last}`],
   ['Report produzione 366 giorni', `/api/reports?type=production&from=${yearAgo}&to=${last}`],
