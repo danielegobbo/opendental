@@ -19,6 +19,7 @@ export function agendaPrintModel({
   const day = dayRange(date);
   const types = new Map(appointmentTypes.map(type => [type.id, type]));
   const people = new Map(providers.map(person => [person.id, person.name]));
+  const colors = new Map(providers.map(person => [person.id, person.color]));
   const span = to - from;
   // Posizione in minuti dall'inizio della fascia, limitata alla fascia.
   const clip = minute => Math.min(Math.max(wallPosition(minute, day), from), to) - from;
@@ -35,7 +36,7 @@ export function agendaPrintModel({
         return {
           id: appointment.id, top: clip(start), height: Math.max(clip(end) - clip(start), 5), lane, lanes,
           time: timeOfDay(wallPosition(start, day)) + '–' + timeOfDay(wallPosition(end, day)),
-          patient: appointment.patientName ?? '', type: type?.name ?? '', color: appointment.color ?? type?.color ?? '',
+          patient: appointment.patientName ?? '', type: type?.name ?? '', color: appointment.color ?? type?.color ?? colors.get(appointment.providerId) ?? '',
           provider: people.get(appointment.providerId) ?? '',
           status: appointment.status === 'scheduled' ? '' : appointmentStatusLabel(appointment.status, appointment.brokenKind),
           ...(note && appointment.note && { note: appointment.note }),

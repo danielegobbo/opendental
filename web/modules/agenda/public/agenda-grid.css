@@ -218,6 +218,8 @@
   border-left-color: var(--event-type-color);
   background: color-mix(in srgb, var(--event-type-color) 20%, #fff);
 }
+/* Barra dell'operatore: striscia interna accanto al bordo del tipo. */
+.agenda-grid__event--provider { padding-left: .55rem; box-shadow: inset 4px 0 0 var(--event-provider-color); }
 .agenda-grid__event--typed:not(.agenda-grid__event--broken):hover:not(:disabled) {
   background: color-mix(in srgb, var(--event-type-color) 30%, #fff);
 }

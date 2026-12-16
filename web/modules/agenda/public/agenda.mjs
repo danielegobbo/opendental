@@ -513,7 +513,7 @@ function openDialog(mode, appointment, slot, plan) {
     appointmentTime.value = booking ? timeOfDay(localMinuteOfDay(booking.startMinute)) : '09:00';
     appointmentZone.textContent = t('Data e ora nel fuso dello studio: {0}', studioTimeZone());
     // Il tipo propone durata e colore; i tipi disattivati restano visibili solo sugli appuntamenti che li usano già.
-    const currentType = appointment?.typeId;
+    const currentType = appointment ? appointment.typeId : slot?.typeId;
     const offered = appointmentTypes.filter(type => type.active !== false || type.id === currentType);
     appointmentType.replaceChildren(new Option(t('Nessun tipo'), ''), ...offered.map(type => new Option(type.name + ' · ' + t('{0} min', type.minutes), type.id)));
     appointmentType.value = offered.some(type => type.id === currentType) ? currentType : '';
@@ -839,7 +839,8 @@ function moveDay(days) {
 const stalePatientModules = new Set();
 const planning = mountAgendaPlanning({
   container: document.querySelector('#agenda-planning'), request,
-  resources: () => ({ providers, operatories }),
+  resources: () => ({ providers, operatories, appointmentTypes }),
+  canOffer: () => allowed.has('agenda:write') && allowed.has('messages:send'),
   onArrivalChanged: () => loadAgenda(lastDate),
   onSlot(slot, waiting, moving) {
     if (waiting) {

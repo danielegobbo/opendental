@@ -402,6 +402,6 @@ export function attachAvailability(db, write) {
       .map(window => ({ ...window, noSchedule: window.blocking === 1, allowedTypes: allowedTypes(window) }))
       .filter(window => window.noSchedule || window.allowedTypes.length > 0),
     requireProvider, requireActiveProvider, requireRole, checkProvider, addProvider, saveProvider, providers: () => providers.all(), addWindow: window => write(() => insert(window)), addSeries,
-    editWindow, removeWindow, repeatWeek, pasteBlock, clearBlocks,
+    editWindow, removeWindow, repeatWeek, pasteBlock, clearBlocks, allowedTypes,
   };
 }

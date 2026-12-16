@@ -50,15 +50,18 @@ export function renderWeek(container, {
       if (appointment.startMinute >= endMinute || appointment.startMinute + appointment.pattern.length * 5 <= startMinute
         || (providerId && appointment.providerId !== providerId) || (operatoryId && appointment.operatoryId !== operatoryId)) continue;
       const chair = operatories.find(item => item.id === appointment.operatoryId)?.name;
-      const provider = providers.find(item => item.id === appointment.providerId)?.name;
+      const person = providers.find(item => item.id === appointment.providerId);
+      const provider = person?.name;
       const type = types.get(appointment.typeId);
       const label = [timeFormat.format(appointment.startMinute * minuteMs), appointment.patientName, type?.name, chair, provider,
         appointment.status === 'broken' ? t('Annullato') : appointment.status === 'completed' ? t('Appuntamento completato') : '',
         appointment.arrivalStatus && arrivalLabel(appointment.arrivalStatus)];
       const entry = node('p', label.filter(Boolean).join(' · '));
-      if (type) {
+      // Stessa precedenza della griglia: colore proprio, del tipo, dell'operatore.
+      const color = appointment.color ?? type?.color ?? person?.color;
+      if (color) {
         entry.className = 'week-typed';
-        entry.style.setProperty('--event-type-color', type.color);
+        entry.style.setProperty('--event-type-color', color);
       }
       column.append(entry);
     }
@@ -75,7 +78,7 @@ export function renderWeek(container, {
   container.replaceChildren(...columns);
 }
 
-export function mountAgendaPlanning({ container, request, resources, onSlot, onArrivalChanged }) {
+export function mountAgendaPlanning({ container, request, resources, onSlot, onArrivalChanged, canOffer = () => false }) {
   container.innerHTML = translateMarkup(`
     <dialog aria-labelledby="planning-title">
       <h2 id="planning-title"></h2>
@@ -92,7 +95,10 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
           <label>Operatore <select name="providerId"></select></label>
           <label>Poltrona <select name="operatoryId"></select></label>
         </div>
-        <label>Durata (minuti) <input name="duration" type="number" min="5" max="540" step="5" value="30" required></label>
+        <div class="inline-fields">
+          <label>Tipo di appuntamento <select name="typeId"></select></label>
+          <label>Durata (minuti) <input name="duration" type="number" min="5" max="540" step="5" value="30" required></label>
+        </div>
         <div><button class="primary" type="submit">Cerca orari</button></div>
       </form>
       <form class="fields" data-panel="wait-add">
@@ -171,8 +177,13 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
     entry = waiting;
     moving = visit;
     openingForm.reset();
-    const { from, to, providerId, operatoryId, duration } = openingForm.elements;
+    const { from, to, providerId, operatoryId, duration, typeId } = openingForm.elements;
     const available = resources();
+    // Il tipo esclude i blocchi che non lo ammettono; per spostamento e lista d'attesa vale il tipo della visita.
+    const types = (available.appointmentTypes ?? []).filter(type => type.active !== false);
+    typeId.replaceChildren(new Option(t('Nessun tipo'), ''), ...types.map(type => new Option(type.name + ' · ' + t('{0} min', type.minutes), type.id)));
+    typeId.value = types.some(type => type.id === visit?.typeId) ? visit.typeId : '';
+    typeId.disabled = Boolean(waiting || visit);
     providerId.replaceChildren(new Option(t('Nessun operatore assegnato'), ''),
       new Option(t('Qualsiasi operatore disponibile'), '*'), ...available.providers.map(item => new Option(item.name, item.id)));
     operatoryId.replaceChildren(new Option(t('Qualsiasi poltrona'), ''), ...available.operatories.map(item => new Option(item.name, item.id)));
@@ -189,11 +200,17 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
     show('Cerca primo posto libero', openingForm);
   }
 
+  // Il tipo propone la sua durata, come nel dialogo della prenotazione.
+  openingForm.elements.typeId.addEventListener('change', () => {
+    const type = (resources().appointmentTypes ?? []).find(item => item.id === openingForm.elements.typeId.value);
+    if (type && !openingForm.elements.duration.readOnly) openingForm.elements.duration.value = type.minutes;
+  });
+
   openingForm.addEventListener('submit', event => {
     event.preventDefault();
     perform(async () => {
       list.replaceChildren();
-      const { from, to, start, end, providerId, operatoryId, duration } = openingForm.elements;
+      const { from, to, start, end, providerId, operatoryId, duration, typeId } = openingForm.elements;
       const params = new URLSearchParams({
         from: from.value, to: to.value, operatoryId: operatoryId.value,
         duration: duration.value, dailyStart: clockMinute(start.value), dailyEnd: end.value === '00:00' ? 1440 : clockMinute(end.value),
@@ -202,6 +219,8 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
       else if (providerId.value) params.set('providerId', providerId.value);
       if (entry) params.set('before', entry.toMinute);
       if (moving) params.set('appointmentId', moving.id);
+      else if (typeId.value && !entry) params.set('typeId', typeId.value);
+      const chosenType = typeId.value || undefined;
       const { slots } = await request('/api/agenda/openings?' + params);
       if (!slots.length) message(t('Nessun orario disponibile.'));
       const { operatories, providers } = resources();
@@ -210,7 +229,7 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
         const chair = operatories.find(item => item.id === slot.operatoryId)?.name;
         const provider = providers.find(item => item.id === slot.providerId)?.name;
         addResult([dayFormat.format(time), timeFormat.format(time), chair, provider].filter(Boolean).join(' · '),
-          button(t('Usa orario'), () => { dialog.close(); onSlot(slot, entry, moving); }));
+          button(t('Usa orario'), () => { dialog.close(); onSlot({ ...slot, typeId: chosenType }, entry, moving); }));
       }
     });
   });
@@ -320,6 +339,19 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
               dialog.close();
               onSlot({ ...slot, startMinute: waiting.slotStartMinute, duration: waiting.duration, providerId: waiting.providerId }, waiting);
             }));
+        }
+        // SMS ai pazienti compatibili: la risposta arriva nei Messaggi del paziente, la prenotazione resta allo staff.
+        if (entries.length && canOffer()) {
+          const send = button(t('Invia SMS ai pazienti compatibili'), () => perform(async () => {
+            const { sent, skipped } = await request('/api/agenda/waitlist-offers', { method: 'POST', body: {
+              operatoryId: slot.operatoryId, startMinute: Number(slot.startMinute), duration: Number(slot.duration),
+              entryIds: entries.map(waiting => waiting.id),
+            } });
+            send.disabled = true;
+            message([sent.length ? t('SMS in coda per: {0}.', sent.join(', ')) : t('Nessun SMS inviato.'),
+              ...skipped.map(item => t('{0}: {1}', item.name, item.reason))].join(' '), !sent.length);
+          }));
+          addResult(t('Avvisa via SMS i pazienti in elenco: la prima risposta utile si prenota con Anticipa visita.'), send);
         }
       });
     },

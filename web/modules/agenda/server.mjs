@@ -2747,6 +2747,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const anyProvider = params.get('providerMode') === 'any';
         const appointmentId = params.get('appointmentId') || undefined;
         const chair = params.get('operatoryId') || null;
+        const typeId = params.get('typeId') || null;
         const duration = Number(params.get('duration'));
         // Senza una fascia indicata vale l'orario di apertura dello studio.
         const dailyStart = Number(params.get('dailyStart') ?? 0);
@@ -2760,8 +2761,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           || (appointmentId && !recordId.test(appointmentId)) || (chair && !operatoryIds.includes(chair))) {
           throw new HttpError(400, 'Controlla date, orari e durata della ricerca.');
         }
+        if (typeId && !store.studio.appointmentTypes.list().some(type => type.id === typeId)) {
+          throw new HttpError(400, 'Scegli un tipo di appuntamento attivo.');
+        }
         const slots = store.findOpenings({
-          from, to, providerId, anyProvider, appointmentId, duration, dailyStart, dailyEnd, notBefore, notAfter,
+          from, to, providerId, anyProvider, appointmentId, duration, dailyStart, dailyEnd, notBefore, notAfter, typeId,
           operatoryIds: chair ? [chair] : operatoryIds, firstDate, timeZone,
           openingHours: store.studio.settings.get().openingHours,
         });

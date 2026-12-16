@@ -13,6 +13,7 @@ const bookingLinkPath = new RegExp('^/api/patients/(' + uuid + ')/booking-link$'
 const outboxPath = new RegExp('^/api/communications/outbox(?:/(' + uuid + '))?$');
 const inboxPath = new RegExp('^/api/communications/inbox(?:/(' + uuid + '))?$');
 const requestsPath = new RegExp('^/api/agenda/online-requests(?:/(' + uuid + '))?$');
+const waitlistOffersPath = /^\/api\/agenda\/waitlist-offers$/;
 const signatureWindowSeconds = 300;
 
 const fail = (status, message, details) => {
@@ -138,7 +139,7 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
     const { start, end } = dayRange(date, timeZone);
     return store.findOpenings({
       from: start, to: end, providerId: null, anyProvider: store.availability.providers().some(provider => provider.active),
-      operatoryIds: store.studio.operatories.list().map(chair => chair.id), duration: type.minutes, dailyStart: 0, dailyEnd: 1440,
+      operatoryIds: store.studio.operatories.list().map(chair => chair.id), duration: type.minutes, typeId: type.id, dailyStart: 0, dailyEnd: 1440,
       // Almeno un'ora di preavviso, per dare allo staff il tempo di approvare.
       notBefore: Math.max(start, minuteNow() + 60), notAfter: end, firstDate: date, timeZone, openingHours,
       held: store.onlineBooking.held(start, end), step: 15, limit: 96, distinctTimes: true,
@@ -317,6 +318,43 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
     json(response, request.method === 'POST' ? 201 : 200, { ...store.messages.thread(id), channels, receiving: Boolean(webhookSecret) });
   }
 
+  // Fascia liberata (D06): SMS ai pazienti della lista d'attesa ancora compatibili. Ogni messaggio va nella coda
+  // e nella conversazione del paziente; consenso, decesso e numero mancante escludono solo quel paziente.
+  async function waitlistOffers({ request, response, actor }) {
+    if (request.method !== 'POST') fail(405, 'Metodo non supportato.');
+    const { operatoryId, startMinute, duration, entryIds } = await parseBody(request);
+    const chairs = store.studio.operatories.list().map(chair => chair.id);
+    if (!chairs.includes(operatoryId) || !Number.isSafeInteger(startMinute) || !Number.isInteger(duration) || duration < 5 || duration > 540
+      || duration % 5 || !Array.isArray(entryIds) || !entryIds.length || entryIds.length > 12
+      || entryIds.some(id => typeof id !== 'string' || !idPattern.test(id)) || new Set(entryIds).size !== entryIds.length) {
+      fail(400, 'Scegli la fascia e i pazienti della lista d’attesa.');
+    }
+    requireSender('sms');
+    const matches = new Map(store.findWaitlistMatches({ operatoryId, startMinute, duration, now: minuteNow() }).map(entry => [entry.id, entry]));
+    const missing = entryIds.find(id => !matches.has(id));
+    if (missing) fail(409, 'La lista d’attesa è cambiata: alcuni pazienti non sono più compatibili con la fascia. Aggiorna l’elenco.');
+    const sent = [];
+    const skipped = [];
+    for (const id of entryIds) {
+      const entry = matches.get(id);
+      const patient = store.patientRegistry.get(entry.patientId);
+      const name = entry.firstName + ' ' + entry.lastName;
+      try {
+        const address = patientAddress(patient, 'sms');
+        const language = patient.preferredLanguage || 'it-IT';
+        const text = translate(language, '{0}: si è liberato un posto il {1}. Se vuole anticipare la sua visita, risponda a questo messaggio o chiami lo studio.',
+          studioName() || translate(language, 'Lo studio'), whenOf(entry.slotStartMinute, language));
+        store.messages.send(entry.patientId, { kind: 'reply', channel: 'sms', address, text }, actor);
+        sent.push(name);
+      } catch (error) {
+        if (!(error instanceof CommunicationError)) throw error;
+        skipped.push({ name, reason: error.message });
+      }
+    }
+    response.auditChanges = { waitlistOffer: [null, JSON.stringify({ operatoryId, startMinute, sent: sent.length, skipped: skipped.length })] };
+    json(response, 201, { sent, skipped });
+  }
+
   async function bookingLink({ request, response, origin, language, actor }, id) {
     if (request.method !== 'POST') fail(405, 'Metodo non supportato.');
     const patient = store.patientRegistry.get(id);
@@ -393,7 +431,7 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
 
   const staffRoutes = [
     [/^\/api\/tables\/communications$/, settings], [outboxPath, outbox], [inboxPath, inbox], [messagesPath, thread],
-    [bookingLinkPath, bookingLink], [requestsPath, bookingRequests],
+    [bookingLinkPath, bookingLink], [requestsPath, bookingRequests], [waitlistOffersPath, waitlistOffers],
   ];
 
   // API dello staff: permessi e audit sono già applicati dal server. Restituisce true se la richiesta è stata gestita.

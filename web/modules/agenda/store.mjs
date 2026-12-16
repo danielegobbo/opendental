@@ -266,7 +266,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   }
 
   // Giorni e fascia giornaliera nel fuso dello studio (firstDate è il primo giorno locale); senza fuso, giorni UTC.
-  function findOpenings({ from, to, providerId, anyProvider, operatoryIds, duration, dailyStart, dailyEnd,
+  function findOpenings({ from, to, providerId, anyProvider, operatoryIds, duration, dailyStart, dailyEnd, typeId = null,
     notBefore = from, notAfter = to, appointmentId, firstDate, timeZone, openingHours, held = [], step = 5, limit = 12, distinctTimes = false }) {
     if (providerId) availability.requireActiveProvider(providerId);
     if (appointmentId && byId.get(appointmentId)?.status !== 'scheduled') {
@@ -276,9 +276,13 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     const reservations = list(from, to).filter(booking => booking.status === 'scheduled' || booking.status === 'completed');
     const { windows, providers } = availability.list(from, to);
     const providerIds = anyProvider ? providers.filter(provider => provider.active).map(provider => provider.id) : [providerId];
+    // Stesse regole della prenotazione: blocchi non prenotabili e blocchi che ammettono solo alcuni tipi di appuntamento.
+    // Per lo spostamento vale il tipo della visita.
+    const visitType = appointmentId ? byId.get(appointmentId).typeId ?? null : typeId;
     const blocks = windows
-      .filter(window => window.kind === 'block' && window.blocking && window.operatoryId)
-      .map(window => ({ ...window, noSchedule: true }));
+      .filter(window => window.kind === 'block' && window.operatoryId)
+      .map(window => ({ ...window, noSchedule: Boolean(window.blocking), allowedTypes: availability.allowedTypes(window) }))
+      .filter(window => window.noSchedule || window.allowedTypes.length > 0);
     const slots = [];
     const days = [];
     if (firstDate && timeZone) {
@@ -301,7 +305,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
         const taken = held.filter(slot => slot.startMinute < startMinute + duration && slot.startMinute + slot.duration > startMinute);
         chairs: for (const operatoryId of operatoryIds) {
           if (taken.some(slot => slot.operatoryId === operatoryId)) continue;
-          if (placementConflicts({ id: appointmentId, startMinute, operatoryId, pattern }, { reservations, blockouts: blocks }).length) continue;
+          if (placementConflicts({ id: appointmentId, startMinute, operatoryId, pattern, typeId: visitType },
+            { reservations, blockouts: blocks }).length) continue;
           for (const providerId of availableProviders) {
             if (providerId && taken.some(slot => slot.providerId === providerId)) continue;
             slots.push({ startMinute, operatoryId, providerId, duration });
@@ -333,7 +338,9 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       const earliest = startMinute + Math.ceil((Math.max(from, entry.fromMinute) - startMinute) / 5) * 5;
       const limit = Math.min(end, entry.toMinute);
       for (let minute = earliest; minute + entry.duration <= limit; minute += 5) {
-        const candidate = { id: entry.appointmentId, providerId: entry.providerId, operatoryId, startMinute: minute, pattern };
+        // Il tipo della visita in attesa conta per i blocchi che ammettono solo alcuni tipi.
+        const candidate = { id: entry.appointmentId, providerId: entry.providerId, operatoryId, startMinute: minute, pattern,
+          typeId: byId.get(entry.appointmentId)?.typeId ?? null };
         if (placementConflicts(candidate, {
           reservations: scheduledForOperatory.all(operatoryId, minute, pattern),
           blockouts: availability.chairBlocks(candidate),

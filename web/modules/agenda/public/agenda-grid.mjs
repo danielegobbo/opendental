@@ -134,7 +134,7 @@ function showActions(popover, button, item, chairName, provider, day, actionsFor
   initialFocus.focus();
 }
 
-function renderCard(item, chairName, provider, day, popover, actionsFor, onAction, type, people, mover) {
+function renderCard(item, chairName, provider, day, popover, actionsFor, onAction, type, people, mover, providerColor) {
   const { appointment, start, end, top, height, lane, lanes } = item;
   const broken = appointment.status === 'broken';
   const range = (start < day.start ? '← ' : '') + zonedTime().format(Math.max(start, day.start) * millisecondsPerMinute)
@@ -152,11 +152,16 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
   button.style.setProperty('--event-height', height + 'px');
   button.style.setProperty('--event-lane', lane);
   button.style.setProperty('--event-lanes', lanes);
-  // Il colore proprio dell'appuntamento prevale su quello del tipo.
-  const color = appointment.color ?? type?.color;
+  // Il colore proprio dell'appuntamento prevale su quello del tipo, che prevale su quello dell'operatore.
+  const color = appointment.color ?? type?.color ?? providerColor;
   if (color) {
     button.style.setProperty('--event-type-color', color);
     button.classList.add('agenda-grid__event--typed');
+  }
+  // Barra dell'operatore sul bordo sinistro, come nel desktop.
+  if (providerColor) {
+    button.style.setProperty('--event-provider-color', providerColor);
+    button.classList.add('agenda-grid__event--provider');
   }
   if (appointment.timeLocked) button.dataset.timeLocked = 'true';
   const realRange = minuteLabel(start, day) + '–' + minuteLabel(end, day);
@@ -233,6 +238,7 @@ export function renderAgendaGrid(container, {
   const types = new Map(appointmentTypes.map(type => [type.id, type]));
   const byChair = new Map(operatories.map(({ id }) => [id, []]));
   const providerNames = new Map(providers.map(({ id, name }) => [id, name]));
+  const providerColors = new Map(providers.map(({ id, color }) => [id, color]));
   for (const appointment of appointments) byChair.get(appointment.operatoryId)?.push(appointment);
 
   const viewport = element('div', 'agenda-grid__viewport');
@@ -316,7 +322,7 @@ export function renderAgendaGrid(container, {
     for (const item of items) {
       first = Math.min(first, item.top);
       track.append(renderCard(item, name, providerNames.get(item.appointment.providerId), day, popover, actionsFor, onAction,
-        types.get(item.appointment.typeId), providerNames, mover && { ...mover, chairIndex }));
+        types.get(item.appointment.typeId), providerNames, mover && { ...mover, chairIndex }, providerColors.get(item.appointment.providerId)));
     }
     column.append(heading, track);
     canvas.append(column);

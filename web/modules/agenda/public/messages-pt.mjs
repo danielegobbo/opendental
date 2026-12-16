@@ -1,4 +1,13 @@
 export const portuguese = {
+  "Scegli un tipo di appuntamento attivo.": "Escolha um tipo de consulta ativo.",
+  "Invia SMS ai pazienti compatibili": "Enviar SMS aos pacientes compatíveis",
+  "SMS in coda per: {0}.": "SMS em fila para: {0}.",
+  "Nessun SMS inviato.": "Nenhum SMS enviado.",
+  "Avvisa via SMS i pazienti in elenco: la prima risposta utile si prenota con Anticipa visita.": "Avise por SMS os pacientes da lista: a primeira resposta útil marca-se com Antecipar marcação.",
+  "{0}: si è liberato un posto il {1}. Se vuole anticipare la sua visita, risponda a questo messaggio o chiami lo studio.": "{0}: vagou uma vaga a {1}. Se quiser antecipar a sua consulta, responda a esta mensagem ou ligue para a clínica.",
+  "Lo studio": "A clínica",
+  "Scegli la fascia e i pazienti della lista d’attesa.": "Escolha o intervalo e os pacientes da lista de espera.",
+  "La lista d’attesa è cambiata: alcuni pazienti non sono più compatibili con la fascia. Aggiorna l’elenco.": "A lista de espera mudou: alguns pacientes já não são compatíveis com o intervalo. Atualize a lista.",
   "Apri {0}": "Abrir {0}",
   "1 visita": "1 consulta",
   "{0} visite": "{0} consultas",
