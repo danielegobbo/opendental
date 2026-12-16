@@ -32,6 +32,13 @@ export const definitionCategories = {
     label: 'Categorie degli avvisi del paziente', locked: ['info'], color: true,
     seed: [['medical', 'Medico', '#8a2424'], ['warning', 'Attenzione', '#7a4b06'], ['info', 'Informazione', '#3f4d45']],
   },
+  // Tipi di blocco dell'agenda: colore, «non prenotabile» e tipi di appuntamento ammessi (blockOptions).
+  // Bloccante e Informativo sostituiscono il vecchio flag dei blocchi e non si eliminano.
+  'block-type': {
+    label: 'Tipi di blocco', locked: ['blocking', 'informative'], color: true, blockOptions: true,
+    seed: [['blocking', 'Bloccante', '#926329', { noSchedule: true, allowedTypes: [] }],
+      ['informative', 'Informativo', '#5370a4', { noSchedule: false, allowedTypes: [] }]],
+  },
   'clinical-note-type': {
     label: 'Tipi di nota clinica', color: true,
     seed: [['progress', 'Diario clinico', '#2f6f9f'], ['anamnesis', 'Anamnesi', '#8a3f6b'], ['consultation', 'Consulenza', '#267758'],
@@ -57,6 +64,7 @@ const usageQueries = {
   'confirmation-status': [['appointment_confirmation_events', 'SELECT 1 FROM appointment_confirmation_events WHERE status = $id LIMIT 1']],
   'alert-category': [['patient_alerts', 'SELECT 1 FROM patient_alerts WHERE severity = $id LIMIT 1']],
   'clinical-note-type': [['clinical_notes', 'SELECT 1 FROM clinical_notes WHERE note_type = $id LIMIT 1']],
+  'block-type': [['agenda_windows', "SELECT 1 FROM agenda_windows WHERE kind = 'block' AND block_type = $id LIMIT 1"]],
 };
 
 export class DefinitionError extends Error {
@@ -94,16 +102,19 @@ export function attachDefinitions(db, transaction) {
     ) STRICT;
   `);
   transaction(() => {
-    if (!db.prepare('PRAGMA table_info(studio_definitions)').all().some(column => column.name === 'color')) {
-      db.exec("ALTER TABLE studio_definitions ADD COLUMN color TEXT NOT NULL DEFAULT ''");
-    }
-    const seed = db.prepare('INSERT INTO studio_definitions (category, id, name, position, color) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING');
+    const definitionColumns = db.prepare('PRAGMA table_info(studio_definitions)').all().map(column => column.name);
+    if (!definitionColumns.includes('color')) db.exec("ALTER TABLE studio_definitions ADD COLUMN color TEXT NOT NULL DEFAULT ''");
+    // Opzioni della voce in JSON (tipi di blocco).
+    if (!definitionColumns.includes('options')) db.exec("ALTER TABLE studio_definitions ADD COLUMN options TEXT NOT NULL DEFAULT ''");
+    const seed = db.prepare('INSERT INTO studio_definitions (category, id, name, position, color, options) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING');
     const any = db.prepare('SELECT 1 FROM studio_definitions WHERE category = ? LIMIT 1');
     for (const [category, { seed: rows }] of Object.entries(definitionCategories)) {
-      if (!any.get(category)) rows.forEach(([id, name, color = ''], index) => seed.run(category, id, name, index + 1, color));
+      if (!any.get(category)) {
+        rows.forEach(([id, name, color = '', options], index) => seed.run(category, id, name, index + 1, color, options ? JSON.stringify(options) : ''));
+      }
     }
   });
-  const columns = 'id, name, position, color, active, version';
+  const columns = 'id, name, position, color, options, active, version';
   const read = db.prepare(`SELECT ${columns} FROM studio_definitions
     WHERE category = ? AND (? = 1 OR active = 1) ORDER BY active DESC, position, name COLLATE NOCASE`);
   const byId = db.prepare(`SELECT ${columns} FROM studio_definitions WHERE category = ? AND id = ?`);
@@ -112,12 +123,12 @@ export function attachDefinitions(db, transaction) {
   const sameActiveName = db.prepare('SELECT 1 FROM studio_definitions WHERE category = ? AND name = ? COLLATE NOCASE AND id <> ? AND active = 1');
   const sameAnyName = db.prepare('SELECT 1 FROM studio_definitions WHERE category = ? AND name = ? COLLATE NOCASE AND id <> ?');
   const lastPosition = db.prepare('SELECT COALESCE(MAX(position), 0) AS position FROM studio_definitions WHERE category = ?');
-  const insert = db.prepare('INSERT INTO studio_definitions (category, id, name, position, color) VALUES (?, ?, ?, ?, ?)');
-  const update = db.prepare(`UPDATE studio_definitions SET name = ?, position = ?, color = ?, active = ?, version = version + 1
+  const insert = db.prepare('INSERT INTO studio_definitions (category, id, name, position, color, options) VALUES (?, ?, ?, ?, ?, ?)');
+  const update = db.prepare(`UPDATE studio_definitions SET name = ?, position = ?, color = ?, options = ?, active = ?, version = version + 1
     WHERE category = ? AND id = ? AND version = ?`);
   const deleteRow = db.prepare('DELETE FROM studio_definitions WHERE category = ? AND id = ? AND version = ?');
   const tableExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
-  const publicRow = ({ active, color, ...row }) => ({ ...row, ...(color && { color }), active: active === 1 });
+  const publicRow = ({ active, color, options, ...row }) => ({ ...row, ...(color && { color }), ...(options && JSON.parse(options)), active: active === 1 });
   const renameHandlers = new Map();
   const usageStatements = new Map();
 
@@ -128,6 +139,32 @@ export function attachDefinitions(db, transaction) {
       const parameters = sql.includes('$name') ? { name: row.name } : { id: row.id };
       return Boolean(usageStatements.get(sql).get(parameters));
     });
+  }
+
+  // Tipi di blocco: «non prenotabile» (fisso per le voci riservate) e tipi di appuntamento ammessi, al massimo 30.
+  // Un tipo non prenotabile non ammette appuntamenti, quindi l'elenco resta vuoto.
+  const appointmentTypeExists = () => tableExists.get('studio_appointment_types')
+    && db.prepare('SELECT 1 FROM studio_appointment_types WHERE id = ?');
+  let syncStatement;
+  const syncBlocks = { run: (blocking, type) => {
+    syncStatement ??= db.prepare("UPDATE agenda_windows SET blocking = ?1, version = version + 1 WHERE kind = 'block' AND block_type = ?2 AND blocking <> ?1");
+    syncStatement.run(blocking, type);
+  } };
+  function readOptions(category, body, existing) {
+    if (!definitionCategories[category].blockOptions) return '';
+    const previous = existing?.options ? JSON.parse(existing.options) : { noSchedule: false, allowedTypes: [] };
+    const fixed = { blocking: true, informative: false }[existing?.id];
+    let noSchedule = fixed ?? body.noSchedule ?? previous.noSchedule;
+    if (typeof noSchedule !== 'boolean') throw new TypeError('Indica se il tipo di blocco impedisce le prenotazioni.');
+    let allowedTypes = body.allowedTypes ?? previous.allowedTypes;
+    if (!Array.isArray(allowedTypes) || allowedTypes.length > 30 || new Set(allowedTypes).size !== allowedTypes.length
+      || allowedTypes.some(id => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id))) {
+      throw new TypeError('Scegli al massimo 30 tipi di appuntamento ammessi, senza ripetizioni.');
+    }
+    const lookup = appointmentTypeExists();
+    if (lookup && allowedTypes.some(id => !lookup.get(id))) throw new DefinitionError(400, 'Uno dei tipi di appuntamento ammessi non esiste.');
+    if (noSchedule) allowedTypes = [];
+    return JSON.stringify({ noSchedule, allowedTypes });
   }
 
   function readColor(category, value, fallback = '') {
@@ -141,7 +178,7 @@ export function attachDefinitions(db, transaction) {
   const definitions = {
     categories: () => Object.keys(definitionCategories),
     // Descrizione delle categorie per l'interfaccia delle Tabelle.
-    meta: () => Object.entries(definitionCategories).map(([id, { label, locked = [], color = false }]) => ({ id, label, locked, color })),
+    meta: () => Object.entries(definitionCategories).map(([id, { label, locked = [], color = false, blockOptions = false }]) => ({ id, label, locked, color, blockOptions })),
     list(category, { includeInactive = false } = {}) {
       return read.all(requireCategory(category), Number(includeInactive)).map(publicRow);
     },
@@ -169,7 +206,7 @@ export function attachDefinitions(db, transaction) {
         for (const raw of names) {
           const name = typeof raw === 'string' ? raw.trim().normalize('NFC') : '';
           if (!name || name.length > nameLimit(category) || /[\p{Cc}\p{Bidi_Control}]/u.test(name) || byName.get(category, name)) continue;
-          insert.run(category, 'def-' + randomUUID().slice(0, 8), name, Math.min(999, lastPosition.get(category).position + 1), '');
+          insert.run(category, 'def-' + randomUUID().slice(0, 8), name, Math.min(999, lastPosition.get(category).position + 1), '', '');
         }
       });
     },
@@ -188,6 +225,7 @@ export function attachDefinitions(db, transaction) {
         const existing = body.id === undefined ? null : byId.get(category, body.id);
         if (body.id !== undefined && !existing) throw new DefinitionError(404, 'Definizione non trovata.');
         const color = readColor(category, body.color, existing?.color ?? '');
+        const options = readOptions(category, body, existing);
         // Varianti storiche con maiuscole diverse restano modificabili finché il nome non cambia.
         if (!(linkedByName && existing?.name === name) && (linkedByName ? sameAnyName : sameActiveName).get(category, name, body.id ?? '')) {
           throw new DefinitionError(409, 'Esiste già una voce con questo nome nella stessa categoria.');
@@ -195,7 +233,7 @@ export function attachDefinitions(db, transaction) {
         if (!existing) {
           if (count.get(category).total >= maxPerCategory) throw new DefinitionError(409, `Puoi configurare al massimo ${maxPerCategory} voci.`);
           const id = 'def-' + randomUUID().slice(0, 8);
-          insert.run(category, id, name, position, color);
+          insert.run(category, id, name, position, color, options);
           return id;
         }
         const active = body.active ?? existing.active === 1;
@@ -204,8 +242,12 @@ export function attachDefinitions(db, transaction) {
           if (locked.includes(existing.id)) throw new DefinitionError(409, 'Questa voce è usata dal programma e non si può disattivare.');
           if (count.get(category).active <= 1) throw new DefinitionError(409, 'Serve almeno una voce attiva nella categoria.');
         }
-        if (!Number.isSafeInteger(body.version) || !update.run(name, position, color, Number(active), category, body.id, body.version).changes) {
+        if (!Number.isSafeInteger(body.version) || !update.run(name, position, color, options, Number(active), category, body.id, body.version).changes) {
           throw new DefinitionError(409, 'La definizione è cambiata. Aggiorna l’elenco e riprova.');
+        }
+        // I blocchi già registrati seguono subito l'opzione «non prenotabile» del loro tipo.
+        if (definitionCategories[category].blockOptions && tableExists.get('agenda_windows')) {
+          syncBlocks.run(JSON.parse(options).noSchedule ? 1 : 0, body.id);
         }
         if (linkedByName && existing.name !== name) {
           for (const handler of renameHandlers.get(category) ?? []) handler(existing.name, name);

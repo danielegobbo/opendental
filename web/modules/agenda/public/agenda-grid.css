@@ -196,6 +196,12 @@
   border-inline-start-color: #5370a4;
 }
 
+/* Tipo di blocco: bordo nel colore del tipo e fondo tenue. */
+.agenda-grid__block--typed {
+  border-inline-start-color: var(--block-color);
+  background: color-mix(in srgb, var(--block-color) 18%, #fff);
+}
+
 /* Ore di chiusura dello studio: fondo tratteggiato, senza bloccare i clic sulla traccia. */
 .agenda-grid__closed {
   position: absolute;

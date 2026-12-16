@@ -301,6 +301,12 @@ export function renderAgendaGrid(container, {
       const block = element('span', 'agenda-grid__block' + (informational ? ' agenda-grid__block--informative' : ''),
         window.reason || t(informational ? 'Fascia informativa' : 'Blocco'));
       block.title = availabilityLabel(window, providers, operatories);
+      // Colore del tipo di blocco (Definizioni › Tipi di blocco).
+      const blockColor = window.blockType && definitionColor('block-type', window.blockType);
+      if (blockColor) {
+        block.style.setProperty('--block-color', blockColor);
+        block.classList.add('agenda-grid__block--typed');
+      }
       block.style.top = top + 'px';
       block.style.height = height + 'px';
       track.append(block);

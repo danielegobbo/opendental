@@ -49,6 +49,13 @@ export function attachAvailability(db, write) {
     if (!columns.some(column => column.name === 'blocking')) {
       db.exec('ALTER TABLE agenda_windows ADD COLUMN blocking INTEGER NOT NULL DEFAULT 1 CHECK (blocking IN (0, 1))');
     }
+    // Tipo di blocco (Definizioni › Tipi di blocco): i blocchi esistenti passano a Bloccante o Informativo.
+    // blocking resta e segue l'opzione «non prenotabile» del tipo.
+    if (!columns.some(column => column.name === 'block_type')) {
+      db.exec("ALTER TABLE agenda_windows ADD COLUMN block_type TEXT NOT NULL DEFAULT ''");
+    }
+    db.exec(`UPDATE agenda_windows SET block_type = CASE blocking WHEN 1 THEN 'blocking' ELSE 'informative' END
+      WHERE kind = 'block' AND block_type = ''`);
     // Scheda dell'operatore: sigla, specialità, colore, iscrizione all'albo, codice fiscale e stato.
     const providerColumns = db.prepare('PRAGMA table_info(agenda_providers)').all().map(column => column.name);
     for (const [name, definition] of [
@@ -75,15 +82,27 @@ export function attachAvailability(db, write) {
     AND (provider_id = ? OR hygienist_id = ?1) LIMIT 1`);
   const insertProvider = db.prepare('INSERT INTO agenda_providers (id, name) VALUES (?, ?)');
   const windowColumns = `id, kind, provider_id AS providerId, operatory_id AS operatoryId,
-    start_minute AS startMinute, end_minute AS endMinute, reason, version, blocking`;
+    start_minute AS startMinute, end_minute AS endMinute, reason, version, blocking, block_type AS blockType`;
   const windows = db.prepare(`SELECT ${windowColumns} FROM agenda_windows
     WHERE start_minute < ? AND end_minute > ? ORDER BY start_minute, id`);
   const byId = db.prepare(`SELECT ${windowColumns} FROM agenda_windows WHERE id = ?`);
   const insertWindow = db.prepare(`INSERT INTO agenda_windows
-    (id, kind, provider_id, operatory_id, start_minute, end_minute, reason, blocking) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    (id, kind, provider_id, operatory_id, start_minute, end_minute, reason, blocking, block_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const updateWindow = db.prepare(`UPDATE agenda_windows SET
-    kind = ?, provider_id = ?, operatory_id = ?, start_minute = ?, end_minute = ?, reason = ?, blocking = ?, version = version + 1
+    kind = ?, provider_id = ?, operatory_id = ?, start_minute = ?, end_minute = ?, reason = ?, blocking = ?, block_type = ?, version = version + 1
     WHERE id = ?`);
+  const sameResourceBlock = db.prepare(`SELECT id FROM agenda_windows WHERE kind = 'block' AND provider_id IS ? AND operatory_id IS ?
+    AND start_minute < ? AND end_minute > ? LIMIT 1`);
+  // Tipi di appuntamento ammessi dal tipo di blocco (vuoto: nessuna restrizione oltre a «non prenotabile»).
+  const blockTypeOptions = db.prepare("SELECT options FROM studio_definitions WHERE category = 'block-type' AND id = ?");
+  const allowedTypes = window => {
+    const options = window.blockType && blockTypeOptions.get(window.blockType)?.options;
+    return options ? JSON.parse(options).allowedTypes ?? [] : [];
+  };
+  const excludes = (window, typeId) => {
+    const allowed = allowedTypes(window);
+    return allowed.length > 0 && !allowed.includes(typeId);
+  };
   const deleteWindow = db.prepare('DELETE FROM agenda_windows WHERE id = ?');
   const identicalShift = db.prepare(`SELECT id FROM agenda_windows WHERE kind = 'shift' AND provider_id = ?
     AND start_minute = ? AND end_minute = ?`);
@@ -92,12 +111,13 @@ export function attachAvailability(db, write) {
 
   // Visite in cui la persona lavora sugli slot X, come operatore o come igienista.
   const personBookings = db.prepare(`
-    SELECT id, start_minute AS startMinute, pattern FROM appointments
+    SELECT id, start_minute AS startMinute, pattern, type_id AS typeId FROM appointments
     WHERE status = 'scheduled' AND completed_at IS NULL AND (provider_id = $person OR hygienist_id = $person)
       AND start_minute < $end AND start_minute + length(pattern) * 5 > $start
   `);
   const bookings = db.prepare(`
-    SELECT id, start_minute AS startMinute, start_minute + length(pattern) * 5 AS endMinute, pattern, operatory_id AS operatoryId
+    SELECT id, start_minute AS startMinute, start_minute + length(pattern) * 5 AS endMinute, pattern, operatory_id AS operatoryId,
+      type_id AS typeId
     FROM appointments WHERE status = 'scheduled' AND completed_at IS NULL
       AND (? = provider_id OR ? = operatory_id)
       AND start_minute < ? AND start_minute + length(pattern) * 5 > ?
@@ -139,7 +159,7 @@ export function attachAvailability(db, write) {
 
   // Turno, blocchi e sovrapposizioni dell'operatore valgono solo per gli slot X; gli slot / impegnano l'assistente e la poltrona.
   // L'igienista della visita è impegnato negli stessi slot X: blocchi e sovrapposizioni valgono anche per lui, il turno no.
-  function checkProvider({ id, providerId, hygienistId, startMinute, pattern }, allowOverlap) {
+  function checkProvider({ id, providerId, hygienistId, startMinute, pattern, typeId }, allowOverlap) {
     const runs = providerRuns(startMinute, pattern);
     const people = [[providerId, 'operator'], [hygienistId !== providerId && hygienistId, 'hygienist']].filter(([person]) => person);
     for (const [person] of people) requireProvider(person);
@@ -149,8 +169,8 @@ export function attachAvailability(db, write) {
     const overlaps = (from, to) => runs.some(([runStart, runEnd]) => runStart < to && runEnd > from);
     for (const [person, role] of people) {
       const operator = role === 'operator';
-      if (windows.all(end, start).some(window => window.kind === 'block' && window.blocking && window.providerId === person
-        && overlaps(window.startMinute, window.endMinute))) {
+      if (windows.all(end, start).some(window => window.kind === 'block' && (window.blocking || excludes(window, typeId))
+        && window.providerId === person && overlaps(window.startMinute, window.endMinute))) {
         throw new AvailabilityError(409, operator ? 'L’operatore ha un blocco in questa fascia.' : 'L’igienista ha un blocco in questa fascia.');
       }
       if (operator && !runs.every(([runStart, runEnd]) => covered(person, runStart, runEnd))) {
@@ -218,12 +238,15 @@ export function attachAvailability(db, write) {
     });
   }
 
-  function validateWindow({ kind, providerId, operatoryId, startMinute, endMinute, blocking }) {
+  function validateWindow(window) {
+    const { kind, providerId, operatoryId, startMinute, endMinute, blocking } = window;
     if (providerId) requireProvider(providerId);
-    // Il blocco dell'operatore considera anche le visite in cui lavora come igienista.
-    const affected = kind === 'block' && blocking ? (providerId
+    // Il blocco dell'operatore considera anche le visite in cui lavora come igienista. Un blocco non prenotabile
+    // non ammette visite; uno con tipi ammessi non ammette visite di altri tipi.
+    const restricted = kind === 'block' && !blocking && allowedTypes({ blockType: typeOf(window) }).length > 0;
+    const affected = kind === 'block' && (blocking || restricted) ? (providerId
       ? personBookings.all({ person: providerId, start: startMinute, end: endMinute })
-      : bookings.all(null, operatoryId, endMinute, startMinute)) : [];
+      : bookings.all(null, operatoryId, endMinute, startMinute)).filter(booking => blocking || excludes({ blockType: typeOf(window) }, booking.typeId)) : [];
     if (affected.some(booking =>
       (operatoryId && booking.operatoryId === operatoryId)
       || providerRuns(booking.startMinute, booking.pattern).some(([from, to]) => from < endMinute && to > startMinute))) {
@@ -248,11 +271,15 @@ export function attachAvailability(db, write) {
     if (wouldLoseCoverage) throw new AvailabilityError(409, 'Il turno copre appuntamenti già prenotati.');
   }
 
+  // Senza tipo indicato un blocco è Bloccante o Informativo secondo il flag, come nei dati migrati.
+  const typeOf = ({ kind, blocking, blockType }) => blockType || (kind === 'block' ? (blocking ? 'blocking' : 'informative') : '');
+
   function insert(window) {
     validateWindow(window);
     const { kind, providerId, operatoryId, startMinute, endMinute, reason, blocking } = window;
+    const blockType = typeOf(window);
     const id = randomUUID();
-    insertWindow.run(id, kind, providerId, operatoryId, startMinute, endMinute, reason, blocking);
+    insertWindow.run(id, kind, providerId, operatoryId, startMinute, endMinute, reason, blocking, blockType);
     return byId.get(id);
   }
 
@@ -283,7 +310,8 @@ export function attachAvailability(db, write) {
       const original = currentWindow(id, version);
       validateWindow(window);
       const { kind, providerId, operatoryId, startMinute, endMinute, reason, blocking } = window;
-      updateWindow.run(kind, providerId, operatoryId, startMinute, endMinute, reason, blocking, id);
+      const blockType = typeOf(window);
+      updateWindow.run(kind, providerId, operatoryId, startMinute, endMinute, reason, blocking, blockType, id);
       protectBookings(original);
       return byId.get(id);
     });
@@ -294,6 +322,54 @@ export function attachAvailability(db, write) {
       const window = currentWindow(id, version);
       deleteWindow.run(id);
       protectBookings(window);
+    });
+  }
+
+  // Taglia o copia un blocco e incollalo su un'altra risorsa e ora, anche in serie per giorni o settimane (ora locale).
+  // Tutto o niente: un appuntamento o un altro blocco della stessa risorsa in una delle date annulla l'intera operazione.
+  function pasteBlock({ sourceId, version, cut = false, providerId = null, operatoryId = null, startMinute, count = 1, unit = 'day' }, timeZone = 'UTC') {
+    return write(() => {
+      const source = currentWindow(sourceId, version);
+      if (source.kind !== 'block') throw new AvailabilityError(400, 'Si possono copiare solo i blocchi.');
+      if (cut) deleteWindow.run(sourceId);
+      const length = source.endMinute - source.startMinute;
+      const firstDate = localDate(startMinute, timeZone);
+      const clock = localMinuteOfDay(startMinute, timeZone);
+      const created = [];
+      for (let index = 0; index < count; index++) {
+        const date = addDays(firstDate, index * (unit === 'week' ? 7 : 1));
+        const start = zonedMinute(date, clock, timeZone);
+        const window = { kind: 'block', providerId, operatoryId, startMinute: start, endMinute: start + length,
+          reason: source.reason, blocking: source.blocking, blockType: source.blockType };
+        if (localDate(start, timeZone) !== localDate(window.endMinute - 1, timeZone)) {
+          throw new AvailabilityError(400, 'Il blocco incollato deve finire nello stesso giorno.');
+        }
+        const conflict = message => Object.assign(new AvailabilityError(409, message), { details: { conflictDate: date } });
+        if (sameResourceBlock.get(providerId, operatoryId, window.endMinute, start)) {
+          throw conflict('Nessun blocco incollato: in una delle date la risorsa ha già un blocco in quella fascia.');
+        }
+        try {
+          created.push(insert(window));
+        } catch (error) {
+          if (error instanceof AvailabilityError && error.status === 409) {
+            throw conflict('Nessun blocco incollato: in una delle date la fascia contiene già un appuntamento.');
+          }
+          throw error;
+        }
+      }
+      return { source, created };
+    });
+  }
+
+  // Svuota i blocchi che iniziano nel giorno locale, di tutte le risorse o di una poltrona. Restituisce i blocchi eliminati.
+  function clearBlocks({ date, operatoryId = null }, timeZone = 'UTC') {
+    const start = zonedMinute(date, 0, timeZone);
+    const end = zonedMinute(addDays(date, 1), 0, timeZone);
+    return write(() => {
+      const removed = windows.all(end, start).filter(window => window.kind === 'block' && window.startMinute >= start
+        && window.startMinute < end && (!operatoryId || window.operatoryId === operatoryId));
+      for (const window of removed) deleteWindow.run(window.id);
+      return removed;
     });
   }
 
@@ -310,7 +386,7 @@ export function attachAvailability(db, write) {
           const begin = shifted(shift.startMinute, offset);
           const end = shifted(shift.endMinute, offset);
           if (identicalShift.get(shift.providerId, begin, end)) continue;
-          insertWindow.run(randomUUID(), 'shift', shift.providerId, null, begin, end, '', 1);
+          insertWindow.run(randomUUID(), 'shift', shift.providerId, null, begin, end, '', 1, '');
           created++;
         }
       }
@@ -320,10 +396,12 @@ export function attachAvailability(db, write) {
 
   return {
     list: (start, end) => ({ providers: providers.all(), windows: windows.all(end, start) }),
+    // Blocchi della poltrona che limitano la prenotazione: non prenotabili o con tipi di appuntamento ammessi.
     chairBlocks: ({ operatoryId, startMinute, pattern }) => windows.all(startMinute + pattern.length * 5, startMinute)
-      .filter(window => window.kind === 'block' && window.blocking && window.operatoryId === operatoryId)
-      .map(window => ({ ...window, noSchedule: true })),
+      .filter(window => window.kind === 'block' && window.operatoryId === operatoryId)
+      .map(window => ({ ...window, noSchedule: window.blocking === 1, allowedTypes: allowedTypes(window) }))
+      .filter(window => window.noSchedule || window.allowedTypes.length > 0),
     requireProvider, requireActiveProvider, requireRole, checkProvider, addProvider, saveProvider, providers: () => providers.all(), addWindow: window => write(() => insert(window)), addSeries,
-    editWindow, removeWindow, repeatWeek,
+    editWindow, removeWindow, repeatWeek, pasteBlock, clearBlocks,
   };
 }

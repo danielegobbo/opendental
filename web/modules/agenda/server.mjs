@@ -264,8 +264,9 @@ function placement(body, operatoryIds) {
 }
 
 // La fascia deve stare nello stesso giorno dello studio; può terminare alla mezzanotte locale successiva.
-function availabilityWindow(body, operatoryIds, timeZone) {
-  const { kind, providerId = null, operatoryId = null, startMinute, endMinute, reason = '', blocking = true } = body;
+function availabilityWindow(body, operatoryIds, timeZone, definitions) {
+  const { kind, providerId = null, operatoryId = null, startMinute, endMinute, reason = '' } = body;
+  let { blocking = true } = body;
   const operator = typeof providerId === 'string' && recordId.test(providerId) && operatoryId === null;
   const chair = operatoryIds.includes(operatoryId) && providerId === null;
   if ((kind !== 'shift' && kind !== 'block') || !(operator || (kind === 'block' && chair))
@@ -277,10 +278,19 @@ function availabilityWindow(body, operatoryIds, timeZone) {
   if (typeof reason !== 'string' || reason.trim().length > 120 || /\p{Cc}/u.test(reason) || (kind === 'shift' && reason.trim())) {
     throw new HttpError(400, 'Il motivo del blocco può contenere fino a 120 caratteri.');
   }
+  // Tipo di blocco dalle Definizioni: decide se la fascia impedisce le prenotazioni. Senza tipo vale il vecchio flag.
+  let blockType = '';
+  if (kind === 'block' && body.blockType !== undefined) {
+    const type = typeof body.blockType === 'string' ? definitions.get('block-type', body.blockType) : null;
+    if (!type?.active) throw new HttpError(400, 'Scegli un tipo di blocco valido.');
+    blockType = type.id;
+    blocking = type.noSchedule === true;
+  }
   if (typeof blocking !== 'boolean' || (kind === 'shift' && !blocking)) {
     throw new HttpError(400, 'Scegli un tipo di blocco valido.');
   }
-  return { kind, providerId, operatoryId, startMinute, endMinute, reason: reason.trim(), blocking: Number(blocking) };
+  if (kind === 'block' && !blockType) blockType = blocking ? 'blocking' : 'informative';
+  return { kind, providerId, operatoryId, startMinute, endMinute, reason: reason.trim(), blocking: Number(blocking), blockType };
 }
 
 function availabilityVersion(version) {
@@ -487,8 +497,11 @@ function saved(result) {
   if (result.timeLocked) throw new HttpError(409, 'L’orario dell’appuntamento è bloccato: sbloccalo prima di spostarlo o cambiarne la durata.');
   if (result.arrivalInvalid) throw new HttpError(400, 'L’ora di arrivo richiesta deve precedere l’inizio della visita, al massimo di 12 ore.');
   if (result.conflicts) {
-    if (result.conflicts.some(conflict => conflict.kind === 'blockout')) {
+    if (result.conflicts.some(conflict => conflict.kind === 'blockout' && conflict.reason !== 'type')) {
       throw new HttpError(409, 'La poltrona ha un blocco in questa fascia.', { conflicts: result.conflicts });
+    }
+    if (result.conflicts.some(conflict => conflict.kind === 'blockout')) {
+      throw new HttpError(409, 'Il blocco in questa fascia ammette solo altri tipi di appuntamento.', { conflicts: result.conflicts });
     }
     if (result.conflicts.every(conflict => conflict.kind === 'patient')) {
       throw new HttpError(409, 'Il paziente ha già un appuntamento in questa fascia.', { conflicts: result.conflicts });
@@ -2582,7 +2595,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
         if (resource === 'windows' && !id && method === 'POST') {
           const body = await parseBody(request);
-          const window = availabilityWindow(body, operatoryIds, timeZone);
+          const window = availabilityWindow(body, operatoryIds, timeZone, store.studio.definitions);
           if (body.repeatUntil === undefined) {
             json(response, 201, { window: store.availability.addWindow(window) });
             return;
@@ -2599,13 +2612,45 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
         if (resource === 'windows' && id && method === 'PATCH') {
           const body = await parseBody(request);
-          json(response, 200, { window: store.availability.editWindow(id, availabilityVersion(body.version), availabilityWindow(body, operatoryIds, timeZone)) });
+          json(response, 200, { window: store.availability.editWindow(id, availabilityVersion(body.version), availabilityWindow(body, operatoryIds, timeZone, store.studio.definitions)) });
           return;
         }
         if (resource === 'windows' && id && method === 'DELETE') {
           const version = url.searchParams.get('version');
           store.availability.removeWindow(id, availabilityVersion(version === null ? NaN : Number(version)));
           json(response, 200, { removed: true });
+          return;
+        }
+        // Incolla un blocco tagliato o copiato, anche in serie: tutto o niente.
+        if (resource === 'paste' && !id && method === 'POST') {
+          const body = await parseBody(request);
+          const { sourceId, version, cut = false, providerId = null, operatoryId = null, startMinute, count = 1, unit = 'day' } = body;
+          if (typeof sourceId !== 'string' || !recordId.test(sourceId)) throw new HttpError(400, 'Scegli il blocco da incollare.');
+          const operator = typeof providerId === 'string' && recordId.test(providerId) && operatoryId === null;
+          const chair = operatoryIds.includes(operatoryId) && providerId === null;
+          if (!(operator || chair) || !Number.isSafeInteger(startMinute) || startMinute < firstMinute || typeof cut !== 'boolean') {
+            throw new HttpError(400, 'Scegli una risorsa e un orario validi per incollare il blocco.');
+          }
+          if (!Number.isInteger(count) || count < 1 || count > 52 || !['day', 'week'].includes(unit)
+            || startMinute + (count * (unit === 'week' ? 7 : 1) + 1) * 1440 > lastMinute) {
+            throw new HttpError(400, 'Ripeti il blocco da 1 a 52 volte, per giorni o per settimane.');
+          }
+          const result = store.availability.pasteBlock({ sourceId, version: availabilityVersion(version), cut, providerId, operatoryId,
+            startMinute, count, unit }, timeZone);
+          response.auditChanges = { pasted: [cut ? JSON.stringify(result.source) : null, JSON.stringify(result.created.map(item => item.id))] };
+          json(response, 201, { created: result.created.length, windows: result.created });
+          return;
+        }
+        // Svuota i blocchi del giorno, di tutte le risorse o di una poltrona.
+        if (resource === 'clear' && !id && method === 'POST') {
+          const { date, operatoryId = null } = await parseBody(request);
+          if (typeof date !== 'string' || (operatoryId !== null && !operatoryIds.includes(operatoryId))) {
+            throw new HttpError(400, 'Scegli il giorno e, se serve, la poltrona da svuotare.');
+          }
+          const { date: day } = agendaDay(date, timeZone);
+          const removed = store.availability.clearBlocks({ date: day, operatoryId }, timeZone);
+          if (removed.length) response.auditChanges = { blocks: [JSON.stringify(removed), null] };
+          json(response, 200, { removed: removed.length });
           return;
         }
         if (resource === 'repeat' && !id && method === 'POST') {

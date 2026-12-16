@@ -27,8 +27,10 @@ export function placementConflicts(appointment, { reservations, blockouts, allow
   for (const blockout of blockouts) {
     if (blockout.operatoryId !== operatoryId) continue;
     if (!overlaps(startMinute, end, blockout.startMinute, blockout.endMinute)) continue;
-    if (blockout.noSchedule || (allowedBlockoutTypes.length > 0 && !allowedBlockoutTypes.includes(blockout.type))) {
-      conflicts.push({ kind: 'blockout', id: blockout.id });
+    // Tipo di blocco: non prenotabile, oppure con tipi di appuntamento ammessi che non comprendono quello della visita.
+    const typeExcluded = blockout.allowedTypes?.length > 0 && !blockout.allowedTypes.includes(appointment.typeId);
+    if (blockout.noSchedule || typeExcluded || (allowedBlockoutTypes.length > 0 && !allowedBlockoutTypes.includes(blockout.type))) {
+      conflicts.push({ kind: 'blockout', id: blockout.id, ...(!blockout.noSchedule && typeExcluded && { reason: 'type' }) });
     }
   }
 

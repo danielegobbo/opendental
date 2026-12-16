@@ -33,9 +33,9 @@ test('copies the appointment structure to a new visit for the same patient', asy
   for (const id of [providerId, hygienistId]) {
     store.availability.addWindow({ kind: 'shift', providerId: id, operatoryId: null, startMinute: nine, endMinute: nine + 2880, reason: '', blocking: 1 });
   }
-  const type = store.studio.appointmentTypes.save({ name: 'Igiene', minutes: 30, color: '#2f6f9f' });
+  const typeId = store.studio.appointmentTypes.save({ name: 'Igiene', minutes: 30, color: '#2f6f9f' });
   const source = (await request('/api/agenda', { method: 'POST', body: {
-    patientId: patient.id, operatoryId: 'chair-a', startMinute: nine, pattern: '/XXXX/', providerId, hygienistId, typeId: type.id,
+    patientId: patient.id, operatoryId: 'chair-a', startMinute: nine, pattern: '/XXXX/', providerId, hygienistId, typeId,
     note: 'Portare le radiografie', isHygiene: true, isNewPatient: true, color: '#AA3366', timeLocked: true, requestedArrival: nine - 10,
   } })).data.appointment;
 
@@ -47,7 +47,7 @@ test('copies the appointment structure to a new visit for the same patient', asy
   assert.deepEqual(
     [visit.patientId, visit.operatoryId, visit.startMinute, visit.pattern, visit.providerId, visit.hygienistId, visit.typeId, visit.note,
       visit.isHygiene, visit.isNewPatient, visit.color, visit.requestedArrival, visit.timeLocked],
-    [patient.id, 'chair-b', tomorrow, '/XXXX/', providerId, hygienistId, type.id, 'Portare le radiografie', true, true, '#aa3366', tomorrow - 10, undefined]);
+    [patient.id, 'chair-b', tomorrow, '/XXXX/', providerId, hygienistId, typeId, 'Portare le radiografie', true, true, '#aa3366', tomorrow - 10, undefined]);
   assert.deepEqual([copied.data.planLinked, copied.data.planSkipped], [false, false]);
   // L'originale non cambia.
   assert.equal(store.get(source.id).startMinute, nine);
