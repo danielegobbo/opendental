@@ -6,6 +6,7 @@ import { createPinboard } from './agenda-pinboard.mjs';
 import { renderMonth } from './agenda-month.mjs';
 import { renderProduction } from './agenda-production.mjs';
 import { mountAgendaContact, mountAppointmentCommunications, telHref } from './agenda-contact.mjs';
+import { mountAgendaCheckin } from './agenda-checkin.mjs';
 import { mountAgendaTasks } from './agenda-tasks.mjs';
 import { mountOrthoChart } from './ortho-chart.mjs';
 import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
@@ -287,6 +288,9 @@ function appointmentActions(appointment) {
       else if (appointment.arrivalStatus === 'left') actions.push([t('Riporta in poltrona'), 'arrival-seated']);
       else actions.push([t('Registra arrivo'), 'arrival-arrived']);
       if (appointment.arrivalStatus) actions.push([t('Annulla arrivo'), 'arrival-expected']);
+      if (appointment.patientId && dayOf(appointment.startMinute) === studioToday()) {
+        actions.push([t('Codice QR di accettazione'), 'checkin-code']);
+      }
     }
     if (appointment.patientId && allowed.has('agenda:write')) {
       actions.push([t('Aggiungi alla lista d’attesa'), 'waitlist'], [t('Promemoria'), 'reminder']);
@@ -675,6 +679,7 @@ function openDialog(mode, appointment, slot, plan) {
   if (mode === 'waitlist') return planning.addWaitlist(appointment);
   if (mode === 'reminder') return planning.openReminder(appointment);
   if (mode === 'contact') return contact.open(appointment);
+  if (mode === 'checkin-code') return checkin.open(appointment);
   if (mode === 'ortho') {
     return orthoChart.open({ patientId: appointment.patientId, patientName: appointment.patientName,
       date: dayOf(appointment.startMinute), appointmentId: appointment.id });
@@ -1473,6 +1478,7 @@ const contact = mountAgendaContact({
   container: document.querySelector('#agenda-contact'), request, can: permission => allowed.has(permission),
   onSent: () => loadAgenda(lastDate),
 });
+const checkin = mountAgendaCheckin({ container: document.querySelector('#agenda-checkin'), request });
 const planning = mountAgendaPlanning({
   container: document.querySelector('#agenda-planning'), request,
   resources: () => ({ providers, operatories, appointmentTypes }),

@@ -127,6 +127,9 @@ tbody tr:hover { background: #f9fbfa; }
 .feedback.warning { background: #fff3d4; color: #694311; }
 .schedule > .feedback { margin: 1rem clamp(1rem, 3vw, 1.6rem); }
 dialog { width: min(30rem, calc(100% - 2rem)); border: 1px solid var(--border); border-radius: .9rem; box-shadow: 0 1rem 5rem #12272355; color: inherit; padding: 1.3rem; }
+.agenda-checkin__qr svg { display: block; width: min(16rem, 100%); height: auto; margin: .5rem auto; }
+.agenda-checkin [data-url] { overflow-wrap: anywhere; }
+.agenda-checkin [data-pin] { font-size: 1.5rem; letter-spacing: .25em; }
 dialog::backdrop { background: #172b289c; }
 dialog h2 { font-size: 1.35rem; letter-spacing: -.035em; }
 .fields { display: grid; gap: .8rem; margin-top: 1rem; }

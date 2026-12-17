@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accettazione in studio</title>
+  <link rel="stylesheet" href="/access.css">
+  <link rel="stylesheet" href="/communications.css">
+  <script type="module" src="/checkin.mjs"></script>
+</head>
+<body class="access-login">
+  <main class="access-login-card booking-card">
+    <h1>Accettazione in studio</h1>
+    <p id="checkin-intro" role="status">Caricamento…</p>
+    <form id="checkin-pin-form" hidden>
+      <label>Codice di sblocco (6 cifre) <input name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+      <button class="access-login-link" type="submit">Continua</button>
+    </form>
+    <div id="checkin-details" hidden>
+      <dl class="offer-details">
+        <div><dt>Studio</dt><dd id="checkin-studio"></dd></div>
+        <div><dt>Data</dt><dd id="checkin-date"></dd></div>
+        <div><dt>Ora</dt><dd id="checkin-time"></dd></div>
+      </dl>
+      <form id="checkin-confirm-form">
+        <label>Data di nascita <input name="birthDate" type="date" required autocomplete="bday"></label>
+        <button id="checkin-arrive" class="access-login-link" type="submit">Sono arrivato</button>
+      </form>
+    </div>
+    <p id="checkin-feedback" role="alert"></p>
+  </main>
+</body>
+</html>

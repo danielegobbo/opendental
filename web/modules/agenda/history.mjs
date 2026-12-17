@@ -80,9 +80,15 @@ export function attachAppointmentHistory(db) {
       insertEvent.run(appointmentId, fallbackAction, changes);
     }
   }
+  // Evento scritto dal codice chiamante nella stessa transazione (arrivo, accomodamento, uscita).
+  function recordChange(appointmentId, changes, action = 'updated') {
+    if (!changes || !Object.keys(changes).length) return;
+    insertEvent.run(appointmentId, action, JSON.stringify(changes));
+  }
   return {
     list: (appointmentId, limit = 200) => read.all(appointmentId, limit).map(row => ({ ...row, changes: JSON.parse(row.changes) })),
     mark: () => latestId.get().id,
     recordCustomFields,
+    recordChange,
   };
 }

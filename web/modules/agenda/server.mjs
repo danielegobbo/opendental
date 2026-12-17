@@ -103,6 +103,10 @@ const staticFiles = new Map([
   ['/booking.mjs', ['booking.mjs', 'text/javascript; charset=utf-8']],
   ['/offer', ['offer.html', 'text/html; charset=utf-8']],
   ['/offer.mjs', ['offer.mjs', 'text/javascript; charset=utf-8']],
+  ['/checkin', ['checkin.html', 'text/html; charset=utf-8']],
+  ['/checkin.mjs', ['checkin.mjs', 'text/javascript; charset=utf-8']],
+  ['/qr-code.mjs', ['qr-code.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-checkin.mjs', ['agenda-checkin.mjs', 'text/javascript; charset=utf-8']],
   ['/communications.mjs', ['communications.mjs', 'text/javascript; charset=utf-8']],
   ['/communications.css', ['communications.css', 'text/css; charset=utf-8']],
   ['/reminder-confirm.mjs', ['reminder-confirm.mjs', 'text/javascript; charset=utf-8']],
@@ -191,6 +195,7 @@ const routeSheetPath = new RegExp('^/api/agenda/(' + uuid + ')/route-sheet$');
 const appointmentConfirmationPath = new RegExp('^/api/agenda/(' + uuid + ')/confirmation$');
 const appointmentReminderPath = new RegExp('^/api/agenda/(' + uuid + ')/reminder$');
 const appointmentArrivalPath = new RegExp('^/api/agenda/(' + uuid + ')/arrival$');
+const appointmentCheckinCodePath = new RegExp('^/api/agenda/(' + uuid + ')/checkin-code$');
 const appointmentTreatmentPath = new RegExp('^/api/agenda/(' + uuid + ')/treatment(?:/(complete))?$');
 const completedChargePath = new RegExp('^/api/patients/(' + uuid + ')/account/charge-completed$');
 const accountAllocationsPath = new RegExp('^/api/patients/(' + uuid + ')/account/allocations$');
@@ -692,11 +697,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
       if (await communications.handlePublic({ request, response, url, origin, language, auditAvailable })) return;
-      if (method === 'GET' && ['/', '/login', '/profile', '/confirm-appointment', '/book', '/offer'].includes(url.pathname)) {
+      if (method === 'GET' && ['/', '/login', '/profile', '/confirm-appointment', '/book', '/offer', '/checkin'].includes(url.pathname)) {
         const selected = normalizeLocale(url.searchParams.get('lang'));
         if (selected) {
           language = selected;
-          if (!['/confirm-appointment', '/book', '/offer'].includes(url.pathname)) response.appendHeader('Set-Cookie',
+          if (!['/confirm-appointment', '/book', '/offer', '/checkin'].includes(url.pathname)) response.appendHeader('Set-Cookie',
             `odw-locale=${language}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${oidcOrigin ? '; Secure' : ''}`);
         }
       }
@@ -2739,7 +2744,25 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (arrivalMatch && method === 'PATCH') {
         const body = await parseBody(request);
         if (!['expected', 'arrived', 'seated', 'left'].includes(body.status)) throw new HttpError(400, 'Stato di arrivo non valido.');
-        json(response, 200, saved(store.arrivals.update(arrivalMatch[1], versionFrom(body), body.status)));
+        const previous = store.arrivals.stageOf(arrivalMatch[1]);
+        const outcome = saved(store.arrivals.update(arrivalMatch[1], versionFrom(body), body.status));
+        if (previous !== outcome.status) response.auditChanges = { arrival: [previous, outcome.status] };
+        json(response, 200, outcome);
+        return;
+      }
+      const checkinCodeMatch = appointmentCheckinCodePath.exec(url.pathname);
+      if (checkinCodeMatch) {
+        if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+        const hasBody = Number(request.headers['content-length'] ?? 0) > 0 || Boolean(request.headers['transfer-encoding']);
+        const body = hasBody ? await parseBody(request) : {};
+        if (Object.keys(body).some(key => key !== 'version')) throw new HttpError(400, 'Dati del codice QR non validi.');
+        const result = store.checkin.create(checkinCodeMatch[1], { version: body.version, actor: user?.name ?? 'Demo locale' });
+        const checkinUrl = origin + '/checkin?lang=' + encodeURIComponent(language) + '#' + result.token;
+        response.auditChanges = { checkinCode: [null, result.expiresAt] };
+        json(response, 201, {
+          appointmentId: result.appointmentId, url: checkinUrl, pin: result.pin,
+          expiresAt: result.expiresAt, expiresMinute: result.expiresMinute,
+        });
         return;
       }
       const availabilityMatch = agendaAvailabilityPath.exec(url.pathname);
