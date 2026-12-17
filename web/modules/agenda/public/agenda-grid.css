@@ -70,7 +70,7 @@
   height: calc(var(--agenda-hour) * 24 + 34px);
   background:
     repeating-linear-gradient(to bottom, #e0e9e3 0 1px, transparent 1px var(--agenda-hour)),
-    repeating-linear-gradient(to bottom, #f0f3f1 0 1px, transparent 1px calc(var(--agenda-hour) / 2));
+    repeating-linear-gradient(to bottom, #f0f3f1 0 1px, transparent 1px var(--agenda-row, calc(var(--agenda-hour) / 2)));
 }
 
 .agenda-grid__event {

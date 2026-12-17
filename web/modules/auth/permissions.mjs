@@ -91,6 +91,7 @@ const resourceRules = [
   [new RegExp('^/api/agenda/online-requests(?:/' + id + ')?$|' + patient + '/booking-link$'), 'agenda'],
   [new RegExp(patient + '/messages$|^/api/communications/(?:outbox|inbox)(?:/' + id + ')?$'), 'messages'],
   [agendaViewsPath, 'agenda'],
+  [/^\/api\/agenda\/configuration$/, 'agenda'],
   [/^\/api\/agenda\/waitlist-matches$/, 'agenda'],
   [/^\/api\/agenda\/waitlist-offers$/, 'agenda'],
   [new RegExp('^/api/agenda/' + id + '/treatment(?:/complete)?$'), 'workflow'],
@@ -127,7 +128,7 @@ const resourceRules = [
   [/^\/api\/tables\/prescription-drugs(?:[.]csv|\/import\/(?:preview|apply)|\/[A-Za-z0-9-]{1,64})?$/, 'tables'],
   [/^\/api\/account\/definitions$/, 'account'],
   [/^\/api\/account\/(?:statements|daily-close)$/, 'account'],
-  [/^\/api\/tables\/(?:operatories|providers|message-templates|communications|api-tokens|appointment-types|appointment-fields|appointment-rules|studio|studio-profile|carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
+  [/^\/api\/tables\/(?:agenda-views|agenda-preferences|operatories|providers|message-templates|communications|api-tokens|appointment-types|appointment-fields|appointment-rules|studio|studio-profile|carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
   [agendaAvailabilityPath, 'tables'],
   // Interoperabilità: collegamenti a programmi terzi e interfaccia HL7 v2.
   [/^\/api\/program-links$/, 'programs', 'launch'],

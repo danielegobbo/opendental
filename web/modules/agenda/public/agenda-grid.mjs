@@ -11,7 +11,7 @@ import { dayRange, localMinuteOfDay, studioTimeZone, zonedFormat, zonedMinute } 
 
 const minutesPerDay = 24 * 60;
 const millisecondsPerMinute = 60_000;
-const pixelsPerMinute = 1.2;
+const defaultPixelsPerMinute = 1.2;
 const minimumCardHeight = 32;
 // Orari nel fuso dello studio. La griglia segue l'orologio locale: nel giorno del ritorno all'ora solare
 // l'ora ripetuta occupa la stessa fascia e gli appuntamenti si affiancano.
@@ -32,7 +32,7 @@ function element(tag, className, text) {
 }
 
 // Corsie delle visite sovrapposte: le usa anche la stampa dell'agenda.
-export function trackAppointments(appointments, day) {
+export function trackAppointments(appointments, day, pixelsPerMinute = defaultPixelsPerMinute) {
   const items = [];
   for (const appointment of appointments) {
     const start = appointment.startMinute;
@@ -95,7 +95,7 @@ function cardDetails(appointment, people) {
   ].filter(Boolean);
 }
 
-function cardBadges(appointment) {
+export function cardBadges(appointment) {
   return [appointment.isNewPatient && t('NP'), appointment.isHygiene && t('IG'), appointment.timeLocked && '🔒'].filter(Boolean).join(' ');
 }
 
@@ -141,7 +141,8 @@ function showActions(popover, button, item, chairName, provider, day, actionsFor
   initialFocus.focus();
 }
 
-function renderCard(item, chairName, provider, day, popover, actionsFor, onAction, type, people, mover, providerColor, appointmentFields) {
+function renderCard(item, chairName, provider, day, popover, actionsFor, onAction, type, people, mover, providerColor, appointmentFields,
+  { pixelsPerMinute, cardFields, completedColor }) {
   const { appointment, start, end, top, height, lane, lanes } = item;
   const broken = appointment.status === 'broken';
   const range = (start < day.start ? '← ' : '') + zonedTime().format(Math.max(start, day.start) * millisecondsPerMinute)
@@ -160,7 +161,7 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
   button.style.setProperty('--event-lane', lane);
   button.style.setProperty('--event-lanes', lanes);
   // Il colore proprio dell'appuntamento prevale su quello del tipo, che prevale su quello dell'operatore.
-  const color = appointment.color ?? type?.color ?? providerColor;
+  const color = (appointment.status === 'completed' ? completedColor : null) ?? appointment.color ?? type?.color ?? providerColor;
   if (color) {
     button.style.setProperty('--event-type-color', color);
     button.classList.add('agenda-grid__event--typed');
@@ -190,27 +191,32 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
   });
   const labText = appointment.lab ? labBadgeText(appointment.lab, appointment) : '';
   const labLate = appointment.lab ? labIsLate(appointment.lab, appointment) : false;
-  const description = [appointment.patientName, type?.name, chairName, provider, realRange,
+  const phone = cardFields?.includes('phone') && appointment.patientPhone && t('Tel. {0}', appointment.patientPhone);
+  const description = [appointment.patientName, type?.name, chairName, provider, realRange, phone,
     appointmentStatusLabel(appointment.status, appointment.brokenKind), assistant, ...cardDetails(appointment, people),
     ...customFieldEntries(appointment, appointmentFields).map(entry => t('{0}: {1}', entry.name, entry.text)),
     arrival, confirmation, labText]
     .filter(Boolean).join(', ');
   button.setAttribute('aria-label', t('Azioni per ') + description);
   button.title = description;
-  const title = element('span', 'agenda-grid__event-name', appointment.patientName);
+  const has = field => !cardFields || cardFields.includes(field);
+  const title = element('span', 'agenda-grid__event-name', has('patient') ? appointment.patientName : '');
   const prefix = appointment.status === 'scheduled' ? '' : appointmentStatusLabel(appointment.status, appointment.brokenKind) + ' · ';
-  const time = element('span', 'agenda-grid__event-time', [prefix + range, type?.name, provider, arrival, confirmation].filter(Boolean).join(' · '));
+  const time = element('span', 'agenda-grid__event-time', [prefix + range, has('type') && type?.name, has('provider') && provider,
+    cardFields?.includes('duration') && t('{0} min', appointment.pattern.length * 5), arrival, confirmation].filter(Boolean).join(' · '));
   const badges = cardBadges(appointment);
-  if (badges) title.append(' ', element('span', 'agenda-grid__event-badges', badges));
-  if (appointment.insurance?.needsVerification) {
+  if (has('badges') && badges) title.append(' ', element('span', 'agenda-grid__event-badges', badges));
+  if (has('badges') && appointment.insurance?.needsVerification) {
     title.append(' ', element('span', 'agenda-grid__event-badges', t('ASS?')));
   }
-  if (labText) {
+  if (has('badges') && labText) {
     const lab = element('span', 'agenda-grid__event-badges agenda-grid__event-lab' + (labLate ? ' agenda-grid__event-lab--late' : ''), labText);
     if (labLate) lab.dataset.late = 'true';
     title.append(' ', lab);
   }
-  button.prepend(title, time);
+  const extra = [cardFields?.includes('note') && appointment.note, phone].filter(Boolean);
+  if (extra.length) button.prepend(element('span', 'agenda-grid__event-time', extra.join(' · ')));
+  button.prepend(...(title.textContent.trim() ? [title, time] : [time]));
   // Prima del clic delle azioni: il rilascio di un trascinamento non deve aprire il fumetto.
   if (mover && canMove(appointment, day)) enableMoving(button, item, mover);
   button.addEventListener('click', () => showActions(popover, button, item, chairName, provider, day, actionsFor, onAction, people, appointmentFields));
@@ -220,8 +226,10 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
 // Poltrona e ora della griglia sotto il puntatore, a passi di 5 minuti: serve a posare le voci del pinboard.
 export function gridSlotAt(x, y) {
   const track = document.elementsFromPoint(x, y).find(node => node.classList?.contains('agenda-grid__track'));
-  const date = track?.closest('.agenda-grid__viewport')?.dataset.date;
+  const viewport = track?.closest('.agenda-grid__viewport');
+  const date = viewport?.dataset.date;
   if (!date || track.dataset.inactive) return null;
+  const pixelsPerMinute = Number(viewport.dataset.pixelsPerMinute);
   const minute = Math.floor((y - track.getBoundingClientRect().top) / pixelsPerMinute / 5) * 5;
   if (minute < 0 || minute >= minutesPerDay) return null;
   const clock = String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
@@ -249,9 +257,11 @@ function closedRanges(openingHours, date) {
 export function renderAgendaGrid(container, {
   appointments, operatories, providers = [], windows = [], appointmentTypes = [], appointmentFields = [], date, actionsFor, onAction, onSlot, onMove, openingHours,
   showFree = true, occupancyAppointments = appointments, occupancyWindows = windows, patientNotes = [], onNote,
+  minutesPerRow, cardFields, preferences = {},
 }) {
+  const pixelsPerMinute = minutesPerRow ? 6 / minutesPerRow : defaultPixelsPerMinute;
   const oldViewport = container.querySelector('.agenda-grid__viewport');
-  const keepScroll = oldViewport?.dataset.date === date;
+  const keepScroll = oldViewport?.dataset.date === date && oldViewport.dataset.scrollStart === String(preferences.scrollStart);
   const scrollLeft = oldViewport?.scrollLeft ?? 0;
   const scrollTop = oldViewport?.scrollTop ?? 0;
   const day = dayRange(date);
@@ -263,6 +273,10 @@ export function renderAgendaGrid(container, {
 
   const viewport = element('div', 'agenda-grid__viewport');
   viewport.dataset.date = date;
+  viewport.dataset.pixelsPerMinute = pixelsPerMinute;
+  viewport.dataset.scrollStart = preferences.scrollStart;
+  viewport.style.setProperty('--agenda-hour', 60 * pixelsPerMinute + 'px');
+  if (minutesPerRow) viewport.style.setProperty('--agenda-row', '6px');
   viewport.tabIndex = 0;
   viewport.setAttribute('role', 'region');
   viewport.setAttribute('aria-label', t('Agenda per poltrona, fuso orario {0}', studioTimeZone()));
@@ -287,7 +301,7 @@ export function renderAgendaGrid(container, {
   const closed = closedRanges(openingHours, date);
   let first = Infinity;
   for (const { id, name, inactive } of operatories) {
-    const { items, width } = trackAppointments(byChair.get(id), day);
+    const { items, width } = trackAppointments(byChair.get(id), day, pixelsPerMinute);
     const column = element('section', 'agenda-grid__column');
     column.style.setProperty('--chair-lanes', width);
     column.setAttribute('aria-label', name);
@@ -380,7 +394,8 @@ export function renderAgendaGrid(container, {
     for (const item of items) {
       first = Math.min(first, item.top);
       track.append(renderCard(item, name, providerNames.get(item.appointment.providerId), day, popover, actionsFor, onAction,
-        types.get(item.appointment.typeId), providerNames, mover && { ...mover, chairIndex }, providerColors.get(item.appointment.providerId), appointmentFields));
+        types.get(item.appointment.typeId), providerNames, mover && { ...mover, chairIndex }, providerColors.get(item.appointment.providerId), appointmentFields,
+        { pixelsPerMinute, cardFields, completedColor: preferences.completedColor }));
     }
     column.append(heading, track);
     canvas.append(column);
@@ -388,7 +403,9 @@ export function renderAgendaGrid(container, {
   viewport.append(canvas, popover, hint, live);
   container.replaceChildren(viewport);
   const opening = Array.isArray(openingHours) ? openingHours[(new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7] : null;
-  const initialHour = Number.isFinite(first) ? Math.max(0, Math.floor(first / 72) - 1) : opening ? Math.floor(opening.start / 60) : 8;
+  const initialHour = Number.isFinite(first) ? Math.max(0, Math.floor(first / (60 * pixelsPerMinute)) - 1)
+    : opening ? Math.floor(opening.start / 60) : 8;
   viewport.scrollLeft = keepScroll ? scrollLeft : 0;
-  viewport.scrollTop = keepScroll ? scrollTop : initialHour * 72;
+  viewport.scrollTop = keepScroll ? scrollTop / Number(oldViewport.dataset.pixelsPerMinute) * pixelsPerMinute
+    : (preferences.scrollStart ?? initialHour * 60) * pixelsPerMinute;
 }

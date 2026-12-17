@@ -2,7 +2,7 @@ import { t } from './i18n.mjs';
 
 const endpoint = '/api/agenda/views';
 
-export function mountSavedViews(container, { request, readView, applyView }) {
+export function mountSavedViews(container, { request, readView, applyView, onChange }) {
   const form = container.querySelector('form');
   const list = container.querySelector('select');
   const apply = container.querySelector('[data-apply]');
@@ -47,6 +47,7 @@ export function mountSavedViews(container, { request, readView, applyView }) {
   remove.addEventListener('click', () => perform(async () => {
     await request(endpoint + '/' + list.value, { method: 'DELETE' });
     await load();
+    await onChange();
   }));
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -54,6 +55,7 @@ export function mountSavedViews(container, { request, readView, applyView }) {
       const { view } = await request(endpoint, { method: 'POST', body: { ...readView(), name: form.elements.name.value } });
       form.reset();
       await load(view.id);
+      await onChange();
     });
   });
   updateButtons();

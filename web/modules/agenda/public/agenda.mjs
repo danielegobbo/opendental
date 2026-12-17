@@ -32,7 +32,7 @@ import { availabilityLabel } from './agenda-availability.mjs';
 import { arrivalLabel, mountAgendaPlanning, renderWeek, weekStart } from './agenda-planning.mjs';
 import { mountSavedViews } from './agenda-views.mjs';
 import {
-  addDays, clockMinute, localDate, localMinuteOfDay, setStudioTimeZone, studioTimeZone, timeOfDay, today as studioToday,
+  addDays, clockMinute, dayRange, localDate, localMinuteOfDay, setStudioTimeZone, studioTimeZone, timeOfDay, today as studioToday,
   zonedFormat, zonedMinute,
 } from './studio-zone.mjs';
 
@@ -72,6 +72,47 @@ const chairFilter = document.querySelector('#agenda-chair');
 const statusFilter = document.querySelector('#agenda-status');
 const clearFilters = document.querySelector('#agenda-clear-filters');
 const presets = document.querySelector('#agenda-presets');
+const viewSelect = document.querySelector('#agenda-view-select');
+let agendaConfiguration;
+let viewStorageKey;
+let selectedPreset = '';
+let pendingPersonal;
+
+function sharedView() {
+  return agendaConfiguration?.studioViews.find(item => 'studio:' + item.id === selectedPreset);
+}
+
+function visibleOperatories(filter = chairFilter.value) {
+  const ids = sharedView()?.operatoryIds ?? operatories.map(chair => chair.id);
+  const byId = new Map(operatories.map(chair => [chair.id, chair]));
+  return ids.filter(id => !filter || id === filter).map(id => byId.get(id)).filter(Boolean);
+}
+
+function selectPreset(value) {
+  selectedPreset = value;
+  viewSelect.value = value;
+  try { localStorage.setItem(viewStorageKey, value); } catch { /* preferenza non salvata */ }
+}
+
+function renderPresetOptions() {
+  const { studioViews, personalViews } = agendaConfiguration;
+  const group = (label, items, prefix) => {
+    const node = document.createElement('optgroup');
+    node.label = t(label);
+    node.append(...items.map(item => new Option(item.name, prefix + item.id)));
+    return node;
+  };
+  viewSelect.replaceChildren(new Option(t('Vista predefinita'), ''),
+    group('Viste dello studio', studioViews, 'studio:'), group('Viste personali', personalViews, 'personal:'));
+  viewSelect.value = selectedPreset;
+  if (!viewSelect.value && selectedPreset) selectPreset('');
+}
+
+function applyPersonal(saved) {
+  selectPreset('personal:' + saved.id);
+  pendingPersonal = saved;
+  applyAgendaView(saved.view);
+}
 const releasedSlot = document.querySelector('#released-slot');
 const operatory = document.querySelector('#operatory');
 const providerSelect = document.querySelector('#appointment-provider');
@@ -286,6 +327,26 @@ function renderList(appointments) {
   }
 }
 
+function openingWarning(start, minutes) {
+  if (!agendaConfiguration?.preferences.warnOutsideHours || !Array.isArray(openingHours)
+    || !Number.isSafeInteger(start) || !Number.isFinite(minutes) || minutes < 5) return '';
+  const day = localDate(start);
+  const opening = openingHours[(new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7];
+  if (!opening || start < zonedMinute(day, opening.start)
+    || start + minutes > (opening.end === 1440 ? dayRange(day).end : zonedMinute(day, opening.end))) {
+    return t('Appuntamento fuori dall’orario di apertura.');
+  }
+  return '';
+}
+
+function refreshOpeningWarning() {
+  const minute = clockMinute(appointmentTime.value);
+  const editing = ['create', 'move', 'reschedule'].includes(edit?.mode);
+  const warning = editing && appointmentDate.value && Number.isFinite(minute)
+    ? openingWarning(zonedMinute(appointmentDate.value, minute), duration.valueAsNumber) : '';
+  showMessage(document.querySelector('#agenda-opening-warning'), warning);
+}
+
 function updateCreateButton() {
   const dial = selectedPatient && !selectedPatient.deceasedOn ? telHref(selectedPatient.phone) : null;
   quickCall.hidden = !dial;
@@ -299,41 +360,49 @@ function updateCreateButton() {
 }
 
 // Il filtro della persona comprende le visite in cui è igienista o assistente; igiene e nuovi pazienti sono filtri della scheda.
-function filteredAgenda(operatoryId) {
-  const providerId = providerFilter.value;
-  const status = statusFilter.value;
+function filteredAgenda(operatoryId, multiDay = false) {
+  const shared = sharedView();
+  const chairs = new Set(visibleOperatories(operatoryId).map(chair => chair.id));
+  const people = multiDay ? [] : shared?.providerIds ?? (providerFilter.value ? [providerFilter.value] : []);
+  const status = multiDay ? '' : statusFilter.value;
   const shown = appointments.filter(appointment =>
-    (!providerId || [appointment.providerId, appointment.hygienistId, appointment.assistantId].includes(providerId))
-    && (!operatoryId || appointment.operatoryId === operatoryId)
+    (!people.length || [appointment.providerId, appointment.hygienistId, appointment.assistantId].some(id => people.includes(id)))
+    && ((!shared && !operatoryId) || chairs.has(appointment.operatoryId))
     && (!status || appointment.status === status || appointment.confirmationStatus === status || appointment.arrivalStatus === status
       || (status === 'hygiene' && appointment.isHygiene) || (status === 'new-patient' && appointment.isNewPatient)));
   const visibleWindows = windows.filter(window =>
-    (!providerId || !window.providerId || window.providerId === providerId)
-    && (!operatoryId || !window.operatoryId || window.operatoryId === operatoryId));
+    (!people.length || !window.providerId || people.includes(window.providerId))
+    && ((!shared && !operatoryId) || !window.operatoryId || chairs.has(window.operatoryId)));
   return { shown, visibleWindows };
 }
 
 function renderAgenda() {
   if (!appointments) return;
   for (const [select, values, label] of [[providerFilter, providers, 'Qualsiasi operatore'], [chairFilter, operatories, 'Qualsiasi poltrona']]) {
-    const current = select.value;
+    const current = pendingPersonal ? (select === chairFilter ? pendingPersonal.operatoryId : pendingPersonal.providerId) : select.value;
     select.replaceChildren(new Option(t(label), ''), ...values.map(item => new Option(item.name, item.id)));
     if (values.some(item => item.id === current)) select.value = current;
   }
+  if (pendingPersonal) statusFilter.value = pendingPersonal.status;
+  pendingPersonal = undefined;
   const providerId = providerFilter.value;
   const operatoryId = chairFilter.value;
   const status = statusFilter.value;
-  const { shown, visibleWindows } = filteredAgenda(operatoryId);
-  const visibleChairs = operatories.filter(chair => !operatoryId || chair.id === operatoryId);
+  const shared = sharedView();
+  const preferences = agendaConfiguration.preferences;
+  const { shown, visibleWindows } = filteredAgenda(operatoryId, view === 'month' || (view === 'week' && Boolean(shared)));
+  const visibleChairs = visibleOperatories(operatoryId);
+  const gridAppointments = preferences.showBroken ? shown : shown.filter(item => item.status !== 'broken');
   agendaFilters.hidden = false;
   showFreeControl.hidden = view !== 'grid';
   presets.hidden = !allowed.has('agenda:write') || view === 'month';
-  // La vista mensile riassume tutte le visite: valgono solo le poltrone scelte; la stampa resta per il giorno.
-  providerFilter.disabled = view === 'month';
-  statusFilter.disabled = view === 'month';
+  // Delle viste dello studio, Settimana e Mese applicano solo la scelta delle poltrone.
+  providerFilter.disabled = Boolean(shared) || view === 'month';
+  chairFilter.disabled = Boolean(shared);
+  statusFilter.disabled = view === 'month' || (view === 'week' && Boolean(shared));
   document.querySelector('#agenda-print-open').hidden = view === 'month';
   clearFilters.disabled = !(providerId || operatoryId || status);
-  const count = shown.length;
+  const count = view === 'grid' ? gridAppointments.length : shown.length;
   dayContext.textContent = view === 'month' ? t('Vista mensile in sola lettura · fuso orario {0}', studioTimeZone())
     : (count === 1 ? t('1 appuntamento') : count + t(' appuntamenti')) + t(' · fuso orario {0}', studioTimeZone());
   gridButton.setAttribute('aria-pressed', String(view === 'grid'));
@@ -357,10 +426,11 @@ function renderAgenda() {
   if (view === 'grid') {
     const editable = allowed.has('agenda:write') && allowed.has('agenda:create');
     renderAgendaGrid(grid, {
-      appointments: shown, operatories: visibleChairs, providers, windows: visibleWindows, appointmentTypes, appointmentFields,
+      appointments: gridAppointments, operatories: visibleChairs, providers, windows: visibleWindows, appointmentTypes, appointmentFields,
+      minutesPerRow: shared?.minutesPerRow, cardFields: shared?.cardFields, preferences,
       date: lastDate, actionsFor: appointmentActions, onAction: openDialog, openingHours, showFree,
       occupancyAppointments: appointments, occupancyWindows: windows,
-      patientNotes: patientNotes.filter(note => !operatoryId || note.operatoryId === operatoryId), onNote: openPatientNote,
+      patientNotes: patientNotes.filter(note => visibleChairs.some(chair => chair.id === note.operatoryId)), onNote: openPatientNote,
       onMove: allowed.has('agenda:write') ? moveAppointment : undefined,
       onSlot: editable ? slot => {
         if (!selectedPatient) {
@@ -378,7 +448,8 @@ function renderAgenda() {
     });
   } else if (view === 'week') {
     renderWeek(week.querySelector('#week-columns'), {
-      start: weekStart(lastDate), appointments: shown, providers, operatories, windows: visibleWindows, appointmentTypes,
+      start: lastWeekStart, appointments: shown, providers, operatories: visibleChairs, windows: visibleWindows, appointmentTypes,
+      completedColor: preferences.completedColor,
       onDay(day) { view = 'grid'; loadAgenda(day); },
     });
   } else {
@@ -396,11 +467,6 @@ async function loadAgenda(selectedDate) {
   date.value = selectedDate;
   previous.disabled = selectedDate === date.min;
   next.disabled = selectedDate === date.max;
-  const startOfWeek = weekStart(selectedDate);
-  const start = view === 'week' && startOfWeek >= date.min ? startOfWeek : selectedDate;
-  heading.textContent = view === 'week' ? t('Settimana del {0}', dayFormat.format(new Date(start + 'T00:00:00Z')))
-    : view === 'month' ? monthFormat.format(new Date(selectedDate + 'T00:00:00Z'))
-      : dayFormat.format(new Date(selectedDate + 'T00:00:00Z'));
   dayContext.textContent = t('Fuso orario {0}', studioTimeZone());
   results.setAttribute('aria-busy', 'true');
   appointments = undefined;
@@ -419,6 +485,22 @@ async function loadAgenda(selectedDate) {
   }
   showMessage(feedback, '');
   try {
+    const config = await request('/api/agenda/configuration');
+    if (id !== loadId) return false;
+    if (!agendaConfiguration) {
+      const saved = config.personalViews.find(item => 'personal:' + item.id === selectedPreset);
+      if (saved) {
+        pendingPersonal = saved;
+        view = saved.view;
+      }
+    }
+    agendaConfiguration = config;
+    renderPresetOptions();
+    lastWeekStart = weekStart(selectedDate, config.preferences.weekStartsOn);
+    const start = view === 'week' ? (lastWeekStart < date.min ? date.min : lastWeekStart) : selectedDate;
+    heading.textContent = view === 'week' ? t('Settimana del {0}', dayFormat.format(new Date(start + 'T00:00:00Z')))
+      : view === 'month' ? monthFormat.format(new Date(selectedDate + 'T00:00:00Z'))
+        : dayFormat.format(new Date(selectedDate + 'T00:00:00Z'));
     if (view === 'month') {
       const summary = await request('/api/agenda/month?' + new URLSearchParams({ date: selectedDate }));
       if (id !== loadId) return false;
@@ -434,7 +516,9 @@ async function loadAgenda(selectedDate) {
     const productionRequest = view !== 'week' && allowed.has('reports:read')
       ? request('/api/agenda/production?' + new URLSearchParams({ date: selectedDate })).catch(() => undefined) : undefined;
     const agenda = await request('/api/agenda?' + new URLSearchParams({
-      date: start, include: 'confirmations,availability,arrivals,lab,notes,insurance', ...(view === 'week' && { days: 7 }),
+      date: start, include: 'confirmations,availability,arrivals,lab,notes,insurance'
+        + (view === 'grid' && allowed.has('patients:read') && sharedView()?.cardFields.includes('phone') ? ',phones' : ''),
+      ...(view === 'week' && { days: 7 }),
     }));
     const productionReport = await productionRequest;
     if (id !== loadId) return false;
@@ -464,16 +548,17 @@ async function loadAgenda(selectedDate) {
 // Trascinamento o frecce in griglia: stessa modifica del dialogo, con la versione letta. Se il server rifiuta
 // (sovrapposizione, orario bloccato, fuori turno, versione superata) la scheda torna al suo posto con il messaggio.
 async function moveAppointment(appointment, change) {
+  let updated;
   try {
-    await request('/api/agenda/' + encodeURIComponent(appointment.id), {
+    ({ appointment: updated } = await request('/api/agenda/' + encodeURIComponent(appointment.id), {
       method: 'PATCH', body: { version: appointment.version, ...change },
-    });
+    }));
   } catch (error) {
     showMessage(feedback, error.message, true);
     return false;
   }
   if (await loadAgenda(lastDate)) {
-    showMessage(feedback, t('Appuntamento spostato.'));
+    showMessage(feedback, [t('Appuntamento spostato.'), openingWarning(updated.startMinute, updated.pattern.length * 5)].filter(Boolean).join(' '));
     grid.querySelector('[data-appointment-id="' + CSS.escape(appointment.id) + '"]')?.focus();
   }
   return true;
@@ -506,11 +591,13 @@ async function placePinned(item, { operatoryId, startMinute, date: day }) {
   }
   stalePatientModules.add('treatment');
   if (await loadAgenda(day)) {
-    showMessage(feedback, item.kind === 'copy'
+    const message = item.kind === 'copy'
       ? t('Copia posata in agenda.') + (result.planSkipped ? ' ' + t('Il piano di cura resta collegato alla visita di origine.') : '')
       : item.kind === 'planned'
       ? t('Visita pianificata prenotata.') + (result.planSkipped ? ' ' + t('Il piano di cura è già collegato a un’altra visita aperta.') : '')
-      : t('Visita riprogrammata.'));
+      : t('Visita riprogrammata.');
+    const appointment = result.appointment;
+    showMessage(feedback, [message, appointment && openingWarning(appointment.startMinute, appointment.pattern.length * 5)].filter(Boolean).join(' '));
   }
   return true;
 }
@@ -614,7 +701,7 @@ function openDialog(mode, appointment, slot, plan) {
     hygienistSelect.replaceChildren(new Option(t('Nessun igienista'), ''), ...people(['hygienist'], appointment?.hygienistId));
     assistantSelect.replaceChildren(new Option(t('Nessun assistente'), ''), ...people(['assistant'], appointment?.assistantId));
     const booking = slot ?? appointment;
-    operatory.value = booking?.operatoryId ?? (chairFilter.value || operatories[0]?.id || '');
+    operatory.value = booking?.operatoryId ?? visibleOperatories().find(chair => !chair.inactive)?.id ?? '';
     if (!operatory.value) operatory.selectedIndex = -1;
     providerSelect.value = booking ? booking.providerId ?? '' : providerFilter.value;
     appointmentDate.value = booking ? localDate(booking.startMinute) : date.value;
@@ -629,6 +716,7 @@ function openDialog(mode, appointment, slot, plan) {
     document.querySelector('#appointment-type-field').hidden = mode === 'reschedule' || offered.length === 0;
     if (slot?.duration) duration.value = slot.duration;
     else if (appointment?.pattern) duration.value = appointment.pattern.length * 5;
+    else duration.value = agendaConfiguration?.preferences.defaultDuration ?? 30;
     const edges = appointment?.pattern ? edgeSlots(appointment.pattern) : { before: 0, after: 0 };
     assistantBefore.value = edges.before * 5;
     assistantAfter.value = edges.after * 5;
@@ -656,6 +744,7 @@ function openDialog(mode, appointment, slot, plan) {
   appointmentInsurance.show(appointment, appointment?.patientId ?? (mode === 'create' ? selectedPatient.id : null), mode);
   dialog.showModal();
   if (mode === 'reschedule') appointmentDate.value = date.value > appointmentDate.value ? date.value : appointmentDate.value;
+  refreshOpeningWarning();
   if (editing) (mode === 'create' ? operatory : appointmentDate).focus();
   else if (mode === 'cancel') brokenFields.querySelector('input').focus();
   else close.focus();
@@ -745,12 +834,14 @@ async function printAppointment(mode, appointment) {
 const printDialog = document.querySelector('#agenda-print-dialog');
 const printForm = document.querySelector('#agenda-print-form');
 const printFeedback = document.querySelector('#agenda-print-feedback');
+let printNote = false;
 
 function openAgendaPrint() {
   if (!appointments || !lastDate) return;
   const chairs = document.querySelector('#agenda-print-chairs');
   const legend = chairs.querySelector('legend');
-  chairs.replaceChildren(legend, ...operatories.map(chair => {
+  const shared = sharedView();
+  chairs.replaceChildren(legend, ...visibleOperatories('').map(chair => {
     const label = document.createElement('label');
     const box = document.createElement('input');
     box.type = 'checkbox';
@@ -763,8 +854,10 @@ function openAgendaPrint() {
   const opening = Array.isArray(openingHours) ? openingHours[(new Date(lastDate + 'T00:00:00Z').getUTCDay() + 6) % 7] : null;
   printForm.elements.from.value = timeOfDay(opening?.start ?? 8 * 60);
   printForm.elements.to.value = timeOfDay(Math.min(opening?.end ?? 19 * 60, 24 * 60 - 5));
-  printForm.elements.phone.disabled = !allowed.has('patients:read');
-  printForm.elements.phone.checked = false;
+  printForm.elements.phone.disabled = !allowed.has('patients:read') || Boolean(shared && !shared.cardFields.includes('phone'));
+  printForm.elements.phone.checked = !printForm.elements.phone.disabled && Boolean(shared);
+  printForm.elements.note.disabled = Boolean(shared && !shared.cardFields.includes('note'));
+  printForm.elements.note.checked = shared ? shared.cardFields.includes('note') : printNote;
   document.querySelector('#agenda-print-context').textContent = dayFormat.format(new Date(lastDate + 'T00:00:00Z'));
   showMessage(printFeedback, '');
   printDialog.showModal();
@@ -779,6 +872,7 @@ printForm.addEventListener('submit', async event => {
   const to = clockMinute(data.get('to'));
   const note = data.get('note') === 'on';
   const phone = data.get('phone') === 'on';
+  if (!sharedView()) printNote = note;
   try {
     let { shown, visibleWindows } = filteredAgenda('');
     if (phone) {
@@ -792,8 +886,9 @@ printForm.addEventListener('submit', async event => {
       });
     }
     const model = agendaPrintModel({
-      appointments: shown, operatories, providers, windows: visibleWindows, appointmentTypes, appointmentFields, date: day,
-      operatoryIds: data.getAll('chair'), from, to, note, phone,
+      appointments: shown, operatories: visibleOperatories(''), providers, windows: visibleWindows, appointmentTypes, appointmentFields, date: day,
+      operatoryIds: data.getAll('chair'), from, to, note, phone, cardFields: sharedView()?.cardFields,
+      completedColor: agendaConfiguration.preferences.completedColor,
     });
     printDialog.close();
     printSheet('agenda', root => renderAgendaPrint(root, model, {
@@ -1144,7 +1239,8 @@ async function saveAppointment(event) {
   if (recall) stalePatientModules.add('recalls');
   if (plan || recall) showModule('agenda');
   const [loaded] = await Promise.all([loadAgenda(targetDate), patientPanel.refresh()]);
-  if (loaded) showMessage(feedback, plan ? t('Appuntamento prenotato e collegato al piano.') : labels.success);
+  if (loaded) showMessage(feedback, [plan ? t('Appuntamento prenotato e collegato al piano.') : labels.success,
+    pattern && openingWarning(slot.startMinute, pattern.length * 5)].filter(Boolean).join(' '));
   const released = mode === 'move' && appointment.pattern ? releasedPart(appointment, updatedVisit)
     : mode === 'cancel' || (mode === 'delete' && appointment.status === 'scheduled') ? releasedPart(appointment) : null;
   if (loaded && released && released.startMinute * minuteMs > Date.now()) {
@@ -1351,6 +1447,7 @@ const conflicts = mountAgendaConflicts({
   dialog: document.querySelector('#conflicts-dialog'), request,
   async onAppointment(day, id) {
     view = 'grid';
+    selectPreset('');
     for (const field of [providerFilter, chairFilter, statusFilter]) field.value = '';
     showModule('agenda');
     if (!await loadAgenda(day)) return;
@@ -1414,6 +1511,7 @@ const modules = {
         onCatalogChange: () => ['clinical', 'treatment', 'account', 'insurance'].forEach(name => stalePatientModules.add(name)),
         onDocumentTemplatesChange: () => stalePatientModules.add('documents'),
         agendaDate: () => lastDate,
+        agendaSettingsWritable: allowed.has('tables:write'),
         availabilityContainer: document.querySelector('#tables-availability-editor'),
         onAvailabilityChange: () => { if (allowed.has('agenda:read')) loadAgenda(lastDate); },
         onOpenConflicts: allowed.has('agenda:read') ? () => conflicts.open(29) : undefined,
@@ -1594,12 +1692,15 @@ function showModule(module) {
 
 // Orari di apertura dello studio per ombreggiare le ore di chiusura nella griglia.
 let openingHours;
+let lastWeekStart;
 
 async function startAgenda(session) {
   useStudioZone(session.studio?.timeZone);
   openingHours = session.studio?.openingHours;
   lastDate = studioToday();
   allowed = new Set(session.permissions);
+  viewStorageKey = 'opendental-agenda-view:' + session.user.id;
+  try { selectedPreset = localStorage.getItem(viewStorageKey) ?? ''; } catch { /* preferenza non disponibile */ }
   insuranceVerification.show();
   document.body.classList.toggle('no-data-export', !allowed.has('data:export'));
   accessMode = session.mode;
@@ -1697,13 +1798,18 @@ async function startAgenda(session) {
   if (allowed.has('agenda:write')) mountSavedViews(presets, {
     request,
     readView: () => ({ view, providerId: providerFilter.value || null, operatoryId: chairFilter.value || null, status: statusFilter.value }),
-    applyView(saved) {
-      providerFilter.value = saved.providerId ?? '';
-      chairFilter.value = saved.operatoryId ?? '';
-      statusFilter.value = saved.status;
-      applyAgendaView(saved.view);
-    },
+    applyView: applyPersonal,
+    onChange: () => loadAgenda(lastDate),
   });
+  viewSelect.addEventListener('change', () => {
+    const value = viewSelect.value;
+    const personal = agendaConfiguration.personalViews.find(item => 'personal:' + item.id === value);
+    if (personal) return applyPersonal(personal);
+    for (const field of [providerFilter, chairFilter, statusFilter]) field.value = '';
+    selectPreset(value);
+    loadAgenda(lastDate);
+  });
+  for (const field of [appointmentDate, appointmentTime, duration]) field.addEventListener('input', refreshOpeningWarning);
   // Preferenza locale per utente: di serie i posti liberi si mostrano.
   showFreeKey = 'opendental-show-free:' + (session.user?.name ?? '');
   try { showFree = localStorage.getItem(showFreeKey) !== 'false'; } catch { showFree = true; }
@@ -1762,6 +1868,7 @@ async function startAgenda(session) {
       assistantBefore.value = type.assistantBefore ?? 0;
       assistantAfter.value = type.assistantAfter ?? 0;
     }
+    refreshOpeningWarning();
   });
   dialog.addEventListener('cancel', (event) => {
     if (saving) event.preventDefault();
@@ -1784,7 +1891,7 @@ async function startAgenda(session) {
 function applyAgendaView(selectedView) {
   // Giorno, settimana e mese leggono dati diversi: cambiando gruppo si ricarica.
   const span = name => name === 'week' || name === 'month' ? name : 'day';
-  const reload = span(view) !== span(selectedView);
+  const reload = span(view) !== span(selectedView) || (selectedView === 'grid' && view !== 'grid' && sharedView()?.cardFields.includes('phone'));
   view = selectedView;
   if (reload) loadAgenda(lastDate);
   else renderAgenda();

@@ -3,6 +3,7 @@ import { isTimeZone } from '../agenda/public/studio-zone.mjs';
 import { studioClock } from './clock.mjs';
 import { attachDefinitions } from './definitions.mjs';
 import { attachStudioProfile } from './profile.mjs';
+import { attachAgendaSettings } from './agenda-settings.mjs';
 
 // Configurazione dello studio: poltrone, tipi di appuntamento, fuso orario e data di blocco contabile.
 export class StudioError extends Error {
@@ -377,5 +378,6 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
   return {
     operatories, appointmentTypes, appointmentFields, settings,
     definitions: attachDefinitions(db, transaction), profile: attachStudioProfile(db, transaction, StudioError),
+    ...attachAgendaSettings(db, transaction, StudioError, version, operatories),
   };
 }
