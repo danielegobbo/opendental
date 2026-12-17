@@ -8,7 +8,8 @@ export class TreatmentWorkflowError extends Error {
   }
 }
 
-export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, clinical, account, onCompleted = () => {} }) {
+export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, clinical, account, onCompleted = () => {},
+  typeProcedures = () => [] }) {
   const clock = studioClock(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS appointment_treatment_plans (
@@ -117,9 +118,13 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
     return {
       version: visit.version, status: visit.status, planId: linked.get(id)?.planId ?? null,
       plans: visit.status === 'scheduled' ? availablePlans(visit) : [],
-      ...(visit.status === 'scheduled' && !visit.completedAt && {
-        catalog: account.listProcedures({ pricing: { patientId: visit.patientId, providerId: visit.providerId } })
-          .map(({ code, label, priceCents }) => ({ code, label, priceCents })) }),
+      ...(visit.status === 'scheduled' && !visit.completedAt && (() => {
+        const catalog = account.listProcedures({ pricing: { patientId: visit.patientId, providerId: visit.providerId } })
+          .map(({ code, label, priceCents }) => ({ code, label, priceCents }));
+        // Prestazioni predefinite del tipo di appuntamento (G02), proposte se sono nel listino.
+        const codes = new Set(catalog.map(item => item.code));
+        return { catalog, typeProcedures: (visit.typeId ? typeProcedures(visit.typeId) : []).filter(code => codes.has(code)) };
+      })()),
     };
   }
 

@@ -110,6 +110,8 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       <form id="studio-operatories-form" class="agenda-views">
         <label>Nome <input id="studio-operatory-name" maxlength="40" placeholder="Poltrona"></label>
         <label>Ordine <input id="studio-operatory-position" type="number" min="1" max="999" step="1" required value="1"></label>
+        <label>Operatore predefinito <select id="studio-operatory-provider"><option value="">Nessuno</option></select></label>
+        <label>Igienista predefinito <select id="studio-operatory-hygienist"><option value="">Nessuno</option></select></label>
         <button type="submit">Salva poltrona</button>
         <button id="studio-operatory-new" type="button">Nuova poltrona</button>
       </form>
@@ -205,11 +207,14 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     </details>
     <details class="price-tools" id="studio-types">
       <summary>Tipi di appuntamento</summary>
-      <p class="muted">Il tipo propone la durata nel dialogo dell’appuntamento e colora la scheda in agenda.</p>
+      <p class="muted">Il tipo propone durata e tempi dell’assistente nel dialogo dell’appuntamento, colora la scheda in agenda e propone le sue prestazioni al completamento della visita.</p>
       <form id="studio-types-form" class="agenda-views">
         <label>Nome <input id="studio-type-name" maxlength="60" required></label>
         <label>Durata (minuti) <input id="studio-type-minutes" type="number" min="5" max="540" step="5" required value="30"></label>
         <label>Colore <input id="studio-type-color" type="color" value="#267758" required></label>
+        <label>Assistente prima (minuti) <input id="studio-type-before" type="number" min="0" max="535" step="5" value="0"></label>
+        <label>Assistente dopo (minuti) <input id="studio-type-after" type="number" min="0" max="535" step="5" value="0"></label>
+        <label>Prestazioni predefinite (codici separati da virgola) <input id="studio-type-codes" maxlength="250"></label>
         <button type="submit">Salva tipo</button>
         <button id="studio-type-new" type="button">Nuovo tipo</button>
       </form>
@@ -810,17 +815,39 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   let editingChair = null;
   const chairName = find('studio-operatory-name');
   const chairPosition = find('studio-operatory-position');
+  const chairProvider = find('studio-operatory-provider');
+  const chairHygienist = find('studio-operatory-hygienist');
+  let chairPeople = [];
+  // Operatore e igienista predefiniti della poltrona (G01): attivi, oppure quelli già assegnati.
+  async function fillChairPeople(chair) {
+    try {
+      chairPeople = (await request('/api/tables/providers')).providers;
+    } catch {
+      chairPeople = [];
+    }
+    for (const [select, roles, current] of [[chairProvider, ['dentist', 'hygienist'], chair?.providerId], [chairHygienist, ['hygienist'], chair?.hygienistId]]) {
+      select.replaceChildren(new Option(t('Nessuno'), ''), ...chairPeople
+        .filter(person => (person.active && roles.includes(person.role ?? 'dentist')) || person.id === current)
+        .map(person => new Option(person.name, person.id)));
+      select.value = current ?? '';
+    }
+  }
+  const personName = id => chairPeople.find(person => person.id === id)?.name;
   const chairs = studioSection({
     name: 'studio-operatories', path: '/api/tables/operatories', key: 'operatories', feedbackId: 'studio-operatories-feedback',
     render(list) {
       find('studio-operatories-list').replaceChildren(...list.map((chair, index) => {
         const item = document.createElement('li');
         const label = chair.name || t('Poltrona {0}', index + 1);
-        item.append(element('span', [chair.position + '. ' + label, chair.id, !chair.active && t('Disattivata')].filter(Boolean).join(' · ')),
+        item.append(element('span', [chair.position + '. ' + label, chair.id,
+          chair.providerId && t('Operatore: {0}', personName(chair.providerId) ?? chair.providerId),
+          chair.hygienistId && t('Igienista: {0}', personName(chair.hygienistId) ?? chair.hygienistId),
+          !chair.active && t('Disattivata')].filter(Boolean).join(' · ')),
           action(t('Modifica'), t('Modifica poltrona {0}', label), () => {
             editingChair = chair;
             chairName.value = chair.name;
             chairPosition.value = chair.position;
+            fillChairPeople(chair);
             chairName.focus();
           }),
           action(t(chair.active ? 'Disattiva' : 'Riattiva'), t(chair.active ? 'Disattiva poltrona {0}' : 'Riattiva poltrona {0}', label),
@@ -830,15 +857,21 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       }));
     },
   });
+  // I nomi delle persone predefinite servono già all'elenco: si leggono all'apertura della sezione.
+  find('studio-operatories').addEventListener('toggle', event => {
+    if (event.target.open) fillChairPeople(editingChair).then(() => chairs.call());
+  });
   find('studio-operatory-new').addEventListener('click', () => {
     editingChair = null;
     chairName.value = '';
     chairPosition.value = String(Math.min(999, Math.max(0, ...chairs.items().map(chair => chair.position)) + 1));
+    fillChairPeople(null);
     chairName.focus();
   });
   find('studio-operatories-form').addEventListener('submit', async event => {
     event.preventDefault();
     const body = { name: chairName.value, position: chairPosition.valueAsNumber,
+      providerId: chairProvider.value || null, hygienistId: chairHygienist.value || null,
       ...(editingChair && { id: editingChair.id, active: editingChair.active, version: editingChair.version }) };
     if (await chairs.call({ method: 'PUT', body }, t('Poltrona salvata.'))) {
       editingChair = null;
@@ -1112,6 +1145,9 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   const typeName = find('studio-type-name');
   const typeMinutes = find('studio-type-minutes');
   const typeColor = find('studio-type-color');
+  const typeBefore = find('studio-type-before');
+  const typeAfter = find('studio-type-after');
+  const typeCodes = find('studio-type-codes');
   const types = studioSection({
     name: 'studio-types', path: '/api/tables/appointment-types', key: 'appointmentTypes', feedbackId: 'studio-types-feedback',
     render(list) {
@@ -1121,7 +1157,10 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
         swatch.className = 'studio-type-swatch';
         swatch.style.background = type.color;
         swatch.setAttribute('aria-hidden', 'true');
-        const text = element('span', [type.name, t('{0} min', type.minutes), !type.active && t('Disattivato')].filter(Boolean).join(' · '));
+        const text = element('span', [type.name, t('{0} min', type.minutes),
+          (type.assistantBefore || type.assistantAfter) && t('Assistente {0}+{1} min', type.assistantBefore ?? 0, type.assistantAfter ?? 0),
+          type.procedureCodes?.length && t('Prestazioni: {0}', type.procedureCodes.join(', ')),
+          !type.active && t('Disattivato')].filter(Boolean).join(' · '));
         text.prepend(swatch);
         item.append(text,
           action(t('Modifica'), t('Modifica tipo {0}', type.name), () => {
@@ -1129,6 +1168,9 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
             typeName.value = type.name;
             typeMinutes.value = type.minutes;
             typeColor.value = type.color;
+            typeBefore.value = type.assistantBefore ?? 0;
+            typeAfter.value = type.assistantAfter ?? 0;
+            typeCodes.value = (type.procedureCodes ?? []).join(', ');
             typeName.focus();
           }),
           action(t(type.active ? 'Disattiva' : 'Riattiva'), t(type.active ? 'Disattiva tipo {0}' : 'Riattiva tipo {0}', type.name),
@@ -1145,6 +1187,8 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   find('studio-types-form').addEventListener('submit', async event => {
     event.preventDefault();
     const body = { name: typeName.value, minutes: typeMinutes.valueAsNumber, color: typeColor.value,
+      assistantBefore: typeBefore.valueAsNumber || 0, assistantAfter: typeAfter.valueAsNumber || 0,
+      procedureCodes: typeCodes.value.split(',').map(code => code.trim()).filter(Boolean),
       ...(editingType && { id: editingType.id, active: editingType.active, version: editingType.version }) };
     if (await types.call({ method: 'PUT', body }, t('Tipo di appuntamento salvato.'))) {
       editingType = null;

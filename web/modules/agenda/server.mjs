@@ -656,7 +656,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       const limits = user && !user.setup ? access.limits : {};
       const chairs = store.studio.operatories.list();
       const operatoryIds = chairs.map(chair => chair.id);
-      const agendaOperatories = () => chairs.map(({ id, name }, index) => ({ id, name: name || translate(language, 'Poltrona {0}', index + 1) }));
+      const agendaOperatories = () => chairs.map(({ id, name, providerId, hygienistId }, index) => ({
+        id, name: name || translate(language, 'Poltrona {0}', index + 1), ...(providerId && { providerId }), ...(hygienistId && { hygienistId }) }));
       const { timeZone } = store.studio.settings.get();
       // FHIR R4: solo token API; il CapabilityStatement (/metadata) è pubblico. Errori come OperationOutcome.
       if (fhirRequest) {

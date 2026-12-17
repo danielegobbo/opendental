@@ -45,7 +45,8 @@ test('keeps at least one active chair and refuses chairs with future bookings', 
 test('validates appointment types and keeps names unique among active types', context => {
   const { studio } = setup(context);
   const id = studio.appointmentTypes.save({ name: 'Igiene', minutes: 45, color: '#3A7BD5' });
-  assert.deepEqual(studio.appointmentTypes.get(id), { id, name: 'Igiene', minutes: 45, color: '#3a7bd5', active: true, version: 1 });
+  assert.deepEqual(studio.appointmentTypes.get(id), { id, name: 'Igiene', minutes: 45, color: '#3a7bd5', active: true, version: 1,
+    assistantBefore: 0, assistantAfter: 0, procedureCodes: [] });
   assert.throws(() => studio.appointmentTypes.save({ name: 'IGIENE', minutes: 30, color: '#000000' }), { status: 409 });
   for (const minutes of [0, 7, 545, '30']) {
     assert.throws(() => studio.appointmentTypes.save({ name: 'Visita', minutes, color: '#000000' }), TypeError);

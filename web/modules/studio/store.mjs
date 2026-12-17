@@ -111,18 +111,45 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
     }
     db.prepare('INSERT INTO studio_settings (id, time_zone) VALUES (1, ?) ON CONFLICT (id) DO NOTHING').run(initialZone);
     // Orari di apertura per giorno della settimana (lunedì-domenica), JSON; vuoto = valori predefiniti.
+    // Schema del tipo (G02): minuti dell'assistente all'inizio e alla fine e prestazioni proposte al completamento (JSON).
+    if (!db.prepare('PRAGMA table_info(studio_appointment_types)').all().some(column => column.name === 'procedure_codes')) {
+      db.exec('ALTER TABLE studio_appointment_types ADD COLUMN assistant_before INTEGER NOT NULL DEFAULT 0');
+      db.exec('ALTER TABLE studio_appointment_types ADD COLUMN assistant_after INTEGER NOT NULL DEFAULT 0');
+      db.exec("ALTER TABLE studio_appointment_types ADD COLUMN procedure_codes TEXT NOT NULL DEFAULT '[]'");
+    }
+    // Operatore e igienista predefiniti della poltrona (G01): proposti alla prenotazione su quella poltrona.
+    if (!db.prepare('PRAGMA table_info(studio_operatories)').all().some(column => column.name === 'provider_id')) {
+      db.exec('ALTER TABLE studio_operatories ADD COLUMN provider_id TEXT');
+      db.exec('ALTER TABLE studio_operatories ADD COLUMN hygienist_id TEXT');
+    }
     if (!db.prepare('PRAGMA table_info(studio_settings)').all().some(column => column.name === 'opening_hours')) {
       db.exec("ALTER TABLE studio_settings ADD COLUMN opening_hours TEXT NOT NULL DEFAULT ''");
     }
   });
 
-  const readOperatories = db.prepare(`SELECT id, name, position, active, version FROM studio_operatories
+  const operatoryFields = 'id, name, position, active, version, provider_id AS providerId, hygienist_id AS hygienistId';
+  const readOperatories = db.prepare(`SELECT ${operatoryFields} FROM studio_operatories
     WHERE (? = 1 OR active = 1) ORDER BY position, rowid`);
-  const operatoryById = db.prepare('SELECT id, name, position, active, version FROM studio_operatories WHERE id = ?');
+  const operatoryById = db.prepare(`SELECT ${operatoryFields} FROM studio_operatories WHERE id = ?`);
   const operatoryCount = db.prepare('SELECT COUNT(*) AS total, COALESCE(SUM(active), 0) AS active FROM studio_operatories');
-  const insertOperatory = db.prepare('INSERT INTO studio_operatories (id, name, position) VALUES (?, ?, ?)');
-  const updateOperatory = db.prepare(`UPDATE studio_operatories SET name = ?, position = ?, active = ?, version = version + 1
-    WHERE id = ? AND version = ?`);
+  const insertOperatory = db.prepare('INSERT INTO studio_operatories (id, name, position, provider_id, hygienist_id) VALUES (?, ?, ?, ?, ?)');
+  const updateOperatory = db.prepare(`UPDATE studio_operatories SET name = ?, position = ?, active = ?, provider_id = ?, hygienist_id = ?,
+    version = version + 1 WHERE id = ? AND version = ?`);
+  // Gli operatori sono dell'Agenda (collegata dopo lo studio): si leggono quando servono.
+  let providerRole;
+  const roleOf = id => {
+    providerRole ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agenda_providers'").get()
+      ? db.prepare('SELECT role, active FROM agenda_providers WHERE id = ?') : null;
+    return providerRole?.get(id);
+  };
+  // Persona predefinita: undefined mantiene quella salvata, null la toglie; dev'essere attiva e del ruolo giusto.
+  const defaultPerson = (value, current, roles, message) => {
+    if (value === undefined) return current ?? null;
+    if (value === null || value === '') return null;
+    const person = typeof value === 'string' ? roleOf(value) : undefined;
+    if (!person || (value !== current && !person.active) || !roles.includes(person.role)) throw new TypeError(message);
+    return value;
+  };
   const sameOperatoryName = db.prepare(`SELECT 1 FROM studio_operatories WHERE name <> '' AND name = ? COLLATE NOCASE AND id <> ? AND active = 1`);
   // Le prenotazioni future impediscono di disattivare una poltrona: vanno prima spostate.
   let futureOnChair;
@@ -154,7 +181,9 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
             throw new StudioError(409, `Puoi configurare al massimo ${maxOperatories} poltrone.`);
           }
           const id = 'chair-' + randomUUID().slice(0, 8);
-          insertOperatory.run(id, label, position);
+          insertOperatory.run(id, label, position,
+            defaultPerson(body.providerId, null, ['dentist', 'hygienist'], 'Scegli un operatore attivo (dentista o igienista) come predefinito della poltrona.'),
+            defaultPerson(body.hygienistId, null, ['hygienist'], 'Scegli un igienista attivo come predefinito della poltrona.'));
           return id;
         }
         const existing = operatoryById.get(body.id);
@@ -168,7 +197,11 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
           if (readOperatories.all(0).length <= 1) throw new StudioError(409, 'Serve almeno una poltrona attiva.');
           if (hasFutureBookings(body.id)) throw new StudioError(409, 'La poltrona ha appuntamenti futuri: spostali prima di disattivarla.');
         }
-        if (!updateOperatory.run(label, position, Number(active), body.id, version(body.version)).changes) {
+        const providerId = defaultPerson(body.providerId, existing.providerId, ['dentist', 'hygienist'],
+          'Scegli un operatore attivo (dentista o igienista) come predefinito della poltrona.');
+        const hygienistId = defaultPerson(body.hygienistId, existing.hygienistId, ['hygienist'],
+          'Scegli un igienista attivo come predefinito della poltrona.');
+        if (!updateOperatory.run(label, position, Number(active), providerId, hygienistId, body.id, version(body.version)).changes) {
           throw new StudioError(409, 'La poltrona è cambiata. Aggiorna l’elenco e riprova.');
         }
         return body.id;
@@ -176,22 +209,40 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
     },
   };
 
-  const readTypes = db.prepare(`SELECT id, name, minutes, color, active, version FROM studio_appointment_types
+  const typeFields = `id, name, minutes, color, active, version, assistant_before AS assistantBefore, assistant_after AS assistantAfter,
+    procedure_codes AS procedureCodes`;
+  const readTypes = db.prepare(`SELECT ${typeFields} FROM studio_appointment_types
     WHERE (? = 1 OR active = 1) ORDER BY active DESC, name COLLATE NOCASE`);
-  const typeById = db.prepare('SELECT id, name, minutes, color, active, version FROM studio_appointment_types WHERE id = ?');
+  const typeById = db.prepare(`SELECT ${typeFields} FROM studio_appointment_types WHERE id = ?`);
+  const publicType = ({ active, procedureCodes, ...row }) => ({ ...row, active: active === 1, procedureCodes: JSON.parse(procedureCodes) });
+  // Schema e prestazioni del tipo: undefined mantiene i valori salvati.
+  function typeSchema(body, minutes, existing) {
+    const before = body.assistantBefore ?? existing?.assistantBefore ?? 0;
+    const after = body.assistantAfter ?? existing?.assistantAfter ?? 0;
+    if (![before, after].every(value => Number.isInteger(value) && value >= 0 && value % 5 === 0) || before + after >= minutes) {
+      throw new TypeError('I minuti dell’assistente sono multipli di 5 e lasciano almeno 5 minuti all’operatore.');
+    }
+    const codes = body.procedureCodes ?? (existing ? JSON.parse(existing.procedureCodes) : []);
+    if (!Array.isArray(codes) || codes.length > 10
+      || codes.some(code => typeof code !== 'string' || !/^[\p{L}\p{N}._-]{1,20}$/u.test(code))) {
+      throw new TypeError('Indica al massimo 10 codici di prestazione validi.');
+    }
+    return [before, after, JSON.stringify([...new Set(codes)])];
+  }
   const typeCount = db.prepare('SELECT COUNT(*) AS total FROM studio_appointment_types');
   const sameTypeName = db.prepare('SELECT 1 FROM studio_appointment_types WHERE name = ? COLLATE NOCASE AND id <> ? AND active = 1');
-  const insertType = db.prepare('INSERT INTO studio_appointment_types (id, name, minutes, color) VALUES (?, ?, ?, ?)');
-  const updateType = db.prepare(`UPDATE studio_appointment_types SET name = ?, minutes = ?, color = ?, active = ?, version = version + 1
-    WHERE id = ? AND version = ?`);
+  const insertType = db.prepare(`INSERT INTO studio_appointment_types (id, name, minutes, color, assistant_before, assistant_after, procedure_codes)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  const updateType = db.prepare(`UPDATE studio_appointment_types SET name = ?, minutes = ?, color = ?, active = ?,
+    assistant_before = ?, assistant_after = ?, procedure_codes = ?, version = version + 1 WHERE id = ? AND version = ?`);
 
   const appointmentTypes = {
     list({ includeInactive = false } = {}) {
-      return readTypes.all(Number(includeInactive)).map(({ active, ...row }) => ({ ...row, active: active === 1 }));
+      return readTypes.all(Number(includeInactive)).map(publicType);
     },
     get(id) {
       const row = typeof id === 'string' ? typeById.get(id) : undefined;
-      return row ? { ...row, active: row.active === 1 } : null;
+      return row ? publicType(row) : null;
     },
     save(body) {
       if (!body || typeof body !== 'object') throw new TypeError('Inserisci i dati del tipo di appuntamento.');
@@ -208,14 +259,14 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
         if (body.id === undefined) {
           if (typeCount.get().total >= maxTypes) throw new StudioError(409, `Puoi configurare al massimo ${maxTypes} tipi di appuntamento.`);
           const id = randomUUID();
-          insertType.run(id, label, minutes, color);
+          insertType.run(id, label, minutes, color, ...typeSchema(body, minutes));
           return id;
         }
         const existing = typeById.get(body.id);
         if (!existing) throw new StudioError(404, 'Tipo di appuntamento non trovato.');
         const active = body.active ?? existing.active === 1;
         if (typeof active !== 'boolean') throw new TypeError('Stato del tipo non valido.');
-        if (!updateType.run(label, minutes, color, Number(active), body.id, version(body.version)).changes) {
+        if (!updateType.run(label, minutes, color, Number(active), ...typeSchema(body, minutes, existing), body.id, version(body.version)).changes) {
           throw new StudioError(409, 'Il tipo di appuntamento è cambiato. Aggiorna l’elenco e riprova.');
         }
         return body.id;

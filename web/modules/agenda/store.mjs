@@ -209,7 +209,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   `);
   const deleteById = db.prepare('DELETE FROM appointments WHERE id = ?');
   const workflow = attachTreatmentWorkflow(db, { write, getAppointment: id => byId.get(id), treatment, clinical, account,
-    onCompleted: id => hl7.appointmentChanged(id, 'S14') });
+    onCompleted: id => hl7.appointmentChanged(id, 'S14'), typeProcedures: id => studio.appointmentTypes.get(id)?.procedureCodes ?? [] });
   const production = attachProduction(db);
   const confirmations = attachConfirmations(db, { write, getAppointment: id => byId.get(id) });
   const appointmentHistory = attachAppointmentHistory(db);

@@ -559,6 +559,8 @@ function openDialog(mode, appointment, slot, plan) {
     cardFields.hidden = mode === 'reschedule';
     for (const control of cardFields.querySelectorAll('input, select')) control.disabled = mode === 'reschedule';
     hygienistSelect.value = card.hygienistId ?? '';
+    // Nuova visita: senza operatore scelto valgono operatore e igienista predefiniti della poltrona (G01).
+    if (mode === 'create') applyChairDefaults();
     assistantSelect.value = card.assistantId ?? '';
     arrivalTime.value = Number.isSafeInteger(card.requestedArrival) ? timeOfDay(localMinuteOfDay(card.requestedArrival)) : '';
     hygieneFlag.checked = Boolean(card.isHygiene);
@@ -573,6 +575,13 @@ function openDialog(mode, appointment, slot, plan) {
   if (editing) (mode === 'create' ? operatory : appointmentDate).focus();
   else if (mode === 'cancel') brokenFields.querySelector('input').focus();
   else close.focus();
+}
+
+function applyChairDefaults() {
+  const chair = operatories.find(item => item.id === operatory.value);
+  for (const [select, id] of [[providerSelect, chair?.providerId], [hygienistSelect, chair?.hygienistId]]) {
+    if (!select.value && id && [...select.options].some(option => option.value === id)) select.value = id;
+  }
 }
 
 // Elenco delle visite disdette da riprogrammare: riprogramma con il dialogo dell'appuntamento o togli dall'elenco.
@@ -1295,9 +1304,15 @@ async function startAgenda(session) {
 
   form.addEventListener('submit', saveAppointment);
   ownColor.addEventListener('change', () => { colorInput.disabled = !ownColor.checked; });
+  operatory.addEventListener('change', () => { if (edit?.mode === 'create') applyChairDefaults(); });
   appointmentType.addEventListener('change', () => {
     const type = appointmentTypes.find(item => item.id === appointmentType.value);
-    if (type && !duration.readOnly) duration.value = type.minutes;
+    if (type && !duration.readOnly) {
+      duration.value = type.minutes;
+      // Schema del tipo (G02): tempi dell'assistente all'inizio e alla fine.
+      assistantBefore.value = type.assistantBefore ?? 0;
+      assistantAfter.value = type.assistantAfter ?? 0;
+    }
   });
   dialog.addEventListener('cancel', (event) => {
     if (saving) event.preventDefault();

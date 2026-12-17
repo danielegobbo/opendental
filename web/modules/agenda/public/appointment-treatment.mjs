@@ -16,6 +16,7 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
   const add = dialog.querySelector('#visit-treatment-add');
   const extraList = dialog.querySelector('#visit-treatment-extra-list');
   let extras = [];
+  let proposed = false;
   let endpoint;
   let detail;
   let busy = false;
@@ -87,6 +88,12 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
     plan.replaceChildren(new Option(t('Nessun piano collegato'), ''),
       ...data.plans.map(item => new Option(item.title, item.id)));
     plan.value = data.planId ?? '';
+    // Prestazioni predefinite del tipo (G02): proposte una volta all'apertura, si possono togliere.
+    if (!proposed && data.typeProcedures?.length) {
+      proposed = true;
+      extras = data.typeProcedures.map(item => ({ code: item }));
+      renderExtras();
+    }
     renderLines();
     showMessage(data.status === 'scheduled' && !data.plans.length
       ? t('Nessun piano accettato: aggiungi le prestazioni eseguite dal listino.') : '');
@@ -114,6 +121,7 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
     lines.replaceChildren();
     lines.hidden = true;
     extras = [];
+    proposed = false;
     extraList.replaceChildren();
     toothInput.value = '';
     surfacesInput.value = '';
