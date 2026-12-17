@@ -3,6 +3,7 @@ import { confirmationLabel } from './agenda-confirmations.mjs';
 import { definitionColor } from './definitions.mjs';
 import { availabilityLabel } from './agenda-availability.mjs';
 import { arrivalLabel } from './agenda-planning.mjs';
+import { labBadgeText, labIsLate, labPopoverText } from './agenda-lab.mjs';
 import { canMove, enableMoving } from './agenda-grid-move.mjs';
 import { dayRange, localMinuteOfDay, studioTimeZone, zonedFormat, zonedMinute } from './studio-zone.mjs';
 
@@ -106,6 +107,8 @@ function showActions(popover, button, item, chairName, provider, day, actionsFor
     ...(appointment.arrivalStatus ? [arrivalLabel(appointment.arrivalStatus)] : []),
     ...(appointment.confirmationStatus ? [confirmationLabel(appointment.confirmationStatus)] : []),
   ].join(' · '));
+  const lab = appointment.lab ? [element('p', 'agenda-grid__popover-lab',
+    labPopoverText(appointment.lab) + (labIsLate(appointment.lab, appointment) ? ' · ' + t('In ritardo') : ''))] : [];
   const actions = element('div', 'agenda-grid__popover-actions');
   for (const [label, mode] of actionsFor(appointment)) {
     const action = element('button', 'agenda-grid__popover-action', label);
@@ -128,7 +131,7 @@ function showActions(popover, button, item, chairName, provider, day, actionsFor
   const note = appointment.note ? [element('p', 'agenda-grid__popover-details', t('Nota: {0}', appointment.note))] : [];
   const card = cardDetails(appointment, people);
   const extra = card.length ? [element('p', 'agenda-grid__popover-details', card.join(' · '))] : [];
-  popover.replaceChildren(heading, details, status, ...extra, ...note, actions, close);
+  popover.replaceChildren(heading, details, status, ...lab, ...extra, ...note, actions, close);
   popover.showPopover({ source: button });
   const initialFocus = actions.firstElementChild ?? close;
   initialFocus.focus();
@@ -181,8 +184,10 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
     shade.style.height = (wallPosition(from + 5, day) - wallPosition(from, day)) * pixelsPerMinute + 'px';
     button.append(shade);
   });
+  const labText = appointment.lab ? labBadgeText(appointment.lab, appointment) : '';
+  const labLate = appointment.lab ? labIsLate(appointment.lab, appointment) : false;
   const description = [appointment.patientName, type?.name, chairName, provider, realRange,
-    appointmentStatusLabel(appointment.status, appointment.brokenKind), assistant, ...cardDetails(appointment, people), arrival, confirmation]
+    appointmentStatusLabel(appointment.status, appointment.brokenKind), assistant, ...cardDetails(appointment, people), arrival, confirmation, labText]
     .filter(Boolean).join(', ');
   button.setAttribute('aria-label', t('Azioni per ') + description);
   button.title = description;
@@ -191,6 +196,11 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
   const time = element('span', 'agenda-grid__event-time', [prefix + range, type?.name, provider, arrival, confirmation].filter(Boolean).join(' · '));
   const badges = cardBadges(appointment);
   if (badges) title.append(' ', element('span', 'agenda-grid__event-badges', badges));
+  if (labText) {
+    const lab = element('span', 'agenda-grid__event-badges agenda-grid__event-lab' + (labLate ? ' agenda-grid__event-lab--late' : ''), labText);
+    if (labLate) lab.dataset.late = 'true';
+    title.append(' ', lab);
+  }
   button.prepend(title, time);
   // Prima del clic delle azioni: il rilascio di un trascinamento non deve aprire il fumetto.
   if (mover && canMove(appointment, day)) enableMoving(button, item, mover);

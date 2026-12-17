@@ -398,7 +398,7 @@ async function loadAgenda(selectedDate) {
     const productionRequest = view !== 'week' && allowed.has('reports:read')
       ? request('/api/agenda/production?' + new URLSearchParams({ date: selectedDate })).catch(() => undefined) : undefined;
     const agenda = await request('/api/agenda?' + new URLSearchParams({
-      date: start, include: 'confirmations,availability,arrivals', ...(view === 'week' && { days: 7 }),
+      date: start, include: 'confirmations,availability,arrivals,lab', ...(view === 'week' && { days: 7 }),
     }));
     const productionReport = await productionRequest;
     if (id !== loadId) return false;
@@ -674,9 +674,16 @@ printForm.addEventListener('submit', async event => {
   try {
     let { shown, visibleWindows } = filteredAgenda('');
     if (phone) {
-      const fresh = await request('/api/agenda?' + new URLSearchParams({ date: day, include: 'phones' }));
-      const phones = new Map(fresh.appointments.map(item => [item.id, item.patientPhone]));
-      shown = shown.map(item => ({ ...item, patientPhone: phones.get(item.id) }));
+      const fresh = await request('/api/agenda?' + new URLSearchParams({ date: day, include: 'phones,lab' }));
+      const updated = new Map(fresh.appointments.map(item => [item.id, item]));
+      shown = shown.map(item => {
+        const current = updated.get(item.id);
+        return {
+          ...item,
+          patientPhone: current?.patientPhone,
+          ...(current && Object.hasOwn(current, 'lab') ? { lab: current.lab } : {}),
+        };
+      });
     }
     const model = agendaPrintModel({
       appointments: shown, operatories, providers, windows: visibleWindows, appointmentTypes, date: day,

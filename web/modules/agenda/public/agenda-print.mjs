@@ -1,5 +1,6 @@
 import { locale, t } from './i18n.mjs';
 import { appointmentStatusLabel, trackAppointments, wallPosition } from './agenda-grid.mjs';
+import { labBadgeText, labIsLate } from './agenda-lab.mjs';
 import { dayRange, timeOfDay, zonedFormat, zonedMinute } from './studio-zone.mjs';
 
 const minutesPerDay = 24 * 60;
@@ -39,6 +40,7 @@ export function agendaPrintModel({
           patient: appointment.patientName ?? '', type: type?.name ?? '', color: appointment.color ?? type?.color ?? colors.get(appointment.providerId) ?? '',
           provider: people.get(appointment.providerId) ?? '',
           status: appointment.status === 'scheduled' ? '' : appointmentStatusLabel(appointment.status, appointment.brokenKind),
+          ...(appointment.lab && { labBadge: labBadgeText(appointment.lab, appointment), labLate: labIsLate(appointment.lab, appointment) }),
           ...(note && appointment.note && { note: appointment.note }),
           ...(phone && appointment.patientPhone && { phone: appointment.patientPhone }),
         };
@@ -104,6 +106,7 @@ export function renderAgendaPrint(root, model, { title, subtitle }) {
       card.style.width = share(1, item.lanes);
       if (item.color) card.style.setProperty('--print-color', item.color);
       node('strong', '', item.time + ' ' + item.patient, card);
+      if (item.labBadge) node('span', 'agenda-print__lab' + (item.labLate ? ' agenda-print__lab--late' : ''), item.labBadge, card);
       const details = [item.status, item.type, item.provider, item.phone && t('Tel. {0}', item.phone)].filter(Boolean).join(' · ');
       if (details) node('span', '', details, card);
       if (item.note) node('em', '', item.note, card);
