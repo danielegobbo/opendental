@@ -91,7 +91,16 @@ function edgeSlots(pattern) {
   return { before, after: pattern.length === before ? 0 : pattern.match(/\/*$/)[0].length };
 }
 
+// Schema dei tempi (E06): le caselle da 5 minuti si cambiano una per una; cambiando durata o tempi ai bordi
+// si riparte dallo schema con l'assistente solo all'inizio e alla fine.
+let customPattern = null;
+
 function buildPattern() {
+  const base = edgePattern();
+  return base !== null && customPattern?.length === base.length && customPattern.includes('X') ? customPattern : base;
+}
+
+function edgePattern() {
   const slots = duration.valueAsNumber / 5;
   const before = assistantBefore.valueAsNumber / 5;
   const after = assistantAfter.valueAsNumber / 5;
@@ -632,6 +641,8 @@ function openDialog(mode, appointment, slot, plan) {
     const edges = appointment?.pattern ? edgeSlots(appointment.pattern) : { before: 0, after: 0 };
     assistantBefore.value = edges.before * 5;
     assistantAfter.value = edges.after * 5;
+    customPattern = appointment?.pattern ?? null;
+    renderPatternEditor();
     appointmentNote.value = mode === 'move' ? appointment?.note ?? '' : '';
     document.querySelector('#appointment-note-field').hidden = mode === 'reschedule';
     appointmentNote.disabled = mode === 'reschedule';
@@ -1089,8 +1100,7 @@ async function saveAppointment(event) {
     return;
   }
   // Uno spostamento conserva il pattern registrato (anche con tempi interni dell'assistente) se durata e tempi non cambiano.
-  const keepPattern = appointment?.pattern && appointment.pattern.length === pattern.length
-    && JSON.stringify(edgeSlots(appointment.pattern)) === JSON.stringify(edgeSlots(pattern));
+  const keepPattern = appointment?.pattern === pattern;
 
   saving = true;
   submit.disabled = true;
@@ -1255,6 +1265,38 @@ noteForm.addEventListener('submit', event => {
 document.querySelector('#patient-note-remove').addEventListener('click', () =>
   changePatientNote({ removed: true }, t('Nota del paziente eliminata.')));
 document.querySelector('#patient-note-close').addEventListener('click', () => noteDialog.close());
+
+function renderPatternEditor() {
+  const editor = document.querySelector('#pattern-editor');
+  const pattern = buildPattern();
+  editor.replaceChildren();
+  if (!pattern) return;
+  [...pattern].forEach((slot, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'pattern-editor__slot' + (slot === '/' ? ' pattern-editor__slot--assistant' : '');
+    button.textContent = slot;
+    button.disabled = assistantBefore.disabled;
+    button.setAttribute('aria-pressed', String(slot === '/'));
+    button.setAttribute('aria-label', t('Minuti {0}–{1}: {2}', index * 5, index * 5 + 5, t(slot === '/' ? 'solo assistente' : 'operatore')));
+    button.addEventListener('click', () => {
+      const next = [...pattern];
+      next[index] = slot === '/' ? 'X' : '/';
+      if (!next.includes('X')) {
+        showMessage(formFeedback, t('Il tempo dell’assistente deve lasciare almeno 5 minuti all’operatore.'), true);
+        return;
+      }
+      showMessage(formFeedback, '');
+      customPattern = next.join('');
+      const edges = edgeSlots(customPattern);
+      assistantBefore.value = edges.before * 5;
+      assistantAfter.value = edges.after * 5;
+      renderPatternEditor();
+      document.querySelectorAll('#pattern-editor button')[index]?.focus();
+    });
+    editor.append(button);
+  });
+}
 
 function releasedPart(before, after) {
   const oldStart = before.startMinute;
@@ -1761,8 +1803,16 @@ async function startAgenda(session) {
       // Schema del tipo (G02): tempi dell'assistente all'inizio e alla fine.
       assistantBefore.value = type.assistantBefore ?? 0;
       assistantAfter.value = type.assistantAfter ?? 0;
+      customPattern = null;
+      renderPatternEditor();
     }
   });
+  for (const input of [duration, assistantBefore, assistantAfter]) {
+    input.addEventListener('input', () => {
+      customPattern = null;
+      renderPatternEditor();
+    });
+  }
   dialog.addEventListener('cancel', (event) => {
     if (saving) event.preventDefault();
   });

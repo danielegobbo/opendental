@@ -407,3 +407,15 @@ dialog .feedback { margin-top: .8rem; }
 .agenda-tasks__list button { margin: .25rem .4rem 0 0; min-height: 2.2rem; }
 .agenda-tasks__late > span { color: #9b2c1f; font-weight: 600; }
 #tasks-open.has-due { border-color: #c0573f; }
+/* Schema dei tempi (E06): una casella per 5 minuti, X operatore e / solo assistente. */
+.pattern-editor-field { display: grid; gap: .3rem; flex-basis: 100%; }
+.pattern-editor { display: flex; flex-wrap: wrap; gap: .2rem; }
+.pattern-editor__slot {
+  min-width: 1.6rem; min-height: 1.6rem; padding: 0;
+  font: 600 .8rem/1 ui-monospace, Consolas, monospace;
+  background: #e2efe9; color: #1d4d3c; border: 1px solid #9bc7b4;
+}
+.pattern-editor__slot--assistant {
+  background: repeating-linear-gradient(135deg, #fff 0 3px, #e6e9ef 3px 6px);
+  color: #47506a; border-color: #aab3c5;
+}

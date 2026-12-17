@@ -1,4 +1,9 @@
 export const portuguese = {
+  "Schema dei tempi": "Esquema dos tempos",
+  "Ogni casella vale 5 minuti: X operatore, / solo assistente. Un clic la cambia.": "Cada casa vale 5 minutos: X profissional, / só assistente. Um clique altera-a.",
+  "Minuti {0}–{1}: {2}": "Minutos {0}–{1}: {2}",
+  "solo assistente": "só assistente",
+  "operatore": "profissional",
   "Salva come nota del paziente": "Guardar como nota do paciente",
   "Nota del paziente": "Nota do paciente",
   "Fatta": "Feita",

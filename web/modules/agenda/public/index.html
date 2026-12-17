@@ -364,6 +364,11 @@
         <div id="assistant-time-field" class="assistant-time">
           <label>Assistente prima (minuti) <input id="assistant-before" type="number" min="0" max="535" step="5" value="0" required></label>
           <label>Assistente dopo (minuti) <input id="assistant-after" type="number" min="0" max="535" step="5" value="0" required></label>
+          <div class="pattern-editor-field">
+            <span id="pattern-editor-label">Schema dei tempi</span>
+            <div id="pattern-editor" class="pattern-editor" role="group" aria-labelledby="pattern-editor-label" aria-describedby="pattern-editor-hint"></div>
+            <small id="pattern-editor-hint" class="muted">Ogni casella vale 5 minuti: X operatore, / solo assistente. Un clic la cambia.</small>
+          </div>
         </div>
         <label id="appointment-note-field">Note dell’appuntamento <textarea id="appointment-note" maxlength="500" rows="2"></textarea></label>
         <fieldset id="appointment-card-fields" class="card-fields">
