@@ -419,3 +419,9 @@ dialog .feedback { margin-top: .8rem; }
   background: repeating-linear-gradient(135deg, #fff 0 3px, #e6e9ef 3px 6px);
   color: #47506a; border-color: #aab3c5;
 }
+/* Scheda ortodontica (C07). */
+.ortho-chart { inline-size: min(60rem, calc(100vw - 2rem)); }
+.ortho-chart__cells { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.ortho-chart__cells label { min-inline-size: 10rem; }
+.ortho-chart__table { inline-size: 100%; border-collapse: collapse; font-size: .9rem; }
+.ortho-chart__table th, .ortho-chart__table td { padding: .3rem .5rem; border-block-end: 1px solid #d8e2dc; text-align: start; }

@@ -7,6 +7,7 @@ import { renderMonth } from './agenda-month.mjs';
 import { renderProduction } from './agenda-production.mjs';
 import { mountAgendaContact, mountAppointmentCommunications, telHref } from './agenda-contact.mjs';
 import { mountAgendaTasks } from './agenda-tasks.mjs';
+import { mountOrthoChart } from './ortho-chart.mjs';
 import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
 import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
 import { mountAgendaConflicts } from './agenda-conflicts.mjs';
@@ -229,6 +230,7 @@ function appointmentActions(appointment) {
   const taskActions = appointment.patientId ? [
     ...allowed.has('tasks:read') ? [[t('Attività collegate'), 'tasks']] : [],
     ...allowed.has('tasks:write') ? [[t('Invia all’elenco attività'), 'task-new']] : [],
+    ...allowed.has('clinical:read') ? [[t('Scheda ortodontica'), 'ortho']] : [],
   ] : [];
   if (appointment.status === 'completed') return [...taskActions, history];
   if (appointment.unscheduled && allowed.has('agenda:write') && allowed.has('agenda:create')) actions.push([t('Riprogramma'), 'reschedule']);
@@ -586,6 +588,10 @@ function openDialog(mode, appointment, slot, plan) {
   if (mode === 'waitlist') return planning.addWaitlist(appointment);
   if (mode === 'reminder') return planning.openReminder(appointment);
   if (mode === 'contact') return contact.open(appointment);
+  if (mode === 'ortho') {
+    return orthoChart.open({ patientId: appointment.patientId, patientName: appointment.patientName,
+      date: dayOf(appointment.startMinute), appointmentId: appointment.id });
+  }
   if (mode === 'tasks' || mode === 'task-new') {
     return tasks.open({ appointmentId: appointment.id, patientName: appointment.patientName,
       title: t('Contattare {0}', appointment.patientName) }, { create: mode === 'task-new' });
@@ -1357,6 +1363,7 @@ const showTaskCounts = counts => {
   tasksButton.setAttribute('aria-label', counts.due ? t('Attività: {0} da fare, {1} scadute o in scadenza oggi', counts.open, counts.due)
     : t('Attività: {0} da fare', counts.open));
 };
+const orthoChart = mountOrthoChart({ container: document.querySelector('#ortho-chart'), request, can: permission => allowed.has(permission) });
 const tasks = mountAgendaTasks({
   container: document.querySelector('#agenda-tasks'), request, can: permission => allowed.has(permission), onCounts: showTaskCounts,
   onOpenDay(minute) {

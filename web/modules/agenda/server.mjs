@@ -11,6 +11,7 @@ import { StudioError } from '../studio/store.mjs';
 import { TaskError } from '../tasks/store.mjs';
 import { PlannedVisitError, plannedFields } from './planned-visits.mjs';
 import { PatientNoteError } from './patient-notes.mjs';
+import { OrthoChartError } from '../clinical/ortho-chart.mjs';
 import { DefinitionError } from '../studio/definitions.mjs';
 import { renderTemplate, templatePlaceholders, TemplateError } from '../recalls/templates.mjs';
 import { MountError } from '../documents/mounts.mjs';
@@ -89,6 +90,7 @@ const staticFiles = new Map([
   ['/agenda-contact.mjs', ['agenda-contact.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-tasks.mjs', ['agenda-tasks.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-staff.mjs', ['agenda-staff.mjs', 'text/javascript; charset=utf-8']],
+  ['/ortho-chart.mjs', ['ortho-chart.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-confirmations.mjs', ['agenda-confirmations.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-conflicts.mjs', ['agenda-conflicts.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-availability.mjs', ['agenda-availability.mjs', 'text/javascript; charset=utf-8']],
@@ -170,6 +172,8 @@ const toothHistoryPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/teet
 const clinicalPath = new RegExp('^/api/patients/(' + uuid + ')/clinical(?:/(notes|teeth|procedures))?$');
 const clinicalRecordsPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/(perio|prescriptions|problems|medications)(?:/(' + uuid + '))?$');
 const clinicalValidationPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/notes/(' + uuid + ')/validation$');
+const orthoChartPath = new RegExp('^/api/patients/(' + uuid + ')/ortho-chart(?:/(' + uuid + '))?$');
+const orthoColumnsPath = new RegExp('^/api/tables/ortho-columns(?:/(' + uuid + '))?$');
 const laboratoryPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/laboratory(?:/(' + uuid + '))?$');
 const clinicalNoteTemplatesPath = new RegExp('^/api/clinical/note-templates(?:/(' + uuid + '))?$');
 const clinicalWrites = new Map([
@@ -1368,6 +1372,37 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const [, patientId, noteId] = validationMatch;
         if (recorded(() => store.clinical.get(patientId).notes, () => store.clinical.validateNote(patientId, noteId, user)) === 'missing') throw new HttpError(404, 'Nota clinica non trovata.');
         json(response, 200, store.clinical.get(patientId));
+        return;
+      }
+
+      // Scheda ortodontica (C07): righe per data con le colonne dello studio; colonne in Tabelle.
+      const orthoMatch = orthoChartPath.exec(url.pathname);
+      if (orthoMatch) {
+        const [, patientId, rowId] = orthoMatch;
+        if (rowId ? method !== 'PATCH' : method !== 'GET' && method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+        if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
+        response.auditTarget = patientId;
+        if (method === 'GET') {
+          json(response, 200, store.orthoChart.chart(patientId));
+          return;
+        }
+        const body = await parseBody(request);
+        const actor = user?.name ?? 'Demo locale';
+        const row = rowId ? store.orthoChart.updateRow(patientId, rowId, body, actor) : store.orthoChart.addRow(patientId, body, actor);
+        json(response, rowId ? 200 : 201, { row, ...store.orthoChart.chart(patientId) });
+        return;
+      }
+      const orthoColumnsMatch = orthoColumnsPath.exec(url.pathname);
+      if (orthoColumnsMatch) {
+        const [, columnId] = orthoColumnsMatch;
+        if (columnId ? method !== 'PATCH' : method !== 'GET' && method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+        if (method === 'GET') {
+          json(response, 200, { columns: store.orthoChart.columns() });
+          return;
+        }
+        const body = await parseBody(request);
+        const column = store.orthoChart.saveColumn({ ...body, id: columnId ?? undefined });
+        json(response, columnId ? 200 : 201, { column, columns: store.orthoChart.columns() });
         return;
       }
 
@@ -3374,7 +3409,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
-        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof ClaimError) {
+        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);

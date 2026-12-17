@@ -91,6 +91,14 @@ export function renderLocalizedPage(markup, language, path) {
 }
 
 const dynamicErrors = [
+  [/^La colonna «(.+)» non è più attiva\.$/,
+    (language, [name]) => translate(language, 'La colonna «{0}» non è più attiva.', name)],
+  [/^La colonna «(.+)» accetta un testo fino a 500 caratteri\.$/,
+    (language, [name]) => translate(language, 'La colonna «{0}» accetta un testo fino a 500 caratteri.', name)],
+  [/^La colonna «(.+)» accetta un numero\.$/,
+    (language, [name]) => translate(language, 'La colonna «{0}» accetta un numero.', name)],
+  [/^La colonna «(.+)» accetta sì o no\.$/,
+    (language, [name]) => translate(language, 'La colonna «{0}» accetta sì o no.', name)],
   [/^Doppia prenotazione bloccata dalla regola «(.+)»\.$/,
     (language, [name]) => translate(language, 'Doppia prenotazione bloccata dalla regola «{0}».', name)],
   [/^Il campo aggiuntivo «(.+)» è disattivato e non si può modificare\.$/,

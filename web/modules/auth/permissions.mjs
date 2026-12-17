@@ -102,6 +102,8 @@ const resourceRules = [
   [new RegExp('^/api/clinical/note-templates(?:/' + id + ')?$'), 'clinical'],
   [new RegExp(patient + '/clinical/notes/' + id + '/validation$'), 'clinical'],
   [new RegExp(patient + '/clinical/(?:perio|prescriptions|problems|medications|laboratory)(?:/' + id + ')?$'), 'clinical'],
+  [new RegExp(patient + '/ortho-chart(?:/' + id + ')?$'), 'clinical'],
+  [new RegExp('^/api/tables/ortho-columns(?:/' + id + ')?$'), 'tables'],
   [new RegExp(patient + '/treatment$'), 'treatment'],
   [new RegExp('^/api/treatment/templates(?:/' + id + ')?$'), 'treatment'],
   [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|invoices(?:/' + id + '(?:/fatturapa[.]xml)?)?|entries/' + id + '/reverse))?$'), 'account'],

@@ -43,6 +43,7 @@ import { attachTasks } from '../tasks/store.mjs';
 import { attachPlannedVisits } from './planned-visits.mjs';
 import { attachPatientNotes } from './patient-notes.mjs';
 import { attachStaff } from './staff.mjs';
+import { attachOrthoChart } from '../clinical/ortho-chart.mjs';
 import { attachReminders } from './reminders.mjs';
 import { attachArrivals } from './arrivals.mjs';
 import { attachSavedViews } from './saved-views.mjs';
@@ -685,6 +686,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const plannedVisits = attachPlannedVisits(db, { write, saveWithin });
   const patientNotes = attachPatientNotes(db, write);
   const staff = attachStaff(db, write);
+  const orthoChart = attachOrthoChart(db, write);
   const patientMerge = attachPatientMerge(db, { write, registry: patientRegistry, clinical, households: patientHouseholds });
   // Interoperabilità: collegamenti a programmi terzi, interfaccia HL7 v2 e letture FHIR R4.
   const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
@@ -700,5 +702,5 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     confirmations, appointmentHistory, documents, captures, recalls, insurance, appointmentInsurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
     waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, asapOffers, findOpenings, findWaitlistMatches,
-    list, agendaList, listByPatient, planned, recallBooking, plannedVisits, patientNotes, staff, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
+    list, agendaList, listByPatient, planned, recallBooking, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }
