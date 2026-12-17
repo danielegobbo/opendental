@@ -74,7 +74,7 @@ export function attachPatientMerge(db, { write, registry, clinical, households }
   const duplicatesMove = db.prepare('UPDATE patient_registration SET duplicate_of = ? WHERE duplicate_of = ?');
   const ensureRegistration = db.prepare('INSERT OR IGNORE INTO patient_registration (patient_id) VALUES (?)');
   const closeSource = db.prepare(`UPDATE patient_registration SET archived_at = COALESCE(archived_at, ?), duplicate_of = ?,
-    merged_at = ?, reference = '', reference_key = NULL, version = version + 1 WHERE patient_id = ?`);
+    merged_at = ?, reference = '', reference_key = NULL, inactive = 0, version = version + 1 WHERE patient_id = ?`);
 
   function load(sourceId, targetId) {
     if (sourceId === targetId) throw new PatientError(400, 'Scegli due schede diverse.');

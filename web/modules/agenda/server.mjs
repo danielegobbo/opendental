@@ -1355,10 +1355,26 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const extended = url.searchParams.get('include') === 'registration';
           const status = url.searchParams.get('status') ?? 'active';
           const page = Number(url.searchParams.get('page') ?? 1);
-          if (!['active', 'archived', 'deceased', 'all'].includes(status) || !Number.isSafeInteger(page) || page < 1 || page > 10000) {
+          const filters = {};
+          for (const [name, maximum] of Object.entries({
+            firstName: 60, lastName: 60, phone: 40, address: 140, city: 80, postalCode: 20,
+            reference: 32, birthDate: 10, email: 160,
+          })) {
+            const value = (url.searchParams.get(name) ?? '').trim();
+            if (value.length > maximum || /[\u0000-\u001f\u007f]/.test(value)) {
+              throw new HttpError(400, 'Filtri di ricerca non validi.');
+            }
+            filters[name] = value;
+          }
+          const guarantorParam = url.searchParams.get('guarantor');
+          if (guarantorParam !== null && !['0', '1', 'true', 'false'].includes(guarantorParam)) {
+            throw new HttpError(400, 'Filtri di ricerca non validi.');
+          }
+          const guarantor = guarantorParam === '1' || guarantorParam === 'true';
+          if (!['active', 'inactive', 'archived', 'deceased', 'all'].includes(status) || !Number.isSafeInteger(page) || page < 1 || page > 10000) {
             throw new HttpError(400, 'Filtri paziente non validi.');
           }
-          const { patients, hasMore } = store.patientRegistry.search(query, { status, page, extended });
+          const { patients, hasMore } = applyInput(() => store.patientRegistry.search(query, { status, page, extended, filters, guarantor }));
           json(response, 200, { patients, ...(extended && { hasMore }) });
           return;
         }
@@ -2538,9 +2554,19 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
 
       const patientStatusMatch = patientStatusPath.exec(url.pathname);
       if (patientStatusMatch && method === 'PATCH') {
-        const { version, archived } = await parseBody(request);
-        if (typeof archived !== 'boolean') throw new HttpError(400, 'Stato paziente non valido.');
-        const patient = store.patientRegistry.changeStatus(patientStatusMatch[1], registrationVersion(version), archived, user);
+        const body = await parseBody(request);
+        let status;
+        if (Object.hasOwn(body, 'status')) {
+          if (!['active', 'inactive', 'archived'].includes(body.status)) throw new HttpError(400, 'Stato paziente non valido.');
+          status = body.status;
+        } else if (typeof body.archived === 'boolean') {
+          status = body.archived ? 'archived' : 'active';
+        } else if (typeof body.inactive === 'boolean') {
+          status = body.inactive ? 'inactive' : 'active';
+        } else {
+          throw new HttpError(400, 'Stato paziente non valido.');
+        }
+        const patient = store.patientRegistry.setStatus(patientStatusMatch[1], registrationVersion(body.version), status, user);
         json(response, 200, { patient });
         return;
       }

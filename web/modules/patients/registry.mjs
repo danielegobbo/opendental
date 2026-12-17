@@ -106,6 +106,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       reference TEXT NOT NULL DEFAULT '',
       reference_key TEXT UNIQUE,
       archived_at TEXT,
+      inactive INTEGER NOT NULL DEFAULT 0 CHECK (inactive IN (0, 1)),
       duplicate_of TEXT REFERENCES patients(id)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS patient_registration_events (
@@ -144,15 +145,18 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     }
     // Scheda unita a un'altra: resta archiviata, senza dati collegati, e non può essere riattivata.
     if (!columns.some(column => column.name === 'merged_at')) db.exec('ALTER TABLE patient_registration ADD COLUMN merged_at TEXT');
+    if (!columns.some(column => column.name === 'inactive')) {
+      db.exec('ALTER TABLE patient_registration ADD COLUMN inactive INTEGER NOT NULL DEFAULT 0 CHECK (inactive IN (0, 1))');
+    }
     if (!columns.some(column => column.name === 'sex')) {
       db.exec("ALTER TABLE patient_registration ADD COLUMN sex TEXT NOT NULL DEFAULT '' CHECK (sex IN ('', 'female', 'male', 'other', 'unknown'))");
     }
     db.exec('CREATE INDEX IF NOT EXISTS patient_registration_duplicate ON patient_registration(duplicate_of)');
   });
 
-  const baseColumns = 'p.id, p.first_name AS firstName, p.last_name AS lastName, p.birth_date AS birthDate, p.phone';
+  const baseColumns = 'p.id, p.patient_number AS patientNumber, p.first_name AS firstName, p.last_name AS lastName, p.birth_date AS birthDate, p.phone';
   const summaryColumns = `${baseColumns}, COALESCE(r.email, '') AS email, COALESCE(r.reference, '') AS reference, r.archived_at AS archivedAt,
-    COALESCE(r.deceased_on, '') AS deceasedOn`;
+    COALESCE(r.inactive, 0) AS inactive, COALESCE(r.deceased_on, '') AS deceasedOn`;
   const joined = 'FROM patients p LEFT JOIN patient_registration r ON r.patient_id = p.id';
   const profile = db.prepare(`SELECT ${summaryColumns}, COALESCE(r.version, 1) AS version, r.duplicate_of AS duplicateOf,
     r.merged_at AS mergedAt,
@@ -164,19 +168,42 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     COALESCE(r.referral_source, '') AS referralSource, COALESCE(r.consent_sms, '') AS consentSms,
     COALESCE(r.consent_email, '') AS consentEmail, COALESCE(r.consent_marketing, '') AS consentMarketing,
     COALESCE(r.sex, '') AS sex, COALESCE(r.fee_schedule_id, '') AS feeScheduleId ${joined} WHERE p.id = ?`);
-  const search = db.prepare(`SELECT ${summaryColumns} ${joined}
+  const guarantorCondition = `EXISTS (
+    SELECT 1 FROM patient_household_members m JOIN patient_households h ON h.id = m.household_id
+    WHERE m.patient_id = p.id AND COALESCE((
+      SELECT g.patient_id FROM patient_household_guarantors g
+      WHERE g.household_id = h.id AND g.superseded_at IS NULL AND g.valid_from <= $today
+      ORDER BY g.valid_from DESC, g.created_at DESC LIMIT 1), h.contact_id) = p.id)`;
+  const searchQuery = withGuarantor => `SELECT ${summaryColumns} ${joined}
     WHERE ($status = 'all'
         OR ($status = 'deceased' AND COALESCE(r.deceased_on, '') <> '')
-        OR ($status = 'active' AND r.archived_at IS NULL AND COALESCE(r.deceased_on, '') = '')
+        OR ($status = 'inactive' AND r.archived_at IS NULL AND COALESCE(r.deceased_on, '') = '' AND COALESCE(r.inactive, 0) = 1)
+        OR ($status = 'active' AND r.archived_at IS NULL AND COALESCE(r.deceased_on, '') = '' AND COALESCE(r.inactive, 0) = 0)
         OR ($status = 'archived' AND r.archived_at IS NOT NULL))
-      AND (instr(registry_fold(p.first_name || ' ' || p.last_name), $term) > 0
+      AND ($term = ''
+        OR instr(registry_fold(p.first_name || ' ' || p.last_name), $term) > 0
         OR instr(registry_fold(p.last_name || ' ' || p.first_name), $term) > 0
         OR instr(registry_fold(p.phone), $term) > 0
         OR instr(registry_fold(COALESCE(r.email, '')), $term) > 0
         OR instr(COALESCE(r.reference_key, ''), $term) > 0
         OR ($phone <> '' AND instr(registry_digits(p.phone), $phone) > 0)
-        OR ($birthDate <> '' AND p.birth_date = $birthDate))
-    ORDER BY registry_fold(p.last_name), registry_fold(p.first_name), p.id LIMIT 26 OFFSET $offset`);
+        OR ($birthDate <> '' AND p.birth_date = $birthDate)
+        OR ($number <> '' AND CAST(p.patient_number AS TEXT) = $number))
+      AND ($fFirstName = '' OR instr(registry_fold(p.first_name), $fFirstName) > 0)
+      AND ($fLastName = '' OR instr(registry_fold(p.last_name), $fLastName) > 0)
+      AND ($fPhoneGiven = 0 OR ($fPhone <> '' AND instr(registry_digits(p.phone), $fPhone) > 0))
+      AND ($fAddress = '' OR instr(registry_fold(COALESCE(r.address, '')), $fAddress) > 0)
+      AND ($fCity = '' OR instr(registry_fold(COALESCE(r.city, '')), $fCity) > 0)
+      AND ($fPostalCode = '' OR instr(registry_fold(COALESCE(r.postal_code, '')), $fPostalCode) > 0)
+      AND ($fReference = '' OR instr(COALESCE(r.reference_key, ''), $fReference) > 0)
+      AND ($fEmail = '' OR instr(registry_fold(COALESCE(r.email, '')), $fEmail) > 0)
+      AND ($fBirthDate = '' OR p.birth_date = $fBirthDate)
+      ${withGuarantor ? 'AND ' + guarantorCondition : ''}
+    ORDER BY ($number <> '' AND CAST(p.patient_number AS TEXT) = $number) DESC,
+      registry_fold(p.last_name), registry_fold(p.first_name), p.id LIMIT 26 OFFSET $offset`;
+  let searchAll;
+  let searchGuarantor;
+  const householdsCheck = db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'patient_households'");
   const duplicates = db.prepare(`SELECT ${summaryColumns} ${joined}
     WHERE p.id <> $id
       AND ($candidate IS NULL OR p.id = $candidate)
@@ -192,8 +219,8 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   const put = db.prepare(`INSERT INTO patient_registration
     (patient_id, version, email, address, city, postal_code, country, preferred_language,
       preferred_contact_channel, preferred_confirmation_channel, preferred_recall_channel, reference, reference_key, archived_at, referral_source,
-      deceased_on, consent_sms, consent_email, consent_marketing, sex, fee_schedule_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET
+      deceased_on, consent_sms, consent_email, consent_marketing, sex, fee_schedule_id, inactive)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(patient_id) DO UPDATE SET
     version=excluded.version, email=excluded.email, address=excluded.address, city=excluded.city,
     postal_code=excluded.postal_code, country=excluded.country, preferred_language=excluded.preferred_language,
     preferred_contact_channel=excluded.preferred_contact_channel,
@@ -201,7 +228,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     reference=excluded.reference, reference_key=excluded.reference_key, archived_at=excluded.archived_at,
     referral_source=excluded.referral_source, deceased_on=excluded.deceased_on, consent_sms=excluded.consent_sms,
     consent_email=excluded.consent_email, consent_marketing=excluded.consent_marketing, sex=excluded.sex,
-    fee_schedule_id=excluded.fee_schedule_id`);
+    fee_schedule_id=excluded.fee_schedule_id, inactive=excluded.inactive`);
   const record = db.prepare(`INSERT INTO patient_registration_events (patient_id, action, fields, actor, occurred_at)
     VALUES (?, ?, ?, ?, ?)`);
   const history = db.prepare(`SELECT action, fields, actor, occurred_at AS occurredAt FROM patient_registration_events
@@ -211,6 +238,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     const patient = profile.get(id);
     if (!patient) return null;
     if (!patient.mergedAt) delete patient.mergedAt;
+    patient.inactive = Boolean(patient.inactive);
     return patient;
   }
 
@@ -221,7 +249,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     return patient;
   }
 
-  function saveExtension(patient, version, archivedAt) {
+  function saveExtension(patient, version, archivedAt, inactive = Boolean(patient.inactive)) {
     const { id, email, address, city, postalCode, country, preferredLanguage, reference,
       preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, referralSource = '',
       deceasedOn = '', consentSms = '', consentEmail = '', consentMarketing = '', sex = '', feeScheduleId = '' } = patient;
@@ -230,7 +258,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     if (owner && owner.patient_id !== id) throw new PatientError(409, 'Il numero scheda è già assegnato a un paziente.');
     put.run(id, version, email, address, city, postalCode, country, preferredLanguage,
       preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, reference, key, archivedAt, referralSource,
-      deceasedOn, consentSms, consentEmail, consentMarketing, sex, feeScheduleId);
+      deceasedOn, consentSms, consentEmail, consentMarketing, sex, feeScheduleId, inactive ? 1 : 0);
   }
 
   function possibleDuplicates(patient, reviewed = [], candidate = null) {
@@ -271,7 +299,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       requireFeeSchedule(extra.feeScheduleId);
       const acknowledged = assertDuplicates({ ...base, ...extra }, body.duplicateIds);
       const patient = patients.create(base);
-      saveExtension({ ...patient, ...extra }, 1, null);
+      saveExtension({ ...patient, ...extra }, 1, null, false);
       event(patient.id, acknowledged ? 'created-after-duplicate-check' : 'created', [], actor);
       onSaved(patient.id, 'created');
       return get(patient.id);
@@ -289,7 +317,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       const checked = fields.some(key => ['firstName', 'lastName', 'birthDate', 'email', 'phone'].includes(key))
         && assertDuplicates(next, body.duplicateIds);
       patients.updateBase(id, next);
-      saveExtension(next, version + 1, previous.archivedAt);
+      saveExtension(next, version + 1, previous.archivedAt, Boolean(previous.inactive) && !next.deceasedOn);
       onChanged(previous, next);
       event(id, checked ? 'updated-after-duplicate-check' : 'updated', fields, actor);
       onSaved(id, 'updated');
@@ -303,18 +331,39 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     if (isHouseholdContact(id)) throw new PatientError(409, 'Sostituisci o rimuovi il referente o il garante del nucleo prima di archiviare.');
   }
 
-  function changeStatus(id, version, archived, actor) {
+  // Stato della scheda: attivo, inattivo oppure archiviato. Il decesso resta legato alla data del decesso.
+  function setStatus(id, version, status, actor) {
+    if (!['active', 'inactive', 'archived'].includes(status)) throw new TypeError('Stato paziente non valido.');
     return write(() => {
       const patient = current(id, version);
-      if (Boolean(patient.archivedAt) === archived) return patient;
-      if (!archived && patient.mergedAt) throw new PatientError(409, 'La scheda è stata unita a un’altra e non può essere riattivata.');
-      if (archived) assertCanArchive(id);
-      saveExtension(patient, version + 1, archived ? new Date().toISOString() : null);
-      if (!archived && patient.duplicateOf) duplicateLink.run(null, id);
-      event(id, archived ? 'archived' : 'reactivated', [], actor);
+      const archived = Boolean(patient.archivedAt);
+      const inactive = Boolean(patient.inactive);
+      if (status === 'archived') {
+        if (archived) return patient;
+        assertCanArchive(id);
+        saveExtension(patient, version + 1, new Date().toISOString(), false);
+        event(id, 'archived', [], actor);
+      } else if (status === 'inactive') {
+        if (archived) throw new PatientError(409, 'Riattiva il paziente prima di segnarlo come inattivo.');
+        if (patient.mergedAt) throw new PatientError(409, 'La scheda è stata unita a un’altra e non può cambiare stato.');
+        if (patient.deceasedOn) throw new PatientError(409, 'Il paziente è deceduto: non può essere segnato come inattivo.');
+        if (inactive) return patient;
+        saveExtension({ ...patient, inactive: true }, version + 1, patient.archivedAt, true);
+        event(id, 'inactivated', [], actor);
+      } else {
+        if (!archived && !inactive) return patient;
+        if (patient.mergedAt) throw new PatientError(409, 'La scheda è stata unita a un’altra e non può essere riattivata.');
+        saveExtension({ ...patient, inactive: false }, version + 1, null, false);
+        if (patient.duplicateOf) duplicateLink.run(null, id);
+        event(id, 'reactivated', [], actor);
+      }
       onSaved(id, 'updated');
       return get(id);
     });
+  }
+
+  function changeStatus(id, version, archived, actor) {
+    return setStatus(id, version, typeof archived === 'string' ? archived : archived ? 'archived' : 'active', actor);
   }
 
   function linkDuplicate(id, version, primaryId, actor) {
@@ -327,7 +376,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       }
       assertCanArchive(id);
       if (patient.duplicateOf === primaryId) return patient;
-      saveExtension(patient, version + 1, patient.archivedAt ?? new Date().toISOString());
+      saveExtension(patient, version + 1, patient.archivedAt ?? new Date().toISOString(), false);
       duplicateLink.run(primaryId, id);
       event(id, 'duplicate-linked', [], actor);
       event(primaryId, 'duplicate-received', [], actor);
@@ -369,7 +418,7 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
         if (summary.error) throw new PatientError(409, 'Correggi le righe con errori prima di importare.', { rows: results });
         for (const result of results.filter(item => item.status === 'new')) {
           const created = patients.create(result.patient);
-          saveExtension({ ...created, ...result.patient, id: created.id }, 1, null);
+          saveExtension({ ...created, ...result.patient, id: created.id }, 1, null, false);
           event(created.id, 'created', ['import'], actor);
           onSaved(created.id, 'created');
           result.id = created.id;
@@ -403,18 +452,43 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
   }
 
   return {
-    get, register, update, changeStatus, linkDuplicate, event, importPatients, fillWithin, revokeConsentWithin,
+    get, register, update, changeStatus, setStatus, linkDuplicate, event, importPatients, fillWithin, revokeConsentWithin,
     duplicateCandidates(id) {
       const patient = get(id);
       if (!patient) throw new PatientError(404, 'Paziente non trovato.');
       return possibleDuplicates(patient);
     },
-    search(query, { status = 'active', page = 1, extended = false } = {}) {
-      const phone = /^[\d\s+().-]+$/.test(query) ? digits(query) : '';
-      const rows = search.all({ term: fold(query), status, phone: phone.length >= 4 ? phone : '', birthDate: searchBirthDate(query), offset: (page - 1) * 25 });
+    search(query, { status = 'active', page = 1, extended = false, filters = {}, guarantor = false } = {}) {
+      const text = String(query ?? '');
+      const trimmed = text.trim();
+      const birthDateFilter = String(filters.birthDate ?? '').trim();
+      const parsedBirthDate = birthDateFilter ? searchBirthDate(birthDateFilter) : '';
+      if (birthDateFilter && !parsedBirthDate) {
+        throw new TypeError('Data di nascita non valida: usa GG/MM/AAAA o AAAA-MM-GG.');
+      }
+      const phone = /^[\d\s+().-]+$/.test(text) ? digits(text) : '';
+      const numberMatch = /^#?(\d+)$/.exec(trimmed);
+      const number = numberMatch ? numberMatch[1].replace(/^0+(?=\d)/, '') : '';
+      const phoneFilterText = String(filters.phone ?? '').trim();
+      if (guarantor && !householdsCheck.get()) return { patients: [], hasMore: false };
+      const statement = guarantor
+        ? (searchGuarantor ??= db.prepare(searchQuery(true)))
+        : (searchAll ??= db.prepare(searchQuery(false)));
+      const filterText = key => fold(String(filters[key] ?? '').trim());
+      const rows = statement.all({
+        term: fold(text), status, phone: phone.length >= 4 ? phone : '', birthDate: searchBirthDate(text), number,
+        offset: (page - 1) * 25,
+        fFirstName: filterText('firstName'), fLastName: filterText('lastName'),
+        fPhoneGiven: phoneFilterText ? 1 : 0, fPhone: phoneFilterText ? digits(phoneFilterText) : '',
+        fAddress: filterText('address'), fCity: filterText('city'), fPostalCode: filterText('postalCode'),
+        fReference: filterText('reference'), fEmail: filterText('email'), fBirthDate: parsedBirthDate,
+        ...(guarantor && { today: patients.today?.() ?? new Date().toISOString().slice(0, 10) }),
+      });
       return {
-        patients: rows.slice(0, 25).map(({ email, reference, archivedAt, deceasedOn, ...base }) =>
-          extended ? { ...base, email, reference, archivedAt, ...(deceasedOn && { deceasedOn }) } : base),
+        patients: rows.slice(0, 25).map(({ email, reference, archivedAt, inactive, deceasedOn, ...base }) =>
+          extended
+            ? { ...base, email, reference, archivedAt, inactive: Boolean(inactive), ...(deceasedOn && { deceasedOn }) }
+            : base),
         hasMore: rows.length > 25,
       };
     },

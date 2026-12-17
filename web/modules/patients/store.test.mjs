@@ -13,7 +13,7 @@ test('creates distinct patient IDs and retains trimmed values and defaults', t =
   const patients = openPatients(t);
   const record = patients.create({ firstName: '  Ana  ', lastName: 'Silva ' });
   assert.deepEqual(patients.get(record.id), {
-    id: record.id, firstName: 'Ana', lastName: 'Silva', birthDate: '', phone: '',
+    id: record.id, patientNumber: 1, firstName: 'Ana', lastName: 'Silva', birthDate: '', phone: '',
   });
   assert.notEqual(patients.create(record).id, record.id);
   assert.equal(patients.get('missing'), null);

@@ -66,14 +66,41 @@
               <input id="patient-query" type="search" maxlength="120">
               <button type="submit">Cerca</button>
             </div>
-            <label>Stato
-              <select id="patient-search-filter">
-                <option value="active">Attivi</option>
-                <option value="archived">Archiviati</option>
-                <option value="deceased">Deceduti</option>
-                <option value="all">Tutti</option>
-              </select>
-            </label>
+            <div class="inline-fields">
+              <label>Stato
+                <select id="patient-search-filter">
+                  <option value="active">Attivi</option>
+                  <option value="inactive">Inattivi</option>
+                  <option value="archived">Archiviati</option>
+                  <option value="deceased">Deceduti</option>
+                  <option value="all">Tutti</option>
+                </select>
+              </label>
+              <label><input id="patient-search-guarantor" type="checkbox"> Solo garanti</label>
+              <label><input id="patient-search-live" type="checkbox" checked> Aggiorna mentre scrivi</label>
+            </div>
+            <details id="patient-advanced-search">
+              <summary>Ricerca avanzata</summary>
+              <div class="fields">
+                <div class="inline-fields">
+                  <label>Cognome <input name="lastName" maxlength="60"></label>
+                  <label>Nome <input name="firstName" maxlength="60"></label>
+                </div>
+                <div class="inline-fields">
+                  <label>Telefono <input name="phone" type="tel" maxlength="40"></label>
+                  <label>E-mail <input name="email" type="email" maxlength="160"></label>
+                </div>
+                <label>Indirizzo <input name="address" maxlength="140"></label>
+                <div class="inline-fields">
+                  <label>Città <input name="city" maxlength="80"></label>
+                  <label>CAP <input name="postalCode" maxlength="20"></label>
+                </div>
+                <div class="inline-fields">
+                  <label>Numero scheda <input name="reference" maxlength="32"></label>
+                  <label>Data di nascita <input name="birthDate" type="date"></label>
+                </div>
+              </div>
+            </details>
           </form>
           <p id="patient-search-status" class="muted" role="status"></p>
           <ul id="patient-results" class="patient-results" aria-label="Risultati ricerca"></ul>
@@ -104,6 +131,7 @@
           <div class="patient-actions" id="patient-profile-actions" hidden>
             <button type="button" id="edit-patient">Modifica anagrafica</button>
             <button type="button" id="status-patient">Archivia paziente</button>
+            <button type="button" id="inactive-patient">Segna inattivo</button>
           </div>
           <div class="patient-actions" id="patient-primary" hidden>
             <button type="button" id="patient-primary-open">Apri scheda principale</button>
