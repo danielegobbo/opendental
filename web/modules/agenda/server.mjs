@@ -2779,6 +2779,54 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      if (url.pathname === '/api/agenda/planned') {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        const minDays = url.searchParams.get('minDays') || '0';
+        const providerId = url.searchParams.get('providerId') || null;
+        if (!/^\d+$/.test(minDays) || !Number.isSafeInteger(Number(minDays)) || (providerId && !recordId.test(providerId))) {
+          throw new HttpError(400, 'Controlla i filtri dei piani da prenotare.');
+        }
+        json(response, 200, { plans: store.planned({ minDays: Number(minDays), providerId }) });
+        return;
+      }
+
+      if (url.pathname === '/api/agenda/household-recall') {
+        if (method !== 'GET' && method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+        const params = url.searchParams;
+        if (method === 'GET' && !params.has('date')) {
+          const patientId = params.get('patientId');
+          const recallId = params.get('recallId');
+          if (!recordId.test(patientId) || !recordId.test(recallId)) throw new HttpError(400, 'Seleziona un richiamo valido.');
+          json(response, 200, { recalls: store.recallBooking.candidates(patientId, recallId) });
+          return;
+        }
+        const body = method === 'POST' ? await parseBody(request) : {
+          date: params.get('date'), recallId: params.get('recallId') || undefined,
+          patientIds: params.getAll('patientId'), operatoryIds: params.getAll('operatoryId'),
+          notBefore: params.has('notBefore') ? Number(params.get('notBefore')) : undefined,
+        };
+        const { patientIds, date, operatoryIds: chairs, notBefore, recallId, expectedSlots } = body;
+        const distinct = (ids, minimum) => Array.isArray(ids) && ids.length >= minimum
+          && new Set(ids).size === ids.length && ids.every(id => typeof id === 'string');
+        if (!distinct(patientIds, 2) || !patientIds.every(id => recordId.test(id)) || !distinct(chairs, 1)
+          || typeof date !== 'string' || (notBefore !== undefined && !Number.isSafeInteger(notBefore))
+          || (recallId !== undefined && (typeof recallId !== 'string' || !recordId.test(recallId)))
+          || (expectedSlots !== undefined && (!Array.isArray(expectedSlots) || expectedSlots.length !== patientIds.length
+            || expectedSlots.some(slot => !slot || !Number.isSafeInteger(slot.startMinute) || !chairs.includes(slot.operatoryId))))) {
+          throw new HttpError(400, 'Controlla pazienti, data e poltrone del nucleo.');
+        }
+        agendaDay(date, timeZone);
+        const input = { patientIds, date, operatoryIds: chairs, notBefore, recallId, expectedSlots };
+        if (method === 'GET') {
+          json(response, 200, { slots: applyInput(() => store.recallBooking.proposal(input)) });
+        } else {
+          const appointments = applyInput(() => store.recallBooking.book(input, user));
+          response.auditTarget = patientIds[0];
+          json(response, 201, { appointments });
+        }
+        return;
+      }
+
       if (url.pathname === '/api/agenda/openings' && method === 'GET') {
         const params = url.searchParams;
         const { start: from, date: firstDate } = agendaDay(params.get('from') ?? undefined, timeZone);
@@ -2909,7 +2957,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             copy = copiedAppointment(body, store, permissions);
             body = copy.body;
           }
-          const { planId } = body;
+          const { planId, recallId, recallVersion } = body;
+          if (recallId !== undefined && (typeof recallId !== 'string' || !recordId.test(recallId)
+            || !Number.isSafeInteger(recallVersion) || recallVersion < 1)) {
+            throw new HttpError(400, 'Seleziona un richiamo valido.');
+          }
           if (planId !== undefined) {
             if (!permissions.includes('workflow:write')) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
             if (typeof planId !== 'string' || !recordId.test(planId)) throw new HttpError(400, 'Identificativo del piano non valido.');
@@ -2919,9 +2971,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           if (!patient) throw new HttpError(400, 'Seleziona un paziente registrato.');
           response.auditTarget = patient.id;
           const patientName = patient.firstName + ' ' + patient.lastName;
-          const result = store.save({
+          const candidate = {
             ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body), ...appointmentDetails(body), patientId: patient.id, patientName, pattern, status: 'scheduled',
-          }, { planId, includeInsurance: permissions.includes('insurance:read') });
+          };
+          const options = { planId, includeInsurance: permissions.includes('insurance:read') };
+          const result = recallId === undefined ? store.save(candidate, options) : store.recallBooking.single(candidate, recallId, recallVersion, options);
           if (result.appointment) response.auditChanges = fieldChanges({}, result.appointment);
           json(response, 201, { ...saved(result), ...(copy && { planLinked: copy.body.planId !== undefined, planSkipped: copy.planSkipped }) });
           return;

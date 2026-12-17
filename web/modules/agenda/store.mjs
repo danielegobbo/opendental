@@ -36,6 +36,7 @@ import { attachConfirmations } from './confirmations.mjs';
 import { attachAppointmentHistory } from './history.mjs';
 import { attachAvailability, AvailabilityError } from './availability.mjs';
 import { attachConflicts } from './conflicts.mjs';
+import { attachPlannedTracker, attachRecallBooking } from './booking-queues.mjs';
 import { attachWaitlist } from './waitlist.mjs';
 import { attachTasks } from '../tasks/store.mjs';
 import { attachReminders } from './reminders.mjs';
@@ -482,7 +483,10 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       }
       const result = saveWithin({ patientId: broken.patientId, operatoryId, startMinute, providerId,
         pattern: pattern ?? broken.pattern, status: 'scheduled' }, { actor });
-      if (result.appointment) markRescheduled.run(result.appointment.id, id, version);
+      if (result.appointment) {
+        markRescheduled.run(result.appointment.id, id, version);
+        recallBooking.move(id, result.appointment.id);
+      }
       return result;
     });
   }
@@ -557,6 +561,9 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   // Interoperabilità: collegamenti a programmi terzi, interfaccia HL7 v2 e letture FHIR R4.
   const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
   const fhir = attachFhirReads(db);
+  const listByPatient = id => byPatient.all(id).map(publicAppointment);
+  const recallBooking = attachRecallBooking(db, { write, saveWithin, findOpenings, listByPatient, studio });
+  const planned = attachPlannedTracker(db);
   return { studio, appointmentRules, tasks, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production,
     requestConfirmation: (appointmentId, patientId) => write(() => {
       clearPatientRequests.run(patientId);
@@ -565,5 +572,5 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     confirmations, appointmentHistory, documents, captures, recalls, insurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
     waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
-    list, agendaList, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
+    list, agendaList, listByPatient, planned, recallBooking, get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

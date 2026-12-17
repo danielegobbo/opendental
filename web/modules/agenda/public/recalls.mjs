@@ -102,6 +102,9 @@ export function mountRecalls({ request, container, onPatient, onBook, canReadMes
                 <label for="recall-due-date">Data del richiamo
                   <input id="recall-due-date" type="date" min="2000-01-01" max="2099-12-31" required>
                 </label>
+                <label for="recall-duration">Durata (minuti)
+                  <input id="recall-duration" type="number" min="5" max="540" step="5" value="30" required>
+                </label>
                 <label for="recall-interval">Ripeti ogni (mesi)
                   <select id="recall-interval">
                     <option value="">Nessuna ripetizione</option>
@@ -546,7 +549,7 @@ export function mountRecalls({ request, container, onPatient, onBook, canReadMes
     event.preventDefault();
     mutate({
       suffix: '/recalls',
-      body: { title: recallTitle.value, dueDate: dueDate.value,
+      body: { title: recallTitle.value, dueDate: dueDate.value, duration: Number($('#recall-duration').value),
         ...(interval.value && { intervalMonths: Number(interval.value) }) },
       feedback: recallFeedback,
       message: t('Richiamo registrato.'),
