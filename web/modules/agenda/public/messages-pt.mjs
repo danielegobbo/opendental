@@ -67,6 +67,8 @@ export const portuguese = {
   'Avvisi assicurativi': 'Avisos de seguro',
   'Età fuori dai limiti della copertura.': 'Idade fora dos limites da cobertura.',
   'Limite annuale di prestazioni superato.': 'Limite anual de procedimentos ultrapassado.',
+  "Libero · {0} min": "Livre · {0} min",
+  "Mostra posti liberi": "Mostrar lugares livres",
   "Contatta": "Contactar",
   "Contatta {0}": "Contactar {0}",
   "Chiama": "Ligar",

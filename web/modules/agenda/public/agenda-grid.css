@@ -205,6 +205,30 @@
   background: color-mix(in srgb, var(--block-color) 18%, #fff);
 }
 
+/* Posti liberi del giorno: fondo leggero ed etichetta testuale; stanno sotto blocchi e visite. */
+.agenda-grid__free {
+  position: absolute;
+  inset-inline: .2rem;
+  display: flex;
+  align-items: flex-start;
+  min-height: 0;
+  overflow: hidden;
+  padding: .08rem .35rem;
+  border: 1px dashed #9bc7b4;
+  border-radius: .25rem;
+  background: #eef8f2;
+  color: #245a44;
+  font-size: .7rem;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.agenda-grid__free--action { pointer-events: auto; cursor: pointer; }
+.agenda-grid__free--action:hover { background: #dff2e7; }
+
 /* Ore di chiusura dello studio: fondo tratteggiato, senza bloccare i clic sulla traccia. */
 .agenda-grid__closed {
   position: absolute;

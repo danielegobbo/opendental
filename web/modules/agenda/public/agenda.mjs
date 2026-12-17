@@ -64,6 +64,8 @@ const monthButton = document.querySelector('#month-view');
 const monthView = document.querySelector('#agenda-month');
 const week = document.querySelector('#agenda-week');
 const agendaFilters = document.querySelector('#agenda-filters');
+const showFreeControl = document.querySelector('#agenda-show-free-field');
+const showFreeInput = document.querySelector('#agenda-show-free');
 const providerFilter = document.querySelector('#agenda-provider');
 const chairFilter = document.querySelector('#agenda-chair');
 const statusFilter = document.querySelector('#agenda-status');
@@ -142,6 +144,8 @@ let saving = false;
 let vacancy;
 let pinboard;
 let monthDays;
+let showFree = true;
+let showFreeKey = '';
 const monthFormat = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 function useStudioZone(timeZone) {
@@ -312,6 +316,7 @@ function renderAgenda() {
   const { shown, visibleWindows } = filteredAgenda(operatoryId);
   const visibleChairs = operatories.filter(chair => !operatoryId || chair.id === operatoryId);
   agendaFilters.hidden = false;
+  showFreeControl.hidden = view !== 'grid';
   presets.hidden = !allowed.has('agenda:write') || view === 'month';
   // La vista mensile riassume tutte le visite: valgono solo le poltrone scelte; la stampa resta per il giorno.
   providerFilter.disabled = view === 'month';
@@ -343,7 +348,8 @@ function renderAgenda() {
     const editable = allowed.has('agenda:write') && allowed.has('agenda:create');
     renderAgendaGrid(grid, {
       appointments: shown, operatories: visibleChairs, providers, windows: visibleWindows, appointmentTypes,
-      date: lastDate, actionsFor: appointmentActions, onAction: openDialog, openingHours,
+      date: lastDate, actionsFor: appointmentActions, onAction: openDialog, openingHours, showFree,
+      occupancyAppointments: appointments, occupancyWindows: windows,
       onMove: allowed.has('agenda:write') ? moveAppointment : undefined,
       onSlot: editable ? slot => {
         if (!selectedPatient) {
@@ -1289,6 +1295,15 @@ async function startAgenda(session) {
       statusFilter.value = saved.status;
       applyAgendaView(saved.view);
     },
+  });
+  // Preferenza locale per utente: di serie i posti liberi si mostrano.
+  showFreeKey = 'opendental-show-free:' + (session.user?.name ?? '');
+  try { showFree = localStorage.getItem(showFreeKey) !== 'false'; } catch { showFree = true; }
+  showFreeInput.checked = showFree;
+  showFreeInput.addEventListener('change', () => {
+    showFree = showFreeInput.checked;
+    try { localStorage.setItem(showFreeKey, String(showFree)); } catch { /* preferenza non salvata */ }
+    renderAgenda();
   });
   for (const field of [providerFilter, chairFilter, statusFilter]) field.addEventListener('change', renderAgenda);
   clearFilters.addEventListener('click', () => {
