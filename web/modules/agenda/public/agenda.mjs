@@ -6,6 +6,7 @@ import { createPinboard } from './agenda-pinboard.mjs';
 import { renderMonth } from './agenda-month.mjs';
 import { renderProduction } from './agenda-production.mjs';
 import { mountAgendaContact, mountAppointmentCommunications, telHref } from './agenda-contact.mjs';
+import { mountAgendaTasks } from './agenda-tasks.mjs';
 import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
 import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
 import { mountAgendaConflicts } from './agenda-conflicts.mjs';
@@ -201,7 +202,11 @@ function addRowAction(container, label, mode, appointment) {
 function appointmentActions(appointment) {
   const history = [t('Storico'), 'history'];
   const actions = [];
-  if (appointment.status === 'completed') return [history];
+  const taskActions = appointment.patientId ? [
+    ...allowed.has('tasks:read') ? [[t('Attività collegate'), 'tasks']] : [],
+    ...allowed.has('tasks:write') ? [[t('Invia all’elenco attività'), 'task-new']] : [],
+  ] : [];
+  if (appointment.status === 'completed') return [...taskActions, history];
   if (appointment.unscheduled && allowed.has('agenda:write') && allowed.has('agenda:create')) actions.push([t('Riprogramma'), 'reschedule']);
   if (appointment.status === 'scheduled') {
     actions.push([t('Conferma'), 'confirmation']);
@@ -220,6 +225,8 @@ function appointmentActions(appointment) {
       actions.push([t('Aggiungi alla lista d’attesa'), 'waitlist'], [t('Promemoria'), 'reminder']);
     }
   }
+  // Elenco attività (C06, E19): anche per le visite completate o annullate.
+  actions.push(...taskActions);
   if (pinboard && appointment.patientId) actions.push([t('Copia nel pinboard'), 'pinboard']);
   if (appointment.patientId && appointment.status === 'scheduled') {
     actions.push([t('Foglio di percorso'), 'route-sheet']);
@@ -495,6 +502,10 @@ function openDialog(mode, appointment, slot, plan) {
   if (mode === 'waitlist') return planning.addWaitlist(appointment);
   if (mode === 'reminder') return planning.openReminder(appointment);
   if (mode === 'contact') return contact.open(appointment);
+  if (mode === 'tasks' || mode === 'task-new') {
+    return tasks.open({ appointmentId: appointment.id, patientName: appointment.patientName,
+      title: t('Contattare {0}', appointment.patientName) }, { create: mode === 'task-new' });
+  }
   if (mode === 'alternatives') return planning.openSearch(dayOf(appointment.startMinute), undefined, appointment);
   if (mode === 'create' && (!selectedPatient || selectedPatient.archivedAt)) {
     showMessage(feedback, t(selectedPatient ? 'Riattiva il paziente prima di prenotare.' : 'Seleziona un paziente per prenotare.'), true);
@@ -877,6 +888,22 @@ function moveDay(days) {
 }
 
 const stalePatientModules = new Set();
+const tasksButton = document.querySelector('#tasks-open');
+const showTaskCounts = counts => {
+  tasksButton.textContent = counts.open ? t('Attività ({0})', counts.open) : t('Attività');
+  tasksButton.classList.toggle('has-due', counts.due > 0);
+  tasksButton.setAttribute('aria-label', counts.due ? t('Attività: {0} da fare, {1} scadute o in scadenza oggi', counts.open, counts.due)
+    : t('Attività: {0} da fare', counts.open));
+};
+const tasks = mountAgendaTasks({
+  container: document.querySelector('#agenda-tasks'), request, can: permission => allowed.has(permission), onCounts: showTaskCounts,
+  onOpenDay(minute) {
+    view = 'grid';
+    showModule('agenda');
+    loadAgenda(localDate(minute));
+  },
+});
+tasksButton.addEventListener('click', () => tasks.open());
 const contact = mountAgendaContact({
   container: document.querySelector('#agenda-contact'), request, can: permission => allowed.has(permission),
   onSent: () => loadAgenda(lastDate),
@@ -1177,6 +1204,8 @@ async function startAgenda(session) {
   document.querySelector('#patient-panel').hidden = !allowed.has('patients:read');
   document.querySelector('#new-patient').hidden = !allowed.has('patients:write');
   createButton.hidden = !allowed.has('agenda:write') || !allowed.has('agenda:create');
+  tasksButton.hidden = !allowed.has('tasks:read');
+  if (allowed.has('tasks:read')) request('/api/tasks?status=open').then(data => showTaskCounts(data.counts)).catch(() => {});
   const available = [];
   for (const [name, module] of Object.entries(modules)) {
     const canOpen = allowed.has(name + ':read');

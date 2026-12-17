@@ -397,3 +397,13 @@ dialog .feedback { margin-top: .8rem; }
 .row-menu summary { cursor: pointer; font-weight: 600; padding: .25rem .5rem; }
 .row-menu[open] { display: block; margin: .25rem 0 .5rem; }
 .row-menu button { margin: .2rem .3rem .2rem 0; min-height: 2.2rem; }
+
+/* Elenco attività (C06, E19). */
+.agenda-tasks { inline-size: min(42rem, 100% - 2rem); }
+.agenda-tasks textarea { font: inherit; inline-size: 100%; }
+.agenda-tasks__list { margin: .5rem 0 0; padding-inline-start: 1.2rem; }
+.agenda-tasks__list li { margin-block: .5rem; }
+.agenda-tasks__list li p { margin: .2rem 0; }
+.agenda-tasks__list button { margin: .25rem .4rem 0 0; min-height: 2.2rem; }
+.agenda-tasks__late > span { color: #9b2c1f; font-weight: 600; }
+#tasks-open.has-due { border-color: #c0573f; }

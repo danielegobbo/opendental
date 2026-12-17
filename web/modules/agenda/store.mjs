@@ -37,6 +37,7 @@ import { attachAppointmentHistory } from './history.mjs';
 import { attachAvailability, AvailabilityError } from './availability.mjs';
 import { attachConflicts } from './conflicts.mjs';
 import { attachWaitlist } from './waitlist.mjs';
+import { attachTasks } from '../tasks/store.mjs';
 import { attachReminders } from './reminders.mjs';
 import { attachArrivals } from './arrivals.mjs';
 import { attachSavedViews } from './saved-views.mjs';
@@ -153,6 +154,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const laboratory = attachLaboratory(db, write);
   const availability = attachAvailability(db, write);
   const waitlist = attachWaitlist(db, write);
+  const tasks = attachTasks(db, write);
   const savedViews = attachSavedViews(db, write);
 
   const reports = attachReportStore(db);
@@ -555,7 +557,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   // Interoperabilità: collegamenti a programmi terzi, interfaccia HL7 v2 e letture FHIR R4.
   const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
   const fhir = attachFhirReads(db);
-  return { studio, appointmentRules, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production,
+  return { studio, appointmentRules, tasks, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production,
     requestConfirmation: (appointmentId, patientId) => write(() => {
       clearPatientRequests.run(patientId);
       insertConfirmationRequest.run(appointmentId, new Date().toISOString());

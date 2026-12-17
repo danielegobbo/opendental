@@ -23,6 +23,7 @@ export const permissionCatalog = [
   ['recalls', 'Richiami', [['read', 'Consultare'], ['write', 'Modificare'], ['campaign', 'Inviare campagne di richiamo']]],
   ['messages', 'Messaggi', [['read', 'Consultare'], ['write', 'Modificare'], ['send', 'Inviare messaggi ai pazienti']]],
   ['reports', 'Report', [['read', 'Consultare']]],
+  ['tasks', 'Attività', [['read', 'Consultare'], ['write', 'Creare e chiudere attività']]],
   ['exchange', 'Scambio dati', [['read', 'Consultare'], ['write', 'Importare e reinviare']]],
   ['data', 'Esportazioni', [['export', 'Esportare dati in file']]],
   ['programs', 'Programmi collegati', [['launch', 'Avviare i programmi collegati']]],
@@ -42,9 +43,9 @@ const modulePermissions = (id, excluded = []) => allPermissions.filter(permissio
 export const defaultGroups = new Map([
   // programs:launch avvia i collegamenti a programmi terzi (imaging, telecamere intraorali) con i dati del paziente.
   ['reception', { name: 'Reception', permissions: [...modulePermissions('patients', ['patients:merge']), ...modulePermissions('agenda'),
-    ...modulePermissions('recalls'), ...modulePermissions('messages'), 'programs:launch'] }],
+    ...modulePermissions('recalls'), ...modulePermissions('messages'), ...modulePermissions('tasks'), 'programs:launch'] }],
   ['clinico', { name: 'Clinico', permissions: ['patients:read', 'agenda:read', ...modulePermissions('clinical'), ...modulePermissions('treatment'),
-    ...modulePermissions('documents'), ...modulePermissions('workflow'), 'programs:launch'] }],
+    ...modulePermissions('documents'), ...modulePermissions('workflow'), ...modulePermissions('tasks'), 'programs:launch'] }],
   ['contabilita', { name: 'Contabilità', permissions: ['patients:read', ...modulePermissions('account'), ...modulePermissions('insurance'),
     'reports:read', 'data:export'] }],
   // L'unione delle schede sposta dati clinici e contabili: permesso distinto, come in Open Dental.
@@ -108,6 +109,7 @@ const resourceRules = [
   [/^\/api\/insurance\/(?:claims|remittance|carriers|plans|tariffs)$/, 'insurance'],
   [new RegExp(patient + '/insurance(?:/estimate|/coordinated-estimate|/claims(?:/' + id + ')?|/' + id + ')?$'), 'insurance'],
   [/^\/api\/reports(?:\.csv)?$/, 'reports'],
+  [new RegExp('^/api/tasks(?:/' + id + ')?$'), 'tasks'],
   [/^\/api\/agenda\/production$/, 'reports'],
   // Report personalizzati: eseguire e salvare definizioni richiede la lettura dei report; i dati restano soggetti ai permessi dei moduli.
   [new RegExp('^/api/reports/builder(?:/run(?:[.]csv)?|/' + id + '(?:/duplicate)?)?$'), 'reports', 'read'],

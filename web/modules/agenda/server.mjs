@@ -8,6 +8,7 @@ import { AccountPriceChangedError, ProcedureCatalogError } from '../account/stor
 import { AllocationError } from '../account/allocations.mjs';
 import { AccountEntryError } from '../account/store.mjs';
 import { StudioError } from '../studio/store.mjs';
+import { TaskError } from '../tasks/store.mjs';
 import { DefinitionError } from '../studio/definitions.mjs';
 import { renderTemplate, templatePlaceholders, TemplateError } from '../recalls/templates.mjs';
 import { MountError } from '../documents/mounts.mjs';
@@ -82,6 +83,7 @@ const staticFiles = new Map([
   ['/agenda-month.mjs', ['agenda-month.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-production.mjs', ['agenda-production.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-contact.mjs', ['agenda-contact.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-tasks.mjs', ['agenda-tasks.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-confirmations.mjs', ['agenda-confirmations.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-conflicts.mjs', ['agenda-conflicts.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-availability.mjs', ['agenda-availability.mjs', 'text/javascript; charset=utf-8']],
@@ -2810,6 +2812,34 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      // Elenco attività (C06, E19): elenco filtrato, creazione e chiusura con controllo di versione.
+      const taskMatch = /^\/api\/tasks(?:\/([0-9a-f-]{36}))?$/.exec(url.pathname);
+      if (taskMatch) {
+        const actor = user?.name ?? 'Demo locale';
+        const [, taskId] = taskMatch;
+        if (taskId) {
+          if (method !== 'PATCH') throw new HttpError(405, 'Metodo non supportato.');
+          const task = store.tasks.update(taskId, await parseBody(request), actor);
+          response.auditTarget = task.patientId ?? taskId;
+          json(response, 200, { task });
+          return;
+        }
+        if (method === 'POST') {
+          const task = store.tasks.create(await parseBody(request), actor);
+          response.auditTarget = task.patientId ?? task.id;
+          json(response, 201, { task });
+          return;
+        }
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        const status = url.searchParams.get('status') ?? 'open';
+        const filter = name => url.searchParams.get(name) || null;
+        json(response, 200, {
+          tasks: store.tasks.list({ status: status === 'all' ? null : status, patientId: filter('patientId'), appointmentId: filter('appointmentId') }),
+          counts: store.tasks.counts(studioToday(timeZone)),
+        });
+        return;
+      }
+
       // Produzione del giorno: programmata, eseguita e obiettivo per operatore (permesso Report).
       if (url.pathname === '/api/agenda/production') {
         if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
@@ -3057,7 +3087,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
-        || error instanceof ClinicalProcedureError) {
+        || error instanceof ClinicalProcedureError || error instanceof TaskError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);

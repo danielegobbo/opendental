@@ -7,6 +7,8 @@ const entries = [
   ['patients-merge', 'Unione pazienti', 'Unione di due schede dello stesso paziente.', ['patients:merge']],
   ['appointments-view', 'Consultazione agenda', 'Lettura dell’agenda, delle conferme e della lista d’attesa.', ['agenda:read']],
   ['appointments-edit', 'Modifica appuntamenti', 'Creazione, spostamento, disdetta ed eliminazione degli appuntamenti, richieste di prenotazione online.', ['agenda:*', 'booking:*']],
+  ['tasks-view', 'Consultazione attività', 'Lettura dell’elenco attività e delle attività collegate alle visite.', ['tasks:read']],
+  ['tasks-edit', 'Modifica attività', 'Creazione, modifica, chiusura e riapertura delle attività.', ['tasks:*']],
   ['visits-view', 'Consultazione prestazioni della visita', 'Lettura del piano e delle prestazioni collegate a un appuntamento.', ['workflow:read']],
   ['visits-edit', 'Completamento visite', 'Collegamento dei piani agli appuntamenti e registrazione delle prestazioni eseguite.', ['workflow:*']],
   ['clinical-view', 'Consultazione cartella clinica', 'Lettura di odontogramma, prestazioni, note, parodontologia, prescrizioni e laboratorio.', ['clinical:read']],
