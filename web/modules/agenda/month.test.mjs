@@ -35,10 +35,10 @@ test('the month summary counts visits and free minutes per chair inside the open
   });
   assert.equal(days.length, 31);
   const day = date => days.find(item => item.date === date);
-  // Visite sovrapposte contate una volta nei minuti occupati; disdetta esclusa; blocco non prenotabile sottratto, informativo no.
+  // Visite sovrapposte contate una volta nei minuti occupati; disdetta e completata escluse; blocco non prenotabile sottratto, informativo no.
   assert.deepEqual(day('2027-03-10'), { date: '2027-03-10', closed: false, chairs: [
     { operatoryId: 'chair-a', appointments: 2, freeMinutes: 600 - 60 - 60 },
-    { operatoryId: 'chair-b', appointments: 1, freeMinutes: 600 - 60 },
+    { operatoryId: 'chair-b', appointments: 0, freeMinutes: 600 },
   ] });
   assert.deepEqual(day('2027-03-14'), { date: '2027-03-14', closed: true, chairs: [
     { operatoryId: 'chair-a', appointments: 1, freeMinutes: 0 }, { operatoryId: 'chair-b', appointments: 0, freeMinutes: 0 },

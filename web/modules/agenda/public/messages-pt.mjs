@@ -1,4 +1,6 @@
 export const portuguese = {
+  "Libero · {0} min": "Livre · {0} min",
+  "Mostra posti liberi": "Mostrar lugares livres",
   "Contatta": "Contactar",
   "Contatta {0}": "Contactar {0}",
   "Chiama": "Ligar",

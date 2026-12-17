@@ -5,6 +5,7 @@ import { availabilityLabel } from './agenda-availability.mjs';
 import { arrivalLabel } from './agenda-planning.mjs';
 import { labBadgeText, labIsLate, labPopoverText } from './agenda-lab.mjs';
 import { canMove, enableMoving } from './agenda-grid-move.mjs';
+import { chairDaySummary } from './agenda-free.mjs';
 import { dayRange, localMinuteOfDay, studioTimeZone, zonedFormat, zonedMinute } from './studio-zone.mjs';
 
 const minutesPerDay = 24 * 60;
@@ -239,6 +240,7 @@ function closedRanges(openingHours, date) {
 
 export function renderAgendaGrid(container, {
   appointments, operatories, providers = [], windows = [], appointmentTypes = [], date, actionsFor, onAction, onSlot, onMove, openingHours,
+  showFree = true, occupancyAppointments = appointments, occupancyWindows = windows,
 }) {
   const oldViewport = container.querySelector('.agenda-grid__viewport');
   const keepScroll = oldViewport?.dataset.date === date;
@@ -310,6 +312,26 @@ export function renderAgendaGrid(container, {
       shade.style.height = Math.max(wallPosition(zonedMinute(date, end), day) * pixelsPerMinute - top, 0) + 'px';
       shade.title = t('Studio chiuso');
       track.append(shade);
+    }
+    if (showFree) {
+      // Posti liberi di almeno 30 minuti dentro l'orario di apertura, con le regole condivise della vista Mese.
+      // Sono aggiunti prima di blocchi e visite: restano sotto le schede e non ne intercettano il trascinamento.
+      const free = chairDaySummary({
+        date, operatoryId: id, appointments: occupancyAppointments, windows: occupancyWindows, openingHours, minimumFreeMinutes: 30,
+      });
+      for (const [start, end] of free.freeRanges) {
+        const label = t('Libero · {0} min', end - start);
+        const clickable = Boolean(onSlot && !inactive);
+        const slot = element(clickable ? 'button' : 'span',
+          'agenda-grid__free' + (clickable ? ' agenda-grid__free--action' : ''), label);
+        if (clickable) {
+          slot.type = 'button';
+          slot.addEventListener('click', () => onSlot({ operatoryId: id, startMinute: start }));
+        }
+        slot.style.top = wallPosition(start, day) * pixelsPerMinute + 'px';
+        slot.style.height = Math.max(wallPosition(end, day) * pixelsPerMinute - wallPosition(start, day) * pixelsPerMinute, 0) + 'px';
+        track.append(slot);
+      }
     }
     for (const window of windows.filter(window => window.kind === 'block' && window.operatoryId === id)) {
       const top = wallPosition(window.startMinute, day) * pixelsPerMinute;
