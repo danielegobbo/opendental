@@ -3,8 +3,8 @@ import { clockMinute, zonedMinute } from './studio-zone.mjs';
 
 // Pinboard dell'Agenda: appuntamenti da posare, temporanei come nel desktop. Il contenuto resta nella scheda
 // del browser (sessionStorage) ed è separato per utente; si svuota chiudendo la scheda.
-// Due tipi di voce: «copy», copia della struttura di un appuntamento (nuova visita), e «reschedule»,
-// visita disdetta da riprogrammare. Si posano scegliendo poltrona, data e ora o trascinandole sulla griglia.
+// Tre tipi di voce: «copy», copia della struttura di un appuntamento (nuova visita), «reschedule»,
+// visita disdetta da riprogrammare, e «planned», visita pianificata senza orario. Si posano scegliendo poltrona, data e ora o trascinandole sulla griglia.
 
 const maximumItems = 20;
 const dragThreshold = 4;
@@ -49,7 +49,8 @@ export function createPinboard({ section, storageKey, chairs, currentDate, slotA
   }
 
   function describe(item) {
-    return (item.kind === 'copy' ? t('Copia') : t('Da riprogrammare')) + ' · ' + t('{0} min', item.minutes);
+    const kind = { copy: 'Copia', reschedule: 'Da riprogrammare', planned: 'Pianificata' }[item.kind];
+    return t(kind) + ' · ' + t('{0} min', item.minutes);
   }
 
   async function place(item, slot, focusAfter) {

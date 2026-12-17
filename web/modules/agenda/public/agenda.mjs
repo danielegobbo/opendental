@@ -111,6 +111,7 @@ const colorInput = document.querySelector('#appointment-color');
 const appointmentZone = document.querySelector('#appointment-zone');
 const submit = document.querySelector('#save-appointment');
 const close = document.querySelector('#close-dialog');
+const savePlanned = document.querySelector('#save-planned');
 
 const minuteMs = 60_000;
 // Le date di calendario restano stringhe AAAA-MM-GG; gli istanti si mostrano nel fuso dello studio.
@@ -482,6 +483,9 @@ async function placePinned(item, { operatoryId, startMinute, date: day }) {
   try {
     result = item.kind === 'copy'
       ? await request('/api/agenda', { method: 'POST', body: { copyOf: item.appointmentId, operatoryId, startMinute } })
+      : item.kind === 'planned'
+      ? await request('/api/agenda', { method: 'POST', body: {
+        plannedVisitId: item.appointmentId, plannedVersion: item.version, operatoryId, startMinute } })
       : await request('/api/agenda/' + encodeURIComponent(item.appointmentId) + '/reschedule', {
         method: 'POST', body: { version: item.version, operatoryId, startMinute, pattern: item.pattern } });
   } catch (error) {
@@ -492,6 +496,8 @@ async function placePinned(item, { operatoryId, startMinute, date: day }) {
   if (await loadAgenda(day)) {
     showMessage(feedback, item.kind === 'copy'
       ? t('Copia posata in agenda.') + (result.planSkipped ? ' ' + t('Il piano di cura resta collegato alla visita di origine.') : '')
+      : item.kind === 'planned'
+      ? t('Visita pianificata prenotata.') + (result.planSkipped ? ' ' + t('Il piano di cura è già collegato a un’altra visita aperta.') : '')
       : t('Visita riprogrammata.'));
   }
   return true;
@@ -537,6 +543,8 @@ function openDialog(mode, appointment, slot, plan) {
   if (plan) formContext.textContent += ' · ' + t('Piano di cura: {0}', plan.title);
   submit.textContent = labels.button;
   submit.hidden = mode === 'history';
+  // Visita pianificata (E01): solo una nuova visita senza richiamo né lista d'attesa, con il pinboard disponibile.
+  savePlanned.hidden = !(mode === 'create' && pinboard && !slot?.waitlistId && allowed.has('agenda:create'));
   appointmentHistory.show(appointment?.id, mode === 'history');
   appointmentCommunications.show(mode === 'create' ? null : appointment);
   submit.className = mode === 'delete' ? 'danger' : 'primary';
@@ -756,7 +764,59 @@ const plannedFeedback = document.querySelector('#planned-feedback');
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 let plannedSearch = 0;
 
+// Visite pianificate senza orario (E01): nel pinboard per posarle in agenda, oppure tolte dall'elenco.
+const plannedVisitsSection = document.querySelector('#planned-visits');
+const plannedVisitsList = document.querySelector('#planned-visits-list');
+const plannedVisitsFeedback = document.querySelector('#planned-visits-feedback');
+
+async function loadPlannedVisits() {
+  plannedVisitsList.replaceChildren();
+  plannedVisitsFeedback.textContent = t('Caricamento…');
+  try {
+    const { visits } = await request('/api/agenda/planned-visits');
+    plannedVisitsFeedback.textContent = visits.length ? '' : t('Nessuna visita pianificata.');
+    plannedVisitsList.replaceChildren(...visits.map(visit => {
+      const row = document.createElement('li');
+      const summary = document.createElement('p');
+      const type = appointmentTypes.find(item => item.id === visit.typeId);
+      summary.textContent = [visit.patientName, t('{0} min', visit.minutes), type && type.name, visit.planTitle && t('Piano di cura: {0}', visit.planTitle),
+        visit.note, t('Pianificata il {0}', zonedDay().format(new Date(visit.createdAt)))].filter(Boolean).join(' · ');
+      row.append(summary);
+      if (pinboard && allowed.has('agenda:create')) {
+        const pin = document.createElement('button');
+        pin.type = 'button';
+        pin.textContent = t('Nel pinboard');
+        pin.addEventListener('click', () => {
+          if (pinAppointment('planned', visit)) plannedDialog.close();
+        });
+        row.append(pin);
+      }
+      if (allowed.has('agenda:write')) {
+        const drop = document.createElement('button');
+        drop.type = 'button';
+        drop.textContent = t('Togli dall’elenco');
+        drop.addEventListener('click', async () => {
+          drop.disabled = true;
+          try {
+            await request('/api/agenda/planned-visits/' + encodeURIComponent(visit.id), { method: 'PATCH', body: { removed: true, version: visit.version } });
+            await loadPlannedVisits();
+            plannedVisitsFeedback.textContent = t('Visita pianificata tolta dall’elenco.');
+          } catch (error) {
+            drop.disabled = false;
+            plannedVisitsFeedback.textContent = error.message;
+          }
+        });
+        row.append(drop);
+      }
+      return row;
+    }));
+  } catch (error) {
+    plannedVisitsFeedback.textContent = error.message;
+  }
+}
+
 async function loadPlanned() {
+  if (!allowed.has('treatment:read')) return;
   const search = ++plannedSearch;
   plannedResults.replaceChildren();
   plannedFeedback.textContent = t('Caricamento…');
@@ -815,8 +875,11 @@ async function loadPlanned() {
 plannedOpen.addEventListener('click', () => {
   plannedFilters.elements.providerId.replaceChildren(new Option(t('Qualsiasi operatore'), ''),
     ...providers.map(person => new Option(person.name, person.id)));
+  plannedFilters.hidden = !allowed.has('treatment:read');
+  plannedVisitsSection.hidden = false;
   plannedDialog.showModal();
   loadPlanned();
+  loadPlannedVisits();
 });
 plannedFilters.addEventListener('submit', event => { event.preventDefault(); loadPlanned(); });
 
@@ -921,6 +984,7 @@ async function bookFromRecall(recall) {
   openDialog('create', undefined, { startMinute: zonedMinute(day, 9 * 60), duration: recall.duration ?? 30, ...(chair && { operatoryId: chair }) });
   const booking = edit;
   booking.recall = recall;
+  savePlanned.hidden = true;
   formContext.textContent += ' · ' + t('Richiamo: {0}', t(recall.title));
   const query = new URLSearchParams({ patientId: recall.patientId, recallId: recall.id });
   try {
@@ -1025,6 +1089,40 @@ async function saveAppointment(event) {
     releasedSlot.hidden = false;
   }
 }
+
+// Salva la struttura della visita senza giorno né ora: tipo, durata, tempi dell'assistente, nota, operatori e indicatori.
+savePlanned.addEventListener('click', async () => {
+  if (saving || edit?.mode !== 'create' || edit.recall) return;
+  const { patient, plan } = edit;
+  const pattern = buildPattern();
+  if (pattern === null) {
+    showMessage(formFeedback, t('Il tempo dell’assistente deve lasciare almeno 5 minuti all’operatore.'), true);
+    return;
+  }
+  const fields = {
+    providerId: providerSelect.value || null, hygienistId: hygienistSelect.value || null, assistantId: assistantSelect.value || null,
+    isHygiene: hygieneFlag.checked, isNewPatient: newPatientFlag.checked, color: ownColor.checked ? colorInput.value : null,
+  };
+  const body = {
+    patientId: patient.id, pattern, ...(plan && { planId: plan.id }), ...(appointmentType.value && { typeId: appointmentType.value }),
+    ...(appointmentNote.value.trim() && { note: appointmentNote.value }),
+    ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null && value !== false)),
+  };
+  saving = true;
+  for (const button of [submit, close, savePlanned]) button.disabled = true;
+  showMessage(formFeedback, '');
+  try {
+    const { visit } = await request('/api/agenda/planned-visits', { method: 'POST', body });
+    dialog.close();
+    if (plan) stalePatientModules.add('treatment');
+    showMessage(feedback, t('Visita pianificata per {0}: portala nel pinboard da Piani da prenotare.', visit.patientName));
+  } catch (error) {
+    showMessage(formFeedback, error.message, true);
+  } finally {
+    saving = false;
+    for (const button of [submit, close, savePlanned]) button.disabled = false;
+  }
+});
 
 function releasedPart(before, after) {
   const oldStart = before.startMinute;
@@ -1388,7 +1486,7 @@ async function startAgenda(session) {
   createButton.hidden = !allowed.has('agenda:write') || !allowed.has('agenda:create');
   tasksButton.hidden = !allowed.has('tasks:read');
   if (allowed.has('tasks:read')) request('/api/tasks?status=open').then(data => showTaskCounts(data.counts)).catch(() => {});
-  plannedOpen.hidden = !allowed.has('treatment:read');
+  plannedOpen.hidden = !allowed.has('treatment:read') && !allowed.has('agenda:read');
   const available = [];
   for (const [name, module] of Object.entries(modules)) {
     const canOpen = allowed.has(name + ':read');

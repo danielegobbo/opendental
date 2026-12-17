@@ -9,6 +9,7 @@ import { AllocationError } from '../account/allocations.mjs';
 import { AccountEntryError } from '../account/store.mjs';
 import { StudioError } from '../studio/store.mjs';
 import { TaskError } from '../tasks/store.mjs';
+import { PlannedVisitError, plannedFields } from './planned-visits.mjs';
 import { DefinitionError } from '../studio/definitions.mjs';
 import { renderTemplate, templatePlaceholders, TemplateError } from '../recalls/templates.mjs';
 import { MountError } from '../documents/mounts.mjs';
@@ -451,6 +452,52 @@ function copiedAppointment(body, store, permissions) {
     else planSkipped = true;
   }
   return { body: copied, planSkipped };
+}
+
+// Visita pianificata (E01): stessi campi di un nuovo appuntamento, senza giorno, ora e poltrona.
+function plannedVisitFields(body, store) {
+  const allowed = new Set(['patientId', 'planId', ...plannedFields]);
+  if (Object.keys(body).some(key => !allowed.has(key))) throw new HttpError(400, 'Dati della visita pianificata non validi.');
+  const patient = typeof body.patientId === 'string' && store.patients.get(body.patientId);
+  if (!patient) throw new HttpError(400, 'Seleziona un paziente registrato.');
+  if (body.planId !== undefined && (typeof body.planId !== 'string' || !recordId.test(body.planId))) {
+    throw new HttpError(400, 'Identificativo del piano non valido.');
+  }
+  const { providerId = null } = body;
+  if (providerId !== null && (typeof providerId !== 'string' || !recordId.test(providerId))) throw new HttpError(400, 'Operatore non disponibile.');
+  const details = appointmentDetails(body);
+  delete details.timeLocked;
+  delete details.requestedArrival;
+  if (Object.hasOwn(body, 'timeLocked') || Object.hasOwn(body, 'requestedArrival')) {
+    throw new HttpError(400, 'Orario bloccato e arrivo richiesto si indicano alla prenotazione.');
+  }
+  return { patientId: patient.id, planId: body.planId ?? null, fields: {
+    pattern: visitPattern(body.pattern), ...appointmentType(body, store.studio), ...appointmentNote(body), providerId, ...details,
+  } };
+}
+
+// Prenotazione di una visita pianificata dal pinboard: poltrona e ora dalla richiesta, il resto dalla pianificata.
+// Il piano di cura la segue solo se è ancora libero e l'utente può collegarlo.
+function plannedAppointment(body, store, permissions) {
+  const { plannedVisitId, plannedVersion } = body;
+  if (typeof plannedVisitId !== 'string' || !recordId.test(plannedVisitId) || !Number.isSafeInteger(plannedVersion) || plannedVersion < 1) {
+    throw new HttpError(400, 'Visita pianificata non valida.');
+  }
+  if (Object.keys(body).some(key => !['plannedVisitId', 'plannedVersion', 'operatoryId', 'startMinute'].includes(key))) {
+    throw new HttpError(400, 'La prenotazione indica solo poltrona e ora: il resto viene dalla visita pianificata.');
+  }
+  const planned = store.plannedVisits.get(plannedVisitId);
+  if (!planned) throw new HttpError(404, 'Visita pianificata non trovata.');
+  const built = { patientId: planned.patientId, operatoryId: body.operatoryId, startMinute: body.startMinute };
+  for (const field of plannedFields) if (planned[field] !== undefined) built[field] = planned[field];
+  if (built.typeId && !store.studio.appointmentTypes.get(built.typeId)?.active) delete built.typeId;
+  let planSkipped = false;
+  if (planned.planId) {
+    const free = permissions.includes('workflow:write') && store.workflow.bookablePlanIds(planned.patientId).includes(planned.planId);
+    if (free) built.planId = planned.planId;
+    else planSkipped = true;
+  }
+  return { body: built, planSkipped, plannedVisitId, plannedVersion };
 }
 
 function versionFrom(body) {
@@ -2779,6 +2826,36 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      if (url.pathname === '/api/agenda/planned-visits') {
+        if (method === 'GET') {
+          const patientId = url.searchParams.get('patientId');
+          if (patientId !== null && !recordId.test(patientId)) throw new HttpError(400, 'Paziente non valido.');
+          json(response, 200, { visits: store.plannedVisits.list({ patientId }) });
+          return;
+        }
+        if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+        const body = await parseBody(request);
+        const input = plannedVisitFields(body, store);
+        if (input.planId !== null && !permissions.includes('workflow:write')) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        response.auditTarget = input.patientId;
+        json(response, 201, { visit: store.plannedVisits.create(input, user?.name ?? 'Demo locale') });
+        return;
+      }
+
+      const plannedVisitMatch = new RegExp('^/api/agenda/planned-visits/(' + uuid + ')$').exec(url.pathname);
+      if (plannedVisitMatch) {
+        if (method !== 'PATCH') throw new HttpError(405, 'Metodo non supportato.');
+        const body = await parseBody(request);
+        if (body.removed !== true || Object.keys(body).some(key => !['removed', 'version'].includes(key))) {
+          throw new HttpError(400, 'Si può solo togliere una visita pianificata.');
+        }
+        if (!Number.isSafeInteger(body.version) || body.version < 1) throw new HttpError(400, 'Versione della visita pianificata non valida.');
+        const visit = store.plannedVisits.remove(plannedVisitMatch[1], body.version);
+        response.auditTarget = visit.patientId;
+        json(response, 200, { visit });
+        return;
+      }
+
       if (url.pathname === '/api/agenda/planned') {
         if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
         const minDays = url.searchParams.get('minDays') || '0';
@@ -2957,6 +3034,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             copy = copiedAppointment(body, store, permissions);
             body = copy.body;
           }
+          let planned;
+          if (Object.hasOwn(body, 'plannedVisitId')) {
+            planned = plannedAppointment(body, store, permissions);
+            body = planned.body;
+          }
           const { planId, recallId, recallVersion } = body;
           if (recallId !== undefined && (typeof recallId !== 'string' || !recordId.test(recallId)
             || !Number.isSafeInteger(recallVersion) || recallVersion < 1)) {
@@ -2975,9 +3057,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body), ...appointmentDetails(body), patientId: patient.id, patientName, pattern, status: 'scheduled',
           };
           const options = { planId, includeInsurance: permissions.includes('insurance:read') };
-          const result = recallId === undefined ? store.save(candidate, options) : store.recallBooking.single(candidate, recallId, recallVersion, options);
+          const result = planned ? store.plannedVisits.schedule(candidate, planned.plannedVisitId, planned.plannedVersion, options)
+            : recallId === undefined ? store.save(candidate, options) : store.recallBooking.single(candidate, recallId, recallVersion, options);
           if (result.appointment) response.auditChanges = fieldChanges({}, result.appointment);
-          json(response, 201, { ...saved(result), ...(copy && { planLinked: copy.body.planId !== undefined, planSkipped: copy.planSkipped }) });
+          const origin = copy ?? planned;
+          json(response, 201, { ...saved(result), ...(origin && { planLinked: origin.body.planId !== undefined, planSkipped: origin.planSkipped }) });
           return;
         }
         throw new HttpError(405, 'Metodo non supportato.');
@@ -3142,7 +3226,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
-        || error instanceof ClinicalProcedureError || error instanceof TaskError) {
+        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof PlannedVisitError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);
