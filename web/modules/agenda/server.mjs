@@ -77,6 +77,7 @@ const staticFiles = new Map([
   ['/agenda.mjs', ['agenda.mjs', 'text/javascript; charset=utf-8']],
   ['/definitions.mjs', ['definitions.mjs', 'text/javascript; charset=utf-8']],
   ['/studio-tables.mjs', ['studio-tables.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-settings-table.mjs', ['agenda-settings-table.mjs', 'text/javascript; charset=utf-8']],
   ['/appointment-history.mjs', ['appointment-history.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-grid.mjs', ['agenda-grid.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-free.mjs', ['agenda-free.mjs', 'text/javascript; charset=utf-8']],
@@ -808,7 +809,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const timing = auth?.timing?.(request);
         json(response, 200, {
           mode,
-          user: { name: user?.name ?? translate(language, 'Demo locale'), roles: user?.roles ?? [],
+          user: { id: user?.sub ?? 'demo', name: user?.name ?? translate(language, 'Demo locale'), roles: user?.roles ?? [],
             ...(access?.providerId && { providerId: access.providerId }) },
           permissions, limits,
           ...(localAuth?.profile && user && { profile: true }),
@@ -1075,13 +1076,23 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
-      const studioTable = /^\/api\/tables\/(operatories|providers|appointment-types|appointment-fields|appointment-rules|studio|studio-profile)$/.exec(url.pathname);
+      if (url.pathname === '/api/agenda/configuration') {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        json(response, 200, {
+          studioViews: store.studio.agendaViews.list(),
+          personalViews: store.savedViews.list(user?.sub ?? 'demo'),
+          preferences: store.studio.agendaPreferences.get(),
+        });
+        return;
+      }
+      const studioTable = /^\/api\/tables\/(agenda-views|agenda-preferences|operatories|providers|appointment-types|appointment-fields|appointment-rules|studio|studio-profile)$/.exec(url.pathname);
       if (studioTable) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
         const [, table] = studioTable;
         if (method === 'PUT') {
           const body = await parseBody(request);
-          const tableReader = { studio: () => store.studio.settings.get(), 'studio-profile': () => store.studio.profile.get() }[table];
+          const tableReader = { studio: () => store.studio.settings.get(), 'studio-profile': () => store.studio.profile.get(),
+            'agenda-preferences': store.studio.agendaPreferences.get }[table];
           const before = tableReader?.();
           if (table === 'operatories') {
             recorded(() => store.studio.operatories.list({ includeInactive: true }), () => store.studio.operatories.save(body));
@@ -1099,6 +1110,10 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           else if (table === 'appointment-rules') {
             recorded(store.appointmentRules.list, () => store.appointmentRules.save(body));
           }
+          else if (table === 'agenda-views') {
+            recorded(() => store.studio.agendaViews.list({ includeInactive: true }), () => store.studio.agendaViews.save(body));
+          }
+          else if (table === 'agenda-preferences') applyInput(() => store.studio.agendaPreferences.save(body));
           else if (table === 'studio-profile') applyInput(() => store.studio.profile.save(body));
           else applyInput(() => store.studio.settings.save(body, { today: studioToday(timeZone) }));
           if (tableReader) response.auditChanges = fieldChanges(before, tableReader());
@@ -1111,6 +1126,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         else if (table === 'appointment-types') json(response, 200, { appointmentTypes: store.studio.appointmentTypes.list({ includeInactive: true }) });
         else if (table === 'appointment-fields') json(response, 200, { appointmentFields: store.studio.appointmentFields.list({ includeInactive: true }) });
         else if (table === 'appointment-rules') json(response, 200, { appointmentRules: store.appointmentRules.list() });
+        else if (table === 'agenda-views') json(response, 200, { studioViews: store.studio.agendaViews.list({ includeInactive: true }) });
+        else if (table === 'agenda-preferences') json(response, 200, { preferences: store.studio.agendaPreferences.get() });
         else if (table === 'studio-profile') json(response, 200, { profile: store.studio.profile.get() });
         else json(response, 200, { settings: store.studio.settings.get(), ...conflictCount });
         return;

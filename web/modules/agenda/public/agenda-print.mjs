@@ -1,5 +1,5 @@
 import { locale, t } from './i18n.mjs';
-import { appointmentStatusLabel, trackAppointments, wallPosition } from './agenda-grid.mjs';
+import { appointmentStatusLabel, cardBadges, trackAppointments, wallPosition } from './agenda-grid.mjs';
 import { labBadgeText, labIsLate } from './agenda-lab.mjs';
 import { customFieldEntries } from './agenda-custom-fields.mjs';
 import { dayRange, timeOfDay, zonedFormat, zonedMinute } from './studio-zone.mjs';
@@ -11,6 +11,7 @@ const pixelsPerMinute = 1.2;
 // `from` e `to` sono minuti dell'orologio locale (0–1440). Le visite annullate non occupano la poltrona e non si stampano.
 export function agendaPrintModel({
   appointments, operatories, providers = [], windows = [], appointmentTypes = [], appointmentFields = [], date, operatoryIds, from, to, note = false, phone = false,
+  cardFields, completedColor,
 }) {
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > minutesPerDay || to <= from) {
     throw new Error(t('Scegli una fascia oraria valida.'));
@@ -23,6 +24,7 @@ export function agendaPrintModel({
   const people = new Map(providers.map(person => [person.id, person.name]));
   const colors = new Map(providers.map(person => [person.id, person.color]));
   const span = to - from;
+  const has = field => !cardFields || cardFields.includes(field);
   // Posizione in minuti dall'inizio della fascia, limitata alla fascia.
   const clip = minute => Math.min(Math.max(wallPosition(minute, day), from), to) - from;
   const rangeStart = zonedMinute(date, from);
@@ -39,13 +41,16 @@ export function agendaPrintModel({
         return {
           id: appointment.id, top: clip(start), height: Math.max(clip(end) - clip(start), 5), lane, lanes,
           time: timeOfDay(wallPosition(start, day)) + '–' + timeOfDay(wallPosition(end, day)),
-          patient: appointment.patientName ?? '', type: type?.name ?? '', color: appointment.color ?? type?.color ?? colors.get(appointment.providerId) ?? '',
-          provider: people.get(appointment.providerId) ?? '',
+          patient: has('patient') ? appointment.patientName ?? '' : '', type: has('type') ? type?.name ?? '' : '',
+          color: (appointment.status === 'completed' ? completedColor : null) ?? appointment.color ?? type?.color ?? colors.get(appointment.providerId) ?? '',
+          provider: has('provider') ? people.get(appointment.providerId) ?? '' : '',
           status: appointment.status === 'scheduled' ? '' : appointmentStatusLabel(appointment.status, appointment.brokenKind),
-          ...(appointment.lab && { labBadge: labBadgeText(appointment.lab, appointment), labLate: labIsLate(appointment.lab, appointment) }),
+          ...(has('badges') && appointment.lab && { labBadge: labBadgeText(appointment.lab, appointment), labLate: labIsLate(appointment.lab, appointment) }),
+          ...(cardFields?.includes('badges') && { badges: cardBadges(appointment) }),
+          ...(cardFields?.includes('duration') && { duration: appointment.pattern.length * 5 }),
           ...(customFields.length && { customFields }),
-          ...(note && appointment.note && { note: appointment.note }),
-          ...(phone && appointment.patientPhone && { phone: appointment.patientPhone }),
+          ...(note && has('note') && appointment.note && { note: appointment.note }),
+          ...(phone && has('phone') && appointment.patientPhone && { phone: appointment.patientPhone }),
         };
       }),
       blocks: windows.filter(window => window.kind === 'block' && window.operatoryId === chair.id
@@ -110,7 +115,8 @@ export function renderAgendaPrint(root, model, { title, subtitle }) {
       if (item.color) card.style.setProperty('--print-color', item.color);
       node('strong', '', item.time + ' ' + item.patient, card);
       if (item.labBadge) node('span', 'agenda-print__lab' + (item.labLate ? ' agenda-print__lab--late' : ''), item.labBadge, card);
-      const details = [item.status, item.type, item.provider, item.phone && t('Tel. {0}', item.phone)].filter(Boolean).join(' · ');
+      const details = [item.status, item.type, item.provider, item.badges, item.duration && t('{0} min', item.duration),
+        item.phone && t('Tel. {0}', item.phone)].filter(Boolean).join(' · ');
       if (details) node('span', '', details, card);
       for (const field of item.customFields ?? []) node('span', 'agenda-print__custom', t('{0}: {1}', field.name, field.value), card);
       if (item.note) node('em', '', item.note, card);

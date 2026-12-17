@@ -12,9 +12,9 @@ const dayFormat = { format: time => zonedFormat(locale, { weekday: 'short', day:
 const timeFormat = { format: time => zonedFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(time) };
 const dateOf = time => new Date(time).toISOString().slice(0, 10);
 
-export function weekStart(date) {
+export function weekStart(date, firstDay = 'monday') {
   const value = new Date(date + 'T00:00:00Z');
-  return dateOf(value.valueOf() - ((value.getUTCDay() + 6) % 7) * dayMs);
+  return dateOf(value.valueOf() - ((value.getUTCDay() + (firstDay === 'sunday' ? 0 : 6)) % 7) * dayMs);
 }
 
 export function arrivalLabel(status) {
@@ -35,7 +35,7 @@ function button(text, click) {
 }
 
 export function renderWeek(container, {
-  start, appointments, providers, operatories, windows, appointmentTypes = [], providerId, operatoryId, onDay,
+  start, appointments, providers, operatories, windows, appointmentTypes = [], providerId, operatoryId, onDay, completedColor,
 }) {
   const types = new Map(appointmentTypes.map(type => [type.id, type]));
   const columns = [];
@@ -60,7 +60,7 @@ export function renderWeek(container, {
         appointment.arrivalStatus && arrivalLabel(appointment.arrivalStatus), lab];
       const entry = node('p', label.filter(Boolean).join(' · '));
       // Stessa precedenza della griglia: colore proprio, del tipo, dell'operatore.
-      const color = appointment.color ?? type?.color ?? person?.color;
+      const color = (appointment.status === 'completed' ? completedColor : null) ?? appointment.color ?? type?.color ?? person?.color;
       const classes = [];
       if (color) {
         classes.push('week-typed');
