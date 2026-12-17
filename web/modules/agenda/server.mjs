@@ -98,6 +98,7 @@ const staticFiles = new Map([
   ['/communications.css', ['communications.css', 'text/css; charset=utf-8']],
   ['/reminder-confirm.mjs', ['reminder-confirm.mjs', 'text/javascript; charset=utf-8']],
   ['/appointment-treatment.mjs', ['appointment-treatment.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-insurance.mjs', ['agenda-insurance.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-grid.css', ['agenda-grid.css', 'text/css; charset=utf-8']],
   ['/patients.mjs', ['patients.mjs', 'text/javascript; charset=utf-8']],
   ['/patient-relationships.mjs', ['patient-relationships.mjs', 'text/javascript; charset=utf-8']],
@@ -1986,6 +1987,19 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           throw new HttpError(405, 'Metodo non supportato.');
         }
         if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
+        if (method === 'GET' && url.searchParams.get('include') === 'appointment') {
+          const { date } = requestDate(url.searchParams.get('date'));
+          json(response, 200, { coverages: store.insurance.activeCoverages(patientId, date) });
+          return;
+        }
+        if (method === 'GET' && url.searchParams.get('include') === 'verification') {
+          const coverages = store.insurance.list(patientId, { editable: true }).map(
+            ({ id, version, verifiedOn, verificationStatus, verificationNote }) => ({
+              id, version, verifiedOn, verificationStatus, verificationNote, history: store.insurance.verificationHistory(id),
+            }));
+          json(response, 200, { coverages });
+          return;
+        }
         if (method === 'POST') {
           const body = await parseBody(request);
           if (action === 'coordinated-estimate') {
@@ -2779,6 +2793,27 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      if (url.pathname === '/api/agenda/insurance-verification') {
+        if (method === 'GET') {
+          const days = Number(url.searchParams.get('days') ?? 7);
+          if (!Number.isInteger(days) || days < 1 || days > 92) throw new HttpError(400, 'Indica da 1 a 92 giorni.');
+          json(response, 200, { appointments: store.appointmentInsurance.worklist(days) });
+        } else if (method === 'POST') {
+          const body = await parseBody(request);
+          const coverage = store.insurance.recordVerification(body, user?.sub ?? 'demo');
+          response.auditTarget = coverage.id;
+          json(response, 200, { coverage });
+        } else throw new HttpError(405, 'Metodo non supportato.');
+        return;
+      }
+
+      const withAppointmentInsurance = result => {
+        if (!permissions.includes('insurance:read') || !(url.searchParams.get('include') ?? '').split(',').includes('insurance')) {
+          return result;
+        }
+        return { ...result, appointment: store.appointmentInsurance.decorate([result.appointment])[0] };
+      };
+
       if (url.pathname === '/api/agenda/planned') {
         if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
         const minDays = url.searchParams.get('minDays') || '0';
@@ -2922,6 +2957,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           if (include.includes('arrivals')) appointments = store.arrivals.decorate(appointments);
           // Indicatore dei casi di laboratorio sulla scheda: solo per chi consulta la Cartella clinica.
           if (include.includes('lab') && permissions.includes('clinical:read')) appointments = store.laboratory.decorate(appointments);
+          if (include.includes('insurance') && permissions.includes('insurance:read')) {
+            appointments = store.appointmentInsurance.decorate(appointments);
+          }
           // Stampa dell'agenda: telefono del paziente solo per chi consulta le anagrafiche.
           if (include.includes('phones') && permissions.includes('patients:read')) {
             const phones = new Map();
@@ -2974,10 +3012,10 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const candidate = {
             ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body), ...appointmentDetails(body), patientId: patient.id, patientName, pattern, status: 'scheduled',
           };
-          const options = { planId, includeInsurance: permissions.includes('insurance:read') };
+          const options = { planId, includeInsurance: permissions.includes('insurance:read'), insuranceSelection: body.insurance };
           const result = recallId === undefined ? store.save(candidate, options) : store.recallBooking.single(candidate, recallId, recallVersion, options);
           if (result.appointment) response.auditChanges = fieldChanges({}, result.appointment);
-          json(response, 201, { ...saved(result), ...(copy && { planLinked: copy.body.planId !== undefined, planSkipped: copy.planSkipped }) });
+          json(response, 201, { ...withAppointmentInsurance(saved(result)), ...(copy && { planLinked: copy.body.planId !== undefined, planSkipped: copy.planSkipped }) });
           return;
         }
         throw new HttpError(405, 'Metodo non supportato.');
@@ -3095,6 +3133,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
       const appointmentMatch = appointmentPath.exec(url.pathname);
+      if (appointmentMatch && method === 'GET') {
+        const appointment = store.get(appointmentMatch[1]);
+        if (!appointment) throw new HttpError(404, 'Appuntamento non trovato.');
+        json(response, 200, withAppointmentInsurance({ appointment }));
+        return;
+      }
       if (appointmentMatch && (method === 'PATCH' || method === 'DELETE')) {
         const [, id] = appointmentMatch;
         const body = await parseBody(request);
@@ -3111,7 +3155,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         let change;
         if (Object.hasOwn(body, 'status')) {
           if (body.status !== 'broken' || ['startMinute', 'operatoryId', 'providerId', 'pattern', 'typeId', 'note', 'hygienistId', 'assistantId', 'isHygiene', 'color',
-            'isNewPatient', 'timeLocked', 'requestedArrival'].some(key => Object.hasOwn(body, key))) {
+            'isNewPatient', 'timeLocked', 'requestedArrival', 'insurance'].some(key => Object.hasOwn(body, key))) {
             throw new HttpError(400, 'La disdetta deve essere inviata separatamente dallo spostamento.');
           }
           // Mancato o disdetto ed esito, come nel desktop; senza indicazioni vale il comportamento precedente.
@@ -3130,9 +3174,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           throw new HttpError(400, 'Dati della lista d’attesa non validi.');
         }
         const before = store.get(id);
-        const result = store.save({ id, version, ...change }, { actor: user, waitlistId });
+        const result = store.save({ id, version, ...change }, { actor: user, waitlistId, insuranceSelection: body.insurance });
         if (result.appointment) response.auditChanges = fieldChanges(before, result.appointment);
-        json(response, 200, saved(result));
+        json(response, 200, withAppointmentInsurance(saved(result)));
         return;
       }
       throw new HttpError(404, 'Risorsa non trovata.');
@@ -3142,7 +3186,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
-        || error instanceof ClinicalProcedureError || error instanceof TaskError) {
+        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof ClaimError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);

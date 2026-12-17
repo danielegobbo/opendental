@@ -197,6 +197,9 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
   const time = element('span', 'agenda-grid__event-time', [prefix + range, type?.name, provider, arrival, confirmation].filter(Boolean).join(' · '));
   const badges = cardBadges(appointment);
   if (badges) title.append(' ', element('span', 'agenda-grid__event-badges', badges));
+  if (appointment.insurance?.needsVerification) {
+    title.append(' ', element('span', 'agenda-grid__event-badges', t('ASS?')));
+  }
   if (labText) {
     const lab = element('span', 'agenda-grid__event-badges agenda-grid__event-lab' + (labLate ? ' agenda-grid__event-lab--late' : ''), labText);
     if (labLate) lab.dataset.late = 'true';

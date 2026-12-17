@@ -464,7 +464,7 @@ export function attachExchangeStore(db, { availability, onAppointmentImported = 
         insertAppointment.run(entry.id, patientId, file.version === 1 ? patientName : patient.firstName + ' ' + patient.lastName,
           entry.operatoryId, entry.startMinute, entry.pattern, entry.status === 'broken' ? 'broken' : 'scheduled',
           entry.status === 'completed' ? entry.completedAt ?? now : null, entry.providerId);
-        onAppointmentImported(entry.id, entry.status);
+        onAppointmentImported(entry.id, entry.status, patientId, entry.startMinute);
       }
       for (const entry of result.create.procedures) {
         insertProcedure.run(entry.id, patientId, entry.code, entry.label, entry.quantity, entry.tooth, entry.date, now, entry.surfaces);

@@ -12,6 +12,7 @@ import { attachReportStore } from '../reports/store.mjs';
 import { attachExchangeStore } from '../exchange/store.mjs';
 import { attachHouseholdAccount } from '../account/household.mjs';
 import { attachInsuranceStore } from '../insurance/store.mjs';
+import { attachAppointmentInsurance } from './appointment-insurance.mjs';
 import { attachRecallStore } from '../recalls/store.mjs';
 import { attachDocumentStore } from '../documents/store.mjs';
 import { attachCaptures } from '../documents/captures.mjs';
@@ -92,7 +93,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const prescriptions = attachPrescriptionStore(db, { readAllergies: patientId => clinical.get(patientId).profile.allergies });
   const treatment = attachTreatmentStore(db, account.findActiveProcedure, { onLinesSaved: clinical.relinkPlan });
   const recalls = attachRecallStore(db);
-  const insurance = attachInsuranceStore(db, { account, findProcedure: account.findActiveProcedure });
+  const insurance = attachInsuranceStore(db, { account, findProcedure: account.findActiveProcedure,
+    appointmentCoverageIds: (id, coverages) => appointmentInsurance.coverageIds(id, coverages) });
   // Categorie del listino: i nomi già usati diventano Definizioni; rinominare una voce aggiorna listino e piani.
   studio.definitions.adopt('procedure-category', [
     ...db.prepare("SELECT DISTINCT category FROM account_procedure_prices WHERE category <> ''").all().map(row => row.category),
@@ -152,6 +154,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     db.exec('CREATE INDEX IF NOT EXISTS appointments_provider ON appointments(provider_id, status, start_minute)');
     db.exec('CREATE INDEX IF NOT EXISTS appointments_hygienist ON appointments(hygienist_id, status, start_minute) WHERE hygienist_id IS NOT NULL');
   });
+  const appointmentInsurance = attachAppointmentInsurance(db, { insurance, list, write });
   const laboratory = attachLaboratory(db, write);
   const availability = attachAvailability(db, write);
   const waitlist = attachWaitlist(db, write);
@@ -162,7 +165,10 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const documents = attachDocumentStore(db, { withAppointments: true });
   const mounts = attachMounts(db);
   const exchange = attachExchangeStore(db, {
-    availability, onAppointmentImported: (id, status) => hl7.appointmentChanged(id, status === 'broken' ? 'S15' : 'S12'),
+    availability, onAppointmentImported: (id, status, patientId, startMinute) => {
+      appointmentInsurance.assign({ id, patientId, startMinute });
+      hl7.appointmentChanged(id, status === 'broken' ? 'S15' : 'S12');
+    },
   });
   const audit = attachAuditStore(db);
   const apiTokens = attachApiTokens(db);
@@ -367,7 +373,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   }
 
   // The caller holds the write transaction.
-  function saveWithin(candidate, { allowOverlap = false, planId, actor, waitlistId, includeInsurance = false } = {}) {
+  function saveWithin(candidate, { allowOverlap = false, planId, actor, waitlistId, includeInsurance = false, insuranceSelection } = {}) {
     const { id, version } = candidate;
     {
       let proposed = candidate;
@@ -437,6 +443,9 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
         else if (existing.startMinute !== startMinute) reminders.reschedule(id, startMinute);
         waitlist.sync(id, providerId, pattern.length * 5);
         hl7.appointmentChanged(id, status === 'broken' ? 'S15' : 'S14');
+      }
+      if (!existing || existing.startMinute !== startMinute || insuranceSelection !== undefined) {
+        appointmentInsurance.assign({ id: appointmentId, patientId, startMinute }, insuranceSelection);
       }
       return {
         ...(includeInsurance && planId !== undefined && {
@@ -569,7 +578,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       clearPatientRequests.run(patientId);
       insertConfirmationRequest.run(appointmentId, new Date().toISOString());
     }),
-    confirmations, appointmentHistory, documents, captures, recalls, insurance, reports, exchange,
+    confirmations, appointmentHistory, documents, captures, recalls, insurance, appointmentInsurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
     waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
     list, agendaList, listByPatient, planned, recallBooking, get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };

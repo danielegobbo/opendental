@@ -116,7 +116,7 @@ function benefitFields({ ordinal, annualMaxCents, deductibleCents }, codeRules) 
   };
 }
 
-export function attachInsuranceStore(db, { account, findProcedure } = {}) {
+export function attachInsuranceStore(db, { account, findProcedure, appointmentCoverageIds } = {}) {
   db.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS patient_insurance (
@@ -198,6 +198,24 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
   const plans = attachInsurancePlans(db, write, findProcedure);
   write(() => {
     const columns = db.prepare('PRAGMA table_info(patient_insurance)').all().map(column => column.name);
+    if (!columns.includes('verification_status')) db.exec(`
+      ALTER TABLE patient_insurance ADD COLUMN verified_on TEXT;
+      ALTER TABLE patient_insurance ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'review'
+        CHECK (verification_status IN ('verified', 'review', 'invalid'));
+      ALTER TABLE patient_insurance ADD COLUMN verification_note TEXT NOT NULL DEFAULT '';
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS insurance_verification_history (
+        coverage_id TEXT NOT NULL REFERENCES patient_insurance(id),
+        version INTEGER NOT NULL,
+        verified_on TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('verified', 'review', 'invalid')),
+        note TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        actor TEXT,
+        PRIMARY KEY (coverage_id, version)
+      ) STRICT
+    `);
     if (!columns.includes('version')) db.exec('ALTER TABLE patient_insurance ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
     if (!columns.includes('ordinal')) {
       db.exec('ALTER TABLE patient_insurance ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 1 CHECK (ordinal IN (1, 2))');
@@ -225,7 +243,8 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     valid_from AS validFrom, valid_to AS validTo, created_at AS createdAt,
     ordinal, annual_max_cents AS annualMaxCents, deductible_cents AS deductibleCents, shared_plan_id AS sharedPlanId`;
   const readAll = db.prepare(`
-    SELECT ${columns}, version FROM patient_insurance WHERE patient_id = ?
+    SELECT ${columns}, version, verified_on AS verifiedOn, verification_status AS verificationStatus,
+      verification_note AS verificationNote FROM patient_insurance WHERE patient_id = ?
     ORDER BY valid_from DESC, created_at DESC, rowid DESC
   `);
   const readOne = db.prepare(`SELECT ${columns} FROM patient_insurance WHERE patient_id = ? AND id = ?`);
@@ -234,6 +253,40 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     WHERE patient_id = ? AND valid_from <= ? AND (valid_to IS NULL OR valid_to >= ?)
     ORDER BY ordinal, valid_from DESC, created_at DESC, rowid DESC
   `);
+  const active = db.prepare(`
+    SELECT c.id, COALESCE(carrier.name, c.insurer) AS insurer, COALESCE(p.name, c.policy) AS plan,
+      c.version, c.verified_on AS verifiedOn, c.verification_status AS verificationStatus, c.verification_note AS verificationNote
+    FROM patient_insurance c LEFT JOIN insurance_plans p ON c.shared_plan_id = p.id
+    LEFT JOIN insurance_carriers carrier ON p.carrier_code = carrier.code
+    WHERE c.patient_id = ? AND c.valid_from <= ? AND (c.valid_to IS NULL OR c.valid_to >= ?)
+    ORDER BY c.ordinal, c.valid_from DESC, c.created_at DESC, c.rowid DESC
+  `);
+  const verify = db.prepare(`
+    UPDATE patient_insurance SET verified_on = ?, verification_status = ?, verification_note = ?, version = version + 1
+    WHERE id = ? AND version = ?
+  `);
+  const verificationVersion = db.prepare('SELECT version FROM patient_insurance WHERE id = ?');
+  const logVerification = db.prepare('INSERT INTO insurance_verification_history VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const readVerifications = db.prepare(`SELECT version, verified_on AS verifiedOn, status, note, recorded_at AS recordedAt, actor
+    FROM insurance_verification_history WHERE coverage_id = ? ORDER BY version DESC`);
+
+  function recordVerification({ coverageId, version, status, note = '' }, actor) {
+    if (typeof coverageId !== 'string' || !Number.isSafeInteger(version) || version < 1
+      || !['verified', 'review', 'invalid'].includes(status) || typeof note !== 'string' || note.length > 500) {
+      throw new ClaimError(400, 'Indica un esito valido e una nota di massimo 500 caratteri.');
+    }
+    return write(() => {
+      const current = verificationVersion.get(coverageId);
+      if (!current) throw new ClaimError(404, 'Copertura non trovata.');
+      if (current.version !== version) throw new ClaimError(409, 'La copertura è cambiata. Aggiorna l’elenco e riprova.');
+      const now = new Date();
+      const verifiedOn = studioClock(db).today(now.getTime());
+      const verificationNote = note.trim();
+      verify.run(verifiedOn, status, verificationNote, coverageId, version);
+      logVerification.run(coverageId, version + 1, verifiedOn, status, verificationNote, now.toISOString(), actor ?? null);
+      return { id: coverageId, version: version + 1, verifiedOn, verificationStatus: status, verificationNote };
+    });
+  }
   const readRules = db.prepare('SELECT code, coverage_bps AS coverageBps FROM insurance_code_rules WHERE coverage_id = ? ORDER BY code');
   const deleteRules = db.prepare('DELETE FROM insurance_code_rules WHERE coverage_id = ?');
   const insertRule = db.prepare('INSERT INTO insurance_code_rules (coverage_id, code, coverage_bps) VALUES (?, ?, ?)');
@@ -376,9 +429,9 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
   }
 
   function list(patientId, { editable = false } = {}) {
-    return readAll.all(patientId).map(({ version, ...row }) => {
+    return readAll.all(patientId).map(({ version, verifiedOn, verificationStatus, verificationNote, ...row }) => {
       const coverage = present(row, rulesOf(row.id));
-      return editable ? { ...coverage, version } : coverage;
+      return editable ? { ...coverage, version, verifiedOn, verificationStatus, verificationNote } : coverage;
     });
   }
 
@@ -544,7 +597,10 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     const to = String(Number(year) + 1).padStart(4, '0') + '-01-01';
     let quantities;
     const warnings = [];
-    for (const coverage of readValid.all(patientId, date, date)) {
+    const coverages = readValid.all(patientId, date, date);
+    const chosen = appointmentCoverageIds?.(id, coverages);
+    for (const coverage of coverages) {
+      if (chosen && !chosen.includes(coverage.id)) continue;
       const plan = coverage.sharedPlanId ? plans.get(coverage.sharedPlanId) : null;
       if (!plan) continue;
       for (const { code, minAge, maxAge, annualQuantity } of plan.eligibilityRules) {
@@ -804,5 +860,6 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
   }
 
   return { plans, worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, appointmentWarnings, claimable, listClaims, createClaim,
-    changeClaimStatus, claimStatuses };
+    changeClaimStatus, claimStatuses, activeCoverages: (patientId, date) => active.all(patientId, date, date),
+    recordVerification, verificationHistory: coverageId => readVerifications.all(coverageId) };
 }
