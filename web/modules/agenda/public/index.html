@@ -183,6 +183,7 @@
         <button id="month-view" type="button" aria-pressed="false">Mese</button>
         <button id="confirmations-open" type="button">Lista conferme</button>
         <button id="planned-open" type="button" hidden>Piani da prenotare</button>
+        <button id="insurance-verification-open" type="button" hidden>Verifica assicurazioni</button>
         <button id="conflicts-open" type="button">Conflitti</button>
         <button id="openings-open" type="button">Cerca primo posto libero</button>
         <button id="waitlist-open" type="button">Lista d’attesa</button>
@@ -393,6 +394,12 @@
           </select>
         </label>
       </fieldset>
+      <fieldset id="appointment-insurance" hidden>
+        <legend>Assicurazioni della visita</legend>
+        <label>Copertura primaria <select></select></label>
+        <label>Copertura secondaria <select></select></label>
+        <p role="status" class="muted"></p>
+      </fieldset>
       <details id="appointment-history" class="appointment-history" hidden>
         <summary>Storico</summary>
         <p class="muted" role="status"></p>
@@ -428,6 +435,16 @@
         <button id="patient-note-save" type="submit" class="primary">Salva</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="insurance-verification-dialog" class="confirmation-dialog" aria-labelledby="insurance-verification-title">
+    <h2 id="insurance-verification-title">Verifica assicurazioni</h2>
+    <form class="dialog-actions">
+      <label>Giorni da consultare <input name="days" type="number" min="1" max="92" value="7" required></label>
+      <button type="submit">Filtra</button>
+    </form>
+    <p role="status"></p>
+    <ul class="recalls-list"></ul>
+    <form method="dialog" class="dialog-actions"><button>Chiudi</button></form>
   </dialog>
   <dialog id="planned-dialog" class="confirmation-dialog" aria-labelledby="planned-title">
     <h2 id="planned-title">Piani da prenotare</h2>

@@ -11,6 +11,7 @@ import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabe
 import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
 import { mountAgendaConflicts } from './agenda-conflicts.mjs';
 import { mountAppointmentTreatment } from './appointment-treatment.mjs';
+import { mountAppointmentInsurance, mountInsuranceVerification } from './agenda-insurance.mjs';
 import { mountAppointmentHistory } from './appointment-history.mjs';
 import { bindDefinitions, loadDefinitions, onDefinitions } from './definitions.mjs';
 import { mountPatients } from './patients.mjs';
@@ -130,6 +131,9 @@ const formModes = {
 };
 
 let allowed = new Set();
+const insurancePermissions = { has: permission => allowed.has(permission) };
+const appointmentInsurance = mountAppointmentInsurance({ request, allowed: insurancePermissions, date: appointmentDate });
+const insuranceVerification = mountInsuranceVerification({ request, allowed: insurancePermissions, onSaved: () => loadAgenda(lastDate) });
 let accessMode = 'demo';
 let patientPanel;
 let operatories = [];
@@ -427,7 +431,7 @@ async function loadAgenda(selectedDate) {
     const productionRequest = view !== 'week' && allowed.has('reports:read')
       ? request('/api/agenda/production?' + new URLSearchParams({ date: selectedDate })).catch(() => undefined) : undefined;
     const agenda = await request('/api/agenda?' + new URLSearchParams({
-      date: start, include: 'confirmations,availability,arrivals,lab,notes', ...(view === 'week' && { days: 7 }),
+      date: start, include: 'confirmations,availability,arrivals,lab,notes,insurance', ...(view === 'week' && { days: 7 }),
     }));
     const productionReport = await productionRequest;
     if (id !== loadId) return false;
@@ -601,6 +605,7 @@ function openDialog(mode, appointment, slot, plan) {
     colorInput.value = card.color ?? appointmentTypes.find(type => type.id === card.typeId)?.color ?? '#2f6f9f';
     colorInput.disabled = mode === 'reschedule' || !ownColor.checked;
   }
+  appointmentInsurance.show(appointment, appointment?.patientId ?? (mode === 'create' ? selectedPatient.id : null), mode);
   dialog.showModal();
   if (mode === 'reschedule') appointmentDate.value = date.value > appointmentDate.value ? date.value : appointmentDate.value;
   if (editing) (mode === 'create' ? operatory : appointmentDate).focus();
@@ -1045,7 +1050,7 @@ async function saveAppointment(event) {
     switch (mode) {
       case 'create':
         await request(path, { method: 'POST', body: {
-          ...slot, patientId: patient.id, pattern,
+          ...slot, patientId: patient.id, pattern, ...appointmentInsurance.selection(),
           ...(recall && { recallId: recall.id, recallVersion: recall.version }),
           ...(plan && { planId: plan.id }), ...(typeChoice && { typeId: typeChoice }),
           ...(appointmentNote.value.trim() && { note: appointmentNote.value }), ...cardChanges(),
@@ -1053,7 +1058,7 @@ async function saveAppointment(event) {
         break;
       case 'move':
         ({ appointment: updatedVisit } = await request(path, { method: 'PATCH', body: {
-          ...slot, version: appointment.version, waitlistId,
+          ...slot, version: appointment.version, waitlistId, ...appointmentInsurance.selection(),
           ...((appointment.typeId ?? null) !== typeChoice && { typeId: typeChoice }),
           ...((appointment.note ?? '') !== appointmentNote.value.trim() && { note: appointmentNote.value }),
           ...(appointment.pattern && !keepPattern && { pattern }), ...cardChanges(appointment),
@@ -1543,6 +1548,7 @@ async function startAgenda(session) {
   openingHours = session.studio?.openingHours;
   lastDate = studioToday();
   allowed = new Set(session.permissions);
+  insuranceVerification.show();
   document.body.classList.toggle('no-data-export', !allowed.has('data:export'));
   accessMode = session.mode;
   watchSession(session.session);
