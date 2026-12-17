@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Offerta per un posto libero</title>
+  <link rel="stylesheet" href="/access.css">
+  <link rel="stylesheet" href="/communications.css">
+  <script type="module" src="/offer.mjs"></script>
+</head>
+<body class="access-login">
+  <main class="access-login-card booking-card">
+    <h1>Offerta per un posto libero</h1>
+    <p id="offer-intro" role="status">Caricamento…</p>
+    <div id="offer-details" hidden>
+      <dl class="offer-details">
+        <div><dt>Studio</dt><dd id="offer-studio"></dd></div>
+        <div><dt>Data</dt><dd id="offer-date"></dd></div>
+        <div><dt>Ora</dt><dd id="offer-time"></dd></div>
+        <div><dt>Durata</dt><dd id="offer-duration"></dd></div>
+      </dl>
+      <button id="offer-accept" class="access-login-link" type="button">Accetto</button>
+    </div>
+    <p id="offer-feedback" role="alert"></p>
+  </main>
+</body>
+</html>
