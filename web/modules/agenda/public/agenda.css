@@ -27,6 +27,16 @@ button, input, select {
 button { font-weight: 650; cursor: pointer; }
 button:hover:not(:disabled) { background: #edf4ef; }
 button:disabled { cursor: default; opacity: .48; }
+a.button {
+  display: inline-flex; align-items: center; min-height: 2.65rem; padding: .5rem .75rem; font-weight: 650;
+  color: inherit; text-decoration: none; background: var(--surface); border: 1px solid #c9d6ce; border-radius: .55rem;
+}
+a.button:hover { background: #edf4ef; }
+a.button[hidden] { display: none; }
+.agenda-contact { inline-size: min(40rem, 100% - 2rem); }
+.agenda-contact textarea { font: inherit; inline-size: 100%; }
+.agenda-contact h3 { margin-block: 1rem .4rem; font-size: 1rem; }
+.agenda-contact__history { margin: 0; padding-inline-start: 1.2rem; }
 :focus-visible { outline: 3px solid #247a61; outline-offset: 3px; }
 
 .topbar { background: #172b28; color: #fff; }

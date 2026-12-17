@@ -80,6 +80,7 @@ const staticFiles = new Map([
   ['/agenda-print.mjs', ['agenda-print.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-month.mjs', ['agenda-month.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-production.mjs', ['agenda-production.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-contact.mjs', ['agenda-contact.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-confirmations.mjs', ['agenda-confirmations.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-availability.mjs', ['agenda-availability.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-planning.mjs', ['agenda-planning.mjs', 'text/javascript; charset=utf-8']],

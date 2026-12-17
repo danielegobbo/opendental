@@ -14,6 +14,8 @@ const outboxPath = new RegExp('^/api/communications/outbox(?:/(' + uuid + '))?$'
 const inboxPath = new RegExp('^/api/communications/inbox(?:/(' + uuid + '))?$');
 const requestsPath = new RegExp('^/api/agenda/online-requests(?:/(' + uuid + '))?$');
 const waitlistOffersPath = /^\/api\/agenda\/waitlist-offers$/;
+const contactPath = new RegExp('^/api/agenda/(' + uuid + ')/contact$');
+const callOutcomes = ['reached', 'no-response', 'message-left', 'other'];
 const signatureWindowSeconds = 300;
 
 const fail = (status, message, details) => {
@@ -355,6 +357,60 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
     json(response, 201, { sent, skipped });
   }
 
+  // Contatto dalla scheda dell'appuntamento (C05): telefono da chiamare con l'esito nello storico dei contatti,
+  // SMS libero e SMS di conferma (risposta «C») nella conversazione del paziente, con gli stessi controlli dei Messaggi.
+  async function appointmentContact({ request, response, language, actor }, id) {
+    const appointment = store.get(id);
+    if (!appointment?.patientId) fail(404, 'Appuntamento non trovato.');
+    const patient = store.patientRegistry.get(appointment.patientId);
+    if (!patient) fail(404, 'Paziente non trovato.');
+    const target = patient.preferredLanguage || language;
+    const when = whenOf(appointment.startMinute, target);
+    const studio = studioName() || translate(target, 'Lo studio');
+    const texts = {
+      sms: translate(target, '{0}: le ricordiamo l’appuntamento di {1}.', studio, when),
+      confirmation: translate(target, '{0}: appuntamento di {1}. Risponda C per confermare.', studio, when),
+    };
+    if (request.method === 'POST') {
+      const body = await parseBody(request, 16_384);
+      if (appointment.status !== 'scheduled') fail(409, 'L’appuntamento non è più prenotato.');
+      response.auditTarget = patient.id;
+      if (body.action === 'call') {
+        if (!callOutcomes.includes(body.outcome)) fail(400, 'Scegli l’esito della chiamata.');
+        const note = textValue(body.note, 'Nota', 500, { multiline: true });
+        input(() => store.recalls.addCommunication(patient.id, { channel: 'phone', outcome: body.outcome, note: note || translate(language,
+          'Chiamata per l’appuntamento di {0}.', whenOf(appointment.startMinute, language)) }));
+        response.auditChanges = { call: [null, body.outcome] };
+      } else if (body.action === 'sms' || body.action === 'confirmation') {
+        const address = patientAddress(patient, 'sms');
+        requireSender('sms');
+        const text = body.action === 'confirmation' ? texts.confirmation : textValue(body.text, 'Messaggio', 1000, { required: true, multiline: true });
+        store.messages.send(patient.id, { kind: 'reply', channel: 'sms', address, text }, actor);
+        response.auditChanges = { [body.action === 'confirmation' ? 'confirmationSms' : 'sms']: [null, appointment.id] };
+      } else fail(400, 'Scegli chiamata, SMS o SMS di conferma.');
+    } else if (request.method !== 'GET') fail(405, 'Metodo non supportato.');
+    // Perché l'SMS non è disponibile: lo dice l'interfaccia prima dell'invio.
+    let smsBlocked = null;
+    try {
+      patientAddress(patient, 'sms');
+      requireSender('sms');
+    } catch (error) {
+      if (!(error instanceof CommunicationError)) throw error;
+      smsBlocked = error.message;
+    }
+    const phone = (patient.phone ?? '').trim();
+    const dial = normalizeAddress('sms', phone) || (phone.replace(/[^\d+]/g, '') || null);
+    const calls = store.recalls.get(patient.id).communications.slice(0, 10)
+      .map(({ channel, outcome, note, createdAt }) => ({ type: 'contact', channel, outcome, note, at: createdAt }));
+    const messages = store.messages.thread(patient.id).messages.slice(-10)
+      .map(({ direction, channel, body, createdAt }) => ({ type: 'message', direction, channel, note: body, at: createdAt }));
+    json(response, request.method === 'POST' ? 201 : 200, {
+      appointmentId: appointment.id, patientId: patient.id, patientName: patient.firstName + ' ' + patient.lastName,
+      phone: phone || null, dial, smsBlocked, texts,
+      history: [...calls, ...messages].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 10),
+    });
+  }
+
   async function bookingLink({ request, response, origin, language, actor }, id) {
     if (request.method !== 'POST') fail(405, 'Metodo non supportato.');
     const patient = store.patientRegistry.get(id);
@@ -431,7 +487,7 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
 
   const staffRoutes = [
     [/^\/api\/tables\/communications$/, settings], [outboxPath, outbox], [inboxPath, inbox], [messagesPath, thread],
-    [bookingLinkPath, bookingLink], [requestsPath, bookingRequests], [waitlistOffersPath, waitlistOffers],
+    [bookingLinkPath, bookingLink], [requestsPath, bookingRequests], [waitlistOffersPath, waitlistOffers], [contactPath, appointmentContact],
   ];
 
   // API dello staff: permessi e audit sono già applicati dal server. Restituisce true se la richiesta è stata gestita.

@@ -5,6 +5,7 @@ import { appointmentStatusLabel, gridSlotAt, renderAgendaGrid } from './agenda-g
 import { createPinboard } from './agenda-pinboard.mjs';
 import { renderMonth } from './agenda-month.mjs';
 import { renderProduction } from './agenda-production.mjs';
+import { mountAgendaContact, telHref } from './agenda-contact.mjs';
 import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
 import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
 import { mountAppointmentTreatment } from './appointment-treatment.mjs';
@@ -44,6 +45,8 @@ const empty = document.querySelector('#empty');
 const emptyTitle = document.querySelector('#empty-title');
 const feedback = document.querySelector('#feedback');
 const createButton = document.querySelector('#new-appointment');
+// Chiamata rapida (B15): compone il numero del paziente selezionato.
+const quickCall = document.querySelector('#quick-call');
 const dialog = document.querySelector('#appointment-dialog');
 const form = document.querySelector('#appointment-form');
 const formTitle = document.querySelector('#form-title');
@@ -201,6 +204,7 @@ function appointmentActions(appointment) {
   if (appointment.unscheduled && allowed.has('agenda:write') && allowed.has('agenda:create')) actions.push([t('Riprogramma'), 'reschedule']);
   if (appointment.status === 'scheduled') {
     actions.push([t('Conferma'), 'confirmation']);
+    if (appointment.patientId) actions.push([t('Contatta'), 'contact']);
     if (appointment.patientId && allowed.has('workflow:write')) actions.push([t('Prestazioni appuntamento'), 'treatment']);
     if (allowed.has('agenda:write')) {
       if (allowed.has('agenda:edit')) actions.push([t('Modifica'), 'move'], [t('Cerca un altro orario'), 'alternatives']);
@@ -261,6 +265,13 @@ function renderList(appointments) {
 }
 
 function updateCreateButton() {
+  const dial = selectedPatient && !selectedPatient.deceasedOn ? telHref(selectedPatient.phone) : null;
+  quickCall.hidden = !dial;
+  if (dial) {
+    quickCall.href = dial;
+    quickCall.textContent = t('Chiama {0}', selectedPatient.phone);
+    quickCall.setAttribute('aria-label', t('Chiama {0} al numero {1}', selectedPatient.firstName + ' ' + selectedPatient.lastName, selectedPatient.phone));
+  }
   createButton.disabled = !allowed.has('agenda:write') || !allowed.has('agenda:create') || !selectedPatient || Boolean(selectedPatient.archivedAt)
     || !appointments || operatories.length === 0;
 }
@@ -481,6 +492,7 @@ function openDialog(mode, appointment, slot, plan) {
   if (mode === 'route-sheet' || mode.startsWith('label-')) return printAppointment(mode, appointment);
   if (mode === 'waitlist') return planning.addWaitlist(appointment);
   if (mode === 'reminder') return planning.openReminder(appointment);
+  if (mode === 'contact') return contact.open(appointment);
   if (mode === 'alternatives') return planning.openSearch(dayOf(appointment.startMinute), undefined, appointment);
   if (mode === 'create' && (!selectedPatient || selectedPatient.archivedAt)) {
     showMessage(feedback, t(selectedPatient ? 'Riattiva il paziente prima di prenotare.' : 'Seleziona un paziente per prenotare.'), true);
@@ -849,6 +861,10 @@ function moveDay(days) {
 }
 
 const stalePatientModules = new Set();
+const contact = mountAgendaContact({
+  container: document.querySelector('#agenda-contact'), request, can: permission => allowed.has(permission),
+  onSent: () => loadAgenda(lastDate),
+});
 const planning = mountAgendaPlanning({
   container: document.querySelector('#agenda-planning'), request,
   resources: () => ({ providers, operatories, appointmentTypes }),

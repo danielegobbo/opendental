@@ -81,6 +81,7 @@ const resourceRules = [
   [new RegExp('^/api/agenda/(?:confirmations|' + id + '/confirmation)$'), 'agenda'],
   [new RegExp('^/api/agenda/' + id + '/(?:history|route-sheet)$'), 'agenda'],
   [new RegExp('^/api/agenda/' + id + '/reminder$'), 'agenda'],
+  [new RegExp('^/api/agenda/' + id + '/contact$'), 'agenda'],
   [new RegExp('^/api/agenda/(?:arrivals|' + id + '/arrival)$'), 'agenda'],
   [/^\/api\/agenda\/(?:openings|month)$/, 'agenda'],
   [agendaWaitlistPath, 'agenda'],
@@ -152,6 +153,8 @@ const functionRules = [
   ['PUT', new RegExp('^/api/agenda/' + id + '/reminder$'), body => body.leadHours === null ? [] : ['messages:send']],
   ['POST', new RegExp(patient + '/messages$'), 'messages:send'],
   ['POST', /^\/api\/agenda\/waitlist-offers$/, 'messages:send'],
+  // Chiamata: basta la scrittura sull'Agenda; SMS e SMS di conferma richiedono anche l'invio di messaggi.
+  ['POST', new RegExp('^/api/agenda/' + id + '/contact$'), body => body.action === 'call' ? [] : ['messages:send']],
   ['PATCH', new RegExp('^/api/communications/outbox/' + id + '$'), body => body.action === 'cancel' ? [] : ['messages:send']],
   ['POST', /^\/api\/recalls\/campaign$/, 'recalls:campaign'],
   ['POST', new RegExp(patient + '/clinical/notes/' + id + '/validation$'), 'clinical:sign'],
