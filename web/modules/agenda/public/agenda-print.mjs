@@ -1,6 +1,7 @@
 import { locale, t } from './i18n.mjs';
 import { appointmentStatusLabel, trackAppointments, wallPosition } from './agenda-grid.mjs';
 import { labBadgeText, labIsLate } from './agenda-lab.mjs';
+import { customFieldEntries } from './agenda-custom-fields.mjs';
 import { dayRange, timeOfDay, zonedFormat, zonedMinute } from './studio-zone.mjs';
 
 const minutesPerDay = 24 * 60;
@@ -9,7 +10,7 @@ const pixelsPerMinute = 1.2;
 // Modello della stampa dell'agenda: stesse corsie della griglia, ritagliate sulla fascia oraria scelta.
 // `from` e `to` sono minuti dell'orologio locale (0–1440). Le visite annullate non occupano la poltrona e non si stampano.
 export function agendaPrintModel({
-  appointments, operatories, providers = [], windows = [], appointmentTypes = [], date, operatoryIds, from, to, note = false, phone = false,
+  appointments, operatories, providers = [], windows = [], appointmentTypes = [], appointmentFields = [], date, operatoryIds, from, to, note = false, phone = false,
 }) {
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > minutesPerDay || to <= from) {
     throw new Error(t('Scegli una fascia oraria valida.'));
@@ -34,6 +35,7 @@ export function agendaPrintModel({
       id: chair.id, name: chair.name, lanes: width,
       items: items.map(({ appointment, start, end, lane, lanes }) => {
         const type = types.get(appointment.typeId);
+        const customFields = customFieldEntries(appointment, appointmentFields).map(entry => ({ name: entry.name, value: entry.text }));
         return {
           id: appointment.id, top: clip(start), height: Math.max(clip(end) - clip(start), 5), lane, lanes,
           time: timeOfDay(wallPosition(start, day)) + '–' + timeOfDay(wallPosition(end, day)),
@@ -41,6 +43,7 @@ export function agendaPrintModel({
           provider: people.get(appointment.providerId) ?? '',
           status: appointment.status === 'scheduled' ? '' : appointmentStatusLabel(appointment.status, appointment.brokenKind),
           ...(appointment.lab && { labBadge: labBadgeText(appointment.lab, appointment), labLate: labIsLate(appointment.lab, appointment) }),
+          ...(customFields.length && { customFields }),
           ...(note && appointment.note && { note: appointment.note }),
           ...(phone && appointment.patientPhone && { phone: appointment.patientPhone }),
         };
@@ -109,6 +112,7 @@ export function renderAgendaPrint(root, model, { title, subtitle }) {
       if (item.labBadge) node('span', 'agenda-print__lab' + (item.labLate ? ' agenda-print__lab--late' : ''), item.labBadge, card);
       const details = [item.status, item.type, item.provider, item.phone && t('Tel. {0}', item.phone)].filter(Boolean).join(' · ');
       if (details) node('span', '', details, card);
+      for (const field of item.customFields ?? []) node('span', 'agenda-print__custom', t('{0}: {1}', field.name, field.value), card);
       if (item.note) node('em', '', item.note, card);
     }
   }

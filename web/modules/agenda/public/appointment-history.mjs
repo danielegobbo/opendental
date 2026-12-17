@@ -36,6 +36,12 @@ function describe(field, value, names) {
   return names[field]?.[value] ?? String(value);
 }
 
+function describeCustom(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  if (typeof value === 'boolean') return value ? t('Sì') : t('No');
+  return String(value);
+}
+
 // Pannello Storico nel dialogo dell'appuntamento: ogni modifica con autore, data e valori prima e dopo.
 export function mountAppointmentHistory({ request, panel }) {
   const list = panel.querySelector('ol');
@@ -66,6 +72,15 @@ export function mountAppointmentHistory({ request, panel }) {
           line.textContent = event.action === 'created' ? t('{0}: {1}', t(label), describe(field, now, names))
             : event.action === 'deleted' ? t('{0}: {1}', t(label), describe(field, was, names))
               : t('{0}: {1} → {2}', t(label), describe(field, was, names), describe(field, now, names));
+          changes.append(line);
+        }
+        for (const [fieldId, values] of Object.entries(event.changes.customFields ?? {})) {
+          const [was, now] = values;
+          const label = names.customFields?.[fieldId] ?? fieldId;
+          const line = document.createElement('li');
+          line.textContent = event.action === 'created' ? t('{0}: {1}', label, describeCustom(now))
+            : event.action === 'deleted' ? t('{0}: {1}', label, describeCustom(was))
+              : t('{0}: {1} → {2}', label, describeCustom(was), describeCustom(now));
           changes.append(line);
         }
         item.append(heading, author, changes);

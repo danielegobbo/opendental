@@ -4,6 +4,7 @@ import { definitionColor } from './definitions.mjs';
 import { availabilityLabel } from './agenda-availability.mjs';
 import { arrivalLabel } from './agenda-planning.mjs';
 import { labBadgeText, labIsLate, labPopoverText } from './agenda-lab.mjs';
+import { customFieldEntries } from './agenda-custom-fields.mjs';
 import { canMove, enableMoving } from './agenda-grid-move.mjs';
 import { chairDaySummary } from './agenda-free.mjs';
 import { dayRange, localMinuteOfDay, studioTimeZone, zonedFormat, zonedMinute } from './studio-zone.mjs';
@@ -98,7 +99,7 @@ function cardBadges(appointment) {
   return [appointment.isNewPatient && t('NP'), appointment.isHygiene && t('IG'), appointment.timeLocked && '🔒'].filter(Boolean).join(' ');
 }
 
-function showActions(popover, button, item, chairName, provider, day, actionsFor, onAction, people) {
+function showActions(popover, button, item, chairName, provider, day, actionsFor, onAction, people, appointmentFields) {
   const { appointment, start, end } = item;
   const heading = element('h3', 'agenda-grid__popover-name', appointment.patientName);
   const when = minuteLabel(start, day) + '–' + minuteLabel(end, day);
@@ -132,13 +133,15 @@ function showActions(popover, button, item, chairName, provider, day, actionsFor
   const note = appointment.note ? [element('p', 'agenda-grid__popover-details', t('Nota: {0}', appointment.note))] : [];
   const card = cardDetails(appointment, people);
   const extra = card.length ? [element('p', 'agenda-grid__popover-details', card.join(' · '))] : [];
-  popover.replaceChildren(heading, details, status, ...lab, ...extra, ...note, actions, close);
+  const custom = customFieldEntries(appointment, appointmentFields).map(entry => t('{0}: {1}', entry.name, entry.text));
+  const customLines = custom.length ? [element('p', 'agenda-grid__popover-details', custom.join(' · '))] : [];
+  popover.replaceChildren(heading, details, status, ...lab, ...extra, ...customLines, ...note, actions, close);
   popover.showPopover({ source: button });
   const initialFocus = actions.firstElementChild ?? close;
   initialFocus.focus();
 }
 
-function renderCard(item, chairName, provider, day, popover, actionsFor, onAction, type, people, mover, providerColor) {
+function renderCard(item, chairName, provider, day, popover, actionsFor, onAction, type, people, mover, providerColor, appointmentFields) {
   const { appointment, start, end, top, height, lane, lanes } = item;
   const broken = appointment.status === 'broken';
   const range = (start < day.start ? '← ' : '') + zonedTime().format(Math.max(start, day.start) * millisecondsPerMinute)
@@ -188,7 +191,9 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
   const labText = appointment.lab ? labBadgeText(appointment.lab, appointment) : '';
   const labLate = appointment.lab ? labIsLate(appointment.lab, appointment) : false;
   const description = [appointment.patientName, type?.name, chairName, provider, realRange,
-    appointmentStatusLabel(appointment.status, appointment.brokenKind), assistant, ...cardDetails(appointment, people), arrival, confirmation, labText]
+    appointmentStatusLabel(appointment.status, appointment.brokenKind), assistant, ...cardDetails(appointment, people),
+    ...customFieldEntries(appointment, appointmentFields).map(entry => t('{0}: {1}', entry.name, entry.text)),
+    arrival, confirmation, labText]
     .filter(Boolean).join(', ');
   button.setAttribute('aria-label', t('Azioni per ') + description);
   button.title = description;
@@ -208,7 +213,7 @@ function renderCard(item, chairName, provider, day, popover, actionsFor, onActio
   button.prepend(title, time);
   // Prima del clic delle azioni: il rilascio di un trascinamento non deve aprire il fumetto.
   if (mover && canMove(appointment, day)) enableMoving(button, item, mover);
-  button.addEventListener('click', () => showActions(popover, button, item, chairName, provider, day, actionsFor, onAction, people));
+  button.addEventListener('click', () => showActions(popover, button, item, chairName, provider, day, actionsFor, onAction, people, appointmentFields));
   return button;
 }
 
@@ -242,7 +247,7 @@ function closedRanges(openingHours, date) {
 }
 
 export function renderAgendaGrid(container, {
-  appointments, operatories, providers = [], windows = [], appointmentTypes = [], date, actionsFor, onAction, onSlot, onMove, openingHours,
+  appointments, operatories, providers = [], windows = [], appointmentTypes = [], appointmentFields = [], date, actionsFor, onAction, onSlot, onMove, openingHours,
   showFree = true, occupancyAppointments = appointments, occupancyWindows = windows, patientNotes = [], onNote,
 }) {
   const oldViewport = container.querySelector('.agenda-grid__viewport');
@@ -375,7 +380,7 @@ export function renderAgendaGrid(container, {
     for (const item of items) {
       first = Math.min(first, item.top);
       track.append(renderCard(item, name, providerNames.get(item.appointment.providerId), day, popover, actionsFor, onAction,
-        types.get(item.appointment.typeId), providerNames, mover && { ...mover, chairIndex }, providerColors.get(item.appointment.providerId)));
+        types.get(item.appointment.typeId), providerNames, mover && { ...mover, chairIndex }, providerColors.get(item.appointment.providerId), appointmentFields));
     }
     column.append(heading, track);
     canvas.append(column);

@@ -61,7 +61,28 @@ export function attachAppointmentHistory(db) {
   `);
   const read = db.prepare(`SELECT action, changes, actor, actor_name AS actorName, occurred_at AS occurredAt
     FROM appointment_history WHERE appointment_id = ? ORDER BY id DESC LIMIT ?`);
+  const latestId = db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM appointment_history');
+  const eventById = db.prepare('SELECT appointment_id AS appointmentId, action FROM appointment_history WHERE id = ?');
+  const mergeEvent = db.prepare('UPDATE appointment_history SET changes = json_patch(changes, ?) WHERE id = ?');
+  const insertEvent = db.prepare(`INSERT INTO appointment_history (appointment_id, action, changes, actor, actor_name, occurred_at)
+    VALUES (?, ?, ?, history_actor('sub'), history_actor('name'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`);
+  // I valori dei campi aggiuntivi stanno in una tabella separata: la loro differenza entra nello storico
+  // scritto nella stessa transazione della modifica dell'appuntamento, unendosi all'evento appena creato.
+  function recordCustomFields(mark, appointmentId, diff, fallbackAction = 'updated') {
+    const entries = Object.entries(diff ?? {});
+    if (!entries.length) return;
+    const changes = JSON.stringify({ customFields: Object.fromEntries(entries) });
+    const id = latestId.get().id;
+    const event = id > mark ? eventById.get(id) : null;
+    if (event?.appointmentId === appointmentId && ['created', 'updated', 'deleted'].includes(event.action)) {
+      mergeEvent.run(changes, id);
+    } else {
+      insertEvent.run(appointmentId, fallbackAction, changes);
+    }
+  }
   return {
     list: (appointmentId, limit = 200) => read.all(appointmentId, limit).map(row => ({ ...row, changes: JSON.parse(row.changes) })),
+    mark: () => latestId.get().id,
+    recordCustomFields,
   };
 }

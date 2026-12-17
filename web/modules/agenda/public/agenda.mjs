@@ -109,6 +109,8 @@ const newPatientFlag = document.querySelector('#appointment-new-patient');
 const timeLockedFlag = document.querySelector('#appointment-time-locked');
 const ownColor = document.querySelector('#appointment-own-color');
 const colorInput = document.querySelector('#appointment-color');
+const customFieldsSection = document.querySelector('#appointment-custom-fields');
+const customFieldsList = document.querySelector('#appointment-custom-fields-list');
 const appointmentZone = document.querySelector('#appointment-zone');
 const submit = document.querySelector('#save-appointment');
 const close = document.querySelector('#close-dialog');
@@ -140,6 +142,7 @@ let operatories = [];
 let providers = [];
 let appointmentTypes = [];
 let patientNotes = [];
+let appointmentFields = [];
 let windows = [];
 let appointments;
 let selectedPatient;
@@ -354,7 +357,7 @@ function renderAgenda() {
   if (view === 'grid') {
     const editable = allowed.has('agenda:write') && allowed.has('agenda:create');
     renderAgendaGrid(grid, {
-      appointments: shown, operatories: visibleChairs, providers, windows: visibleWindows, appointmentTypes,
+      appointments: shown, operatories: visibleChairs, providers, windows: visibleWindows, appointmentTypes, appointmentFields,
       date: lastDate, actionsFor: appointmentActions, onAction: openDialog, openingHours, showFree,
       occupancyAppointments: appointments, occupancyWindows: windows,
       patientNotes: patientNotes.filter(note => !operatoryId || note.operatoryId === operatoryId), onNote: openPatientNote,
@@ -441,6 +444,7 @@ async function loadAgenda(selectedDate) {
     operatories = agenda.operatories;
     providers = agenda.providers;
     appointmentTypes = agenda.appointmentTypes ?? [];
+    appointmentFields = agenda.appointmentFields ?? [];
     windows = agenda.windows;
     appointments = agenda.appointments;
     patientNotes = agenda.patientNotes ?? [];
@@ -509,6 +513,48 @@ async function placePinned(item, { operatoryId, startMinute, date: day }) {
       : t('Visita riprogrammata.'));
   }
   return true;
+}
+
+// Controlli dei campi aggiuntivi attivi, ordinati come in Tabelle. I campi disattivati non si mostrano
+// ma i loro valori restano nell'appuntamento e vengono riportati da copia e riprogrammazione.
+function renderCustomFieldControls(values = {}, editable = true) {
+  const active = appointmentFields.filter(field => field.active)
+    .sort((left, right) => (left.position ?? 0) - (right.position ?? 0));
+  customFieldsSection.hidden = active.length === 0;
+  customFieldsList.replaceChildren(...active.map(field => {
+    const label = document.createElement('label');
+    label.textContent = field.name;
+    let control;
+    if (field.type === 'list') {
+      control = document.createElement('select');
+      control.append(new Option(t('Non indicato'), ''), ...(field.choices ?? []).map(choice => new Option(choice, choice)));
+      control.value = typeof values[field.id] === 'string' ? values[field.id] : '';
+    } else if (field.type === 'boolean') {
+      control = document.createElement('select');
+      control.append(new Option(t('Non indicato'), ''), new Option(t('Sì'), 'true'), new Option(t('No'), 'false'));
+      control.value = typeof values[field.id] === 'boolean' ? String(values[field.id]) : '';
+    } else {
+      control = document.createElement('input');
+      control.type = 'text';
+      control.maxLength = 255;
+      control.value = typeof values[field.id] === 'string' ? values[field.id] : '';
+    }
+    control.dataset.customFieldId = field.id;
+    control.disabled = !editable;
+    label.append(control);
+    return label;
+  }));
+}
+
+function customFieldValues() {
+  const values = {};
+  for (const control of customFieldsList.querySelectorAll('[data-custom-field-id]')) {
+    const field = appointmentFields.find(item => item.id === control.dataset.customFieldId);
+    if (!field) continue;
+    if (field.type === 'boolean') values[field.id] = control.value === '' ? null : control.value === 'true';
+    else values[field.id] = control.value;
+  }
+  return values;
 }
 
 function openDialog(mode, appointment, slot, plan) {
@@ -604,6 +650,8 @@ function openDialog(mode, appointment, slot, plan) {
     ownColor.checked = Boolean(card.color);
     colorInput.value = card.color ?? appointmentTypes.find(type => type.id === card.typeId)?.color ?? '#2f6f9f';
     colorInput.disabled = mode === 'reschedule' || !ownColor.checked;
+    renderCustomFieldControls(mode === 'move' ? appointment?.customFields ?? {} : {}, editing && mode !== 'reschedule');
+    customFieldsSection.hidden = customFieldsSection.hidden || mode === 'reschedule';
   }
   appointmentInsurance.show(appointment, appointment?.patientId ?? (mode === 'create' ? selectedPatient.id : null), mode);
   dialog.showModal();
@@ -737,13 +785,14 @@ printForm.addEventListener('submit', async event => {
       const fresh = await request('/api/agenda?' + new URLSearchParams({ date: day, include: 'phones,lab' }));
       const updated = new Map(fresh.appointments.map(item => [item.id, item]));
       // Il caso di laboratorio segue la lettura aggiornata: se nel frattempo è stato tolto, la stampa non lo riporta.
-      shown = shown.map(({ lab, ...item }) => {
+      shown = shown.map(({ lab, customFields, ...item }) => {
         const current = updated.get(item.id);
-        return { ...item, patientPhone: current?.patientPhone, ...(current?.lab && { lab: current.lab }) };
+        return { ...item, patientPhone: current?.patientPhone, ...(current?.lab && { lab: current.lab }),
+          ...(current?.customFields && { customFields: current.customFields }) };
       });
     }
     const model = agendaPrintModel({
-      appointments: shown, operatories, providers, windows: visibleWindows, appointmentTypes, date: day,
+      appointments: shown, operatories, providers, windows: visibleWindows, appointmentTypes, appointmentFields, date: day,
       operatoryIds: data.getAll('chair'), from, to, note, phone,
     });
     printDialog.close();
@@ -1032,6 +1081,7 @@ async function saveAppointment(event) {
   const cardChanges = previous => Object.fromEntries(Object.entries(card).filter(([key, value]) => previous
     ? key === 'requestedArrival' ? value !== null || Number.isSafeInteger(previous[key]) : (previous[key] ?? (typeof value === 'boolean' ? false : null)) !== value
     : value !== null && value !== false));
+  const customValues = appointmentFields.some(field => field.active) ? customFieldValues() : null;
   let updatedVisit;
   const pattern = ['create', 'move', 'reschedule'].includes(mode) ? buildPattern() : '';
   if (pattern === null) {
@@ -1054,6 +1104,7 @@ async function saveAppointment(event) {
           ...(recall && { recallId: recall.id, recallVersion: recall.version }),
           ...(plan && { planId: plan.id }), ...(typeChoice && { typeId: typeChoice }),
           ...(appointmentNote.value.trim() && { note: appointmentNote.value }), ...cardChanges(),
+          ...(customValues && { customFields: customValues }),
         } });
         break;
       case 'move':
@@ -1062,6 +1113,7 @@ async function saveAppointment(event) {
           ...((appointment.typeId ?? null) !== typeChoice && { typeId: typeChoice }),
           ...((appointment.note ?? '') !== appointmentNote.value.trim() && { note: appointmentNote.value }),
           ...(appointment.pattern && !keepPattern && { pattern }), ...cardChanges(appointment),
+          ...(customValues && { customFields: customValues }),
         } }));
         break;
       case 'cancel':

@@ -96,6 +96,17 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
       active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
       version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS studio_appointment_fields (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL CHECK (type IN ('text', 'list', 'boolean')),
+      choices TEXT NOT NULL DEFAULT '[]',
+      position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 999),
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+      version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)
+    ) STRICT;
+    CREATE UNIQUE INDEX IF NOT EXISTS studio_appointment_fields_name
+      ON studio_appointment_fields (name COLLATE NOCASE);
     CREATE TABLE IF NOT EXISTS studio_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       time_zone TEXT NOT NULL,
@@ -274,6 +285,69 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
     },
   };
 
+  const fieldFields = 'id, name, type, choices, position, active, version';
+  const readFields = db.prepare(`SELECT ${fieldFields} FROM studio_appointment_fields
+    WHERE (? = 1 OR active = 1) ORDER BY position, name COLLATE NOCASE, rowid`);
+  const fieldById = db.prepare(`SELECT ${fieldFields} FROM studio_appointment_fields WHERE id = ?`);
+  const publicField = ({ active, choices, ...row }) => ({ ...row, active: active === 1, choices: JSON.parse(choices) });
+  const sameFieldName = db.prepare('SELECT 1 FROM studio_appointment_fields WHERE name = ? COLLATE NOCASE AND id <> ?');
+  const insertField = db.prepare(`INSERT INTO studio_appointment_fields (id, name, type, choices, position)
+    VALUES (?, ?, ?, ?, ?)`);
+  const updateField = db.prepare(`UPDATE studio_appointment_fields SET name = ?, type = ?, choices = ?, position = ?, active = ?,
+    version = version + 1 WHERE id = ? AND version = ?`);
+  // Scelte di un campo elenco: da 1 a 50 voci distinte, senza caratteri di controllo. Per testo e sì/no restano vuote.
+  function fieldChoices(type, value, existing) {
+    if (type !== 'list') return '[]';
+    const rawChoices = value ?? (existing ? JSON.parse(existing.choices) : []);
+    if (!Array.isArray(rawChoices) || rawChoices.length === 0) throw new TypeError('Indica almeno una scelta per il campo elenco.');
+    if (rawChoices.length > 50) throw new TypeError('Indica al massimo 50 scelte per il campo elenco.');
+    const choices = [];
+    for (const item of rawChoices) {
+      const choice = typeof item === 'string' ? item.trim() : '';
+      if (!choice || choice.length > 100 || /[\p{Cc}\p{Bidi_Control}]/u.test(choice)) {
+        throw new TypeError('Le scelte del campo elenco devono essere testi da 1 a 100 caratteri senza caratteri di controllo.');
+      }
+      if (!choices.includes(choice)) choices.push(choice);
+    }
+    return JSON.stringify(choices);
+  }
+  const appointmentFields = {
+    list({ includeInactive = false } = {}) {
+      return readFields.all(Number(includeInactive)).map(publicField);
+    },
+    get(id) {
+      const row = typeof id === 'string' ? fieldById.get(id) : undefined;
+      return row ? publicField(row) : null;
+    },
+    save(body) {
+      if (!body || typeof body !== 'object') throw new TypeError('Inserisci i dati del campo aggiuntivo.');
+      const label = name(body.name, 'Nome del campo', 100);
+      if (!label) throw new TypeError('Inserisci il nome del campo aggiuntivo.');
+      const { position } = body;
+      if (!Number.isInteger(position) || position < 1 || position > 999) throw new TypeError('Indica un ordine da 1 a 999.');
+      return transaction(() => {
+        if (sameFieldName.get(label, body.id ?? '')) throw new StudioError(409, 'Esiste già un campo aggiuntivo con questo nome.');
+        if (body.id === undefined) {
+          const type = body.type;
+          if (!['text', 'list', 'boolean'].includes(type)) throw new TypeError('Tipo di campo aggiuntivo non valido.');
+          const id = randomUUID();
+          insertField.run(id, label, type, fieldChoices(type, body.choices), position);
+          return id;
+        }
+        const existing = fieldById.get(body.id);
+        if (!existing) throw new StudioError(404, 'Campo aggiuntivo non trovato.');
+        const type = body.type ?? existing.type;
+        if (!['text', 'list', 'boolean'].includes(type)) throw new TypeError('Tipo di campo aggiuntivo non valido.');
+        const active = body.active ?? existing.active === 1;
+        if (typeof active !== 'boolean') throw new TypeError('Stato del campo aggiuntivo non valido.');
+        if (!updateField.run(label, type, fieldChoices(type, body.choices, existing), position, Number(active), body.id, version(body.version)).changes) {
+          throw new StudioError(409, 'Il campo aggiuntivo è cambiato. Aggiorna l’elenco e riprova.');
+        }
+        return body.id;
+      });
+    },
+  };
+
   const readSettings = db.prepare(`SELECT time_zone AS timeZone, lock_date AS lockDate, opening_hours AS openingHours, version
     FROM studio_settings WHERE id = 1`);
   const updateSettings = db.prepare(`UPDATE studio_settings SET time_zone = ?, lock_date = ?, opening_hours = ?, version = version + 1
@@ -301,7 +375,7 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
   };
 
   return {
-    operatories, appointmentTypes, settings,
+    operatories, appointmentTypes, appointmentFields, settings,
     definitions: attachDefinitions(db, transaction), profile: attachStudioProfile(db, transaction, StudioError),
   };
 }
