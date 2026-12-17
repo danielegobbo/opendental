@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { addDays, localDate, localMinuteOfDay, zonedMinute } from './public/studio-zone.mjs';
+import { addDays, dayRange, localDate, localMinuteOfDay, zonedMinute } from './public/studio-zone.mjs';
 
 export class AvailabilityError extends Error {
   constructor(status, message) {
@@ -138,6 +138,24 @@ export function attachAvailability(db, write) {
     return false;
   }
 
+  const runsCovered = (person, runs) => runs.every(([start, end]) => covered(person, start, end));
+  const overlapsRun = (runs, from, to) => runs.some(([start, end]) => start < to && end > from);
+  const personBlocked = (person, runs, typeId) => runs.length > 0
+    && windows.all(runs.at(-1)[1], runs[0][0]).some(window => window.kind === 'block'
+      && window.providerId === person && (window.blocking || excludes(window, typeId))
+      && overlapsRun(runs, window.startMinute, window.endMinute));
+
+  function bookingAvailability({ providerId, hygienistId, startMinute, pattern, typeId }, timeZone) {
+    const runs = providerRuns(startMinute, pattern);
+    const people = [providerId, hygienistId !== providerId && hygienistId].filter(Boolean);
+    const { start, end } = dayRange(localDate(startMinute, timeZone), timeZone);
+    const shifts = windows.all(end, start).filter(window => window.kind === 'shift');
+    return {
+      blocked: people.some(person => personBlocked(person, runs, typeId)),
+      outsideShift: people.some(person => shifts.some(window => window.providerId === person) && !runsCovered(person, runs)),
+    };
+  }
+
   function requireProvider(id) {
     if (!provider.get(id)) throw new AvailabilityError(400, 'Operatore non disponibile.');
   }
@@ -170,18 +188,16 @@ export function attachAvailability(db, write) {
     if (!runs.length) return;
     const start = runs[0][0];
     const end = runs.at(-1)[1];
-    const overlaps = (from, to) => runs.some(([runStart, runEnd]) => runStart < to && runEnd > from);
     for (const [person, role] of people) {
       const operator = role === 'operator';
-      if (windows.all(end, start).some(window => window.kind === 'block' && (window.blocking || excludes(window, typeId))
-        && window.providerId === person && overlaps(window.startMinute, window.endMinute))) {
+      if (personBlocked(person, runs, typeId)) {
         throw new AvailabilityError(409, operator ? 'L’operatore ha un blocco in questa fascia.' : 'L’igienista ha un blocco in questa fascia.');
       }
-      if (operator && !runs.every(([runStart, runEnd]) => covered(person, runStart, runEnd))) {
+      if (operator && !runsCovered(person, runs)) {
         throw new AvailabilityError(409, 'L’appuntamento deve rientrare nel turno dell’operatore.');
       }
       if (!allowOverlap && personBookings.all({ person, start, end }).some(booking => booking.id !== id
-        && providerRuns(booking.startMinute, booking.pattern).some(([from, to]) => overlaps(from, to)))) {
+        && providerRuns(booking.startMinute, booking.pattern).some(([from, to]) => overlapsRun(runs, from, to)))) {
         throw new AvailabilityError(409, operator ? 'L’operatore è già occupato in questa fascia.' : 'L’igienista è già occupato in questa fascia.');
       }
     }
@@ -404,6 +420,7 @@ export function attachAvailability(db, write) {
   }
 
   return {
+    bookingAvailability,
     list: (start, end) => ({ providers: providers.all(), windows: windows.all(end, start) }),
     // Blocchi della poltrona che limitano la prenotazione: non prenotabili o con tipi di appuntamento ammessi.
     chairBlocks: ({ operatoryId, startMinute, pattern }) => windows.all(startMinute + pattern.length * 5, startMinute)

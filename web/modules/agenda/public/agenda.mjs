@@ -7,6 +7,7 @@ import { renderMonth } from './agenda-month.mjs';
 import { renderProduction } from './agenda-production.mjs';
 import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
 import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
+import { mountAgendaConflicts } from './agenda-conflicts.mjs';
 import { mountAppointmentTreatment } from './appointment-treatment.mjs';
 import { mountAppointmentHistory } from './appointment-history.mjs';
 import { bindDefinitions, loadDefinitions, onDefinitions } from './definitions.mjs';
@@ -404,6 +405,7 @@ async function loadAgenda(selectedDate) {
     if (id !== loadId) return false;
     production = productionReport;
     useStudioZone(agenda.timeZone);
+    openingHours = agenda.openingHours;
     operatories = agenda.operatories;
     providers = agenda.providers;
     appointmentTypes = agenda.appointmentTypes ?? [];
@@ -874,6 +876,24 @@ const appointmentHistory = mountAppointmentHistory({ request, panel: document.qu
 const confirmations = mountAgendaConfirmations({
   dialog: document.querySelector('#confirmation-dialog'), request, onChanged: () => loadAgenda(lastDate),
 });
+const conflicts = mountAgendaConflicts({
+  dialog: document.querySelector('#conflicts-dialog'), request,
+  async onAppointment(day, id) {
+    view = 'grid';
+    for (const field of [providerFilter, chairFilter, statusFilter]) field.value = '';
+    showModule('agenda');
+    if (!await loadAgenda(day)) return;
+    const card = grid.querySelector('[data-appointment-id="' + CSS.escape(id) + '"]');
+    if (!card) {
+      showMessage(feedback, t('L’appuntamento non è più visibile in agenda.'), true);
+      return;
+    }
+    card.classList.add('agenda-grid__event--conflict-target');
+    card.scrollIntoView({ block: 'center', inline: 'nearest' });
+    card.focus({ preventScroll: true });
+    card.addEventListener('blur', () => card.classList.remove('agenda-grid__event--conflict-target'), { once: true });
+  },
+});
 const visitTreatment = mountAppointmentTreatment({
   dialog: document.querySelector('#visit-treatment-dialog'),
   request,
@@ -924,6 +944,7 @@ const modules = {
         agendaDate: () => lastDate,
         availabilityContainer: document.querySelector('#tables-availability-editor'),
         onAvailabilityChange: () => { if (allowed.has('agenda:read')) loadAgenda(lastDate); },
+        onOpenConflicts: allowed.has('agenda:read') ? () => conflicts.open(29) : undefined,
       });
       mountProgramLinkTable({ ...options, onChanged: () => programLinks?.refresh() });
       if (allowed.has('users:manage')) mountUsers({ request, container: options.container });
@@ -1254,6 +1275,7 @@ async function startAgenda(session) {
   createButton.addEventListener('click', () => openDialog('create'));
   document.querySelector('#confirmations-open').addEventListener('click',
     () => confirmations.openList(lastDate, allowed.has('agenda:write')));
+  document.querySelector('#conflicts-open').addEventListener('click', () => conflicts.open());
   previous.addEventListener('click', () => moveDay(-1));
   next.addEventListener('click', () => moveDay(1));
   document.querySelector('#today').addEventListener('click', () => loadAgenda(studioToday()));

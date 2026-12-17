@@ -34,6 +34,7 @@ import { attachProduction } from './production.mjs';
 import { attachConfirmations } from './confirmations.mjs';
 import { attachAppointmentHistory } from './history.mjs';
 import { attachAvailability, AvailabilityError } from './availability.mjs';
+import { attachConflicts } from './conflicts.mjs';
 import { attachWaitlist } from './waitlist.mjs';
 import { attachReminders } from './reminders.mjs';
 import { attachArrivals } from './arrivals.mjs';
@@ -531,6 +532,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
   const fhir = attachFhirReads(db);
   return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production, confirmations, appointmentHistory, documents, captures, recalls, insurance, reports, exchange,
-    audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
+    audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
+    waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
     list, agendaList, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

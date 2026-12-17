@@ -81,6 +81,7 @@ const staticFiles = new Map([
   ['/agenda-month.mjs', ['agenda-month.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-production.mjs', ['agenda-production.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-confirmations.mjs', ['agenda-confirmations.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-conflicts.mjs', ['agenda-conflicts.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-availability.mjs', ['agenda-availability.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-planning.mjs', ['agenda-planning.mjs', 'text/javascript; charset=utf-8']],
   ['/studio-zone.mjs', ['studio-zone.mjs', 'text/javascript; charset=utf-8']],
@@ -250,6 +251,12 @@ function requestDate(input) {
 function agendaDay(input, timeZone) {
   const { date } = requestDate(input ?? studioToday(timeZone));
   return { date, ...dayRange(date, timeZone) };
+}
+
+function upcomingConflicts(store) {
+  const { timeZone } = store.studio.settings.get();
+  const today = studioToday(timeZone);
+  return store.conflicts.list({ start: dayRange(today, timeZone).start, end: dayRange(addDays(today, 29), timeZone).end }).length;
 }
 
 function placement(body, operatoryIds) {
@@ -1029,11 +1036,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         } else if (method !== 'GET') {
           throw new HttpError(405, 'Metodo non supportato.');
         }
-        if (table === 'operatories') json(response, 200, { operatories: store.studio.operatories.list({ includeInactive: true }) });
+        const conflictCount = method === 'PUT' && ['operatories', 'studio'].includes(table) ? { conflicts: upcomingConflicts(store) } : {};
+        if (table === 'operatories') json(response, 200, { operatories: store.studio.operatories.list({ includeInactive: true }), ...conflictCount });
         else if (table === 'providers') json(response, 200, { providers: store.availability.providers() });
         else if (table === 'appointment-types') json(response, 200, { appointmentTypes: store.studio.appointmentTypes.list({ includeInactive: true }) });
         else if (table === 'studio-profile') json(response, 200, { profile: store.studio.profile.get() });
-        else json(response, 200, { settings: store.studio.settings.get() });
+        else json(response, 200, { settings: store.studio.settings.get(), ...conflictCount });
         return;
       }
 
@@ -1056,7 +1064,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const body = await parseBody(request);
           recorded(rows, () => store.studio.definitions.remove(category, body?.id, body?.version));
         } else if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
-        json(response, 200, { definitions: store.studio.definitions.list(category, { includeInactive: true }) });
+        json(response, 200, { definitions: store.studio.definitions.list(category, { includeInactive: true }),
+          ...(category === 'block-type' && method !== 'GET' && { conflicts: upcomingConflicts(store) }) });
         return;
       }
       // Listini: elenco e dati, prezzi per prestazione, variazione percentuale, importazione ed esportazione CSV.
@@ -2489,6 +2498,25 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         throw new HttpError(405, 'Metodo non supportato.');
       }
 
+      if (url.pathname === '/api/agenda/conflicts') {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        const from = agendaDay(url.searchParams.get('from'), timeZone);
+        const to = agendaDay(url.searchParams.get('to') ?? addDays(from.date, 30), timeZone);
+        if (to.date < from.date || to.date > addDays(from.date, 91)) {
+          throw new HttpError(400, 'Scegli un intervallo valido da 1 a 92 giorni.');
+        }
+        const chairNames = new Map([
+          ...store.studio.operatories.list({ includeInactive: true }), ...agendaOperatories(),
+        ].map(({ id, name }) => [id, name || id]));
+        const providerNames = new Map(store.availability.providers().map(({ id, name }) => [id, name]));
+        const appointments = store.conflicts.list({ start: from.start, end: to.end }).map(booking => ({
+          ...booking, operatoryName: chairNames.get(booking.operatoryId) ?? booking.operatoryId,
+          providerName: providerNames.get(booking.providerId) ?? null,
+        }));
+        json(response, 200, { from: from.date, to: to.date, timeZone, appointments });
+        return;
+      }
+
       if (url.pathname === '/api/agenda/confirmations' && method === 'GET') {
         const from = agendaDay(url.searchParams.get('from'), timeZone);
         const to = agendaDay(url.searchParams.get('to'), timeZone);
@@ -2602,7 +2630,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const body = await parseBody(request);
           const window = availabilityWindow(body, operatoryIds, timeZone, store.studio.definitions);
           if (body.repeatUntil === undefined) {
-            json(response, 201, { window: store.availability.addWindow(window) });
+            json(response, 201, { window: store.availability.addWindow(window), conflicts: upcomingConflicts(store) });
             return;
           }
           const { weekdays, repeatUntil } = body;
@@ -2612,18 +2640,19 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             || weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)) {
             throw new HttpError(400, 'Scegli i giorni e una data finale entro 183 giorni.');
           }
-          json(response, 201, { created: store.availability.addSeries(window, until, weekdays, timeZone) });
+          json(response, 201, { created: store.availability.addSeries(window, until, weekdays, timeZone), conflicts: upcomingConflicts(store) });
           return;
         }
         if (resource === 'windows' && id && method === 'PATCH') {
           const body = await parseBody(request);
-          json(response, 200, { window: store.availability.editWindow(id, availabilityVersion(body.version), availabilityWindow(body, operatoryIds, timeZone, store.studio.definitions)) });
+          const window = store.availability.editWindow(id, availabilityVersion(body.version), availabilityWindow(body, operatoryIds, timeZone, store.studio.definitions));
+          json(response, 200, { window, conflicts: upcomingConflicts(store) });
           return;
         }
         if (resource === 'windows' && id && method === 'DELETE') {
           const version = url.searchParams.get('version');
           store.availability.removeWindow(id, availabilityVersion(version === null ? NaN : Number(version)));
-          json(response, 200, { removed: true });
+          json(response, 200, { removed: true, conflicts: upcomingConflicts(store) });
           return;
         }
         // Incolla un blocco tagliato o copiato, anche in serie: tutto o niente.
@@ -2643,7 +2672,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const result = store.availability.pasteBlock({ sourceId, version: availabilityVersion(version), cut, providerId, operatoryId,
             startMinute, count, unit }, timeZone);
           response.auditChanges = { pasted: [cut ? JSON.stringify(result.source) : null, JSON.stringify(result.created.map(item => item.id))] };
-          json(response, 201, { created: result.created.length, windows: result.created });
+          json(response, 201, { created: result.created.length, windows: result.created, conflicts: upcomingConflicts(store) });
           return;
         }
         // Svuota i blocchi del giorno, di tutte le risorse o di una poltrona.
@@ -2655,7 +2684,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const { date: day } = agendaDay(date, timeZone);
           const removed = store.availability.clearBlocks({ date: day, operatoryId }, timeZone);
           if (removed.length) response.auditChanges = { blocks: [JSON.stringify(removed), null] };
-          json(response, 200, { removed: removed.length });
+          json(response, 200, { removed: removed.length, conflicts: upcomingConflicts(store) });
           return;
         }
         if (resource === 'repeat' && !id && method === 'POST') {
@@ -2666,7 +2695,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           if (!Number.isInteger(count) || count < 1 || count > 12 || start + (count + 1) * 10080 > lastMinute) {
             throw new HttpError(400, 'Scegli da 1 a 12 settimane valide.');
           }
-          json(response, 201, { created: store.availability.repeatWeek(monday, count, timeZone) });
+          json(response, 201, { created: store.availability.repeatWeek(monday, count, timeZone), conflicts: upcomingConflicts(store) });
           return;
         }
         throw new HttpError(405, 'Metodo non supportato.');
@@ -2820,9 +2849,13 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const inactiveChairs = store.studio.operatories.list({ includeInactive: true })
             .filter(chair => extraChairs.has(chair.id))
             .map(chair => ({ id: chair.id, name: translate(language, '{0} (disattivata)', chair.name || chair.id), inactive: true }));
+          const knownInactive = new Set(inactiveChairs.map(chair => chair.id));
+          const missingChairs = [...extraChairs].filter(id => !knownInactive.has(id))
+            .map(id => ({ id, name: translate(language, '{0} (poltrona mancante)', id), inactive: true }));
           json(response, 200, {
             appointments,
-            operatories: [...shownChairs, ...inactiveChairs], date, timeZone,
+            operatories: [...shownChairs, ...inactiveChairs, ...missingChairs], date, timeZone,
+            openingHours: store.studio.settings.get().openingHours,
             appointmentTypes: store.studio.appointmentTypes.list({ includeInactive: true }),
             ...(include.includes('availability') && store.availability.list(start, until)),
           });

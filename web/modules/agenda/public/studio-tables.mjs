@@ -1,6 +1,7 @@
 import { formatAmount, parseAmount, priceInputValue } from './account.mjs';
 import { loadDefinitions } from './definitions.mjs';
 import { t, translateMarkup } from './i18n.mjs';
+import { appendConflictNotice } from './agenda-conflicts.mjs';
 
 function element(tag, text = '') {
   const node = document.createElement(tag);
@@ -25,7 +26,7 @@ function feedbackFor(target) {
 }
 
 // Tabelle › Definizioni: una scheda per tutte le categorie, con ordine, colore, disattivazione ed eliminazione.
-export function mountDefinitionTables({ request, container }) {
+export function mountDefinitionTables({ request, container, onOpenConflicts }) {
   container.innerHTML = translateMarkup(`<details class="price-tools" id="definitions">
     <summary>Definizioni</summary>
     <p class="muted">Voci usate nei menu delle schermate. Una voce già usata si disattiva: resta sulle schede registrate ma non viene più proposta. Le voci riservate si possono solo rinominare, ordinare e colorare.</p>
@@ -141,6 +142,7 @@ export function mountDefinitionTables({ request, container }) {
       edit();
       render();
       show(message);
+      appendConflictNotice(find('feedback'), data.conflicts, onOpenConflicts);
       await loadDefinitions(request);
     } catch (error) {
       show(error.message, true);
