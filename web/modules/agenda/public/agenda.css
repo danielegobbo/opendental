@@ -267,6 +267,13 @@ dialog .feedback { margin-top: .8rem; }
 .day-availability { margin: .75rem 1.25rem; }
 .day-availability summary { cursor: pointer; font-weight: 600; }
 .day-availability ul { margin-block: .4rem; padding-inline-start: 1.2rem; }
+.day-production p { margin-block: .4rem; }
+.day-production meter { display: block; inline-size: min(24rem, 100%); block-size: .75rem; }
+.day-production meter[hidden] { display: none; }
+.day-production table { inline-size: auto; border-collapse: collapse; margin-block-start: .4rem; font-variant-numeric: tabular-nums; }
+.day-production :is(th, td) { padding: .2rem .75rem .2rem 0; text-align: end; }
+.day-production :is(thead th:first-child, tbody th) { text-align: start; }
+.day-production tbody th { font: inherit; font-weight: 600; }
 .availability-windows { list-style: none; padding: 0; }
 .availability-windows li { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-block: .35rem; }
 .week-columns { display: grid; grid-template-columns: repeat(7, minmax(9rem, 1fr)); gap: .5rem; overflow-x: auto; padding: 0 1.25rem 1rem; }

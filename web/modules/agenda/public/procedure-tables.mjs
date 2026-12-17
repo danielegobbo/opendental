@@ -195,6 +195,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
         <label>Iscrizione all’albo <input id="studio-provider-registration" maxlength="30"></label>
         <label>Codice fiscale <input id="studio-provider-tax-code" maxlength="16" autocapitalize="characters"></label>
         <label>Listino <select id="studio-provider-fee-schedule"></select></label>
+        <label>Obiettivo orario (€) <input id="studio-provider-hourly-goal" inputmode="decimal" maxlength="10" pattern="\\d{0,6}([.,]\\d{1,2})?"></label>
         <button type="submit">Salva operatore</button>
         <button id="studio-provider-cancel" type="button">Annulla</button>
       </form>
@@ -1047,6 +1048,14 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   });
 
   let editingProvider = null;
+  // Obiettivo orario in euro (vuoto = nessun obiettivo); un valore non valido arriva al server, che lo rifiuta con il messaggio.
+  const goalCents = value => {
+    const trimmed = value.trim();
+    if (!trimmed) return 0;
+    if (!/^\d{1,6}(?:[.,]\d{1,2})?$/.test(trimmed)) return -1;
+    const [whole, fraction = ''] = trimmed.split(/[.,]/);
+    return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  };
   const roleLabel = role => t({ dentist: 'Dentista', hygienist: 'Igienista', assistant: 'Assistente' }[role ?? 'dentist']);
   const providerForm = find('studio-providers-form');
   const providerField = id => find('studio-provider-' + id);
@@ -1060,13 +1069,16 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
         swatch.setAttribute('aria-hidden', 'true');
         item.append(swatch, element('span', [provider.name, roleLabel(provider.role), provider.abbreviation, provider.specialty,
           provider.registration && t('Albo {0}', provider.registration),
-          provider.feeScheduleId && t('Listino: {0}', feeScheduleName(provider.feeScheduleId)), !provider.active && t('Disattivato')].filter(Boolean).join(' · ')),
+          provider.feeScheduleId && t('Listino: {0}', feeScheduleName(provider.feeScheduleId)),
+          provider.hourlyGoalCents > 0 && t('Obiettivo {0}/h', (provider.hourlyGoalCents / 100).toFixed(2).replace('.', ',') + ' €'),
+          !provider.active && t('Disattivato')].filter(Boolean).join(' · ')),
         action(t('Modifica'), t('Modifica operatore {0}', provider.name), () => {
           editingProvider = provider;
           for (const [id, key] of [['name', 'name'], ['abbreviation', 'abbreviation'], ['specialty', 'specialty'],
             ['color', 'color'], ['registration', 'registration'], ['tax-code', 'taxCode']]) providerField(id).value = provider[key];
           providerField('role').value = provider.role ?? 'dentist';
           fillFeeSchedules(providerField('fee-schedule'), provider.feeScheduleId ?? '');
+          providerField('hourly-goal').value = provider.hourlyGoalCents ? (provider.hourlyGoalCents / 100).toFixed(2).replace('.', ',') : '';
           providerForm.hidden = false;
           providerField('name').focus();
         }),
@@ -1086,7 +1098,8 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     const body = { ...editingProvider, name: providerField('name').value, abbreviation: providerField('abbreviation').value,
       specialty: providerField('specialty').value, color: providerField('color').value,
       registration: providerField('registration').value, taxCode: providerField('tax-code').value,
-      feeScheduleId: providerField('fee-schedule').value, role: providerField('role').value };
+      feeScheduleId: providerField('fee-schedule').value, role: providerField('role').value,
+      hourlyGoalCents: goalCents(providerField('hourly-goal').value) };
     if (await providerSection.call({ method: 'PUT', body }, t('Operatore salvato.'))) {
       editingProvider = null;
       providerForm.hidden = true;

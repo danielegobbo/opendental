@@ -67,13 +67,17 @@ export function attachAvailability(db, write) {
       ['fee_schedule_id', "TEXT NOT NULL DEFAULT ''"],
       // Ruolo: dentista, igienista o assistente (gli assistenti non sono l'operatore della visita).
       ['role', "TEXT NOT NULL DEFAULT 'dentist' CHECK (role IN ('dentist', 'hygienist', 'assistant'))"],
+      // Obiettivo di produzione orario in centesimi (0 = nessun obiettivo): moltiplicato per le ore di turno del giorno.
+      ['hourly_goal_cents', 'INTEGER NOT NULL DEFAULT 0 CHECK (hourly_goal_cents BETWEEN 0 AND 10000000)'],
     ]) if (!providerColumns.includes(name)) db.exec(`ALTER TABLE agenda_providers ADD COLUMN ${name} ${definition}`);
   });
-  const providerFields = `id, name, abbreviation, specialty, color, registration, tax_code AS taxCode, fee_schedule_id AS feeScheduleId, role, active, version`;
+  const providerFields = `id, name, abbreviation, specialty, color, registration, tax_code AS taxCode, fee_schedule_id AS feeScheduleId, role,
+    hourly_goal_cents AS hourlyGoalCents, active, version`;
   const providerRows = db.prepare(`SELECT ${providerFields} FROM agenda_providers ORDER BY name, id`);
   const providerById = db.prepare(`SELECT ${providerFields} FROM agenda_providers WHERE id = ?`);
   const updateProvider = db.prepare(`UPDATE agenda_providers SET name = ?, abbreviation = ?, specialty = ?, color = ?,
-    registration = ?, tax_code = ?, fee_schedule_id = ?, role = ?, active = ?, version = version + 1 WHERE id = ? AND version = ?`);
+    registration = ?, tax_code = ?, fee_schedule_id = ?, role = ?, hourly_goal_cents = ?, active = ?, version = version + 1
+    WHERE id = ? AND version = ?`);
   const publicProvider = ({ active, ...row }) => ({ ...row, active: active === 1 });
   const providers = { all: () => providerRows.all().map(publicProvider) };
   const provider = db.prepare('SELECT id FROM agenda_providers WHERE id = ?');
@@ -211,6 +215,10 @@ export function attachAvailability(db, write) {
     if (feeScheduleId !== null && (typeof feeScheduleId !== 'string' || feeScheduleId.length > 40)) {
       throw new AvailabilityError(400, 'Scegli un listino attivo.');
     }
+    const hourlyGoalCents = body.hourlyGoalCents ?? null;
+    if (hourlyGoalCents !== null && (!Number.isSafeInteger(hourlyGoalCents) || hourlyGoalCents < 0 || hourlyGoalCents > 10_000_000)) {
+      throw new AvailabilityError(400, 'L’obiettivo orario è un importo tra 0 e 100.000 euro.');
+    }
     return write(() => {
       const current = providerById.get(body.id);
       if (!current) throw new AvailabilityError(404, 'Operatore non trovato.');
@@ -222,7 +230,8 @@ export function attachAvailability(db, write) {
       }
       const sameName = providerName.get(name);
       if (sameName && sameName.id !== body.id) throw new AvailabilityError(409, 'Esiste già un operatore con questo nome.');
-      if (!updateProvider.run(name, abbreviation, specialty, color.toLowerCase(), registration, taxCode, schedule, nextRole, Number(body.active), body.id, body.version).changes) {
+      if (!updateProvider.run(name, abbreviation, specialty, color.toLowerCase(), registration, taxCode, schedule, nextRole,
+        hourlyGoalCents ?? current.hourlyGoalCents, Number(body.active), body.id, body.version).changes) {
         throw new AvailabilityError(409, 'L’operatore è cambiato. Ricarica l’elenco e riprova.');
       }
       return publicProvider(providerById.get(body.id));

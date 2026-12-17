@@ -4,6 +4,7 @@ import { locale, t } from './i18n.mjs';
 import { appointmentStatusLabel, gridSlotAt, renderAgendaGrid } from './agenda-grid.mjs';
 import { createPinboard } from './agenda-pinboard.mjs';
 import { renderMonth } from './agenda-month.mjs';
+import { renderProduction } from './agenda-production.mjs';
 import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
 import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
 import { mountAppointmentTreatment } from './appointment-treatment.mjs';
@@ -67,6 +68,9 @@ const releasedSlot = document.querySelector('#released-slot');
 const operatory = document.querySelector('#operatory');
 const providerSelect = document.querySelector('#appointment-provider');
 const dayAvailability = document.querySelector('#day-availability');
+const dayProduction = document.querySelector('#day-production');
+// Produzione del giorno letta con l'agenda (permesso Report); undefined finché non arriva.
+let production;
 const appointmentDate = document.querySelector('#appointment-date');
 const appointmentTime = document.querySelector('#appointment-time');
 const duration = document.querySelector('#duration');
@@ -309,6 +313,8 @@ function renderAgenda() {
   empty.hidden = view !== 'list' || count > 0;
   emptyTitle.textContent = t('Nessun appuntamento per questa data');
   dayAvailability.hidden = view === 'week' || view === 'month' || visibleWindows.length === 0;
+  dayProduction.hidden = view === 'week' || view === 'month' || !production;
+  if (!dayProduction.hidden) renderProduction(dayProduction, production, providerId);
   dayAvailability.querySelector('ul').replaceChildren(...visibleWindows.map(window => {
     const item = document.createElement('li');
     item.textContent = availabilityLabel(window, providers, operatories);
@@ -362,6 +368,7 @@ async function loadAgenda(selectedDate) {
   dayContext.textContent = t('Fuso orario {0}', studioTimeZone());
   results.setAttribute('aria-busy', 'true');
   appointments = undefined;
+  production = undefined;
   updateCreateButton();
   if (!refreshing) {
     grid.hidden = true;
@@ -369,6 +376,7 @@ async function loadAgenda(selectedDate) {
     presets.hidden = true;
     monthView.hidden = true;
     dayAvailability.hidden = true;
+    dayProduction.hidden = true;
     tableWrap.hidden = true;
     empty.hidden = false;
     emptyTitle.textContent = t('Caricamento appuntamenti…');
@@ -387,10 +395,14 @@ async function loadAgenda(selectedDate) {
       updateCreateButton();
       return true;
     }
+    const productionRequest = view !== 'week' && allowed.has('reports:read')
+      ? request('/api/agenda/production?' + new URLSearchParams({ date: selectedDate })).catch(() => undefined) : undefined;
     const agenda = await request('/api/agenda?' + new URLSearchParams({
       date: start, include: 'confirmations,availability,arrivals', ...(view === 'week' && { days: 7 }),
     }));
+    const productionReport = await productionRequest;
     if (id !== loadId) return false;
+    production = productionReport;
     useStudioZone(agenda.timeZone);
     operatories = agenda.operatories;
     providers = agenda.providers;

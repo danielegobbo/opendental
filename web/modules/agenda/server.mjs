@@ -79,6 +79,7 @@ const staticFiles = new Map([
   ['/agenda-pinboard.mjs', ['agenda-pinboard.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-print.mjs', ['agenda-print.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-month.mjs', ['agenda-month.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-production.mjs', ['agenda-production.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-confirmations.mjs', ['agenda-confirmations.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-availability.mjs', ['agenda-availability.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-planning.mjs', ['agenda-planning.mjs', 'text/javascript; charset=utf-8']],
@@ -2773,6 +2774,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      // Produzione del giorno: programmata, eseguita e obiettivo per operatore (permesso Report).
+      if (url.pathname === '/api/agenda/production') {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        json(response, 200, store.production.day(agendaDay(url.searchParams.get('date') ?? undefined, timeZone)));
+        return;
+      }
       // Vista mensile: riepilogo per giorno e poltrona, calcolato con le stesse letture della settimana.
       if (url.pathname === '/api/agenda/month') {
         if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
