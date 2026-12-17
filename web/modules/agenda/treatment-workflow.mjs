@@ -8,8 +8,8 @@ export class TreatmentWorkflowError extends Error {
   }
 }
 
-export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, clinical, account, onCompleted = () => {},
-  typeProcedures = () => [] }) {
+export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, clinical, account, insurance,
+  checkRules, onCompleted = () => {}, typeProcedures = () => [] }) {
   const clock = studioClock(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS appointment_treatment_plans (
@@ -32,6 +32,13 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
     ) STRICT;
     CREATE INDEX IF NOT EXISTS completed_procedures_appointment
       ON completed_appointment_procedures (appointment_id);
+    CREATE TEMP VIEW IF NOT EXISTS pending_treatment_plan_lines AS
+      SELECT line.plan_id, line.position, line.code, line.quantity FROM treatment_plan_lines AS line
+      WHERE NOT EXISTS (SELECT 1 FROM completed_appointment_procedures AS done
+        WHERE done.plan_id = line.plan_id AND done.position = line.position)
+        AND NOT EXISTS (SELECT 1 FROM clinical_procedures AS done
+          WHERE done.plan_id = line.plan_id AND done.plan_position = line.position
+            AND done.source = 'chart' AND done.status = 'done' AND done.voided_at IS NULL);
   `);
 
   const linked = db.prepare('SELECT plan_id AS planId FROM appointment_treatment_plans WHERE appointment_id = ?');
@@ -40,11 +47,7 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
     JOIN appointments AS visit ON visit.id = link.appointment_id
     WHERE visit.patient_id = ? AND visit.id <> ? AND visit.status = 'scheduled' AND visit.completed_at IS NULL
   `);
-  // Voci eseguite: completate in Agenda oppure registrate come eseguite in Cartella dalla prestazione da eseguire collegata.
-  const completedPositions = db.prepare(`
-    SELECT position FROM completed_appointment_procedures WHERE plan_id = $plan
-    UNION SELECT plan_position FROM clinical_procedures WHERE plan_id = $plan AND source = 'chart' AND status = 'done' AND voided_at IS NULL
-  `);
+  const pendingPositions = db.prepare('SELECT position FROM pending_treatment_plan_lines WHERE plan_id = ?');
   const link = db.prepare(`
     INSERT INTO appointment_treatment_plans (appointment_id, plan_id) VALUES (?, ?)
     ON CONFLICT (appointment_id) DO UPDATE SET plan_id = excluded.plan_id
@@ -98,14 +101,14 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
     return plans
       .filter(plan => plan.status === 'accepted' && !unavailable.has(plan.id))
       .map(plan => {
-        const done = new Set(completedPositions.all({ plan: plan.id }).map(row => row.position));
-        const lines = plan.lines.map((line, position) => ({ ...line, position })).filter(line => !done.has(line.position));
+        const pending = new Set(pendingPositions.all(plan.id).map(row => row.position));
+        const lines = plan.lines.map((line, position) => ({ ...line, position })).filter(line => pending.has(line.position));
         return { id: plan.id, title: plan.title, lines };
       })
       .filter(plan => plan.lines.length);
   }
 
-  // The caller holds the appointment write transaction.
+  // Il chiamante ha già aperto la transazione di scrittura.
   function linkBookablePlan(visit, planId) {
     if (!availablePlans(visit).some(plan => plan.id === planId)) {
       throw new TreatmentWorkflowError(409, 'Scegli un piano accettato con prestazioni da eseguire e senza una visita aperta.');
@@ -113,11 +116,13 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
     link.run(visit.id, planId);
   }
 
-  function detail(id) {
+  function detail(id, { includeInsurance = false } = {}) {
     const visit = getVisit(id);
+    const planId = linked.get(id)?.planId ?? null;
     return {
-      version: visit.version, status: visit.status, planId: linked.get(id)?.planId ?? null,
+      version: visit.version, status: visit.status, planId,
       plans: visit.status === 'scheduled' ? availablePlans(visit) : [],
+      ...(includeInsurance && { insuranceWarnings: planId && visit.status === 'scheduled' ? insurance.appointmentWarnings(visit) : [] }),
       ...(visit.status === 'scheduled' && !visit.completedAt && (() => {
         const catalog = account.listProcedures({ pricing: { patientId: visit.patientId, providerId: visit.providerId } })
           .map(({ code, label, priceCents }) => ({ code, label, priceCents }));
@@ -128,17 +133,18 @@ export function attachTreatmentWorkflow(db, { write, getAppointment, treatment, 
     };
   }
 
-  function assign(id, version, planId) {
-    write(() => {
+  function assign(id, version, planId, options) {
+    return write(() => {
       const visit = requireOpenVisit(id, version);
       if (planId === null) {
         unlink.run(id);
       } else {
         linkBookablePlan(visit, planId);
+        checkRules(visit, planId);
       }
       bump.run(id);
+      return detail(id, options);
     });
-    return detail(id);
   }
 
   // Completa la visita con le voci eseguite del piano collegato e/o con prestazioni aggiunte dal listino,

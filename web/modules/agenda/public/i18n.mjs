@@ -91,6 +91,8 @@ export function renderLocalizedPage(markup, language, path) {
 }
 
 const dynamicErrors = [
+  [/^Doppia prenotazione bloccata dalla regola «(.+)»\.$/,
+    (language, [name]) => translate(language, 'Doppia prenotazione bloccata dalla regola «{0}».', name)],
   ...['Segnaposto non riconosciuto: {0}.', 'Parametro di ricerca non supportato: {0}.', 'Modificatore non supportato: {0}.',
     'Valore del parametro {0} non valido.', 'Connessione HL7 non riuscita: {0}.',
     'Lo schema {0}: non è tra quelli ammessi dal server (OPENDENTAL_PROGRAM_LINK_SCHEMES).'].map(message => [

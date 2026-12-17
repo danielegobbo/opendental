@@ -221,6 +221,19 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       <ul id="studio-types-list" class="recall-rules-list" role="list"></ul>
       <p id="studio-types-feedback" class="feedback" role="status" hidden></p>
     </details>
+    <details class="price-tools" id="studio-appointment-rules">
+      <summary>Regole di prenotazione</summary>
+      <form id="studio-appointment-rules-form" class="agenda-views">
+        <label>Nome <input name="name" maxlength="60" required></label>
+        <label>Codice iniziale <input name="startCode" maxlength="64" required></label>
+        <label>Codice finale (facoltativo) <input name="endCode" maxlength="64"></label>
+        <label><input name="blockDoubleBooking" type="checkbox" checked> Blocca la doppia prenotazione</label>
+        <button type="submit">Salva regola</button>
+        <button id="studio-appointment-rule-new" type="button">Nuova regola</button>
+      </form>
+      <ul id="studio-appointment-rules-list" class="recall-rules-list" role="list"></ul>
+      <p id="studio-appointment-rules-feedback" class="feedback" role="status" hidden></p>
+    </details>
     <div id="tables-definitions"></div>
     <div id="tables-fee-schedules"></div>
     <details class="price-tools" id="studio-settings">
@@ -1194,6 +1207,54 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       editingType = null;
       event.target.reset();
     }
+  });
+
+  let editingRule = null;
+  const ruleForm = find('studio-appointment-rules-form');
+  const ruleFields = ruleForm.elements;
+  ruleForm.hidden = !can('tables:write');
+  const appointmentRules = studioSection({
+    name: 'studio-appointment-rules', path: '/api/tables/appointment-rules', key: 'appointmentRules',
+    feedbackId: 'studio-appointment-rules-feedback',
+    render(list) {
+      find('studio-appointment-rules-list').replaceChildren(...list.map(rule => {
+        const row = element('li', '');
+        const range = rule.startCode === rule.endCode ? rule.startCode : rule.startCode + '–' + rule.endCode;
+        row.append(element('span', [rule.name, range,
+          t(rule.blockDoubleBooking ? 'Blocca la doppia prenotazione' : 'Doppia prenotazione consentita'),
+          !rule.active && t('Disattivato')].filter(Boolean).join(' · ')));
+        if (can('tables:write')) row.append(
+          action(t('Modifica'), t('Modifica regola {0}', rule.name), () => {
+            editingRule = rule;
+            ruleFields.name.value = rule.name;
+            ruleFields.startCode.value = rule.startCode;
+            ruleFields.endCode.value = rule.startCode === rule.endCode ? '' : rule.endCode;
+            ruleFields.blockDoubleBooking.checked = rule.blockDoubleBooking;
+            ruleFields.name.focus();
+          }),
+          action(t(rule.active ? 'Disattiva' : 'Riattiva'), t(rule.active ? 'Disattiva regola {0}' : 'Riattiva regola {0}', rule.name),
+            async () => {
+              const saved = await appointmentRules.call({ method: 'PUT', body: { ...rule, active: !rule.active } }, t('Regola di prenotazione salvata.'));
+              if (saved && editingRule?.id === rule.id) clearRule();
+            }),
+        );
+        return row;
+      }));
+    },
+  });
+  function clearRule() {
+    editingRule = null;
+    ruleForm.reset();
+  }
+  find('studio-appointment-rule-new').addEventListener('click', () => {
+    clearRule();
+    ruleFields.name.focus();
+  });
+  ruleForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const body = { ...editingRule, name: ruleFields.name.value, startCode: ruleFields.startCode.value,
+      endCode: ruleFields.endCode.value, blockDoubleBooking: ruleFields.blockDoubleBooking.checked };
+    if (await appointmentRules.call({ method: 'PUT', body }, t('Regola di prenotazione salvata.'))) clearRule();
   });
 
   mountDefinitionTables({ request, container: find('tables-definitions'), onOpenConflicts });
