@@ -501,6 +501,7 @@ function openDialog(mode, appointment, slot, plan) {
     return;
   }
   edit = { appointment, mode, patient: selectedPatient, plan, waitlistId: slot?.waitlistId };
+  householdRecallOpen.hidden = true;
   const labels = formModes[mode];
   const editing = mode === 'create' || mode === 'move' || mode === 'reschedule';
   form.reset();
@@ -730,6 +731,166 @@ async function bookFromPlan(plan) {
   }
 }
 
+const plannedOpen = document.querySelector('#planned-open');
+const plannedDialog = document.querySelector('#planned-dialog');
+const plannedFilters = document.querySelector('#planned-filters');
+const plannedResults = document.querySelector('#planned-results');
+const plannedFeedback = document.querySelector('#planned-feedback');
+const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
+let plannedSearch = 0;
+
+async function loadPlanned() {
+  const search = ++plannedSearch;
+  plannedResults.replaceChildren();
+  plannedFeedback.textContent = t('Caricamento…');
+  try {
+    const { plans } = await request('/api/agenda/planned?' + new URLSearchParams(new FormData(plannedFilters)));
+    if (search !== plannedSearch) return;
+    plannedFeedback.textContent = plans.length ? '' : t('Nessun piano da prenotare.');
+    for (const plan of plans) {
+      const row = document.createElement('li');
+      const summary = document.createElement('p');
+      summary.textContent = t('{0} · {1} · Accettato il {2} ({3} giorni) · Residuo {4}',
+        plan.patientName, plan.title, dayFormat.format(new Date(plan.acceptedDate)), plan.daysSinceAcceptance,
+        euro.format(plan.remainingCents / 100));
+      const contactInfo = document.createElement('p');
+      contactInfo.textContent = plan.lastContactAt
+        ? t('Ultimo contatto: {0}', timeFormat().format(new Date(plan.lastContactAt)) + ' · ' + zonedDay().format(new Date(plan.lastContactAt)))
+        : t('Nessun contatto registrato.');
+      row.append(summary, contactInfo);
+      function action(label, run) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = t(label);
+        button.addEventListener('click', async () => {
+          button.disabled = true;
+          try {
+            await patientPanel.select(plan.patientId);
+            if (selectedPatient?.id !== plan.patientId) throw new Error(t('Paziente non disponibile.'));
+            plannedDialog.close();
+            await run();
+          } catch (error) {
+            plannedFeedback.textContent = error.message;
+          } finally {
+            button.disabled = false;
+          }
+        });
+        row.append(button);
+      }
+      if (allowed.has('patients:read') && allowed.has('agenda:write') && allowed.has('agenda:create') && allowed.has('workflow:write')) {
+        action('Prenota', () => openDialog('create', undefined, undefined, plan));
+      }
+      if (allowed.has('patients:read')) {
+        action('Contatta', async () => {
+          if (allowed.has('recalls:read') && allowed.has('recalls:write')) {
+            await showModule('recalls');
+            document.querySelector('#communication-channel').focus();
+          }
+        });
+      }
+      plannedResults.append(row);
+    }
+  } catch (error) {
+    if (search === plannedSearch) plannedFeedback.textContent = error.message;
+  }
+}
+
+plannedOpen.addEventListener('click', () => {
+  plannedFilters.elements.providerId.replaceChildren(new Option(t('Qualsiasi operatore'), ''),
+    ...providers.map(person => new Option(person.name, person.id)));
+  plannedDialog.showModal();
+  loadPlanned();
+});
+plannedFilters.addEventListener('submit', event => { event.preventDefault(); loadPlanned(); });
+
+const householdRecallOpen = document.querySelector('#household-recall-open');
+const householdDialog = document.querySelector('#household-recall-dialog');
+const householdSearch = document.querySelector('#household-recall-search');
+const householdFeedback = document.querySelector('#household-recall-feedback');
+const householdResults = document.querySelector('#household-recall-results');
+const householdBook = document.querySelector('#household-recall-book');
+let householdProposal;
+let householdSearchId = 0;
+
+function resetHouseholdProposal() {
+  householdSearchId += 1;
+  householdProposal = undefined;
+  householdBook.disabled = true;
+  householdResults.replaceChildren();
+  householdFeedback.textContent = '';
+}
+
+householdRecallOpen.addEventListener('click', () => {
+  resetHouseholdProposal();
+  householdSearch.elements.date.value = appointmentDate.value;
+  householdSearch.elements.time.value = appointmentTime.value;
+  document.querySelector('#household-recall-chairs').replaceChildren(...operatories.filter(chair => !chair.inactive).map(chair => {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.name = 'chair';
+    input.value = chair.id;
+    input.checked = true;
+    label.append(input, chair.name);
+    return label;
+  }));
+  householdDialog.showModal();
+});
+householdSearch.addEventListener('input', resetHouseholdProposal);
+householdDialog.addEventListener('close', resetHouseholdProposal);
+householdSearch.addEventListener('submit', async event => {
+  event.preventDefault();
+  resetHouseholdProposal();
+  const search = householdSearchId;
+  const { recall, household } = edit;
+  const fields = new FormData(householdSearch);
+  const date = fields.get('date');
+  const patientIds = household.map(member => member.patientId);
+  const operatoryIds = fields.getAll('chair');
+  const notBefore = zonedMinute(date, clockMinute(fields.get('time')));
+  const query = new URLSearchParams({ date, notBefore, recallId: recall.id });
+  for (const id of patientIds) query.append('patientId', id);
+  for (const id of operatoryIds) query.append('operatoryId', id);
+  householdFeedback.textContent = t('Caricamento…');
+  try {
+    const { slots } = await request('/api/agenda/household-recall?' + query);
+    if (search !== householdSearchId) return;
+    householdProposal = { date, notBefore, patientIds, operatoryIds, recallId: recall.id, expectedSlots: slots };
+    householdResults.replaceChildren(...slots.map(slot => {
+      const row = document.createElement('li');
+      row.textContent = t('{0} · {1} · {2} · {3} min', slot.patientName, timeOfDay(localMinuteOfDay(slot.startMinute)),
+        operatories.find(chair => chair.id === slot.operatoryId)?.name ?? slot.operatoryId, slot.duration);
+      return row;
+    }));
+    householdFeedback.textContent = '';
+    householdBook.disabled = false;
+  } catch (error) {
+    if (search === householdSearchId) householdFeedback.textContent = error.message;
+  }
+});
+householdBook.addEventListener('click', async () => {
+  const body = householdProposal;
+  if (!body) return;
+  resetHouseholdProposal();
+  for (const control of householdDialog.querySelectorAll('button, input')) control.disabled = true;
+  const blockCancel = event => event.preventDefault();
+  householdDialog.addEventListener('cancel', blockCancel);
+  try {
+    await request('/api/agenda/household-recall', { method: 'POST', body });
+    householdDialog.close();
+    dialog.close();
+    stalePatientModules.add('recalls');
+    showModule('agenda');
+    await Promise.all([loadAgenda(body.date), patientPanel.refresh()]);
+    showMessage(feedback, t('Appuntamenti del nucleo prenotati.'));
+  } catch (error) {
+    householdFeedback.textContent = error.message;
+  } finally {
+    householdDialog.removeEventListener('cancel', blockCancel);
+    for (const control of householdDialog.querySelectorAll('button, input')) control.disabled = control === householdBook;
+  }
+});
+
 // Prenotazione dal richiamo: apre la scheda del paziente e il dialogo del nuovo appuntamento alla data di scadenza
 // (o a oggi se è già passata), alle 9:00 nel fuso dello studio.
 async function bookFromRecall(recall) {
@@ -740,14 +901,26 @@ async function bookFromRecall(recall) {
   if (!operatories.length && !await loadAgenda(lastDate)) throw new Error(t('Agenda non disponibile'));
   const day = recall.dueDate > studioToday() ? recall.dueDate : studioToday();
   const chair = operatories.find(item => !item.inactive)?.id;
-  openDialog('create', undefined, { startMinute: zonedMinute(day, 9 * 60), ...(chair && { operatoryId: chair }) });
+  openDialog('create', undefined, { startMinute: zonedMinute(day, 9 * 60), duration: recall.duration ?? 30, ...(chair && { operatoryId: chair }) });
+  const booking = edit;
+  booking.recall = recall;
   formContext.textContent += ' · ' + t('Richiamo: {0}', t(recall.title));
+  const query = new URLSearchParams({ patientId: recall.patientId, recallId: recall.id });
+  try {
+    const { recalls } = await request('/api/agenda/household-recall?' + query);
+    if (edit === booking && dialog.open) {
+      booking.household = recalls;
+      householdRecallOpen.hidden = recalls.length < 2;
+    }
+  } catch (error) {
+    if (edit === booking && dialog.open) showMessage(formFeedback, error.message, true);
+  }
 }
 
 async function saveAppointment(event) {
   event.preventDefault();
   if (saving || !edit || edit.mode === 'history') return;
-  const { mode, appointment, patient, plan, waitlistId } = edit;
+  const { mode, appointment, patient, plan, waitlistId, recall } = edit;
   const labels = formModes[mode];
   const path = '/api/agenda' + (appointment ? '/' + encodeURIComponent(appointment.id) : '');
   const targetDate = ['create', 'move', 'reschedule'].includes(mode) ? appointmentDate.value : lastDate;
@@ -786,6 +959,7 @@ async function saveAppointment(event) {
       case 'create':
         await request(path, { method: 'POST', body: {
           ...slot, patientId: patient.id, pattern,
+          ...(recall && { recallId: recall.id, recallVersion: recall.version }),
           ...(plan && { planId: plan.id }), ...(typeChoice && { typeId: typeChoice }),
           ...(appointmentNote.value.trim() && { note: appointmentNote.value }), ...cardChanges(),
         } });
@@ -823,7 +997,8 @@ async function saveAppointment(event) {
   }
   dialog.close();
   if (plan || mode === 'cancel' || mode === 'delete') stalePatientModules.add('treatment');
-  if (plan) showModule('agenda');
+  if (recall) stalePatientModules.add('recalls');
+  if (plan || recall) showModule('agenda');
   const [loaded] = await Promise.all([loadAgenda(targetDate), patientPanel.refresh()]);
   if (loaded) showMessage(feedback, plan ? t('Appuntamento prenotato e collegato al piano.') : labels.success);
   const released = mode === 'move' && appointment.pattern ? releasedPart(appointment, updatedVisit)
@@ -957,7 +1132,8 @@ const modules = {
   },
   recalls: {
     button: document.querySelector('#recalls-module'), section: document.querySelector('#recalls-section'),
-    mount: options => mountRecalls({ ...options, onBook: allowed.has('agenda:write') ? bookFromRecall : undefined,
+    mount: options => mountRecalls({ ...options, onBook: allowed.has('agenda:write') && allowed.has('agenda:create')
+      && allowed.has('agenda:read') && allowed.has('patients:read') ? bookFromRecall : undefined,
       canReadMessages: allowed.has('messages:read'), canWriteMessages: allowed.has('messages:write') }),
   },
   insurance: { button: document.querySelector('#insurance-module'), section: document.querySelector('#insurance-section'), mount: mountInsurance },
@@ -1150,7 +1326,7 @@ function showModule(module) {
   if (module === 'agenda') renderAgenda();
   else if (module === 'audit') showAudit();
   else if (module && modules[module].global) modules[module].panel.select();
-  else if (module) modules[module].panel.select(selectedPatient ?? null, { force: refreshPatientModule });
+  else if (module) return modules[module].panel.select(selectedPatient ?? null, { force: refreshPatientModule });
 }
 
 // Orari di apertura dello studio per ombreggiare le ore di chiusura nella griglia.
@@ -1177,6 +1353,7 @@ async function startAgenda(session) {
   document.querySelector('#patient-panel').hidden = !allowed.has('patients:read');
   document.querySelector('#new-patient').hidden = !allowed.has('patients:write');
   createButton.hidden = !allowed.has('agenda:write') || !allowed.has('agenda:create');
+  plannedOpen.hidden = !allowed.has('treatment:read');
   const available = [];
   for (const [name, module] of Object.entries(modules)) {
     const canOpen = allowed.has(name + ':read');

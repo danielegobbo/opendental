@@ -112,6 +112,9 @@ export function attachRecallStore(db) {
     }
     if (!existing.includes('closed_at')) db.exec('ALTER TABLE patient_recalls ADD COLUMN closed_at TEXT');
     if (!existing.includes('next_recall_id')) db.exec('ALTER TABLE patient_recalls ADD COLUMN next_recall_id TEXT');
+    if (!existing.includes('duration')) {
+      db.exec('ALTER TABLE patient_recalls ADD COLUMN duration INTEGER NOT NULL DEFAULT 30 CHECK (duration BETWEEN 5 AND 540 AND duration % 5 = 0)');
+    }
     if (!existing.includes('contact_after')) {
       db.exec('ALTER TABLE patient_recalls ADD COLUMN contact_after TEXT; ALTER TABLE patient_recalls ADD COLUMN deferral_reason TEXT');
     }
@@ -207,10 +210,11 @@ export function attachRecallStore(db) {
   const recallColumns = `recall.id, recall.patient_id AS patientId, recall.title, recall.due_date AS dueDate,
     recall.status, recall.version, recall.created_at AS createdAt, recall.interval_months AS intervalMonths,
     recall.closed_at AS closedAt, recall.next_recall_id AS nextRecallId,
-    recall.contact_after AS contactAfter, recall.deferral_reason AS deferralReason`;
+    recall.contact_after AS contactAfter, recall.deferral_reason AS deferralReason, recall.duration`;
   // La data di chiusura resta nel database per i report, fuori dalla risposta per compatibilità.
-  const optional = ({ intervalMonths, closedAt: _closedAt, nextRecallId, contactAfter, deferralReason, ...row }) => ({
+  const optional = ({ intervalMonths, closedAt: _closedAt, nextRecallId, contactAfter, deferralReason, duration, ...row }) => ({
     ...row,
+    ...(duration !== 30 && { duration }),
     ...(intervalMonths !== null && { intervalMonths }),
     ...(nextRecallId !== null && { nextRecallId }),
     ...(contactAfter !== null && { contactAfter, deferralReason }),
@@ -227,11 +231,11 @@ export function attachRecallStore(db) {
     FROM patient_communications WHERE patient_id = ? ORDER BY created_at DESC, rowid DESC
   `);
   const findRecall = db.prepare('SELECT 1 FROM patient_recalls WHERE patient_id = ? AND id = ?');
-  const readRecall = db.prepare(`SELECT title, interval_months AS intervalMonths, status, version
+  const readRecall = db.prepare(`SELECT title, interval_months AS intervalMonths, status, version, duration
     FROM patient_recalls WHERE patient_id = ? AND id = ?`);
   const insertRecall = db.prepare(`
-    INSERT INTO patient_recalls (id, patient_id, title, due_date, status, version, created_at, interval_months)
-    VALUES (?, ?, ?, ?, 'pending', 1, ?, ?)
+    INSERT INTO patient_recalls (id, patient_id, title, due_date, status, version, created_at, interval_months, duration)
+    VALUES (?, ?, ?, ?, 'pending', 1, ?, ?, ?)
   `);
   const updateRecall = db.prepare(`
     UPDATE patient_recalls SET status = ?, closed_at = ?, next_recall_id = ?, version = version + 1
@@ -324,11 +328,15 @@ export function attachRecallStore(db) {
     const { dueDate } = body;
     requireDate(dueDate);
     const intervalMonths = requireInterval(body.intervalMonths);
+    const duration = body.duration === undefined ? 30 : body.duration;
+    if (!Number.isInteger(duration) || duration < 5 || duration > 540 || duration % 5 !== 0) {
+      throw new TypeError('Inserisci una durata valida, da 5 a 540 minuti.');
+    }
     const entry = {
       id: randomUUID(), patientId, title, dueDate, status: 'pending', version: 1, createdAt: new Date().toISOString(),
-      ...(intervalMonths !== null && { intervalMonths }),
+      ...(intervalMonths !== null && { intervalMonths }), ...(duration !== 30 && { duration }),
     };
-    insertRecall.run(entry.id, patientId, title, dueDate, entry.createdAt, intervalMonths);
+    insertRecall.run(entry.id, patientId, title, dueDate, entry.createdAt, intervalMonths, duration);
     return entry;
   }
 
@@ -377,7 +385,7 @@ export function attachRecallStore(db) {
       if (status === 'completed' && current.intervalMonths !== null) {
         nextId = randomUUID();
         insertRecall.run(nextId, patientId, current.title, addMonths(completedOn, current.intervalMonths),
-          new Date().toISOString(), current.intervalMonths);
+          new Date().toISOString(), current.intervalMonths, current.duration);
       }
       updateRecall.run(status, new Date().toISOString(), nextId, patientId, recallId, version);
       db.exec('COMMIT');

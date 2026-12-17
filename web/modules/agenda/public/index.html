@@ -182,6 +182,7 @@
         <button id="week-view" type="button" aria-pressed="false">Settimana</button>
         <button id="month-view" type="button" aria-pressed="false">Mese</button>
         <button id="confirmations-open" type="button">Lista conferme</button>
+        <button id="planned-open" type="button" hidden>Piani da prenotare</button>
         <button id="conflicts-open" type="button">Conflitti</button>
         <button id="openings-open" type="button">Cerca primo posto libero</button>
         <button id="waitlist-open" type="button">Lista d’attesa</button>
@@ -402,9 +403,36 @@
       </details>
       <p id="form-feedback" class="feedback" role="alert" hidden></p>
       <div class="dialog-actions">
+        <button id="household-recall-open" type="button" hidden>Prenota per il nucleo</button>
         <button id="close-dialog" type="button">Chiudi</button>
         <button id="save-appointment" class="primary" type="submit">Salva</button>
       </div>
+    </form>
+  </dialog>
+  <dialog id="planned-dialog" class="confirmation-dialog" aria-labelledby="planned-title">
+    <h2 id="planned-title">Piani da prenotare</h2>
+    <form id="planned-filters" class="dialog-actions">
+      <label>Operatore <select name="providerId"></select></label>
+      <label>Giorni minimi dall’accettazione <input name="minDays" type="number" min="0" step="1" value="0" required></label>
+      <button type="submit">Filtra</button>
+    </form>
+    <p id="planned-feedback" role="status"></p>
+    <ul id="planned-results" class="recalls-list"></ul>
+    <form method="dialog" class="dialog-actions"><button>Chiudi</button></form>
+  </dialog>
+  <dialog id="household-recall-dialog" class="confirmation-dialog" aria-labelledby="household-recall-title">
+    <h2 id="household-recall-title">Prenota per il nucleo</h2>
+    <form id="household-recall-search">
+      <label>Data <input name="date" type="date" required></label>
+      <label>Dalle <input name="time" type="time" required></label>
+      <fieldset><legend>Poltrone</legend><div id="household-recall-chairs"></div></fieldset>
+      <button type="submit">Cerca fasce consecutive</button>
+    </form>
+    <p id="household-recall-feedback" role="status"></p>
+    <ul id="household-recall-results" class="recalls-list"></ul>
+    <form method="dialog" class="dialog-actions">
+      <button>Chiudi</button>
+      <button id="household-recall-book" class="primary" type="button" disabled>Prenota per il nucleo</button>
     </form>
   </dialog>
   <dialog id="conflicts-dialog" class="confirmation-dialog" aria-labelledby="conflicts-title"></dialog>
