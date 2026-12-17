@@ -30,6 +30,7 @@ import { attachAccess } from '../auth/access.mjs';
 import { attachPatientMerge } from '../patients/merge.mjs';
 import { placementConflicts } from './placement.mjs';
 import { attachTreatmentWorkflow } from './treatment-workflow.mjs';
+import { attachAppointmentRules } from './appointment-rules.mjs';
 import { attachProduction } from './production.mjs';
 import { attachConfirmations } from './confirmations.mjs';
 import { attachAppointmentHistory } from './history.mjs';
@@ -208,8 +209,10 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     WHERE id = ?
   `);
   const deleteById = db.prepare('DELETE FROM appointments WHERE id = ?');
-  const workflow = attachTreatmentWorkflow(db, { write, getAppointment: id => byId.get(id), treatment, clinical, account,
+  const workflow = attachTreatmentWorkflow(db, { write, getAppointment: id => byId.get(id), treatment, clinical, account, insurance,
+    checkRules: (visit, planId) => appointmentRules.check(visit, planId),
     onCompleted: id => hl7.appointmentChanged(id, 'S14') });
+  const appointmentRules = attachAppointmentRules(db, write);
   const production = attachProduction(db);
   const confirmations = attachConfirmations(db, { write, getAppointment: id => byId.get(id) });
   const appointmentHistory = attachAppointmentHistory(db);
@@ -361,7 +364,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   }
 
   // The caller holds the write transaction.
-  function saveWithin(candidate, { allowOverlap = false, planId, actor, waitlistId } = {}) {
+  function saveWithin(candidate, { allowOverlap = false, planId, actor, waitlistId, includeInsurance = false } = {}) {
     const { id, version } = candidate;
     {
       let proposed = candidate;
@@ -394,6 +397,10 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
           const patient = patientRegistry.get(patientId);
           if (patient?.archivedAt) throw new PatientError(409, 'Riattiva il paziente prima di prenotare.');
           if (patient) patientName = patient.firstName + ' ' + patient.lastName;
+        }
+        if (!existing || ['startMinute', 'operatoryId', 'pattern', 'providerId', 'hygienistId']
+          .some(field => existing[field] !== proposed[field])) {
+          appointmentRules.check(proposed, planId);
         }
         const conflicts = placementConflicts(proposed, {
           reservations: allowOverlap ? [] : scheduledForOperatory.all(operatoryId, startMinute, pattern),
@@ -429,6 +436,9 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
         hl7.appointmentChanged(id, status === 'broken' ? 'S15' : 'S14');
       }
       return {
+        ...(includeInsurance && planId !== undefined && {
+          insuranceWarnings: insurance.appointmentWarnings({ id: appointmentId, patientId, startMinute }),
+        }),
         appointment: publicAppointment({
           id: appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status,
           version: id === undefined ? 1 : version + 1, providerId, typeId, note, brokenKind, brokenOutcome,
@@ -531,7 +541,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   // Interoperabilità: collegamenti a programmi terzi, interfaccia HL7 v2 e letture FHIR R4.
   const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
   const fhir = attachFhirReads(db);
-  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production, confirmations, appointmentHistory, documents, captures, recalls, insurance, reports, exchange,
+  return { studio, appointmentRules, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production, confirmations, appointmentHistory, documents, captures, recalls, insurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
     waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
     list, agendaList, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };

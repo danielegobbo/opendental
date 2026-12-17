@@ -123,7 +123,7 @@ const resourceRules = [
   [/^\/api\/tables\/prescription-drugs(?:[.]csv|\/import\/(?:preview|apply)|\/[A-Za-z0-9-]{1,64})?$/, 'tables'],
   [/^\/api\/account\/definitions$/, 'account'],
   [/^\/api\/account\/(?:statements|daily-close)$/, 'account'],
-  [/^\/api\/tables\/(?:operatories|providers|message-templates|communications|api-tokens|appointment-types|studio|studio-profile|carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
+  [/^\/api\/tables\/(?:operatories|providers|message-templates|communications|api-tokens|appointment-types|appointment-rules|studio|studio-profile|carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
   [agendaAvailabilityPath, 'tables'],
   // Interoperabilità: collegamenti a programmi terzi e interfaccia HL7 v2.
   [/^\/api\/program-links$/, 'programs', 'launch'],

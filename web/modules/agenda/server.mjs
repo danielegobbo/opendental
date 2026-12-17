@@ -1014,7 +1014,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
-      const studioTable = /^\/api\/tables\/(operatories|providers|appointment-types|studio|studio-profile)$/.exec(url.pathname);
+      const studioTable = /^\/api\/tables\/(operatories|providers|appointment-types|appointment-rules|studio|studio-profile)$/.exec(url.pathname);
       if (studioTable) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
         const [, table] = studioTable;
@@ -1032,6 +1032,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           else if (table === 'appointment-types') {
             recorded(() => store.studio.appointmentTypes.list({ includeInactive: true }), () => store.studio.appointmentTypes.save(body));
           }
+          else if (table === 'appointment-rules') {
+            recorded(store.appointmentRules.list, () => store.appointmentRules.save(body));
+          }
           else if (table === 'studio-profile') applyInput(() => store.studio.profile.save(body));
           else applyInput(() => store.studio.settings.save(body, { today: studioToday(timeZone) }));
           if (tableReader) response.auditChanges = fieldChanges(before, tableReader());
@@ -1042,6 +1045,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (table === 'operatories') json(response, 200, { operatories: store.studio.operatories.list({ includeInactive: true }), ...conflictCount });
         else if (table === 'providers') json(response, 200, { providers: store.availability.providers() });
         else if (table === 'appointment-types') json(response, 200, { appointmentTypes: store.studio.appointmentTypes.list({ includeInactive: true }) });
+        else if (table === 'appointment-rules') json(response, 200, { appointmentRules: store.appointmentRules.list() });
         else if (table === 'studio-profile') json(response, 200, { profile: store.studio.profile.get() });
         else json(response, 200, { settings: store.studio.settings.get(), ...conflictCount });
         return;
@@ -2885,7 +2889,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const patientName = patient.firstName + ' ' + patient.lastName;
           const result = store.save({
             ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body), ...appointmentDetails(body), patientId: patient.id, patientName, pattern, status: 'scheduled',
-          }, { planId });
+          }, { planId, includeInsurance: permissions.includes('insurance:read') });
           if (result.appointment) response.auditChanges = fieldChanges({}, result.appointment);
           json(response, 201, { ...saved(result), ...(copy && { planLinked: copy.body.planId !== undefined, planSkipped: copy.planSkipped }) });
           return;
@@ -2896,8 +2900,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       const workflowMatch = appointmentTreatmentPath.exec(url.pathname);
       if (workflowMatch) {
         const [, id, completion] = workflowMatch;
+        const options = { includeInsurance: permissions.includes('insurance:read') };
         if (!completion && method === 'GET') {
-          json(response, 200, store.workflow.detail(id));
+          json(response, 200, store.workflow.detail(id, options));
           return;
         }
         if (method === 'POST') {
@@ -2906,7 +2911,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const { patientId } = store.get(id) ?? {};
           const result = recorded(() => patientId ? [store.get(id), ...chartRows(patientId)] : [], () => completion
             ? store.workflow.complete(id, version, body.positions ?? [], body.procedures ?? [], user)
-            : store.workflow.assign(id, version, body.planId));
+            : store.workflow.assign(id, version, body.planId, options));
           json(response, 200, result);
           return;
         }

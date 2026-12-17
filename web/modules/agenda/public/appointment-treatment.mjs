@@ -9,6 +9,7 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
   const complete = dialog.querySelector('#visit-treatment-complete');
   const close = dialog.querySelector('#visit-treatment-close');
   const feedback = dialog.querySelector('#visit-treatment-feedback');
+  const insurance = dialog.querySelector('#visit-treatment-insurance');
   const extrasBox = dialog.querySelector('#visit-treatment-extras');
   const code = dialog.querySelector('#visit-treatment-code');
   const toothInput = dialog.querySelector('#visit-treatment-tooth');
@@ -81,6 +82,20 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
 
   function render(data) {
     detail = data;
+    const warnings = can('insurance:read') ? data.insuranceWarnings ?? [] : [];
+    insurance.replaceChildren();
+    insurance.hidden = !warnings.length;
+    if (warnings.length) {
+      const heading = document.createElement('strong');
+      heading.textContent = t('Avvisi assicurativi');
+      const list = document.createElement('ul');
+      for (const { code, reason, insurer } of warnings) {
+        const item = document.createElement('li');
+        item.textContent = [code, insurer, t(reason)].join(' · ');
+        list.append(item);
+      }
+      insurance.append(heading, list);
+    }
     if (data.catalog && code.options.length !== data.catalog.length) {
       code.replaceChildren(...data.catalog.map(item => new Option(t(item.label) + ' · ' + item.code, item.code)));
     }
@@ -110,6 +125,8 @@ export function mountAppointmentTreatment({ dialog, request, onChanged }) {
     if (busy || dialog.open) return;
     endpoint = '/api/agenda/' + encodeURIComponent(appointment.id) + '/treatment';
     detail = null;
+    insurance.hidden = true;
+    insurance.replaceChildren();
     plan.replaceChildren();
     lines.replaceChildren();
     lines.hidden = true;

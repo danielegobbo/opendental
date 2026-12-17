@@ -124,6 +124,7 @@ tbody tr:hover { background: #f9fbfa; }
 
 .feedback { padding: .65rem .8rem; border-radius: .45rem; background: #e8f4eb; color: #1d5c40; font-size: .9rem; }
 .feedback.error { background: #faeae7; color: #802c23; }
+.feedback.warning { background: #fff3d4; color: #694311; }
 .schedule > .feedback { margin: 1rem clamp(1rem, 3vw, 1.6rem); }
 dialog { width: min(30rem, calc(100% - 2rem)); border: 1px solid var(--border); border-radius: .9rem; box-shadow: 0 1rem 5rem #12272355; color: inherit; padding: 1.3rem; }
 dialog::backdrop { background: #172b289c; }

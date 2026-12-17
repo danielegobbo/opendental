@@ -12,6 +12,12 @@ const claimTransitions = new Map([
 ]);
 const codePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 
+function ageOn(birth, date) {
+  return birth && birth <= date
+    ? Number(date.slice(0, 4)) - Number(birth.slice(0, 4)) - Number(date.slice(5) < birth.slice(5))
+    : null;
+}
+
 export class ClaimError extends Error {
   constructor(status, message) {
     super(message);
@@ -255,6 +261,23 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
   };
   const procedureCategory = lazy('SELECT category FROM account_procedure_prices WHERE code = ?');
   const patientBirth = db.prepare('SELECT birth_date AS date FROM patients WHERE id = ?');
+  const currentVisitCodes = lazy(`
+    SELECT DISTINCT line.code FROM appointment_treatment_plans AS link
+    JOIN pending_treatment_plan_lines AS line ON line.plan_id = link.plan_id
+    WHERE link.appointment_id = ? ORDER BY line.code
+  `);
+  const annualVisitQuantities = lazy(`
+    SELECT code, SUM(quantity) AS quantity FROM (
+      SELECT code, quantity FROM clinical_procedures
+      WHERE patient_id = $patientId AND status = 'done' AND voided_at IS NULL AND date >= $from AND date < $to
+      UNION ALL
+      SELECT line.code, line.quantity FROM appointments AS visit
+      JOIN appointment_treatment_plans AS link ON link.appointment_id = visit.id
+      JOIN pending_treatment_plan_lines AS line ON line.plan_id = link.plan_id
+      WHERE visit.patient_id = $patientId AND visit.status = 'scheduled' AND visit.completed_at IS NULL
+        AND visit.start_minute >= $start AND visit.start_minute < $end
+    ) GROUP BY code
+  `);
   const usedQuantity = db.prepare(`SELECT COALESCE(SUM(line.covered_quantity), 0) AS quantity
     FROM insurance_claim_lines line JOIN insurance_claims claim ON claim.id = line.claim_id
     WHERE claim.patient_id = ? AND claim.shared_plan_id = ? AND line.code = ?
@@ -461,8 +484,7 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
       const term = ineligible.get(code);
       const category = useCategories ? procedureCategory.get(code)?.category : '';
       const coverageBps = rules.get(code) ?? codeRates.get(code) ?? categoryRates.get(category) ?? plan.coverageBps;
-      const age = birth && birth <= serviceDate
-        ? Number(serviceDate.slice(0, 4)) - Number(birth.slice(0, 4)) - Number(serviceDate.slice(5) < birth.slice(5)) : null;
+      const age = ageOn(birth, serviceDate);
       let coveredQuantity = quantity;
       let restriction;
       if (term && (term.minAge !== null || term.maxAge !== null)
@@ -509,6 +531,39 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
       };
     });
     return coordinate(totalCents, shares);
+  }
+
+  function appointmentWarnings({ id, patientId, startMinute }) {
+    const clock = studioClock(db);
+    const date = clock.dateOfMinute(startMinute);
+    const codes = new Set(currentVisitCodes.all(id).map(row => row.code));
+    if (!codes.size) return [];
+    const age = ageOn(patientBirth.get(patientId)?.date, date);
+    const year = date.slice(0, 4);
+    const from = year + '-01-01';
+    const to = String(Number(year) + 1).padStart(4, '0') + '-01-01';
+    let quantities;
+    const warnings = [];
+    for (const coverage of readValid.all(patientId, date, date)) {
+      const plan = coverage.sharedPlanId ? plans.get(coverage.sharedPlanId) : null;
+      if (!plan) continue;
+      for (const { code, minAge, maxAge, annualQuantity } of plan.eligibilityRules) {
+        if (!codes.has(code)) continue;
+        const entry = { code, insurer: plan.insurer };
+        if (age !== null && ((minAge !== null && age < minAge) || (maxAge !== null && age > maxAge))) {
+          warnings.push({ ...entry, reason: 'Età fuori dai limiti della copertura.' });
+        }
+        if (annualQuantity !== null) {
+          quantities ??= new Map(annualVisitQuantities.all({
+            patientId, from, to, start: clock.dayRange(from).start, end: clock.dayRange(to).start,
+          }).map(row => [row.code, row.quantity]));
+          if (quantities.get(code) > annualQuantity) {
+            warnings.push({ ...entry, reason: 'Limite annuale di prestazioni superato.' });
+          }
+        }
+      }
+    }
+    return warnings;
   }
 
   function claimable(patientId) {
@@ -748,6 +803,6 @@ export function attachInsuranceStore(db, { account, findProcedure } = {}) {
     });
   }
 
-  return { plans, worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, claimable, listClaims, createClaim,
+  return { plans, worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, appointmentWarnings, claimable, listClaims, createClaim,
     changeClaimStatus, claimStatuses };
 }
