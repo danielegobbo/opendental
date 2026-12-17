@@ -155,3 +155,42 @@ export function mountAgendaContact({ container, request, can, onSent = () => {} 
     },
   };
 }
+
+// Pannello «Comunicazioni del paziente» nel dialogo dell'appuntamento (E18): ultimi contatti, caricati all'apertura.
+export function mountAppointmentCommunications({ request, panel, onContact }) {
+  const list = panel.querySelector('ul');
+  const message = panel.querySelector('p');
+  let appointment = null;
+  let generation = 0;
+
+  async function load() {
+    const token = ++generation;
+    list.replaceChildren();
+    message.hidden = false;
+    message.textContent = t('Caricamento delle comunicazioni…');
+    try {
+      const { history } = await request('/api/agenda/' + encodeURIComponent(appointment.id) + '/contact');
+      if (token !== generation) return;
+      list.replaceChildren(...history.map(entry => {
+        const item = document.createElement('li');
+        item.textContent = historyLabel(entry);
+        return item;
+      }));
+      message.hidden = history.length > 0;
+      message.textContent = t('Nessun contatto registrato.');
+    } catch (error) {
+      if (token === generation) message.textContent = error.message;
+    }
+  }
+
+  panel.addEventListener('toggle', () => { if (panel.open && appointment) load(); });
+  panel.querySelector('[data-contact]').addEventListener('click', () => onContact(appointment));
+  return {
+    show(visit) {
+      generation++;
+      appointment = visit?.patientId && visit.status === 'scheduled' ? visit : null;
+      panel.hidden = !appointment;
+      panel.open = false;
+    },
+  };
+}

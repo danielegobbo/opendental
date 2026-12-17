@@ -72,7 +72,8 @@ function message(element, value = '') {
   element.hidden = !value;
 }
 
-export function mountPatients({ request, canWrite, canMerge = false, messaging, onSelect, onAppointment, onRegistrationChanged, onModule }) {
+export function mountPatients({ request, canWrite, canMerge = false, messaging, onSelect, onAppointment, onRegistrationChanged, onModule,
+  appointmentActions = () => [], onAppointmentAction = () => {} }) {
   const search = document.querySelector('#patient-search');
   const query = document.querySelector('#patient-query');
   const filter = document.querySelector('#patient-search-filter');
@@ -276,6 +277,26 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
             : appointment.status === 'broken' ? t(appointment.brokenKind === 'missed' ? ' · Mancato' : ' · Disdetto') : t(' · Prenotato'));
         button.addEventListener('click', () => onAppointment(appointment));
         row.append(button);
+        // Azioni della visita come nel menu della griglia (B08), senza passare dall'agenda.
+        const actions = appointmentActions({ ...appointment, patientName: fullName(patient) });
+        if (actions.length) {
+          const menu = document.createElement('details');
+          menu.className = 'row-menu';
+          const summary = document.createElement('summary');
+          summary.textContent = t('Azioni');
+          summary.setAttribute('aria-label', t('Azioni dell’appuntamento del {0}', dateTime.format(appointment.startMinute * 60_000)));
+          menu.append(summary, ...actions.map(([label, mode]) => {
+            const action = document.createElement('button');
+            action.type = 'button';
+            action.textContent = label;
+            action.addEventListener('click', () => {
+              menu.open = false;
+              onAppointmentAction(mode, { ...appointment, patientName: fullName(patient) });
+            });
+            return action;
+          }));
+          row.append(menu);
+        }
         return row;
       }));
       if (appointments.length === 0) {

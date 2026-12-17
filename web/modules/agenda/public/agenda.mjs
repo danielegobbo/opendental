@@ -5,7 +5,7 @@ import { appointmentStatusLabel, gridSlotAt, renderAgendaGrid } from './agenda-g
 import { createPinboard } from './agenda-pinboard.mjs';
 import { renderMonth } from './agenda-month.mjs';
 import { renderProduction } from './agenda-production.mjs';
-import { mountAgendaContact, telHref } from './agenda-contact.mjs';
+import { mountAgendaContact, mountAppointmentCommunications, telHref } from './agenda-contact.mjs';
 import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
 import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
 import { mountAgendaConflicts } from './agenda-conflicts.mjs';
@@ -520,6 +520,7 @@ function openDialog(mode, appointment, slot, plan) {
   submit.textContent = labels.button;
   submit.hidden = mode === 'history';
   appointmentHistory.show(appointment?.id, mode === 'history');
+  appointmentCommunications.show(mode === 'create' ? null : appointment);
   submit.className = mode === 'delete' ? 'danger' : 'primary';
   showMessage(formFeedback, '');
   if (editing) {
@@ -896,6 +897,9 @@ const planning = mountAgendaPlanning({
   },
 });
 const appointmentHistory = mountAppointmentHistory({ request, panel: document.querySelector('#appointment-history') });
+const appointmentCommunications = mountAppointmentCommunications({
+  request, panel: document.querySelector('#appointment-communications'), onContact: visit => contact.open(visit),
+});
 const confirmations = mountAgendaConfirmations({
   dialog: document.querySelector('#confirmation-dialog'), request, onChanged: () => loadAgenda(lastDate),
 });
@@ -1227,6 +1231,10 @@ async function startAgenda(session) {
       updateCreateButton();
       if (activeModule && !modules[activeModule].global) modules[activeModule].panel?.select(patient);
     },
+    // Le azioni di arrivo restano alla sala d'attesa del giorno.
+    appointmentActions: appointment => allowed.has('agenda:read')
+      ? appointmentActions(appointment).filter(([, mode]) => !mode.startsWith('arrival-')) : [],
+    onAppointmentAction: (mode, appointment) => openDialog(mode, appointment),
     onAppointment(appointment) {
       const targetDate = localDate(appointment.startMinute);
       showModule('agenda');

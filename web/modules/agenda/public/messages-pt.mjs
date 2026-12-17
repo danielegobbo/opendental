@@ -1,4 +1,7 @@
 export const portuguese = {
+  "Comunicazioni del paziente": "Comunicações do paciente",
+  "Caricamento delle comunicazioni…": "A carregar as comunicações…",
+  "Azioni dell’appuntamento del {0}": "Ações da marcação de {0}",
   "Contatta": "Contactar",
   "Contatta {0}": "Contactar {0}",
   "Chiama": "Ligar",
