@@ -95,17 +95,19 @@ export function attachPatientMessages(db, write, { outbox, confirmNext, revokeCo
 
   // Messaggio dello studio: accodato e visibile subito nella conversazione con lo stato di consegna.
   // shown sostituisce il testo nella conversazione (per esempio per un link personale).
-  function send(patientId, { kind, channel, address, subject = '', text, shown = text }, actor) {
-    return write(() => {
-      const outboundId = outbox.enqueueWithin({ patientId, kind, channel, address, subject, body: text }, actor);
-      insert.run(randomUUID(), patientId, 'out', channel, address, subject, shown, null, outboundId, '', actor,
-        new Date().toISOString(), null);
-      return outboundId;
-    });
+  function sendWithin(patientId, { kind, channel, address, subject = '', text, shown = text }, actor) {
+    const outboundId = outbox.enqueueWithin({ patientId, kind, channel, address, subject, body: text }, actor);
+    insert.run(randomUUID(), patientId, 'out', channel, address, subject, shown, null, outboundId, '', actor,
+      new Date().toISOString(), null);
+    return outboundId;
+  }
+
+  function send(patientId, payload, actor) {
+    return write(() => sendWithin(patientId, payload, actor));
   }
 
   return {
-    receive, send,
+    receive, send, sendWithin,
     thread: patientId => ({
       messages: thread.all(patientId).map(({ seq: _seq, ...row }) => row),
       unread: unreadOf.get(patientId).total,

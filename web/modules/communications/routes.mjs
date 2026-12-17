@@ -15,6 +15,7 @@ const outboxPath = new RegExp('^/api/communications/outbox(?:/(' + uuid + '))?$'
 const inboxPath = new RegExp('^/api/communications/inbox(?:/(' + uuid + '))?$');
 const requestsPath = new RegExp('^/api/agenda/online-requests(?:/(' + uuid + '))?$');
 const waitlistOffersPath = /^\/api\/agenda\/waitlist-offers$/;
+const asapOffersPath = new RegExp('^/api/agenda/asap-offers(?:/(' + uuid + '))?$');
 const contactPath = new RegExp('^/api/agenda/(' + uuid + ')/contact$');
 const callOutcomes = ['reached', 'no-response', 'message-left', 'other'];
 const signatureWindowSeconds = 300;
@@ -240,12 +241,56 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
     }
   }
 
+  // Pagina pubblica dell'offerta ASAP: il token personale arriva nel corpo, mai in URL o registro.
+  async function handleAsapOffer(context) {
+    const { request, response, url, language } = context;
+    const client = clientOf(request);
+    if (!callLimit(client) || !totalLimit('all')) {
+      response.setHeader('Retry-After', '600');
+      fail(429, 'Troppe richieste. Riprova più tardi.');
+    }
+    const body = await parseBody(request, 4096);
+    if (url.pathname === '/offer/view') {
+      const offer = store.asapOffers.view(body.token, { now: minuteNow() });
+      if (!offer) fail(404, 'Offerta non trovata.');
+      json(response, 200, offer);
+      return;
+    }
+    const result = store.asapOffers.accept(body.token, { now: minuteNow(), actor: 'Offerta paziente' });
+    if (result.missing) fail(404, 'Offerta non trovata.');
+    if (result.assigned) fail(409, 'Posto già assegnato.');
+    if (result.expired) fail(409, 'L’offerta è scaduta.');
+    if (result.cancelled) fail(409, 'L’offerta è stata annullata.');
+    if (result.unavailable) fail(409, 'La visita in lista d’attesa non è più disponibile.');
+    if (result.stale) fail(409, 'L’appuntamento è cambiato. Aggiorna l’agenda e riprova.');
+    if (result.locked) fail(409, 'L’orario dell’appuntamento è bloccato: sbloccalo prima di spostarlo o cambiarne la durata.');
+    if (result.conflicts) {
+      if (result.conflicts.some(conflict => conflict.kind === 'patient')) {
+        fail(409, 'Il paziente ha già un appuntamento in questa fascia.');
+      }
+      fail(409, 'La fascia non è più libera.');
+    }
+    audit({ actor: 'asap-offer', operation: 'agenda:offer-accept', targetId: result.patientId, status: 200 });
+    json(response, 200, {
+      accepted: true, status: 'assigned', when: whenOf(result.appointment.startMinute, language),
+      appointment: result.appointment,
+    });
+  }
+
   // Indirizzi pubblici, senza sessione. Restituisce true se la richiesta è stata gestita.
   async function handlePublic(context) {
     const { request, url, origin } = context;
     if (request.method !== 'POST') return false;
     if (url.pathname === '/webhooks/messages') {
       await handleWebhook(context);
+      return true;
+    }
+    if (['/offer/view', '/offer/accept'].includes(url.pathname)) {
+      if (request.headers.origin !== origin) fail(403, 'Origine della richiesta non autorizzata.');
+      if (url.pathname === '/offer/accept' && !context.auditAvailable) {
+        fail(503, 'Il registro degli accessi non è disponibile: le modifiche sono sospese.');
+      }
+      await handleAsapOffer(context);
       return true;
     }
     if (!['/book/start', '/book/slots', '/book/request'].includes(url.pathname)) return false;
@@ -319,6 +364,52 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
       store.messages.markRead(id);
     } else if (request.method !== 'GET') fail(405, 'Metodo non supportato.');
     json(response, request.method === 'POST' ? 201 : 200, { ...store.messages.thread(id), channels, receiving: Boolean(webhookSecret) });
+  }
+
+  // Offerte ASAP: creazione per una fascia, storico e annullamento.
+  async function asapOffers({ request, response, origin, language, actor }, id) {
+    if (request.method === 'GET') {
+      if (id) {
+        const offer = store.asapOffers.get(id);
+        if (!offer) fail(404, 'Offerta non trovata.');
+        json(response, 200, { offer });
+        return;
+      }
+      json(response, 200, { offers: store.asapOffers.list({ now: minuteNow() }) });
+      return;
+    }
+    if (request.method === 'POST' && !id) {
+      const body = await parseBody(request, 4096);
+      if (Object.keys(body).some(key => !['operatoryId', 'startMinute', 'duration', 'expiresInMinutes', 'entryIds'].includes(key))) {
+        fail(400, 'Dati dell’offerta non validi.');
+      }
+      const result = input(() => store.asapOffers.create({
+        operatoryId: body.operatoryId, startMinute: body.startMinute, duration: body.duration,
+        expiresInMinutes: body.expiresInMinutes, entryIds: body.entryIds ?? null,
+        actor, origin, language, now: minuteNow(),
+      }));
+      response.auditTarget = result.offer.id;
+      response.auditChanges = { offer: [null, JSON.stringify({
+        operatoryId: result.offer.operatoryId, startMinute: result.offer.startMinute,
+        duration: result.offer.duration, recipients: result.offer.recipients.length,
+      })] };
+      json(response, 201, result);
+      return;
+    }
+    if (request.method === 'PATCH' && id) {
+      const body = await parseBody(request, 4096);
+      if (!Number.isSafeInteger(body.version) || body.version < 1
+        || Object.keys(body).some(key => key !== 'version')) {
+        fail(400, 'Versione dell’offerta non valida.');
+      }
+      const before = store.asapOffers.get(id);
+      const offer = store.asapOffers.cancel(id, body.version, { now: minuteNow() });
+      response.auditTarget = id;
+      response.auditChanges = { status: [before?.status ?? null, offer.status] };
+      json(response, 200, { offer });
+      return;
+    }
+    fail(405, 'Metodo non supportato.');
   }
 
   // Fascia liberata (D06): SMS ai pazienti della lista d'attesa ancora compatibili. Ogni messaggio va nella coda
@@ -494,7 +585,7 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
 
   const staffRoutes = [
     [/^\/api\/tables\/communications$/, settings], [outboxPath, outbox], [inboxPath, inbox], [messagesPath, thread],
-    [bookingLinkPath, bookingLink], [requestsPath, bookingRequests], [waitlistOffersPath, waitlistOffers], [contactPath, appointmentContact],
+    [bookingLinkPath, bookingLink], [requestsPath, bookingRequests], [asapOffersPath, asapOffers], [waitlistOffersPath, waitlistOffers], [contactPath, appointmentContact],
   ];
 
   // API dello staff: permessi e audit sono già applicati dal server. Restituisce true se la richiesta è stata gestita.

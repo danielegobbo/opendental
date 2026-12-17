@@ -2,7 +2,7 @@ import { locale, t, translateMarkup } from './i18n.mjs';
 import { availabilityLabel } from './agenda-availability.mjs';
 import { smsLabel } from './agenda-confirmations.mjs';
 import { labBadgeText, labIsLate } from './agenda-lab.mjs';
-import { addDays, clockMinute, dayRange, localDate, studioTimeZone, today as studioToday, zonedFormat } from './studio-zone.mjs';
+import { addDays, clockMinute, dayRange, localDate, studioTimeZone, today as studioToday, zonedFormat, zonedMinute } from './studio-zone.mjs';
 
 const minuteMs = 60_000;
 const dayMs = 1440 * minuteMs;
@@ -89,7 +89,8 @@ export function renderWeek(container, {
   container.replaceChildren(...columns);
 }
 
-export function mountAgendaPlanning({ container, request, resources, onSlot, onArrivalChanged, canOffer = () => false }) {
+export function mountAgendaPlanning({ container, request, resources, onSlot, onArrivalChanged, canOffer = () => false,
+  canSendOffer = () => false, canReadOffers = () => false, canWrite = () => true }) {
   container.innerHTML = translateMarkup(`
     <dialog aria-labelledby="planning-title">
       <h2 id="planning-title"></h2>
@@ -134,6 +135,18 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
           <button type="submit" class="primary">Programma promemoria</button>
         </div>
       </form>
+      <form class="fields" data-panel="offer">
+        <p>Il primo paziente che accetta ottiene la fascia. Il link scade alla data della fascia o alla scadenza indicata.</p>
+        <label>Poltrona <select name="offerOperatoryId" required></select></label>
+        <div class="inline-fields">
+          <label>Data <input name="offerDate" type="date" required></label>
+          <label>Ora <input name="offerTime" type="time" value="09:00" required></label>
+          <label>Durata (minuti) <input name="offerDuration" type="number" min="5" max="540" step="5" value="30" required></label>
+          <label>Scadenza (ore) <input name="offerExpiryHours" type="number" min="1" max="720" value="24" required></label>
+        </div>
+        <div><button class="primary" type="submit">Offri ai pazienti in attesa</button></div>
+      </form>
+      <div data-panel="offers"></div>
       <p class="feedback" role="status" hidden></p>
       <ul class="availability-windows"></ul>
       <div class="dialog-actions"><button type="button" data-close>Chiudi</button></div>
@@ -144,6 +157,8 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
   const openingForm = container.querySelector('[data-panel="openings"]');
   const waitForm = container.querySelector('[data-panel="wait-add"]');
   const reminderForm = container.querySelector('[data-panel="reminder"]');
+  const offerForm = container.querySelector('[data-panel="offer"]');
+  const offersPanel = container.querySelector('[data-panel="offers"]');
   const reminderSubmit = reminderForm.querySelector('button[type="submit"]');
   const disableReminder = container.querySelector('[data-disable]');
   const feedback = container.querySelector('.feedback');
@@ -161,7 +176,7 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
 
   function show(label, form) {
     title.textContent = t(label);
-    for (const panel of [openingForm, waitForm, reminderForm]) panel.hidden = panel !== form;
+    for (const panel of [openingForm, waitForm, reminderForm, offerForm, offersPanel]) panel.hidden = panel !== form;
     list.replaceChildren();
     message();
     if (!dialog.open) dialog.showModal();
@@ -245,19 +260,100 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
     });
   });
 
+  const offerStatusLabels = { open: 'Aperta', assigned: 'Assegnata', expired: 'Scaduta', cancelled: 'Annullata' };
+  const offerSendLabels = { pending: 'In coda', sending: 'In invio', sent: 'Inviata', failed: 'Non riuscita', cancelled: 'Annullata', skipped: 'Saltata' };
+  const offerChannelLabels = { sms: 'SMS', email: 'E-mail' };
+  const offerSlotText = offer => {
+    const chair = resources().operatories.find(item => item.id === offer.operatoryId)?.name;
+    return [dayFormat.format(offer.startMinute * minuteMs), timeFormat.format(offer.startMinute * minuteMs),
+      t('{0} min', offer.duration), chair].filter(Boolean).join(' · ');
+  };
+
+  async function sendOffer(slot, expiresInMinutes, disable) {
+    const { sent, skipped } = await request('/api/agenda/asap-offers', { method: 'POST', body: {
+      operatoryId: slot.operatoryId, startMinute: Number(slot.startMinute), duration: Number(slot.duration),
+      expiresInMinutes,
+    } });
+    if (disable) disable.disabled = true;
+    message([sent.length ? t('Offerta inviata a: {0}.', sent.join(', ')) : t('Nessuna offerta inviata.'),
+      ...skipped.map(item => t('{0}: {1}', item.name, t(item.reason)))].join(' '), !sent.length);
+  }
+
+  async function loadOffers() {
+    list.replaceChildren();
+    const { offers } = await request('/api/agenda/asap-offers');
+    if (!offers.length) message(t('Nessuna offerta inviata.'));
+    for (const offer of offers) {
+      const row = node('li', '');
+      row.append(node('p', [offerSlotText(offer), t(offerStatusLabels[offer.status] ?? offer.status)].filter(Boolean).join(' · ')));
+      row.append(node('p', t('Scade il {0}', zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' })
+        .format(offer.expiresMinute * minuteMs))));
+      const recipients = node('ul', '');
+      for (const recipient of offer.recipients) {
+        const parts = [recipient.patientName, offerChannelLabels[recipient.channel] ? t(offerChannelLabels[recipient.channel]) : t('Nessun recapito'),
+          t(offerSendLabels[recipient.state] ?? recipient.state), recipient.opened ? t('Link aperto') : t('Link non aperto'),
+          recipient.response === 'accepted' ? t('Accettata') : t('Nessuna risposta')];
+        if (recipient.state === 'skipped' && recipient.reason) parts.push(t(recipient.reason));
+        recipients.append(node('li', parts.filter(Boolean).join(' · ')));
+      }
+      row.append(recipients);
+      if (offer.status === 'open' && canSendOffer()) {
+        row.append(button(t('Annulla offerta'), () => perform(async () => {
+          await request('/api/agenda/asap-offers/' + offer.id, { method: 'PATCH', body: { version: offer.version } });
+          await loadOffers();
+          message(t('Offerta annullata.'));
+        })));
+      }
+      list.append(row);
+    }
+  }
+
   async function loadWaitlist() {
     list.replaceChildren();
     const { entries } = await request('/api/agenda/waitlist');
     if (!entries.length) message(t('Lista d’attesa vuota.'));
     for (const waiting of entries) {
       const label = [waiting.firstName + ' ' + waiting.lastName, dayFormat.format(waiting.startMinute * minuteMs)].join(' · ');
-      addResult(label, button(t('Cerca anticipo'), () => openSearch('', waiting)),
+      addResult(label, ...(canWrite() ? [
+        button(t('Cerca anticipo'), () => openSearch('', waiting)),
         button(t('Rimuovi'), () => perform(async () => {
           await request('/api/agenda/waitlist/' + waiting.id, { method: 'DELETE' });
           await loadWaitlist();
-        })));
+        })),
+      ] : []));
     }
+    if (canReadOffers()) addResult('', button(t('Offerte inviate'), () => openOffersPanel()));
+    if (canSendOffer()) addResult(t('Scegli una fascia libera per inviare un’offerta con link personale ai pazienti compatibili.'),
+      button(t('Offri una fascia libera'), () => openOfferForm()));
   }
+
+  function openOfferForm() {
+    offerForm.reset();
+    const active = resources().operatories.filter(item => item.active !== false);
+    offerForm.elements.offerOperatoryId.replaceChildren(...active.map(item => new Option(item.name, item.id)));
+    const today = studioToday();
+    offerForm.elements.offerDate.value = today;
+    offerForm.elements.offerDate.min = today;
+    offerForm.elements.offerTime.value = '09:00';
+    offerForm.elements.offerDuration.value = '30';
+    offerForm.elements.offerExpiryHours.value = '24';
+    show('Offri una fascia libera', offerForm);
+  }
+
+  function openOffersPanel() {
+    show('Offerte inviate', offersPanel);
+    perform(loadOffers);
+  }
+
+  offerForm.addEventListener('submit', event => {
+    event.preventDefault();
+    perform(async () => {
+      const { offerOperatoryId, offerDate, offerTime, offerDuration, offerExpiryHours } = offerForm.elements;
+      const startMinute = zonedMinute(offerDate.value, clockMinute(offerTime.value));
+      const expiresInMinutes = Math.round(offerExpiryHours.valueAsNumber * 60);
+      await sendOffer({ operatoryId: offerOperatoryId.value, startMinute, duration: offerDuration.valueAsNumber }, expiresInMinutes);
+    });
+  });
 
   async function loadArrivals(date, canEdit) {
     list.replaceChildren();
@@ -337,6 +433,7 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
   return {
     openSearch,
     openWaitlist() { show('Lista d’attesa'); perform(loadWaitlist); },
+    openOffers: openOffersPanel,
     openArrivals(date, canEdit) { show('Sala d’attesa'); perform(() => loadArrivals(date, canEdit)); },
     openMatches(slot) {
       show('Pazienti compatibili con la fascia');
@@ -363,6 +460,23 @@ export function mountAgendaPlanning({ container, request, resources, onSlot, onA
               ...skipped.map(item => t('{0}: {1}', item.name, item.reason))].join(' '), !sent.length);
           }));
           addResult(t('Avvisa via SMS i pazienti in elenco: la prima risposta utile si prenota con Anticipa visita.'), send);
+        }
+        // Offerta ASAP: link personale, il primo che accetta ottiene la fascia.
+        if (entries.length && canSendOffer()) {
+          const label = node('label', t('Scadenza offerta (ore)'));
+          const hours = node('input', '');
+          hours.type = 'number';
+          hours.min = '1';
+          hours.max = '720';
+          hours.step = '1';
+          hours.value = '24';
+          label.append(hours);
+          const send = button(t('Offri ai pazienti in attesa'), () => perform(async () => {
+            await sendOffer(slot, Math.round(hours.valueAsNumber * 60), send);
+          }));
+          const row = node('li', t('Invia un link personale ai pazienti compatibili: il primo che accetta ottiene la fascia.'));
+          row.append(label, send);
+          list.append(row);
         }
       });
     },

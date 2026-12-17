@@ -1374,6 +1374,9 @@ const planning = mountAgendaPlanning({
   container: document.querySelector('#agenda-planning'), request,
   resources: () => ({ providers, operatories, appointmentTypes }),
   canOffer: () => allowed.has('agenda:write') && allowed.has('messages:send'),
+  canSendOffer: () => allowed.has('agenda:create') && allowed.has('messages:send'),
+  canReadOffers: () => allowed.has('agenda:read'),
+  canWrite: () => allowed.has('agenda:write'),
   onArrivalChanged: () => loadAgenda(lastDate),
   onSlot(slot, waiting, moving) {
     if (waiting) {
@@ -1774,7 +1777,7 @@ async function startAgenda(session) {
   const waitlist = document.querySelector('#waitlist-open');
   const availability = document.querySelector('#availability-open');
   openings.hidden = !allowed.has('agenda:write');
-  waitlist.hidden = !allowed.has('agenda:write');
+  waitlist.hidden = !allowed.has('agenda:read');
   availability.hidden = !allowed.has('tables:write');
   openings.addEventListener('click', () => planning.openSearch(lastDate));
   waitlist.addEventListener('click', () => planning.openWaitlist());

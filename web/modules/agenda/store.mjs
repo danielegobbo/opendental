@@ -50,6 +50,7 @@ import { attachCommunicationSettings } from '../communications/settings.mjs';
 import { attachOutbox } from '../communications/outbox.mjs';
 import { attachPatientMessages } from '../communications/messages.mjs';
 import { attachOnlineBooking } from '../communications/booking.mjs';
+import { attachAsapOffers } from '../communications/asap-offers.mjs';
 import { attachStudio, weekdayIndex } from '../studio/store.mjs';
 import { addDays, zonedMinute } from './public/studio-zone.mjs';
 import { attachProgramLinks } from '../interop/program-links.mjs';
@@ -671,6 +672,10 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     revokeConsent: (patientId, channel) => patientRegistry.revokeConsentWithin(patientId, channel, { name: 'Messaggio del paziente (STOP)' }),
   });
   const onlineBooking = attachOnlineBooking(db, write, { book: candidate => saveWithin(candidate) });
+  const asapOffers = attachAsapOffers(db, write, {
+    findWaitlistMatches, saveWithin, getAppointment: id => { const row = byId.get(id); return row ? publicRecord(row) : null; },
+    patientRegistry, studio, sendMessageWithin: messages.sendWithin,
+  });
 
   const householdAccount = attachHouseholdAccount(db);
   const statementRecipient = statementRecipientReader(db);
@@ -694,6 +699,6 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     }),
     confirmations, appointmentHistory, documents, captures, recalls, insurance, appointmentInsurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
-    waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
+    waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, asapOffers, findOpenings, findWaitlistMatches,
     list, agendaList, listByPatient, planned, recallBooking, plannedVisits, patientNotes, staff, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

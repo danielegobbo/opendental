@@ -98,6 +98,8 @@ const staticFiles = new Map([
   ['/confirm-appointment', ['reminder-confirm.html', 'text/html; charset=utf-8']],
   ['/book', ['booking.html', 'text/html; charset=utf-8']],
   ['/booking.mjs', ['booking.mjs', 'text/javascript; charset=utf-8']],
+  ['/offer', ['offer.html', 'text/html; charset=utf-8']],
+  ['/offer.mjs', ['offer.mjs', 'text/javascript; charset=utf-8']],
   ['/communications.mjs', ['communications.mjs', 'text/javascript; charset=utf-8']],
   ['/communications.css', ['communications.css', 'text/css; charset=utf-8']],
   ['/reminder-confirm.mjs', ['reminder-confirm.mjs', 'text/javascript; charset=utf-8']],
@@ -685,11 +687,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
       if (await communications.handlePublic({ request, response, url, origin, language, auditAvailable })) return;
-      if (method === 'GET' && ['/', '/login', '/profile', '/confirm-appointment', '/book'].includes(url.pathname)) {
+      if (method === 'GET' && ['/', '/login', '/profile', '/confirm-appointment', '/book', '/offer'].includes(url.pathname)) {
         const selected = normalizeLocale(url.searchParams.get('lang'));
         if (selected) {
           language = selected;
-          if (!['/confirm-appointment', '/book'].includes(url.pathname)) response.appendHeader('Set-Cookie',
+          if (!['/confirm-appointment', '/book', '/offer'].includes(url.pathname)) response.appendHeader('Set-Cookie',
             `odw-locale=${language}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${oidcOrigin ? '; Secure' : ''}`);
         }
       }

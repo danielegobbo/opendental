@@ -67,6 +67,7 @@ export const procedureCatalogPath = /^\/api\/tables\/procedures(?:\/([^/]+))?$/;
 export const procedureHistoryPath = /^\/api\/tables\/procedure-history\/([A-Z0-9][A-Z0-9._-]{0,63})$/;
 export const agendaAvailabilityPath = new RegExp('^/api/tables/agenda(?:/(providers|windows|repeat|paste|clear|staff|staff-shifts|templates|apply-template)(?:/(' + id + '))?)?$');
 export const agendaWaitlistPath = new RegExp('^/api/agenda/waitlist(?:/(' + id + '))?$');
+export const agendaAsapOffersPath = new RegExp('^/api/agenda/asap-offers(?:/(' + id + '))?$');
 export const agendaViewsPath = new RegExp('^/api/agenda/views(?:/(' + id + '))?$');
 export const usersPath = new RegExp('^/api/tables/users(?:/(' + id + ')(?:/(password|totp-reset|sessions))?)?$');
 export const groupsPath = new RegExp('^/api/tables/groups(?:/([a-z]{1,40}|' + id + ')(?:/(restore))?)?$');
@@ -88,6 +89,8 @@ const resourceRules = [
   [/^\/api\/agenda\/(?:openings|month|conflicts|planned|household-recall)$/, 'agenda'],
   [new RegExp('^/api/agenda/(?:planned-visits|notes)(?:/' + id + ')?$'), 'agenda'],
   [agendaWaitlistPath, 'agenda'],
+  // Offerte ASAP: storico con agenda:read; invio e annullamento con agenda:create e messages:send.
+  [agendaAsapOffersPath, 'agenda', method => method === 'GET' ? 'read' : 'create'],
   [new RegExp('^/api/agenda/online-requests(?:/' + id + ')?$|' + patient + '/booking-link$'), 'agenda'],
   [new RegExp(patient + '/messages$|^/api/communications/(?:outbox|inbox)(?:/' + id + ')?$'), 'messages'],
   [agendaViewsPath, 'agenda'],
@@ -166,6 +169,8 @@ const functionRules = [
   ['PUT', new RegExp('^/api/agenda/' + id + '/reminder$'), body => body.leadHours === null ? [] : ['messages:send']],
   ['POST', new RegExp(patient + '/messages$'), 'messages:send'],
   ['POST', /^\/api\/agenda\/waitlist-offers$/, 'messages:send'],
+  ['POST', /^\/api\/agenda\/asap-offers$/, 'messages:send'],
+  ['PATCH', new RegExp('^/api/agenda/asap-offers/' + id + '$'), 'messages:send'],
   // Chiamata: basta la scrittura sull'Agenda; SMS e SMS di conferma richiedono anche l'invio di messaggi.
   ['POST', new RegExp('^/api/agenda/' + id + '/contact$'), body => body.action === 'call' ? [] : ['messages:send']],
   ['PATCH', new RegExp('^/api/communications/outbox/' + id + '$'), body => body.action === 'cancel' ? [] : ['messages:send']],
@@ -214,7 +219,8 @@ export function apiRule(path, method) {
     return profilePath.test(path) ? { permission: method === 'GET' ? 'profile:read' : 'profile:write', self: true, functions: [], targetId: null } : null;
   }
   const resource = match[1];
-  const action = match[2]
+  const requestedAction = typeof match[2] === 'function' ? match[2](method) : match[2];
+  const action = requestedAction
     ?? (method === 'GET' || /\/insurance\/(?:coordinated-)?estimate$|\/exchange\/(?:patients\/)?preview$/.test(path) ? 'read' : 'write');
   const rules = functionRules.filter(([verb, pattern]) => verb === method && pattern.test(path));
   const dynamic = rules.filter(([, , requires]) => typeof requires === 'function');
