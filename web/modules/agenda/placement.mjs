@@ -1,6 +1,6 @@
 const minutesPerSlot = 5;
 
-function appointmentEnd(appointment) {
+export function appointmentEnd(appointment) {
   const { startMinute, pattern } = appointment;
   if (!Number.isSafeInteger(startMinute) || typeof pattern !== 'string' || !/^[X/]+$/.test(pattern)) {
     throw new TypeError('An appointment requires an epoch minute and a non-empty X/ pattern');
@@ -10,7 +10,7 @@ function appointmentEnd(appointment) {
   return endMinute;
 }
 
-function overlaps(start, end, otherStart, otherEnd) {
+export function overlaps(start, end, otherStart, otherEnd) {
   return start < otherEnd && otherStart < end;
 }
 

@@ -1,6 +1,7 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { addDays, clockMinute, localDate, localMinuteOfDay, timeOfDay, zonedMinute } from './studio-zone.mjs';
 import { definitionLabel, definitionOptions } from './definitions.mjs';
+import { appendConflictNotice } from './agenda-conflicts.mjs';
 
 const endpoint = '/api/tables/agenda';
 
@@ -16,7 +17,7 @@ export function availabilityLabel(window, providers, operatories) {
   return [type, name, range, window.reason].filter(Boolean).join(' · ');
 }
 
-export function mountAgendaAvailability({ request, container, onChanged }) {
+export function mountAgendaAvailability({ request, container, onChanged, onOpenConflicts }) {
   container.innerHTML = translateMarkup(`
     <dialog aria-labelledby="availability-title">
       <h2 id="availability-title">Disponibilità agenda</h2>
@@ -184,6 +185,14 @@ export function mountAgendaAvailability({ request, container, onChanged }) {
     feedback.classList.toggle('error', error);
   }
 
+  function showSaved(message, count) {
+    showMessage(message);
+    appendConflictNotice(feedback, count, onOpenConflicts && (() => {
+      dialog.close();
+      onOpenConflicts();
+    }));
+  }
+
   async function load() {
     data = undefined;
     windowsList.replaceChildren();
@@ -211,8 +220,9 @@ export function mountAgendaAvailability({ request, container, onChanged }) {
       remove.textContent = t('Elimina');
       remove.setAttribute('aria-label', t('Elimina fascia {0}', label));
       remove.addEventListener('click', () => perform(async () => {
-        await request(endpoint + '/windows/' + window.id + '?version=' + window.version, { method: 'DELETE' });
+        const { conflicts } = await request(endpoint + '/windows/' + window.id + '?version=' + window.version, { method: 'DELETE' });
         if (editing?.id === window.id) showEditor();
+        showSaved(t('Fascia eliminata.'), conflicts);
       }));
       controls.append(edit);
       if (window.kind === 'block') {
@@ -310,7 +320,7 @@ export function mountAgendaAvailability({ request, container, onChanged }) {
           showClipboard();
         }
         date.value = pasteDate.value;
-        showMessage(t('Blocchi incollati: {0}', result.created));
+        showSaved(t('Blocchi incollati: {0}', result.created), result.conflicts);
       } catch (error) {
         const day = error.details?.conflictDate;
         throw new Error(day ? error.message + ' ' + t('Conflitto il {0}.', new Date(day + 'T00:00:00Z').toLocaleDateString(locale, { timeZone: 'UTC' })) : error.message);
@@ -342,12 +352,12 @@ export function mountAgendaAvailability({ request, container, onChanged }) {
     clearConfirm.hidden = true;
     const operatoryId = clearForm.elements.scope.value || null;
     perform(async () => {
-      const { removed } = await request(endpoint + '/clear', { method: 'POST', body: { date: date.value, operatoryId } });
+      const { removed, conflicts } = await request(endpoint + '/clear', { method: 'POST', body: { date: date.value, operatoryId } });
       if (clipboard && removed) {
         clipboard = null;
         showClipboard();
       }
-      showMessage(t('Blocchi eliminati: {0}', removed));
+      showSaved(t('Blocchi eliminati: {0}', removed), conflicts);
     });
   });
   clearForm.elements.scope.addEventListener('change', () => { clearConfirm.hidden = true; });
@@ -380,9 +390,9 @@ export function mountAgendaAvailability({ request, container, onChanged }) {
     };
     perform(async () => {
       if (editing) {
-        await request(endpoint + '/windows/' + editing.id, { method: 'PATCH', body: { ...body, version: editing.version } });
+        const { conflicts } = await request(endpoint + '/windows/' + editing.id, { method: 'PATCH', body: { ...body, version: editing.version } });
         showEditor();
-        showMessage(t('Fascia aggiornata.'));
+        showSaved(t('Fascia aggiornata.'), conflicts);
       } else {
         if (series.open) {
           body.repeatUntil = repeatUntil.value;
@@ -391,7 +401,7 @@ export function mountAgendaAvailability({ request, container, onChanged }) {
         const result = await request(endpoint + '/windows', { method: 'POST', body });
         if (result.created === undefined) reason.value = '';
         else showEditor();
-        showMessage(result.created === undefined ? t('Fascia aggiunta.') : t('Fasce aggiunte: {0}', result.created));
+        showSaved(result.created === undefined ? t('Fascia aggiunta.') : t('Fasce aggiunte: {0}', result.created), result.conflicts);
       }
     });
   });
@@ -399,10 +409,10 @@ export function mountAgendaAvailability({ request, container, onChanged }) {
     event.preventDefault();
     perform(async () => {
       const { monday, count } = repeatForm.elements;
-      const { created } = await request(endpoint + '/repeat', { method: 'POST', body: {
+      const { created, conflicts } = await request(endpoint + '/repeat', { method: 'POST', body: {
         date: monday.value, count: count.valueAsNumber,
       } });
-      showMessage(t('Turni copiati: {0}', created));
+      showSaved(t('Turni copiati: {0}', created), conflicts);
     });
   });
   container.querySelector('#availability-close').addEventListener('click', () => { if (!busy) dialog.close(); });

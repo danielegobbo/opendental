@@ -97,6 +97,7 @@
 
 .agenda-grid__event:hover:not(:disabled) { background: #dceddf; }
 .agenda-grid__event:focus-visible { z-index: 1; outline-offset: 0; }
+.agenda-grid__event--conflict-target { z-index: 2; outline: 3px solid #247a61; }
 
 .agenda-grid__event--broken {
   background: #faf0e7;

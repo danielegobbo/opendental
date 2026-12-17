@@ -6,6 +6,7 @@ import { mountDrugTables } from './drug-tables.mjs';
 import { mountDefinitionTables, mountFeeSchedules } from './studio-tables.mjs';
 import { mountCommunicationSettings } from './communications.mjs';
 import { mountAgendaAvailability } from './agenda-availability.mjs';
+import { appendConflictNotice } from './agenda-conflicts.mjs';
 
 const endpoint = '/api/tables/procedures';
 const revisionDate = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
@@ -26,7 +27,7 @@ function action(label, accessibleLabel, handle) {
 }
 
 export function mountProcedureTables({ request, container, onCatalogChange, agendaDate, availabilityContainer, onAvailabilityChange,
-  onDocumentTemplatesChange }) {
+  onDocumentTemplatesChange, onOpenConflicts }) {
   container.innerHTML = translateMarkup(`
     <header class="schedule-head">
       <h2 id="tables-title">Prestazioni</h2>
@@ -317,7 +318,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
 
   const find = id => container.querySelector('#' + id);
   const availability = mountAgendaAvailability({
-    request, container: availabilityContainer, onChanged: onAvailabilityChange,
+    request, container: availabilityContainer, onChanged: onAvailabilityChange, onOpenConflicts,
   });
   const openAvailability = () => availability.open(agendaDate());
   find('tables-availability').addEventListener('click', openAvailability);
@@ -792,6 +793,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
         items = data[key];
         render(items);
         showMessage(feedback, message ?? '');
+        appendConflictNotice(feedback, data.conflicts, onOpenConflicts);
         if (options) onAvailabilityChange?.();
         return true;
       } catch (error) {
@@ -1150,7 +1152,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     }
   });
 
-  mountDefinitionTables({ request, container: find('tables-definitions') });
+  mountDefinitionTables({ request, container: find('tables-definitions'), onOpenConflicts });
   mountFeeSchedules({ request, container: find('tables-fee-schedules'), onChanged: onCatalogChange });
   if (!can('tables:fees')) {
     create.hidden = true;
