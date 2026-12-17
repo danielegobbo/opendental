@@ -75,6 +75,7 @@ const staticFiles = new Map([
   ['/studio-tables.mjs', ['studio-tables.mjs', 'text/javascript; charset=utf-8']],
   ['/appointment-history.mjs', ['appointment-history.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-grid.mjs', ['agenda-grid.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-lab.mjs', ['agenda-lab.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-grid-move.mjs', ['agenda-grid-move.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-pinboard.mjs', ['agenda-pinboard.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-print.mjs', ['agenda-print.mjs', 'text/javascript; charset=utf-8']],
@@ -2806,6 +2807,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const include = (url.searchParams.get('include') ?? '').split(',');
           if (include.includes('confirmations')) appointments = store.confirmations.decorate(appointments);
           if (include.includes('arrivals')) appointments = store.arrivals.decorate(appointments);
+          // Indicatore dei casi di laboratorio sulla scheda: solo per chi consulta la Cartella clinica.
+          if (include.includes('lab') && permissions.includes('clinical:read')) appointments = store.laboratory.decorate(appointments);
           // Stampa dell'agenda: telefono del paziente solo per chi consulta le anagrafiche.
           if (include.includes('phones') && permissions.includes('patients:read')) {
             const phones = new Map();

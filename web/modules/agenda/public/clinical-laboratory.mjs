@@ -8,6 +8,11 @@ const actions = { draft: 'Registra invio', sent: 'Registra ricezione', received:
 const next = { draft: 'sent', sent: 'received', received: 'completed' };
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 
+// Etichette di stato condivise con l'indicatore dell'Agenda.
+export function laboratoryStatusLabel(status) {
+  return states[status] ? t(states[status]) : status;
+}
+
 function node(tag, value) {
   const element = document.createElement(tag);
   if (value !== undefined) element.textContent = value;
@@ -55,7 +60,7 @@ export function mountLaboratory({ request, container, canWrite }) {
       const { id, lab, work, status, dueDate, version, events, appointmentId } = item;
       const row = node('li');
       row.append(node('strong', lab + ' · ' + work));
-      const parts = [t(states[status])];
+      const parts = [laboratoryStatusLabel(status)];
       if (dueDate) {
         parts.push(t('Consegna prevista') + ' ' + day.format(new Date(dueDate + 'T12:00:00Z')));
         if (next[status] && dueDate < today()) parts.push(t('In ritardo'));
@@ -66,7 +71,7 @@ export function mountLaboratory({ request, container, canWrite }) {
       const historyRows = node('ul');
       history.append(node('summary', t('Storia del caso')), historyRows);
       historyRows.append(...events.map(event => node('li',
-        [t(states[event.status]), format.format(new Date(event.occurredAt)), event.actor, event.note].filter(Boolean).join(' · '))));
+        [laboratoryStatusLabel(event.status), format.format(new Date(event.occurredAt)), event.actor, event.note].filter(Boolean).join(' · '))));
       row.append(history);
       if (canWrite && next[status]) {
         const transition = node('form');

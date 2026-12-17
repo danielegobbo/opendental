@@ -45,6 +45,10 @@ export function attachLaboratory(db, write) {
     FROM clinical_lab_cases WHERE patient_id = ?
     ORDER BY status IN ('completed','cancelled'), due_date IS NULL, due_date, created_at DESC, id`);
   const selectOne = db.prepare('SELECT status, version FROM clinical_lab_cases WHERE patient_id = ? AND id = ?');
+  // Caso più recente per l'appuntamento, esclusi gli annullati: il rowid distingue casi creati nello stesso istante.
+  const selectLatestForAppointment = db.prepare(`SELECT status, due_date AS dueDate, lab, work
+    FROM clinical_lab_cases WHERE appointment_id = ? AND status <> 'cancelled'
+    ORDER BY created_at DESC, rowid DESC LIMIT 1`);
   const selectEvents = db.prepare(`SELECT status, occurred_at AS occurredAt, actor, note
     FROM clinical_lab_events WHERE case_id = ? ORDER BY sequence DESC`);
   const findVisit = db.prepare(`SELECT id FROM appointments
@@ -98,5 +102,10 @@ export function attachLaboratory(db, write) {
   return {
     add, change,
     list: patientId => select.all(patientId).map(row => ({ ...row, events: selectEvents.all(row.id) })),
+    // Aggiunge a ogni appuntamento il caso collegato più recente non annullato; senza caso il campo lab resta assente.
+    decorate: appointments => appointments.map(appointment => {
+      const lab = selectLatestForAppointment.get(appointment.id);
+      return lab ? { ...appointment, lab: { ...lab } } : appointment;
+    }),
   };
 }

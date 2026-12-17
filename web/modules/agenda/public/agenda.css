@@ -291,6 +291,7 @@ dialog .feedback { margin-top: .8rem; }
 .week-columns p { font-size: .82rem; padding: .4rem; margin: .4rem 0; background: #e8f3ed; border-radius: .25rem; overflow-wrap: anywhere; }
 .week-columns .week-window { background: #f7ebd8; }
 .week-columns .week-typed { border-left: 5px solid var(--event-type-color); padding-left: .35rem; }
+.week-columns .week-lab--late { font-weight: 700; color: #8f2417; background: #fde3dc; border: 1px solid #b94735; }
 /* Vista mensile: una casella per giorno; i giorni chiusi in grigio, oggi evidenziato. */
 .agenda-month-wrap { overflow-x: auto; padding: 0 1.25rem 1rem; }
 .agenda-month { width: 100%; min-width: 46rem; table-layout: fixed; border-collapse: collapse; }
@@ -375,6 +376,8 @@ dialog .feedback { margin-top: .8rem; }
 .agenda-print__event { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; padding: 1px 3px; overflow: hidden;
   font-size: 7.5pt; line-height: 1.2; background: #fff; border: 1px solid #000; border-left: 4px solid var(--print-color, #000); }
 .agenda-print__event em { font-style: italic; }
+.agenda-print__lab { font-weight: 700; }
+.agenda-print__lab--late { text-decoration: underline; }
 .route-sheet__facts { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; margin: 0 0 .6rem; }
 .route-sheet__facts dt { font-weight: 600; }
 .route-sheet__facts dd { margin: 0; }

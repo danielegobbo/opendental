@@ -1,6 +1,7 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { availabilityLabel } from './agenda-availability.mjs';
 import { smsLabel } from './agenda-confirmations.mjs';
+import { labBadgeText, labIsLate } from './agenda-lab.mjs';
 import { addDays, clockMinute, dayRange, localDate, studioTimeZone, today as studioToday, zonedFormat } from './studio-zone.mjs';
 
 const minuteMs = 60_000;
@@ -53,16 +54,26 @@ export function renderWeek(container, {
       const person = providers.find(item => item.id === appointment.providerId);
       const provider = person?.name;
       const type = types.get(appointment.typeId);
+      const lab = appointment.lab ? labBadgeText(appointment.lab, appointment) : '';
       const label = [timeFormat.format(appointment.startMinute * minuteMs), appointment.patientName, type?.name, chair, provider,
         appointment.status === 'broken' ? t('Annullato') : appointment.status === 'completed' ? t('Appuntamento completato') : '',
-        appointment.arrivalStatus && arrivalLabel(appointment.arrivalStatus)];
+        appointment.arrivalStatus && arrivalLabel(appointment.arrivalStatus), lab];
       const entry = node('p', label.filter(Boolean).join(' · '));
       // Stessa precedenza della griglia: colore proprio, del tipo, dell'operatore.
       const color = appointment.color ?? type?.color ?? person?.color;
+      const classes = [];
       if (color) {
-        entry.className = 'week-typed';
+        classes.push('week-typed');
         entry.style.setProperty('--event-type-color', color);
       }
+      if (appointment.lab) {
+        classes.push('week-lab');
+        if (labIsLate(appointment.lab, appointment)) {
+          classes.push('week-lab--late');
+          entry.dataset.late = 'true';
+        }
+      }
+      if (classes.length) entry.className = classes.join(' ');
       column.append(entry);
     }
     for (const window of windows) {
