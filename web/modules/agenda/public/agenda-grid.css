@@ -354,3 +354,27 @@
   white-space: nowrap;
 }
 .pinboard__ghost--target { background: #173c2e; }
+
+/* Note del paziente (E01): striscia gialla a destra della poltrona, sopra le schede ma stretta, così la visita resta leggibile. */
+.agenda-grid__note {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: .2rem;
+  inline-size: min(42%, 9rem);
+  overflow: hidden;
+  padding: .1rem .3rem;
+  border: 1px solid #c9a227;
+  border-radius: .25rem;
+  background: #fff5c2;
+  color: #4d3d06;
+  font: inherit;
+  font-size: .7rem;
+  line-height: 1.15;
+  text-align: start;
+  white-space: normal;
+  box-shadow: 0 .1rem .3rem #4d3d0626;
+  cursor: pointer;
+}
+span.agenda-grid__note { cursor: default; }
+.agenda-grid__note:hover { background: #ffef9e; }
+.agenda-grid__note--done { opacity: .7; text-decoration: line-through; background: #f3f0e0; }

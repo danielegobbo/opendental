@@ -409,7 +409,23 @@
         <button id="household-recall-open" type="button" hidden>Prenota per il nucleo</button>
         <button id="close-dialog" type="button">Chiudi</button>
         <button id="save-planned" type="button" hidden>Salva come pianificata</button>
+        <button id="save-patient-note" type="button" hidden>Salva come nota del paziente</button>
         <button id="save-appointment" class="primary" type="submit">Salva</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="patient-note-dialog" class="confirmation-dialog" aria-labelledby="patient-note-title">
+    <form id="patient-note-form" method="dialog">
+      <h2 id="patient-note-title">Nota del paziente</h2>
+      <p id="patient-note-context" class="muted"></p>
+      <label for="patient-note-text">Nota</label>
+      <textarea id="patient-note-text" maxlength="500" rows="4" required></textarea>
+      <label class="checkbox"><input id="patient-note-done" type="checkbox"> Fatta</label>
+      <p id="patient-note-feedback" class="feedback" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="patient-note-remove" type="button" class="danger">Elimina</button>
+        <button id="patient-note-close" type="button">Chiudi</button>
+        <button id="patient-note-save" type="submit" class="primary">Salva</button>
       </div>
     </form>
   </dialog>

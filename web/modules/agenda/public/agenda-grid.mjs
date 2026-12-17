@@ -240,7 +240,7 @@ function closedRanges(openingHours, date) {
 
 export function renderAgendaGrid(container, {
   appointments, operatories, providers = [], windows = [], appointmentTypes = [], date, actionsFor, onAction, onSlot, onMove, openingHours,
-  showFree = true, occupancyAppointments = appointments, occupancyWindows = windows,
+  showFree = true, occupancyAppointments = appointments, occupancyWindows = windows, patientNotes = [], onNote,
 }) {
   const oldViewport = container.querySelector('.agenda-grid__viewport');
   const keepScroll = oldViewport?.dataset.date === date;
@@ -349,6 +349,24 @@ export function renderAgendaGrid(container, {
       block.style.top = top + 'px';
       block.style.height = height + 'px';
       track.append(block);
+      first = Math.min(first, top);
+    }
+    // Note del paziente: strisce gialle sul lato destro della poltrona, sopra le schede, senza occupare la poltrona.
+    for (const note of patientNotes.filter(item => item.operatoryId === id)) {
+      const top = wallPosition(note.startMinute, day) * pixelsPerMinute;
+      const height = Math.max(wallPosition(note.startMinute + note.duration, day) * pixelsPerMinute - top, minimumCardHeight);
+      const label = t('Nota del paziente {0}: {1}', note.patientName, note.text) + (note.doneAt ? ' · ' + t('Fatta') : '');
+      const strip = element(onNote ? 'button' : 'span', 'agenda-grid__note' + (note.doneAt ? ' agenda-grid__note--done' : ''), note.patientName + ' · ' + note.text);
+      strip.title = label;
+      strip.setAttribute('aria-label', label);
+      strip.dataset.noteId = note.id;
+      if (onNote) {
+        strip.type = 'button';
+        strip.addEventListener('click', event => { event.stopPropagation(); onNote(note); });
+      }
+      strip.style.top = top + 'px';
+      strip.style.height = height + 'px';
+      track.append(strip);
       first = Math.min(first, top);
     }
     for (const item of items) {

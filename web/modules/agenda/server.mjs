@@ -10,6 +10,7 @@ import { AccountEntryError } from '../account/store.mjs';
 import { StudioError } from '../studio/store.mjs';
 import { TaskError } from '../tasks/store.mjs';
 import { PlannedVisitError, plannedFields } from './planned-visits.mjs';
+import { PatientNoteError } from './patient-notes.mjs';
 import { DefinitionError } from '../studio/definitions.mjs';
 import { renderTemplate, templatePlaceholders, TemplateError } from '../recalls/templates.mjs';
 import { MountError } from '../documents/mounts.mjs';
@@ -2826,6 +2827,37 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      // Note del paziente in agenda (E01): poltrona, ora e durata come una visita, ma senza occupare la poltrona.
+      if (url.pathname === '/api/agenda/notes') {
+        if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+        const body = await parseBody(request);
+        if (Object.keys(body).some(key => !['patientId', 'operatoryId', 'startMinute', 'duration', 'text'].includes(key))) {
+          throw new HttpError(400, 'Dati della nota del paziente non validi.');
+        }
+        const { startMinute, operatoryId } = placement(body, operatoryIds);
+        const patient = typeof body.patientId === 'string' && store.patients.get(body.patientId);
+        if (!patient) throw new HttpError(400, 'Seleziona un paziente registrato.');
+        response.auditTarget = patient.id;
+        json(response, 201, { note: store.patientNotes.create({ ...body, patientId: patient.id, operatoryId, startMinute },
+          user?.name ?? 'Demo locale') });
+        return;
+      }
+
+      const patientNoteMatch = new RegExp('^/api/agenda/notes/(' + uuid + ')$').exec(url.pathname);
+      if (patientNoteMatch) {
+        if (method !== 'PATCH') throw new HttpError(405, 'Metodo non supportato.');
+        const body = await parseBody(request);
+        if (!Number.isSafeInteger(body.version) || body.version < 1
+          || Object.keys(body).some(key => !['version', 'text', 'done', 'removed'].includes(key))
+          || (body.removed !== undefined && body.removed !== true)) {
+          throw new HttpError(400, 'Dati della nota del paziente non validi.');
+        }
+        const before = store.patientNotes.get(patientNoteMatch[1]);
+        if (before) response.auditTarget = before.patientId;
+        json(response, 200, { note: store.patientNotes.change(patientNoteMatch[1], body, user?.name ?? 'Demo locale') });
+        return;
+      }
+
       if (url.pathname === '/api/agenda/planned-visits') {
         if (method === 'GET') {
           const patientId = url.searchParams.get('patientId');
@@ -3023,6 +3055,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             openingHours: store.studio.settings.get().openingHours,
             appointmentTypes: store.studio.appointmentTypes.list({ includeInactive: true }),
             ...(include.includes('availability') && store.availability.list(start, until)),
+            ...(include.includes('notes') && { patientNotes: store.patientNotes.list(start, until) }),
           });
           return;
         }
@@ -3226,7 +3259,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
-        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof PlannedVisitError) {
+        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof PlannedVisitError || error instanceof PatientNoteError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);

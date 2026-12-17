@@ -112,6 +112,7 @@ const appointmentZone = document.querySelector('#appointment-zone');
 const submit = document.querySelector('#save-appointment');
 const close = document.querySelector('#close-dialog');
 const savePlanned = document.querySelector('#save-planned');
+const saveNote = document.querySelector('#save-patient-note');
 
 const minuteMs = 60_000;
 // Le date di calendario restano stringhe AAAA-MM-GG; gli istanti si mostrano nel fuso dello studio.
@@ -134,6 +135,7 @@ let patientPanel;
 let operatories = [];
 let providers = [];
 let appointmentTypes = [];
+let patientNotes = [];
 let windows = [];
 let appointments;
 let selectedPatient;
@@ -351,6 +353,7 @@ function renderAgenda() {
       appointments: shown, operatories: visibleChairs, providers, windows: visibleWindows, appointmentTypes,
       date: lastDate, actionsFor: appointmentActions, onAction: openDialog, openingHours, showFree,
       occupancyAppointments: appointments, occupancyWindows: windows,
+      patientNotes: patientNotes.filter(note => !operatoryId || note.operatoryId === operatoryId), onNote: openPatientNote,
       onMove: allowed.has('agenda:write') ? moveAppointment : undefined,
       onSlot: editable ? slot => {
         if (!selectedPatient) {
@@ -424,7 +427,7 @@ async function loadAgenda(selectedDate) {
     const productionRequest = view !== 'week' && allowed.has('reports:read')
       ? request('/api/agenda/production?' + new URLSearchParams({ date: selectedDate })).catch(() => undefined) : undefined;
     const agenda = await request('/api/agenda?' + new URLSearchParams({
-      date: start, include: 'confirmations,availability,arrivals,lab', ...(view === 'week' && { days: 7 }),
+      date: start, include: 'confirmations,availability,arrivals,lab,notes', ...(view === 'week' && { days: 7 }),
     }));
     const productionReport = await productionRequest;
     if (id !== loadId) return false;
@@ -436,6 +439,7 @@ async function loadAgenda(selectedDate) {
     appointmentTypes = agenda.appointmentTypes ?? [];
     windows = agenda.windows;
     appointments = agenda.appointments;
+    patientNotes = agenda.patientNotes ?? [];
     renderAgenda();
     updateCreateButton();
     return true;
@@ -545,6 +549,7 @@ function openDialog(mode, appointment, slot, plan) {
   submit.hidden = mode === 'history';
   // Visita pianificata (E01): solo una nuova visita senza richiamo né lista d'attesa, con il pinboard disponibile.
   savePlanned.hidden = !(mode === 'create' && pinboard && !slot?.waitlistId && allowed.has('agenda:create'));
+  saveNote.hidden = !(mode === 'create' && !slot?.waitlistId && allowed.has('agenda:create'));
   appointmentHistory.show(appointment?.id, mode === 'history');
   appointmentCommunications.show(mode === 'create' ? null : appointment);
   submit.className = mode === 'delete' ? 'danger' : 'primary';
@@ -985,6 +990,7 @@ async function bookFromRecall(recall) {
   const booking = edit;
   booking.recall = recall;
   savePlanned.hidden = true;
+  saveNote.hidden = true;
   formContext.textContent += ' · ' + t('Richiamo: {0}', t(recall.title));
   const query = new URLSearchParams({ patientId: recall.patientId, recallId: recall.id });
   try {
@@ -1123,6 +1129,75 @@ savePlanned.addEventListener('click', async () => {
     for (const button of [submit, close, savePlanned]) button.disabled = false;
   }
 });
+
+// Nota del paziente (E01): poltrona, giorno, ora, durata e testo dal dialogo; il testo è la nota dell'appuntamento.
+saveNote.addEventListener('click', async () => {
+  if (saving || edit?.mode !== 'create' || edit.recall) return;
+  const text = appointmentNote.value.trim();
+  if (!text) {
+    showMessage(formFeedback, t('Scrivi il testo della nota nel campo Nota.'), true);
+    appointmentNote.focus();
+    return;
+  }
+  saving = true;
+  for (const button of [submit, close, savePlanned, saveNote]) button.disabled = true;
+  showMessage(formFeedback, '');
+  const day = appointmentDate.value;
+  try {
+    await request('/api/agenda/notes', { method: 'POST', body: {
+      patientId: edit.patient.id, operatoryId: operatory.value, duration: duration.valueAsNumber,
+      startMinute: zonedMinute(day, clockMinute(appointmentTime.value)), text,
+    } });
+    dialog.close();
+    if (await loadAgenda(day)) showMessage(feedback, t('Nota del paziente aggiunta in agenda.'));
+  } catch (error) {
+    showMessage(formFeedback, error.message, true);
+  } finally {
+    saving = false;
+    for (const button of [submit, close, savePlanned, saveNote]) button.disabled = false;
+  }
+});
+
+const noteDialog = document.querySelector('#patient-note-dialog');
+const noteForm = document.querySelector('#patient-note-form');
+const noteText = document.querySelector('#patient-note-text');
+const noteDone = document.querySelector('#patient-note-done');
+const noteFeedback = document.querySelector('#patient-note-feedback');
+let openNote = null;
+
+function openPatientNote(note) {
+  openNote = note;
+  const editable = allowed.has('agenda:write');
+  const start = note.startMinute * minuteMs;
+  document.querySelector('#patient-note-context').textContent = [note.patientName, zonedDay().format(start) + ' ' + timeFormat().format(start),
+    t('{0} min', note.duration), t('Scritta da {0}', note.createdBy),
+    note.doneAt && t('Fatta da {0}', note.doneBy)].filter(Boolean).join(' · ');
+  noteText.value = note.text;
+  noteDone.checked = Boolean(note.doneAt);
+  for (const control of [noteText, noteDone]) control.disabled = !editable;
+  document.querySelector('#patient-note-save').hidden = !editable;
+  document.querySelector('#patient-note-remove').hidden = !editable;
+  showMessage(noteFeedback, '');
+  noteDialog.showModal();
+}
+
+async function changePatientNote(change, success) {
+  try {
+    await request('/api/agenda/notes/' + encodeURIComponent(openNote.id), { method: 'PATCH', body: { version: openNote.version, ...change } });
+    noteDialog.close();
+    if (await loadAgenda(lastDate)) showMessage(feedback, success);
+  } catch (error) {
+    showMessage(noteFeedback, error.message, true);
+  }
+}
+
+noteForm.addEventListener('submit', event => {
+  event.preventDefault();
+  changePatientNote({ text: noteText.value, done: noteDone.checked }, t('Nota del paziente aggiornata.'));
+});
+document.querySelector('#patient-note-remove').addEventListener('click', () =>
+  changePatientNote({ removed: true }, t('Nota del paziente eliminata.')));
+document.querySelector('#patient-note-close').addEventListener('click', () => noteDialog.close());
 
 function releasedPart(before, after) {
   const oldStart = before.startMinute;
