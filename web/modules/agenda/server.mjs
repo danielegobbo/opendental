@@ -805,7 +805,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         throw new HttpError(403, 'Origine della richiesta non autorizzata.');
       }
       if (await accessRoutes.handle({ request, response, url, user })) return;
-      if (await communications.handleStaff({ request, response, url, origin, language, user, hasAccounts: Boolean(auth), changesOf: fieldChanges })) return;
+      if (await communications.handleStaff({ request, response, url, origin, language, user, permissions, hasAccounts: Boolean(auth), changesOf: fieldChanges })) return;
       if (await captures.handleStaff({ request, response, url, user, changesOf: fieldChanges })) return;
       if (/^\/api\/audit(?:\.csv|\/summary|\/verify)?$/.test(url.pathname) && method === 'GET' && auth) {
         const params = url.searchParams;

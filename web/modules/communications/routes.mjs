@@ -5,6 +5,7 @@ import { availableChannels } from './gateways.mjs';
 import { createRateLimiter } from './booking.mjs';
 import { CommunicationError } from './settings.mjs';
 import { normalizeAddress } from './address.mjs';
+import { historyNotes } from './outbox.mjs';
 
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const idPattern = new RegExp('^' + uuid + '$');
@@ -359,7 +360,7 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
 
   // Contatto dalla scheda dell'appuntamento (C05): telefono da chiamare con l'esito nello storico dei contatti,
   // SMS libero e SMS di conferma (risposta «C») nella conversazione del paziente, con gli stessi controlli dei Messaggi.
-  async function appointmentContact({ request, response, language, actor }, id) {
+  async function appointmentContact({ request, response, language, actor, permissions = [] }, id) {
     const appointment = store.get(id);
     if (!appointment?.patientId) fail(404, 'Appuntamento non trovato.');
     const patient = store.patientRegistry.get(appointment.patientId);
@@ -386,6 +387,7 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
         requireSender('sms');
         const text = body.action === 'confirmation' ? texts.confirmation : textValue(body.text, 'Messaggio', 1000, { required: true, multiline: true });
         store.messages.send(patient.id, { kind: 'reply', channel: 'sms', address, text }, actor);
+        if (body.action === 'confirmation') store.requestConfirmation(appointment.id, patient.id);
         response.auditChanges = { [body.action === 'confirmation' ? 'confirmationSms' : 'sms']: [null, appointment.id] };
       } else fail(400, 'Scegli chiamata, SMS o SMS di conferma.');
     } else if (request.method !== 'GET') fail(405, 'Metodo non supportato.');
@@ -396,17 +398,22 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
       requireSender('sms');
     } catch (error) {
       if (!(error instanceof CommunicationError)) throw error;
-      smsBlocked = error.message;
+      smsBlocked = translate(language, error.message);
     }
-    const phone = (patient.phone ?? '').trim();
+    // Ogni parte segue il permesso del modulo da cui viene: anagrafica, Richiami (contatti), Messaggi (conversazione).
+    const can = permission => permissions.includes(permission);
+    const phone = can('patients:read') ? (patient.phone ?? '').trim() : '';
     const dial = normalizeAddress('sms', phone) || (phone.replace(/[^\d+]/g, '') || null);
-    const calls = store.recalls.get(patient.id).communications.slice(0, 10)
-      .map(({ channel, outcome, note, createdAt }) => ({ type: 'contact', channel, outcome, note, at: createdAt }));
-    const messages = store.messages.thread(patient.id).messages.slice(-10)
-      .map(({ direction, channel, body, createdAt }) => ({ type: 'message', direction, channel, note: body, at: createdAt }));
+    // Gli invii registrati dalla coda come contatti compaiono già tra i messaggi.
+    const generated = new Set(Object.values(historyNotes));
+    const calls = can('recalls:read') ? store.recalls.get(patient.id).communications.filter(entry => !generated.has(entry.note)).slice(0, 10)
+      .map(({ channel, outcome, note, createdAt }) => ({ type: 'contact', channel, outcome, note, at: createdAt })) : [];
+    const messages = can('messages:read') ? store.messages.thread(patient.id).messages.slice(-10)
+      .map(({ direction, channel, body, createdAt }) => ({ type: 'message', direction, channel, note: body, at: createdAt })) : [];
     json(response, request.method === 'POST' ? 201 : 200, {
       appointmentId: appointment.id, patientId: patient.id, patientName: patient.firstName + ' ' + patient.lastName,
-      phone: phone || null, dial, smsBlocked, texts,
+      phone: phone || null, dial, smsBlocked, texts, phoneHidden: !can('patients:read'),
+      historyHidden: !can('recalls:read') && !can('messages:read'),
       history: [...calls, ...messages].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 10),
     });
   }

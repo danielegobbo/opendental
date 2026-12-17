@@ -700,13 +700,10 @@ printForm.addEventListener('submit', async event => {
     if (phone) {
       const fresh = await request('/api/agenda?' + new URLSearchParams({ date: day, include: 'phones,lab' }));
       const updated = new Map(fresh.appointments.map(item => [item.id, item]));
-      shown = shown.map(item => {
+      // Il caso di laboratorio segue la lettura aggiornata: se nel frattempo è stato tolto, la stampa non lo riporta.
+      shown = shown.map(({ lab, ...item }) => {
         const current = updated.get(item.id);
-        return {
-          ...item,
-          patientPhone: current?.patientPhone,
-          ...(current && Object.hasOwn(current, 'lab') ? { lab: current.lab } : {}),
-        };
+        return { ...item, patientPhone: current?.patientPhone, ...(current?.lab && { lab: current.lab }) };
       });
     }
     const model = agendaPrintModel({

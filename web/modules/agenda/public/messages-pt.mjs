@@ -1,4 +1,6 @@
 export const portuguese = {
+  "Il numero di telefono richiede la consultazione delle anagrafiche.": "O número de telefone requer a consulta das fichas.",
+  "I contatti richiedono la consultazione di Richiami o Messaggi.": "Os contactos requerem a consulta de Chamadas de revisão ou Mensagens.",
   "Prestazioni predefinite (codici separati da virgola)": "Procedimentos predefinidos (códigos separados por vírgula)",
   "Il tipo propone durata e tempi dell’assistente nel dialogo dell’appuntamento, colora la scheda in agenda e propone le sue prestazioni al completamento della visita.": "O tipo propõe a duração e os tempos do assistente na janela da marcação, dá cor ao cartão na agenda e propõe os seus procedimentos ao concluir a consulta.",
   "Assistente {0}+{1} min": "Assistente {0}+{1} min",

@@ -5,7 +5,7 @@ import { availableChannels } from './gateways.mjs';
 // Stati: pending → sending (lease di 2 minuti) → sent, oppure di nuovo pending con attesa crescente;
 // dopo 5 tentativi failed. Un messaggio può essere annullato (cancelled) o riproposto dallo staff.
 const maxAttempts = 5;
-const historyNotes = {
+export const historyNotes = {
   recall: 'Campagna richiami: messaggio consegnato al gateway',
   reply: 'Messaggio dalla scheda Messaggi',
   booking: 'Prenotazione online: messaggio consegnato al gateway',

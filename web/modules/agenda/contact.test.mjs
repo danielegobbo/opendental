@@ -87,3 +87,46 @@ test('SMS is blocked without consent or gateway, and sending needs the messages 
   assert.deepEqual(rule.requirements({ action: 'sms' }), ['messages:send']);
   assert.deepEqual(rule.requirements({ action: 'confirmation' }), ['messages:send']);
 });
+
+test('the confirmation SMS confirms the visit it was sent for, and sent SMS are not listed twice', async context => {
+  const { store, request, book } = await setup(context);
+  const { patient } = (await request('/api/patients', { method: 'POST', body: { firstName: 'Dora', lastName: 'Due', phone: '+39 333 999 0000' } })).data;
+  const first = await book(patient, 9);
+  const second = await book(patient, 11);
+  await request('/api/agenda/' + second.id + '/contact', { method: 'POST', body: { action: 'confirmation' } });
+  store.messages.receive({ providerId: 'reply-2', channel: 'sms', from: '+393339990000', text: 'C' });
+  assert.equal(store.confirmations.statusOf(second.id), 'confirmed', 'the visit of the confirmation SMS');
+  assert.notEqual(store.confirmations.statusOf(first.id), 'confirmed');
+  // Senza una richiesta in sospeso vale la prossima visita, come per i promemoria.
+  store.messages.receive({ providerId: 'reply-3', channel: 'sms', from: '+393339990000', text: 'C' });
+  assert.equal(store.confirmations.statusOf(first.id), 'confirmed');
+
+  // La coda registra l'invio anche tra i contatti: nello storico del dialogo resta solo il messaggio.
+  await store.outbox.dispatch({ sms: { send: async () => ({ id: 'gw-1' }) } }, Math.floor(Date.now() / 60_000));
+  const history = (await request('/api/agenda/' + first.id + '/contact')).data.history;
+  assert.equal(history.filter(entry => entry.type === 'contact').length, 0);
+  assert.equal(history.filter(entry => entry.type === 'message' && entry.direction === 'out').length, 1);
+});
+
+test('the clinical role sees the phone but not the contacts or the conversation in the contact dialog', async context => {
+  const { createLocalAuth, hashLocalPassword } = await import('../auth/local.mjs');
+  const store = createAgendaStore(':memory:', { defaultTimeZone: 'UTC' });
+  context.after(() => store.close());
+  const password = 'Synthetic contact password';
+  const account = { username: 'clinico-demo', name: 'Clinico demo', roles: ['clinico'], passwordHash: await hashLocalPassword(password) };
+  const server = createAgendaServer(store, { localAuth: createLocalAuth([account], { sessionBackend: store.sessions }) });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  context.after(() => new Promise(resolve => server.close(resolve)));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const id = store.patients.create({ firstName: 'Lia', lastName: 'Riservata', phone: '+39 333 777 8888' }).id;
+  const visit = store.save({ patientId: id, patientName: 'Lia Riservata', status: 'scheduled', pattern: 'XXXX', operatoryId: 'chair-a',
+    startMinute: minuteOf(dayAhead(3), 9) }).appointment;
+  store.recalls.addCommunication(id, { channel: 'phone', outcome: 'reached', note: 'Nota privata' });
+  const login = await fetch(origin + '/auth/login', { method: 'POST', redirect: 'manual',
+    headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ username: account.username, password }) });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const state = await (await fetch(origin + '/api/agenda/' + visit.id + '/contact', { headers: { Cookie: cookie } })).json();
+  // Il ruolo clinico legge l'anagrafica (telefono), non Richiami né Messaggi: niente storico dei contatti.
+  assert.deepEqual([state.phone, state.phoneHidden, state.history, state.historyHidden], ['+39 333 777 8888', false, [], true]);
+});

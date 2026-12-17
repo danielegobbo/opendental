@@ -508,11 +508,25 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   });
   const nextVisit = db.prepare(`SELECT id FROM appointments WHERE patient_id = ? AND status = 'scheduled' AND completed_at IS NULL
     AND start_minute > ? ORDER BY start_minute LIMIT 1`);
+  // SMS di conferma dalla scheda (C05): la risposta «C» conferma la visita da cui è partito, finché è aperta e non finita.
+  // Una sola richiesta per paziente (la più recente); il paziente della richiesta è quello della visita.
+  write(() => db.exec(`CREATE TABLE IF NOT EXISTS appointment_confirmation_requests (
+    appointment_id TEXT PRIMARY KEY NOT NULL REFERENCES appointments(id) ON DELETE CASCADE,
+    requested_at TEXT NOT NULL
+  ) STRICT`));
+  const clearPatientRequests = db.prepare(`DELETE FROM appointment_confirmation_requests
+    WHERE appointment_id IN (SELECT id FROM appointments WHERE patient_id = ?)`);
+  const insertConfirmationRequest = db.prepare('INSERT INTO appointment_confirmation_requests (appointment_id, requested_at) VALUES (?, ?)');
+  const requestedVisit = db.prepare(`SELECT a.id FROM appointment_confirmation_requests AS r JOIN appointments AS a ON a.id = r.appointment_id
+    WHERE a.patient_id = ? AND a.status = 'scheduled' AND a.completed_at IS NULL AND a.start_minute + length(a.pattern) * 5 > ?
+    ORDER BY r.requested_at DESC LIMIT 1`);
+
   const messages = attachPatientMessages(db, write, {
     outbox,
     // Risposta C/CONFERMO: conferma il prossimo appuntamento futuro e ferma gli altri promemoria.
     confirmNext(patientId, now) {
-      const visit = nextVisit.get(patientId, now);
+      const visit = requestedVisit.get(patientId, now) ?? nextVisit.get(patientId, now);
+      clearPatientRequests.run(patientId);
       if (!visit) return 'no-appointment';
       if (confirmations.statusOf(visit.id) === 'confirmed') return 'already-confirmed';
       confirmations.confirmFromReminder(visit.id, { sub: 'patient-message', name: 'Conferma da messaggio' });
@@ -531,7 +545,12 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   // Interoperabilità: collegamenti a programmi terzi, interfaccia HL7 v2 e letture FHIR R4.
   const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
   const fhir = attachFhirReads(db);
-  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production, confirmations, appointmentHistory, documents, captures, recalls, insurance, reports, exchange,
+  return { studio, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production,
+    requestConfirmation: (appointmentId, patientId) => write(() => {
+      clearPatientRequests.run(patientId);
+      insertConfirmationRequest.run(appointmentId, new Date().toISOString());
+    }),
+    confirmations, appointmentHistory, documents, captures, recalls, insurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
     waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
     list, agendaList, listByPatient: id => byPatient.all(id).map(publicAppointment), get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };

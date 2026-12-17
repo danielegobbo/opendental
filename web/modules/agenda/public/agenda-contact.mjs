@@ -1,11 +1,11 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { zonedFormat } from './studio-zone.mjs';
 
 // Contatto dalla scheda dell'appuntamento (C05): chiamata con l'esito nello storico, SMS libero e SMS di conferma.
 const outcomeLabels = {
   reached: 'Raggiunto', 'no-response': 'Nessuna risposta', 'message-left': 'Messaggio lasciato', other: 'Altro', simulated: 'Simulato',
 };
 const channelLabels = { phone: 'Telefono', sms: 'SMS', email: 'E-mail', 'in-person': 'Di persona', other: 'Altro' };
-const moment = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' });
 
 // Numero da comporre per il collegamento tel: (solo cifre e +).
 export function telHref(number) {
@@ -14,7 +14,8 @@ export function telHref(number) {
 }
 
 export function historyLabel(entry) {
-  const when = moment.format(new Date(entry.at));
+  // Orari nel fuso dello studio, come nel resto dell'agenda.
+  const when = zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(entry.at));
   if (entry.type === 'message') {
     return [when, t(entry.direction === 'in' ? 'Ricevuto' : 'Inviato'), t(channelLabels[entry.channel] ?? entry.channel), entry.note].join(' · ');
   }
@@ -73,6 +74,8 @@ export function mountAgendaContact({ container, request, can, onSent = () => {} 
   const confirmation = container.querySelector('[data-confirmation]');
   let appointment;
   let busy = false;
+  // Ogni apertura invalida le risposte ancora in arrivo per la visita precedente.
+  let generation = 0;
 
   function message(text = '', error = false) {
     feedback.hidden = !text;
@@ -84,7 +87,9 @@ export function mountAgendaContact({ container, request, can, onSent = () => {} 
     container.querySelector('h2').textContent = t('Contatta {0}', state.patientName);
     const phone = container.querySelector('[data-phone]');
     const href = telHref(state.dial ?? state.phone);
-    if (href) {
+    if (state.phoneHidden) {
+      phone.textContent = t('Il numero di telefono richiede la consultazione delle anagrafiche.');
+    } else if (href) {
       const link = document.createElement('a');
       link.href = href;
       link.className = 'button';
@@ -102,31 +107,42 @@ export function mountAgendaContact({ container, request, can, onSent = () => {} 
     container.querySelector('[data-confirmation-text]').textContent = t('SMS di conferma: «{0}»', state.texts.confirmation);
     container.querySelector('ul').replaceChildren(...(state.history.length ? state.history : [null]).map(entry => {
       const item = document.createElement('li');
-      item.textContent = entry ? historyLabel(entry) : t('Nessun contatto registrato.');
+      item.textContent = entry ? historyLabel(entry)
+        : t(state.historyHidden ? 'I contatti richiedono la consultazione di Richiami o Messaggi.' : 'Nessun contatto registrato.');
       return item;
     }));
   }
 
-  async function perform(task, done) {
-    if (busy) return false;
+  async function perform(task, done, { opening = false } = {}) {
+    if (busy && !opening) return false;
+    const token = opening ? ++generation : generation;
     busy = true;
     dialog.setAttribute('aria-busy', 'true');
     message();
     try {
-      render(await task());
+      const state = await task();
+      if (token !== generation) return false;
+      render(state);
       if (done) message(done);
       return true;
     } catch (error) {
-      message(error.message, true);
+      if (token === generation) message(error.message, true);
       return false;
     } finally {
-      busy = false;
-      dialog.removeAttribute('aria-busy');
+      if (token === generation) {
+        busy = false;
+        dialog.removeAttribute('aria-busy');
+      }
     }
   }
 
   const path = () => '/api/agenda/' + encodeURIComponent(appointment.id) + '/contact';
   const post = body => request(path(), { method: 'POST', body });
+  dialog.addEventListener('close', () => {
+    generation++;
+    busy = false;
+    dialog.removeAttribute('aria-busy');
+  });
 
   callForm.addEventListener('submit', event => {
     event.preventDefault();
@@ -151,7 +167,8 @@ export function mountAgendaContact({ container, request, can, onSent = () => {} 
       container.querySelector('h2').textContent = t('Contatta {0}', visit.patientName);
       container.querySelector('ul').replaceChildren();
       if (!dialog.open) dialog.showModal();
-      perform(() => request(path()));
+      const target = path();
+      perform(() => request(target), undefined, { opening: true });
     },
   };
 }
