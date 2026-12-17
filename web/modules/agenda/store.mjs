@@ -151,6 +151,14 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     db.exec('CREATE INDEX IF NOT EXISTS appointments_patient ON appointments(patient_id, start_minute)');
     db.exec('CREATE INDEX IF NOT EXISTS appointments_provider ON appointments(provider_id, status, start_minute)');
     db.exec('CREATE INDEX IF NOT EXISTS appointments_hygienist ON appointments(hygienist_id, status, start_minute) WHERE hygienist_id IS NOT NULL');
+    // Valori dei campi aggiuntivi dell'appuntamento: una riga per coppia appuntamento-campo, eliminata con l'appuntamento.
+    db.exec(`CREATE TABLE IF NOT EXISTS appointment_custom_fields (
+      appointment_id TEXT NOT NULL REFERENCES appointments(id) ON DELETE CASCADE,
+      field_id TEXT NOT NULL REFERENCES studio_appointment_fields(id) ON DELETE RESTRICT,
+      value TEXT NOT NULL CHECK (json_valid(value)),
+      PRIMARY KEY (appointment_id, field_id)
+    ) STRICT`);
+    db.exec('CREATE INDEX IF NOT EXISTS appointment_custom_fields_field ON appointment_custom_fields(field_id)');
   });
   const laboratory = attachLaboratory(db, write);
   const availability = attachAvailability(db, write);
@@ -178,6 +186,82 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     status = 'broken' AND completed_at IS NULL AND rescheduled_to IS NULL AND unscheduled_closed_at IS NULL
       AND COALESCE(broken_outcome, 'unscheduled') = 'unscheduled' AND patient_id IS NOT NULL AS unscheduled`;
   const byId = db.prepare(`SELECT ${columns} FROM appointments WHERE id = ?`);
+  const fieldValuesRead = db.prepare('SELECT field_id AS fieldId, value FROM appointment_custom_fields WHERE appointment_id = ? ORDER BY field_id');
+  const fieldValuesInsert = db.prepare('INSERT INTO appointment_custom_fields (appointment_id, field_id, value) VALUES (?, ?, ?)');
+  const fieldValuesUpsert = db.prepare(`INSERT INTO appointment_custom_fields (appointment_id, field_id, value) VALUES (?, ?, ?)
+    ON CONFLICT (appointment_id, field_id) DO UPDATE SET value = excluded.value`);
+  const fieldValuesDelete = db.prepare('DELETE FROM appointment_custom_fields WHERE appointment_id = ? AND field_id = ?');
+  function fieldValuesOf(appointmentId) {
+    const values = {};
+    for (const row of fieldValuesRead.all(appointmentId)) values[row.fieldId] = JSON.parse(row.value);
+    return values;
+  }
+  // I campi aggiuntivi compaiono nella risposta solo se l'appuntamento ha almeno un valore salvato.
+  function publicRecord(row) {
+    if (!row) return null;
+    const appointment = publicAppointment(row);
+    const values = fieldValuesOf(appointment.id);
+    return Object.keys(values).length ? { ...appointment, customFields: values } : appointment;
+  }
+  function customFieldValue(field, raw) {
+    if (raw === null || raw === undefined) return undefined;
+    if (field.type === 'text') {
+      if (typeof raw !== 'string' || /[\u0000-\u0008\u000B-\u001F\u007F]/u.test(raw)) {
+        throw new TypeError(`Il campo aggiuntivo «${field.name}» accetta un testo di massimo 255 caratteri.`);
+      }
+      const text = raw.trim();
+      if (text.length > 255) throw new TypeError(`Il campo aggiuntivo «${field.name}» accetta un testo di massimo 255 caratteri.`);
+      return text === '' ? undefined : text;
+    }
+    if (field.type === 'list') {
+      if (typeof raw !== 'string') throw new TypeError(`Scegli una delle scelte del campo aggiuntivo «${field.name}».`);
+      const text = raw.trim();
+      if (text === '') return undefined;
+      if (!field.choices.includes(text)) throw new TypeError(`Scegli una delle scelte del campo aggiuntivo «${field.name}».`);
+      return text;
+    }
+    if (typeof raw !== 'boolean') throw new TypeError(`Il campo aggiuntivo «${field.name}» accetta solo sì o no.`);
+    return raw;
+  }
+  // Validazione dei valori inviati e calcolo della differenza per lo storico. Un campo disattivato conserva i valori
+  // già salvati: si rifiuta solo un tentativo di cambiarli. La copia e la riprogrammazione riportano i valori esistenti.
+  function prepareCustomFields(input, current, { copyFrom = null } = {}) {
+    const toSet = new Map();
+    const toDelete = new Set();
+    if (copyFrom) {
+      for (const [fieldId, value] of Object.entries(fieldValuesOf(copyFrom))) toSet.set(fieldId, value);
+    }
+    if (input !== undefined) {
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Dati dei campi aggiuntivi non validi.');
+      for (const [fieldId, raw] of Object.entries(input)) {
+        const field = studio.appointmentFields.get(fieldId);
+        if (!field) throw new TypeError('Campo aggiuntivo non trovato.');
+        const value = customFieldValue(field, raw);
+        const before = current[fieldId];
+        if (!field.active) {
+          if (value !== before) throw new TypeError(`Il campo aggiuntivo «${field.name}» è disattivato e non si può modificare.`);
+          continue;
+        }
+        if (value === before) continue;
+        if (value === undefined) {
+          toSet.delete(fieldId);
+          toDelete.add(fieldId);
+        } else {
+          toDelete.delete(fieldId);
+          toSet.set(fieldId, value);
+        }
+      }
+    }
+    const changes = {};
+    for (const [fieldId, value] of toSet) {
+      const before = current[fieldId];
+      if (before !== value) changes[fieldId] = [before === undefined ? null : before, value];
+    }
+    for (const fieldId of toDelete) {
+      if (Object.hasOwn(current, fieldId)) changes[fieldId] = [current[fieldId], null];
+    }
+    return { toSet, toDelete, changes };
+  }
   const byInterval = db.prepare(`
     SELECT ${columns} FROM appointments
     WHERE start_minute < ? AND start_minute + length(pattern) * 5 > ?
@@ -266,7 +350,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   }
 
   function list(startMinute, endMinute) {
-    return byInterval.all(endMinute, startMinute).map(publicAppointment);
+    return byInterval.all(endMinute, startMinute).map(publicRecord);
   }
 
   // Viste dell'agenda: le disdette inviate a «Da riprogrammare» o tolte dall'agenda non occupano la griglia.
@@ -367,7 +451,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   }
 
   // The caller holds the write transaction.
-  function saveWithin(candidate, { allowOverlap = false, planId, actor, waitlistId, includeInsurance = false } = {}) {
+  function saveWithin(candidate, { allowOverlap = false, planId, actor, waitlistId, includeInsurance = false, customFieldsSource = null } = {}) {
     const { id, version } = candidate;
     {
       let proposed = candidate;
@@ -380,6 +464,11 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
         if (existing.status === 'completed') return { completed: true };
         proposed = { ...existing, ...candidate };
       }
+      const hasCustomInput = Object.hasOwn(candidate, 'customFields');
+      const customUpdate = hasCustomInput || (id === undefined && customFieldsSource)
+        ? prepareCustomFields(hasCustomInput ? candidate.customFields : undefined, id === undefined ? {} : fieldValuesOf(id),
+          { copyFrom: id === undefined ? customFieldsSource : null })
+        : null;
 
       const { patientId = null, operatoryId, startMinute, pattern, status, providerId = null, typeId = null, note = '' } = proposed;
       const brokenKind = status === 'broken' ? proposed.brokenKind ?? null : null;
@@ -423,14 +512,24 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       const appointmentId = id ?? randomUUID();
       // La lista d'attesa riguarda visite esistenti: in creazione la richiesta non corrisponde e il modulo risponde 409.
       if (waitlistId) waitlist.fulfill(waitlistId, proposed, existing?.startMinute);
+      const historyMark = appointmentHistory.mark();
       if (id === undefined) {
         insert.run(appointmentId, patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, note,
           hygienistId, assistantId, isHygiene, color, isNewPatient, timeLocked, requestedArrival);
+        if (customUpdate) {
+          for (const [fieldId, value] of customUpdate.toSet) fieldValuesInsert.run(appointmentId, fieldId, JSON.stringify(value));
+          appointmentHistory.recordCustomFields(historyMark, appointmentId, customUpdate.changes);
+        }
         if (planId !== undefined) workflow.linkBookablePlan({ id: appointmentId, patientId }, planId);
         hl7.appointmentChanged(appointmentId, 'S12');
       } else {
         update.run(patientId, patientName, operatoryId, startMinute, pattern, status, providerId, typeId, note, brokenKind, brokenOutcome,
           hygienistId, assistantId, isHygiene, color, isNewPatient, timeLocked, requestedArrival, id);
+        if (customUpdate) {
+          for (const [fieldId, value] of customUpdate.toSet) fieldValuesUpsert.run(id, fieldId, JSON.stringify(value));
+          for (const fieldId of customUpdate.toDelete) fieldValuesDelete.run(id, fieldId);
+          appointmentHistory.recordCustomFields(historyMark, id, customUpdate.changes);
+        }
         if (existing.startMinute !== startMinute) confirmations.resetAfterMove(id, actor);
         if (existing.startMinute !== startMinute || status === 'broken') arrivals.invalidate(id);
         if (status === 'broken') reminders.invalidate(id);
@@ -438,6 +537,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
         waitlist.sync(id, providerId, pattern.length * 5);
         hl7.appointmentChanged(id, status === 'broken' ? 'S15' : 'S14');
       }
+      const savedCustomFields = fieldValuesOf(appointmentId);
       return {
         ...(includeInsurance && planId !== undefined && {
           insuranceWarnings: insurance.appointmentWarnings({ id: appointmentId, patientId, startMinute }),
@@ -447,6 +547,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
           version: id === undefined ? 1 : version + 1, providerId, typeId, note, brokenKind, brokenOutcome,
           hygienistId, assistantId, isHygiene, color, isNewPatient, timeLocked, requestedArrival,
           unscheduled: status === 'broken' && Boolean(patientId) && (brokenOutcome ?? 'unscheduled') === 'unscheduled',
+          ...(Object.keys(savedCustomFields).length && { customFields: savedCustomFields }),
         }),
       };
     }
@@ -469,7 +570,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
 
   // Elenco delle visite disdette ancora da riprogrammare (come l'Unscheduled List di Open Dental).
   function unscheduled() {
-    return unscheduledRows.all().map(publicAppointment);
+    return unscheduledRows.all().map(publicRecord);
   }
 
   // Crea il nuovo appuntamento e collega la visita disdetta nella stessa transazione.
@@ -482,7 +583,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
         return { notUnscheduled: true };
       }
       const result = saveWithin({ patientId: broken.patientId, operatoryId, startMinute, providerId,
-        pattern: pattern ?? broken.pattern, status: 'scheduled' }, { actor });
+        pattern: pattern ?? broken.pattern, status: 'scheduled' }, { actor, customFieldsSource: id });
       if (result.appointment) {
         markRescheduled.run(result.appointment.id, id, version);
         recallBooking.move(id, result.appointment.id);
@@ -504,8 +605,14 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       if (existing.version !== version) return { stale: true };
       if (existing.status === 'completed') return { completed: true };
       unlinkRescheduled.run(id);
+      const mark = appointmentHistory.mark();
+      const customBefore = fieldValuesOf(id);
       hl7.appointmentChanged(id, 'S17');
       deleteById.run(id);
+      if (Object.keys(customBefore).length) {
+        appointmentHistory.recordCustomFields(mark, id,
+          Object.fromEntries(Object.entries(customBefore).map(([fieldId, value]) => [fieldId, [value, null]])), 'deleted');
+      }
       return { removed: true };
     });
   }
@@ -561,7 +668,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   // Interoperabilità: collegamenti a programmi terzi, interfaccia HL7 v2 e letture FHIR R4.
   const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
   const fhir = attachFhirReads(db);
-  const listByPatient = id => byPatient.all(id).map(publicAppointment);
+  const listByPatient = id => byPatient.all(id).map(publicRecord);
   const recallBooking = attachRecallBooking(db, { write, saveWithin, findOpenings, listByPatient, studio });
   const planned = attachPlannedTracker(db);
   return { studio, appointmentRules, tasks, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production,
@@ -572,5 +679,5 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     confirmations, appointmentHistory, documents, captures, recalls, insurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
     waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, findOpenings, findWaitlistMatches,
-    list, agendaList, listByPatient, planned, recallBooking, get: id => { const row = byId.get(id); return row ? publicAppointment(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
+    list, agendaList, listByPatient, planned, recallBooking, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

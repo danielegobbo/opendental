@@ -221,6 +221,26 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       <ul id="studio-types-list" class="recall-rules-list" role="list"></ul>
       <p id="studio-types-feedback" class="feedback" role="status" hidden></p>
     </details>
+    <details class="price-tools" id="studio-appointment-fields">
+      <summary>Campi aggiuntivi dell’appuntamento</summary>
+      <p class="muted">Campi della scheda dell’appuntamento: testo libero fino a 255 caratteri, elenco di scelte oppure sì/no. I campi disattivati conservano i valori già salvati e restano nel fumetto e nella stampa, ma non si modificano più.</p>
+      <form id="studio-appointment-fields-form" class="agenda-views">
+        <label>Nome <input id="studio-appointment-field-name" maxlength="100" required></label>
+        <label>Tipo
+          <select id="studio-appointment-field-type">
+            <option value="text">Testo libero</option>
+            <option value="list">Elenco di scelte</option>
+            <option value="boolean">Sì/No</option>
+          </select>
+        </label>
+        <label id="studio-appointment-field-choices-wrap">Scelte (una per riga) <textarea id="studio-appointment-field-choices" rows="3" maxlength="5100"></textarea></label>
+        <label>Ordine <input id="studio-appointment-field-position" type="number" min="1" max="999" step="1" value="1" required></label>
+        <button type="submit">Salva campo</button>
+        <button id="studio-appointment-field-new" type="button">Nuovo campo</button>
+      </form>
+      <ul id="studio-appointment-fields-list" class="recall-rules-list" role="list"></ul>
+      <p id="studio-appointment-fields-feedback" class="feedback" role="status" hidden></p>
+    </details>
     <details class="price-tools" id="studio-appointment-rules">
       <summary>Regole di prenotazione</summary>
       <form id="studio-appointment-rules-form" class="agenda-views">
@@ -1206,6 +1226,63 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     if (await types.call({ method: 'PUT', body }, t('Tipo di appuntamento salvato.'))) {
       editingType = null;
       event.target.reset();
+    }
+  });
+
+  let editingField = null;
+  const fieldType = find('studio-appointment-field-type');
+  const fieldChoices = find('studio-appointment-field-choices');
+  const fieldChoicesWrap = find('studio-appointment-field-choices-wrap');
+  const syncFieldChoices = () => { fieldChoicesWrap.hidden = fieldType.value !== 'list'; };
+  fieldType.addEventListener('change', syncFieldChoices);
+  fieldType.value = 'text';
+  syncFieldChoices();
+  const fieldTypeLabel = kind => t({ text: 'Testo libero', list: 'Elenco di scelte', boolean: 'Sì/No' }[kind] ?? kind);
+  const appointmentFields = studioSection({
+    name: 'studio-appointment-fields', path: '/api/tables/appointment-fields', key: 'appointmentFields',
+    feedbackId: 'studio-appointment-fields-feedback',
+    render(list) {
+      find('studio-appointment-fields-list').replaceChildren(...list.map(field => {
+        const item = document.createElement('li');
+        item.append(element('span', [field.name, fieldTypeLabel(field.type),
+          field.type === 'list' && field.choices.length > 0 && t('Scelte: {0}', field.choices.join(', ')),
+          t('Ordine {0}', field.position), !field.active && t('Disattivato')].filter(Boolean).join(' · ')),
+        action(t('Modifica'), t('Modifica campo {0}', field.name), () => {
+          editingField = field;
+          find('studio-appointment-field-name').value = field.name;
+          fieldType.value = field.type;
+          fieldChoices.value = (field.choices ?? []).join('\n');
+          find('studio-appointment-field-position').value = field.position;
+          syncFieldChoices();
+          find('studio-appointment-field-name').focus();
+        }),
+        action(t(field.active ? 'Disattiva' : 'Riattiva'), t(field.active ? 'Disattiva campo {0}' : 'Riattiva campo {0}', field.name),
+          () => appointmentFields.call({ method: 'PUT', body: { ...field, active: !field.active } }, t('Campo aggiuntivo salvato.'))));
+        return item;
+      }));
+    },
+  });
+  find('studio-appointment-field-new').addEventListener('click', () => {
+    editingField = null;
+    find('studio-appointment-fields-form').reset();
+    fieldType.value = 'text';
+    syncFieldChoices();
+    find('studio-appointment-field-name').focus();
+  });
+  find('studio-appointment-fields-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const body = {
+      name: find('studio-appointment-field-name').value,
+      type: fieldType.value,
+      choices: fieldType.value === 'list' ? fieldChoices.value.split(/\r?\n/).map(choice => choice.trim()).filter(Boolean) : [],
+      position: find('studio-appointment-field-position').valueAsNumber,
+      ...(editingField && { id: editingField.id, active: editingField.active, version: editingField.version }),
+    };
+    if (await appointmentFields.call({ method: 'PUT', body }, t('Campo aggiuntivo salvato.'))) {
+      editingField = null;
+      event.target.reset();
+      fieldType.value = 'text';
+      syncFieldChoices();
     }
   });
 

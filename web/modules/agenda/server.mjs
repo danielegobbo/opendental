@@ -78,6 +78,7 @@ const staticFiles = new Map([
   ['/agenda-grid.mjs', ['agenda-grid.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-free.mjs', ['agenda-free.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-lab.mjs', ['agenda-lab.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-custom-fields.mjs', ['agenda-custom-fields.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-grid-move.mjs', ['agenda-grid-move.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-pinboard.mjs', ['agenda-pinboard.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-print.mjs', ['agenda-print.mjs', 'text/javascript; charset=utf-8']],
@@ -450,7 +451,7 @@ function copiedAppointment(body, store, permissions) {
     if (free) copied.planId = planId;
     else planSkipped = true;
   }
-  return { body: copied, planSkipped };
+  return { body: copied, planSkipped, sourceId: copyOf };
 }
 
 function versionFrom(body) {
@@ -1018,7 +1019,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
-      const studioTable = /^\/api\/tables\/(operatories|providers|appointment-types|appointment-rules|studio|studio-profile)$/.exec(url.pathname);
+      const studioTable = /^\/api\/tables\/(operatories|providers|appointment-types|appointment-fields|appointment-rules|studio|studio-profile)$/.exec(url.pathname);
       if (studioTable) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
         const [, table] = studioTable;
@@ -1036,6 +1037,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           else if (table === 'appointment-types') {
             recorded(() => store.studio.appointmentTypes.list({ includeInactive: true }), () => store.studio.appointmentTypes.save(body));
           }
+          else if (table === 'appointment-fields') {
+            recorded(() => store.studio.appointmentFields.list({ includeInactive: true }), () => store.studio.appointmentFields.save(body));
+          }
           else if (table === 'appointment-rules') {
             recorded(store.appointmentRules.list, () => store.appointmentRules.save(body));
           }
@@ -1049,6 +1053,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (table === 'operatories') json(response, 200, { operatories: store.studio.operatories.list({ includeInactive: true }), ...conflictCount });
         else if (table === 'providers') json(response, 200, { providers: store.availability.providers() });
         else if (table === 'appointment-types') json(response, 200, { appointmentTypes: store.studio.appointmentTypes.list({ includeInactive: true }) });
+        else if (table === 'appointment-fields') json(response, 200, { appointmentFields: store.studio.appointmentFields.list({ includeInactive: true }) });
         else if (table === 'appointment-rules') json(response, 200, { appointmentRules: store.appointmentRules.list() });
         else if (table === 'studio-profile') json(response, 200, { profile: store.studio.profile.get() });
         else json(response, 200, { settings: store.studio.settings.get(), ...conflictCount });
@@ -2945,6 +2950,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             operatories: [...shownChairs, ...inactiveChairs, ...missingChairs], date, timeZone,
             openingHours: store.studio.settings.get().openingHours,
             appointmentTypes: store.studio.appointmentTypes.list({ includeInactive: true }),
+            appointmentFields: store.studio.appointmentFields.list({ includeInactive: true }),
             ...(include.includes('availability') && store.availability.list(start, until)),
           });
           return;
@@ -2972,10 +2978,13 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           response.auditTarget = patient.id;
           const patientName = patient.firstName + ' ' + patient.lastName;
           const candidate = {
-            ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body), ...appointmentDetails(body), patientId: patient.id, patientName, pattern, status: 'scheduled',
+            ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body), ...appointmentDetails(body),
+            ...(Object.hasOwn(body, 'customFields') && { customFields: body.customFields }),
+            patientId: patient.id, patientName, pattern, status: 'scheduled',
           };
-          const options = { planId, includeInsurance: permissions.includes('insurance:read') };
-          const result = recallId === undefined ? store.save(candidate, options) : store.recallBooking.single(candidate, recallId, recallVersion, options);
+          const options = { planId, includeInsurance: permissions.includes('insurance:read'),
+            ...(copy && { customFieldsSource: copy.sourceId }) };
+          const result = applyInput(() => recallId === undefined ? store.save(candidate, options) : store.recallBooking.single(candidate, recallId, recallVersion, options));
           if (result.appointment) response.auditChanges = fieldChanges({}, result.appointment);
           json(response, 201, { ...saved(result), ...(copy && { planLinked: copy.body.planId !== undefined, planSkipped: copy.planSkipped }) });
           return;
@@ -3066,6 +3075,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           hygienistId: names(store.availability.providers()),
           assistantId: names(store.availability.providers()),
           typeId: names(store.studio.appointmentTypes.list({ includeInactive: true })),
+          customFields: Object.fromEntries(store.studio.appointmentFields.list({ includeInactive: true }).map(field => [field.id, field.name])),
           confirmation: names(store.studio.definitions.list('confirmation-status', { includeInactive: true })
             .map(row => ({ id: row.id, name: translate(language, row.name) }))),
         } });
@@ -3111,7 +3121,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         let change;
         if (Object.hasOwn(body, 'status')) {
           if (body.status !== 'broken' || ['startMinute', 'operatoryId', 'providerId', 'pattern', 'typeId', 'note', 'hygienistId', 'assistantId', 'isHygiene', 'color',
-            'isNewPatient', 'timeLocked', 'requestedArrival'].some(key => Object.hasOwn(body, key))) {
+            'isNewPatient', 'timeLocked', 'requestedArrival', 'customFields'].some(key => Object.hasOwn(body, key))) {
             throw new HttpError(400, 'La disdetta deve essere inviata separatamente dallo spostamento.');
           }
           // Mancato o disdetto ed esito, come nel desktop; senza indicazioni vale il comportamento precedente.
@@ -3122,7 +3132,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           }
           change = { status: 'broken', brokenKind, brokenOutcome };
         } else {
-          change = { ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body), ...appointmentDetails(body) };
+          change = { ...placement(body, operatoryIds), ...appointmentType(body, store.studio), ...appointmentNote(body), ...appointmentDetails(body),
+            ...(Object.hasOwn(body, 'customFields') && { customFields: body.customFields }) };
           if (Object.hasOwn(body, 'pattern')) change.pattern = visitPattern(body.pattern);
         }
         const { waitlistId } = body;
@@ -3130,7 +3141,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           throw new HttpError(400, 'Dati della lista d’attesa non validi.');
         }
         const before = store.get(id);
-        const result = store.save({ id, version, ...change }, { actor: user, waitlistId });
+        const result = applyInput(() => store.save({ id, version, ...change }, { actor: user, waitlistId }));
         if (result.appointment) response.auditChanges = fieldChanges(before, result.appointment);
         json(response, 200, saved(result));
         return;

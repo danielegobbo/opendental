@@ -93,6 +93,14 @@ export function renderLocalizedPage(markup, language, path) {
 const dynamicErrors = [
   [/^Doppia prenotazione bloccata dalla regola «(.+)»\.$/,
     (language, [name]) => translate(language, 'Doppia prenotazione bloccata dalla regola «{0}».', name)],
+  [/^Il campo aggiuntivo «(.+)» è disattivato e non si può modificare\.$/,
+    (language, [name]) => translate(language, 'Il campo aggiuntivo «{0}» è disattivato e non si può modificare.', name)],
+  [/^Il campo aggiuntivo «(.+)» accetta un testo di massimo 255 caratteri\.$/,
+    (language, [name]) => translate(language, 'Il campo aggiuntivo «{0}» accetta un testo di massimo 255 caratteri.', name)],
+  [/^Scegli una delle scelte del campo aggiuntivo «(.+)»\.$/,
+    (language, [name]) => translate(language, 'Scegli una delle scelte del campo aggiuntivo «{0}».', name)],
+  [/^Il campo aggiuntivo «(.+)» accetta solo sì o no\.$/,
+    (language, [name]) => translate(language, 'Il campo aggiuntivo «{0}» accetta solo sì o no.', name)],
   ...['Segnaposto non riconosciuto: {0}.', 'Parametro di ricerca non supportato: {0}.', 'Modificatore non supportato: {0}.',
     'Valore del parametro {0} non valido.', 'Connessione HL7 non riuscita: {0}.',
     'Lo schema {0}: non è tra quelli ammessi dal server (OPENDENTAL_PROGRAM_LINK_SCHEMES).'].map(message => [
