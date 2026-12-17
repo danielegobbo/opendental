@@ -42,6 +42,9 @@ test('copies to the pinboard and places items with the form or by dragging onto 
   await page.locator('[data-appointment-id="' + source.id + '"]').click();
   await page.getByRole('button', { name: 'Copia nel pinboard appuntamento di Pina Bacheca' }).click();
   const item = pinboard.locator('.pinboard__item').first();
+  // La barra dell'Agenda occupa più righe: porta in vista il pinboard e le 09:30 della griglia prima di trascinare.
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  await item.scrollIntoViewIfNeeded();
   const from = await item.locator('strong').boundingBox();
   const track = await page.locator('.agenda-grid__column[aria-label="Poltrona 3"] .agenda-grid__track').boundingBox();
   await page.mouse.move(from.x + 5, from.y + 5);

@@ -47,6 +47,7 @@ test('shows the lab badge, the delayed text, the popover details, week view and 
   }
 
   // Vista settimanale: la sigla e il ritardo restano testuali.
+  await page.keyboard.press('Escape');
   await page.locator('#week-view').click();
   const weekEntry = page.locator('#agenda-week .week-lab').filter({ hasText: 'Lia Laboratorio' });
   await weekEntry.waitFor();

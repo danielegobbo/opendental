@@ -144,6 +144,9 @@
   color: #172424;
   background: #fff;
   box-shadow: 0 .4rem 1.6rem #172e2a2b;
+  /* Con molte azioni il fumetto scorre invece di uscire dallo schermo. */
+  max-block-size: calc(100dvh - 2rem);
+  overflow-y: auto;
 }
 
 /* Dove il browser lo consente, il fumetto si apre accanto alla scheda che l'ha aperto. */
@@ -153,6 +156,9 @@
     margin: .3rem;
     position-area: bottom span-right;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    /* Sceglie il lato con più spazio e non lo supera: le azioni in eccesso scorrono nel fumetto. */
+    position-try-order: most-block-size;
+    max-block-size: 100%;
   }
 }
 
