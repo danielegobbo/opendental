@@ -88,6 +88,7 @@ const staticFiles = new Map([
   ['/agenda-production.mjs', ['agenda-production.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-contact.mjs', ['agenda-contact.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-tasks.mjs', ['agenda-tasks.mjs', 'text/javascript; charset=utf-8']],
+  ['/agenda-staff.mjs', ['agenda-staff.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-confirmations.mjs', ['agenda-confirmations.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-conflicts.mjs', ['agenda-conflicts.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-availability.mjs', ['agenda-availability.mjs', 'text/javascript; charset=utf-8']],
@@ -2695,6 +2696,62 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           json(response, 200, { ...store.availability.list(start, end), operatories: agendaOperatories(language) });
           return;
         }
+        // Personale non operatore (A11), suoi turni e modelli di turno (G03).
+        if (resource === 'staff') {
+          if (!id && method === 'GET') {
+            json(response, 200, { staff: store.staff.list(), templates: store.staff.templates() });
+            return;
+          }
+          if ((!id && method === 'POST') || (id && method === 'PATCH')) {
+            const body = await parseBody(request);
+            const person = store.staff.save({ ...body, id: id ?? undefined, version: id ? availabilityVersion(body.version) : undefined });
+            json(response, id ? 200 : 201, { person });
+            return;
+          }
+        }
+        if (resource === 'staff-shifts') {
+          if (!id && method === 'GET') {
+            const { start, end } = agendaDay(url.searchParams.get('date') ?? undefined, timeZone);
+            json(response, 200, { shifts: store.staff.shifts(start, end) });
+            return;
+          }
+          if (!id && method === 'POST') {
+            const { staffId, startMinute, endMinute, note } = await parseBody(request);
+            if (typeof staffId !== 'string' || !recordId.test(staffId) || !Number.isSafeInteger(startMinute) || !Number.isSafeInteger(endMinute)
+              || startMinute < firstMinute || endMinute > lastMinute || endMinute <= startMinute
+              || localDate(startMinute, timeZone) !== localDate(endMinute - 1, timeZone)) {
+              throw new HttpError(400, 'Scegli una persona e una fascia valida nello stesso giorno.');
+            }
+            json(response, 201, { shift: store.staff.addShift({ staffId, startMinute, endMinute, note }) });
+            return;
+          }
+          if (id && method === 'DELETE') {
+            const version = url.searchParams.get('version');
+            json(response, 200, store.staff.removeShift(id, availabilityVersion(version === null ? NaN : Number(version))));
+            return;
+          }
+        }
+        if (resource === 'templates' && ((!id && method === 'POST') || (id && method === 'PATCH'))) {
+          const body = await parseBody(request);
+          const template = store.staff.saveTemplate({ ...body, id: id ?? undefined, version: id ? availabilityVersion(body.version) : undefined });
+          json(response, id ? 200 : 201, { template });
+          return;
+        }
+        // Applica un modello a un operatore o a una persona del personale, dal giorno `from` al giorno `to` compresi.
+        if (resource === 'apply-template' && !id && method === 'POST') {
+          const { templateId, providerId = null, staffId = null, from, to } = await parseBody(request);
+          const target = [providerId, staffId].filter(value => value !== null);
+          const first = typeof from === 'string' ? agendaDay(from, timeZone).date : null;
+          const last = typeof to === 'string' ? agendaDay(to, timeZone).date : null;
+          if (typeof templateId !== 'string' || !recordId.test(templateId) || target.length !== 1
+            || typeof target[0] !== 'string' || !recordId.test(target[0]) || !first || !last || last < first || addDays(first, 183) <= last) {
+            throw new HttpError(400, 'Scegli modello, persona e un periodo fino a 183 giorni.');
+          }
+          const ranges = store.staff.templateRanges(templateId, first, last, timeZone);
+          const result = providerId ? store.availability.addShifts(providerId, ranges) : store.staff.addShiftsFromRanges(staffId, ranges);
+          json(response, 201, { ...result, ...(providerId && { conflicts: upcomingConflicts(store) }) });
+          return;
+        }
         if (resource === 'providers' && !id && method === 'POST') {
           const { name } = await parseBody(request);
           if (typeof name !== 'string' || !name.trim() || name.trim().length > 80 || /\p{Cc}/u.test(name)) {
@@ -3100,6 +3157,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             appointmentFields: store.studio.appointmentFields.list({ includeInactive: true }),
             ...(include.includes('availability') && store.availability.list(start, until)),
             ...(include.includes('notes') && { patientNotes: store.patientNotes.list(start, until) }),
+            ...(include.includes('staff') && { staffShifts: store.staff.shifts(start, until) }),
           });
           return;
         }

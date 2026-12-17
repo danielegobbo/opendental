@@ -2,6 +2,7 @@ import { locale, t, translateMarkup } from './i18n.mjs';
 import { addDays, clockMinute, localDate, localMinuteOfDay, timeOfDay, zonedMinute } from './studio-zone.mjs';
 import { definitionLabel, definitionOptions } from './definitions.mjs';
 import { appendConflictNotice } from './agenda-conflicts.mjs';
+import { mountStaffSection } from './agenda-staff.mjs';
 
 const endpoint = '/api/tables/agenda';
 
@@ -96,6 +97,7 @@ export function mountAgendaAvailability({ request, container, onChanged, onOpenC
       </form>
       <p class="feedback" role="status" hidden></p>
       <ul class="availability-windows"></ul>
+      <section id="availability-staff" class="fields staff-section" aria-label="Personale e modelli di turno"></section>
       <div class="dialog-actions">
         <button type="button" id="availability-reload">Aggiorna elenco</button>
         <button type="button" id="availability-close">Chiudi</button>
@@ -103,6 +105,7 @@ export function mountAgendaAvailability({ request, container, onChanged, onOpenC
     </dialog>
   `);
   const dialog = container.querySelector('dialog');
+  const staffSection = mountStaffSection({ container: container.querySelector('#availability-staff'), request });
   const providerForm = container.querySelector('#availability-provider');
   const windowForm = container.querySelector('#availability-window');
   const { date, kind, resource, start, end, reason, blockType, repeatUntil } = windowForm.elements;
@@ -429,5 +432,6 @@ export function mountAgendaAvailability({ request, container, onChanged, onOpenC
     repeatForm.elements.monday.value = monday.toISOString().slice(0, 10);
     dialog.showModal();
     perform();
+    staffSection.load(day).catch(error => showMessage(error.message, true));
   } };
 }

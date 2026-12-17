@@ -151,6 +151,7 @@ let operatories = [];
 let providers = [];
 let appointmentTypes = [];
 let patientNotes = [];
+let staffShifts = [];
 let appointmentFields = [];
 let windows = [];
 let appointments;
@@ -355,14 +356,21 @@ function renderAgenda() {
   tableWrap.hidden = view !== 'list' || count === 0;
   empty.hidden = view !== 'list' || count > 0;
   emptyTitle.textContent = t('Nessun appuntamento per questa data');
-  dayAvailability.hidden = view === 'week' || view === 'month' || visibleWindows.length === 0;
+  dayAvailability.hidden = view === 'week' || view === 'month' || visibleWindows.length + staffShifts.length === 0;
   dayProduction.hidden = view === 'week' || view === 'month' || !production;
   if (!dayProduction.hidden) renderProduction(dayProduction, production, providerId);
+  // Personale non operatore in servizio (A11): sempre elencato, indipendentemente dai filtri di operatore e poltrona.
+  const staffItems = staffShifts.map(shift => {
+    const item = document.createElement('li');
+    item.textContent = t('Personale: {0}', shift.name + (shift.job ? ' (' + shift.job + ')' : '')) + ' · '
+      + timeOfDay(localMinuteOfDay(shift.startMinute)) + '–' + timeOfDay(localMinuteOfDay(shift.endMinute)) + (shift.note ? ' · ' + shift.note : '');
+    return item;
+  });
   dayAvailability.querySelector('ul').replaceChildren(...visibleWindows.map(window => {
     const item = document.createElement('li');
     item.textContent = availabilityLabel(window, providers, operatories);
     return item;
-  }));
+  }), ...staffItems);
   if (view === 'grid') {
     const editable = allowed.has('agenda:write') && allowed.has('agenda:create');
     renderAgendaGrid(grid, {
@@ -443,7 +451,7 @@ async function loadAgenda(selectedDate) {
     const productionRequest = view !== 'week' && allowed.has('reports:read')
       ? request('/api/agenda/production?' + new URLSearchParams({ date: selectedDate })).catch(() => undefined) : undefined;
     const agenda = await request('/api/agenda?' + new URLSearchParams({
-      date: start, include: 'confirmations,availability,arrivals,lab,notes,insurance', ...(view === 'week' && { days: 7 }),
+      date: start, include: 'confirmations,availability,arrivals,lab,notes,insurance,staff', ...(view === 'week' && { days: 7 }),
     }));
     const productionReport = await productionRequest;
     if (id !== loadId) return false;
@@ -457,6 +465,7 @@ async function loadAgenda(selectedDate) {
     windows = agenda.windows;
     appointments = agenda.appointments;
     patientNotes = agenda.patientNotes ?? [];
+    staffShifts = agenda.staffShifts ?? [];
     renderAgenda();
     updateCreateButton();
     return true;

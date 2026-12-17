@@ -419,8 +419,26 @@ export function attachAvailability(db, write) {
     });
   }
 
+  // Turni da un modello (G03): tutti nella stessa transazione, saltando quelli sovrapposti a un turno dell'operatore.
+  function addShifts(providerId, ranges) {
+    return write(() => {
+      requireActiveProvider(providerId);
+      let created = 0;
+      let skipped = 0;
+      for (const [start, end] of ranges) {
+        if (windows.all(end, start).some(window => window.kind === 'shift' && window.providerId === providerId)) {
+          skipped++;
+          continue;
+        }
+        insertWindow.run(randomUUID(), 'shift', providerId, null, start, end, '', 1, '');
+        created++;
+      }
+      return { created, skipped };
+    });
+  }
+
   return {
-    bookingAvailability,
+    bookingAvailability, addShifts,
     list: (start, end) => ({ providers: providers.all(), windows: windows.all(end, start) }),
     // Blocchi della poltrona che limitano la prenotazione: non prenotabili o con tipi di appuntamento ammessi.
     chairBlocks: ({ operatoryId, startMinute, pattern }) => windows.all(startMinute + pattern.length * 5, startMinute)
