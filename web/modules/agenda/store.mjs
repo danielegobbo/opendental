@@ -46,6 +46,7 @@ import { attachStaff } from './staff.mjs';
 import { attachOrthoChart } from '../clinical/ortho-chart.mjs';
 import { attachReminders } from './reminders.mjs';
 import { attachArrivals } from './arrivals.mjs';
+import { attachCheckin } from './checkin.mjs';
 import { attachSavedViews } from './saved-views.mjs';
 import { attachCommunicationSettings } from '../communications/settings.mjs';
 import { attachOutbox } from '../communications/outbox.mjs';
@@ -318,7 +319,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     write, getAppointment: id => byId.get(id), confirmations,
     getPatientLanguage: id => patientRegistry.get(id)?.preferredLanguage,
   });
-  const arrivals = attachArrivals(db, { write, getAppointment: id => byId.get(id) });
+  const arrivals = attachArrivals(db, { write, getAppointment: id => byId.get(id), recordChange: appointmentHistory.recordChange });
   const futureVisits = db.prepare(`SELECT id FROM appointments WHERE patient_id = ? AND status = 'scheduled'
     AND completed_at IS NULL AND start_minute + length(pattern) * 5 > ? LIMIT 1`);
   const renameVisits = db.prepare('UPDATE appointments SET patient_name = ? WHERE patient_id = ?');
@@ -340,6 +341,11 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       }
     },
     onSaved: (id, kind) => hl7.patientChanged(id, kind),
+  });
+  const checkin = attachCheckin(db, {
+    write, getAppointment: id => byId.get(id), getPatient: id => patientRegistry.get(id), arrivals,
+    timeZone: () => studio.settings.get().timeZone, studioName: () => studio.profile.get().name,
+    audit: entry => audit.add(entry),
   });
   const captures = attachCaptures(db, write, { documents, registry: patientRegistry });
   const patientRelationships = attachPatientRelationships(db, { write, registry: patientRegistry });
@@ -701,6 +707,6 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     }),
     confirmations, appointmentHistory, documents, captures, recalls, insurance, appointmentInsurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
-    waitlist, reminders, arrivals, savedViews, communicationSettings, outbox, messages, onlineBooking, asapOffers, findOpenings, findWaitlistMatches,
+    waitlist, reminders, arrivals, checkin, savedViews, communicationSettings, outbox, messages, onlineBooking, asapOffers, findOpenings, findWaitlistMatches,
     list, agendaList, listByPatient, planned, recallBooking, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

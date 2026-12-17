@@ -277,6 +277,44 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
     });
   }
 
+  // Accettazione del paziente con il link personale (token nel frammento) o con il codice a 6 cifre.
+  async function handleCheckin(context) {
+    const { request, response, url, language } = context;
+    const client = clientOf(request);
+    if (!callLimit(client) || !totalLimit('all')) {
+      response.setHeader('Retry-After', '600');
+      fail(429, 'Troppe richieste. Riprova più tardi.');
+    }
+    const body = await parseBody(request, 4096);
+    if ((body.token !== undefined && typeof body.token !== 'string')
+      || (body.pin !== undefined && typeof body.pin !== 'string')) {
+      fail(400, 'Codice di accettazione non valido.');
+    }
+    if (url.pathname === '/checkin/view') {
+      const code = store.checkin.view({ token: body.token, pin: body.pin }, { now: minuteNow() });
+      if (!code) fail(404, 'Codice di accettazione non trovato.');
+      json(response, 200, code);
+      return;
+    }
+    const result = store.checkin.confirm({ token: body.token, pin: body.pin, birthDate: body.birthDate }, { now: minuteNow() });
+    if (result.status === 'missing') fail(404, 'Codice di accettazione non trovato.');
+    if (result.status === 'used') fail(409, 'Questo codice è già stato usato.');
+    if (result.status === 'expired') fail(409, 'Il codice di accettazione è scaduto.');
+    if (result.status === 'unavailable') fail(409, 'Il codice di accettazione non è più valido.');
+    if (result.status === 'locked') fail(409, 'Il codice è bloccato per troppi tentativi errati. Chiedi un nuovo codice allo studio.');
+    if (result.status === 'invalid-birth-date') fail(400, 'Inserisci una data di nascita valida.');
+    if (result.status === 'wrong') {
+      if (result.locked) fail(400, 'La data di nascita non corrisponde. Il codice è bloccato.', { attemptsLeft: 0, locked: true });
+      fail(400, 'La data di nascita non corrisponde.', { attemptsLeft: result.attemptsLeft });
+    }
+    if (result.status !== 'arrived') fail(500, 'Risposta non valida.');
+    json(response, 200, {
+      arrived: true,
+      when: whenOf(result.startMinute, language),
+      ...(result.firstName && { firstName: result.firstName }),
+    });
+  }
+
   // Indirizzi pubblici, senza sessione. Restituisce true se la richiesta è stata gestita.
   async function handlePublic(context) {
     const { request, url, origin } = context;
@@ -291,6 +329,14 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
         fail(503, 'Il registro degli accessi non è disponibile: le modifiche sono sospese.');
       }
       await handleAsapOffer(context);
+      return true;
+    }
+    if (['/checkin/view', '/checkin/confirm'].includes(url.pathname)) {
+      if (request.headers.origin !== origin) fail(403, 'Origine della richiesta non autorizzata.');
+      if (url.pathname === '/checkin/confirm' && !context.auditAvailable) {
+        fail(503, 'Il registro degli accessi non è disponibile: le modifiche sono sospese.');
+      }
+      await handleCheckin(context);
       return true;
     }
     if (!['/book/start', '/book/slots', '/book/request'].includes(url.pathname)) return false;

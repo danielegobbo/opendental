@@ -1,6 +1,6 @@
 import { AvailabilityError } from './availability.mjs';
 
-export function attachArrivals(db, { write, getAppointment }) {
+export function attachArrivals(db, { write, getAppointment, recordChange = null }) {
   // Migrazione nella transazione di scrittura: due connessioni che aprono lo stesso archivio non aggiungono due volte la colonna.
   write(() => {
     db.exec(`
@@ -32,33 +32,39 @@ export function attachArrivals(db, { write, getAppointment }) {
   const stage = row => row ? row.leftAt ? 'left' : row.seatedAt ? 'seated' : 'arrived' : 'expected';
   const publicRow = ({ leftAt, ...row }) => ({ ...row, ...(leftAt && { leftAt }) });
 
+  // Il chiamante tiene già la transazione di scrittura (per esempio l'accettazione dal telefono).
+  function updateWithin(id, version, status) {
+    const appointment = getAppointment(id);
+    if (!appointment) return { missing: true };
+    if (appointment.version !== version) return { stale: true };
+    if (appointment.status === 'broken') return { broken: true };
+    if (appointment.status === 'completed') return { completed: true };
+    const previous = stage(current.get(id));
+    if (status === previous) return { status, version };
+    const now = new Date().toISOString();
+    if (status === 'left') {
+      if (previous !== 'seated') throw new AvailabilityError(409, 'Fai accomodare il paziente prima di registrarne l’uscita.');
+      leave.run(now, id);
+    } else if (status === 'seated') {
+      if (previous === 'left') leave.run(null, id);
+      else if (previous !== 'arrived') throw new AvailabilityError(409, 'Registra l’arrivo prima di far accomodare il paziente.');
+      else seat.run(now, id);
+    } else if (status === 'expected') remove.run(id);
+    else if (previous === 'seated' || previous === 'left') seat.run(null, id);
+    else arrive.run(id, now);
+    touch.run(id);
+    recordChange?.(id, { arrival: [previous, status] });
+    return { status, version: version + 1 };
+  }
+
   function update(id, version, status) {
-    return write(() => {
-      const appointment = getAppointment(id);
-      if (!appointment) return { missing: true };
-      if (appointment.version !== version) return { stale: true };
-      if (appointment.status === 'broken') return { broken: true };
-      if (appointment.status === 'completed') return { completed: true };
-      const previous = stage(current.get(id));
-      if (status === previous) return { status, version };
-      const now = new Date().toISOString();
-      if (status === 'left') {
-        if (previous !== 'seated') throw new AvailabilityError(409, 'Fai accomodare il paziente prima di registrarne l’uscita.');
-        leave.run(now, id);
-      } else if (status === 'seated') {
-        if (previous === 'left') leave.run(null, id);
-        else if (previous !== 'arrived') throw new AvailabilityError(409, 'Registra l’arrivo prima di far accomodare il paziente.');
-        else seat.run(now, id);
-      } else if (status === 'expected') remove.run(id);
-      else if (previous === 'seated' || previous === 'left') seat.run(null, id);
-      else arrive.run(id, now);
-      touch.run(id);
-      return { status, version: version + 1 };
-    });
+    return write(() => updateWithin(id, version, status));
   }
 
   return {
     update,
+    updateWithin,
+    stageOf: id => stage(current.get(id)),
     invalidate: id => remove.run(id),
     list: (start, end) => queue.all({ start, end }).map(row => ({ ...row, arrivalStatus: stage(row) })),
     decorate: appointments => appointments.map(appointment => {

@@ -22,6 +22,7 @@ Il comando esegue `node --test --test-isolation=none e2e/*.test.mjs`. Per usare 
 | `access.test.mjs` | Account locale con TOTP: codice dopo la password, codice errato, accesso, avviso di inattività, **Resta connesso** e ritorno all’accesso alla scadenza (orologio simulato nel browser e nel server). In **Tabelle › Utenti e gruppi** l’amministratore crea un gruppo di sola consultazione e un utente con password provvisoria; al primo accesso l’utente vede solo il **Profilo**, cambia la password e torna all’agenda senza i comandi non consentiti |
 | `interop.test.mjs` | Collegamenti a programmi configurati in **Tabelle**, modello non ammesso rifiutato, avvio dalla scheda in una nuova scheda del browser, file di avvio scaricato da Documenti; coda HL7 in **Scambio dati** consegnata a un ricevitore MLLP locale, dettaglio e reinvio |
 | `free-slots.test.mjs` | Posti liberi nella griglia del giorno con etichetta e fondo leggero, interruttore **Mostra posti liberi** conservato nel browser, prenotazione dalla fascia libera, trascinamento delle visite sopra le fasce e utente in sola lettura senza prenotazione |
+| `checkin.test.mjs` | **Codice QR di accettazione** dal menu di una visita di oggi, link aperto in una nuova pagina, conferma della data di nascita e visita in sala d’attesa in agenda |
 
 ## Prova di carico
 

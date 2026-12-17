@@ -10,11 +10,12 @@ const fieldLabels = {
   startMinute: 'Orario', operatoryId: 'Poltrona', providerId: 'Operatore', pattern: 'Durata', status: 'Stato', note: 'Note',
   typeId: 'Tipo di appuntamento', confirmation: 'Conferma', brokenKind: 'Motivo dell’annullamento', brokenOutcome: 'Esito dell’annullamento',
   hygienistId: 'Igienista', assistantId: 'Assistente', isHygiene: 'Visita di igiene', color: 'Colore proprio',
-  isNewPatient: 'Nuovo paziente', timeLocked: 'Orario bloccato', requestedArrival: 'Arrivo richiesto',
+  isNewPatient: 'Nuovo paziente', timeLocked: 'Orario bloccato', requestedArrival: 'Arrivo richiesto', arrival: 'Arrivo',
 };
 const flags = new Set(['isHygiene', 'isNewPatient', 'timeLocked']);
 const brokenKinds = { missed: 'Mancato', cancelled: 'Disdetto' };
 const brokenOutcomes = { unscheduled: 'Inviato a Da riprogrammare', kept: 'Lasciato in agenda', removed: 'Tolto dall’agenda' };
+const arrivalStates = { expected: 'In attesa', arrived: 'In sala d’attesa', seated: 'Accomodato', left: 'Uscito' };
 // Orari nel fuso dello studio.
 const instant = value => zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(value);
 
@@ -33,6 +34,7 @@ function describe(field, value, names) {
   if (field === 'confirmation') return confirmationLabel(value);
   if (field === 'brokenKind') return t(brokenKinds[value] ?? value);
   if (field === 'brokenOutcome') return t(brokenOutcomes[value] ?? value);
+  if (field === 'arrival') return t(arrivalStates[value] ?? value);
   return names[field]?.[value] ?? String(value);
 }
 

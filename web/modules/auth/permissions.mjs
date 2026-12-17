@@ -85,7 +85,7 @@ const resourceRules = [
   [new RegExp('^/api/agenda/' + id + '/(?:history|route-sheet)$'), 'agenda'],
   [new RegExp('^/api/agenda/' + id + '/reminder$'), 'agenda'],
   [new RegExp('^/api/agenda/' + id + '/contact$'), 'agenda'],
-  [new RegExp('^/api/agenda/(?:arrivals|' + id + '/arrival)$'), 'agenda'],
+  [new RegExp('^/api/agenda/(?:arrivals|' + id + '/(?:arrival|checkin-code))$'), 'agenda'],
   [/^\/api\/agenda\/(?:openings|month|conflicts|planned|household-recall)$/, 'agenda'],
   [new RegExp('^/api/agenda/(?:planned-visits|notes)(?:/' + id + ')?$'), 'agenda'],
   [agendaWaitlistPath, 'agenda'],
