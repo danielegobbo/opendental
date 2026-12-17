@@ -1,5 +1,9 @@
 // Formati di scambio: CSV delle anagrafiche e Bundle FHIR R4 di un paziente. Funzioni pure, senza accesso al database.
-const csvColumns = ['firstName', 'lastName', 'birthDate', 'phone', 'email', 'address', 'city', 'postalCode', 'country', 'reference'];
+const csvColumns = ['firstName', 'lastName', 'birthDate', 'phone', 'email', 'address', 'city', 'postalCode', 'country', 'reference',
+  'middleName', 'preferredName', 'title', 'salutation', 'phoneHome', 'phoneWork',
+  'additionalEmail1', 'additionalEmail2', 'additionalEmail3', 'address2', 'province', 'addressNote',
+  'firstVisit', 'deceasedOn', 'deceasedTime', 'arriveEarlyMinutes', 'billingTypeId',
+  'primaryProviderId', 'secondaryProviderId', 'preferredPronoun'];
 export const patientCsvColumns = csvColumns;
 
 // Legge un CSV con intestazione, separatore virgola o punto e virgola e campi tra virgolette.
@@ -46,19 +50,50 @@ export function parseCsv(text) {
 
 const appointmentStatus = { scheduled: 'booked', completed: 'fulfilled', broken: 'cancelled' };
 
+// Campi anagrafici aggiuntivi esportati come estensioni FHIR semplici e riletti in importazione.
+const extraFhirFields = ['middleName', 'preferredName', 'title', 'salutation', 'addressNote', 'arriveEarlyMinutes',
+  'billingTypeId', 'primaryProviderId', 'secondaryProviderId', 'preferredPronoun'];
+export function patientExtensions(patient) {
+  return extraFhirFields.filter(name => patient[name] !== undefined && patient[name] !== '' && patient[name] !== 0)
+    .map(name => ({ url: 'urn:opendental-web/patient/' + name,
+      ...(typeof patient[name] === 'number' ? { valueInteger: patient[name] } : { valueString: String(patient[name]) }) }));
+}
+
+export function patientTelecom(patient) {
+  return [
+    ...(patient.phone ? [{ system: 'phone', value: patient.phone }] : []),
+    ...(patient.phoneHome ? [{ system: 'phone', value: patient.phoneHome, use: 'home' }] : []),
+    ...(patient.phoneWork ? [{ system: 'phone', value: patient.phoneWork, use: 'work' }] : []),
+    ...(patient.email ? [{ system: 'email', value: patient.email }] : []),
+    ...(patient.additionalEmail1 ? [{ system: 'email', value: patient.additionalEmail1, use: 'home' }] : []),
+    ...(patient.additionalEmail2 ? [{ system: 'email', value: patient.additionalEmail2, use: 'work' }] : []),
+    ...(patient.additionalEmail3 ? [{ system: 'email', value: patient.additionalEmail3, use: 'temp' }] : []),
+  ];
+}
+
+export function patientAddress(patient) {
+  const lines = [patient.address, patient.address2].filter(Boolean);
+  return [patient.address, patient.address2, patient.city, patient.province, patient.postalCode, patient.country].some(Boolean)
+    ? [{ ...(lines.length && { line: lines }), ...(patient.city && { city: patient.city }),
+      ...(patient.province && { state: patient.province }), ...(patient.postalCode && { postalCode: patient.postalCode }),
+      ...(patient.country && { country: patient.country }) }] : [];
+}
+
 // Bundle FHIR R4 di tipo collection. I codici delle prestazioni restano nel sistema locale della demo.
 export function fhirBundle({ patient, exchange, allergies = '', baseUrl = 'urn:opendental-web' }) {
   const patientRef = 'urn:uuid:' + patient.id;
+  const extensions = patientExtensions(patient);
+  const address = patientAddress(patient);
   const entries = [{
     fullUrl: patientRef,
     resource: {
       resourceType: 'Patient', id: patient.id,
-      name: [{ family: patient.lastName, given: [patient.firstName] }],
+      name: [{ family: patient.lastName, given: [patient.firstName], ...(patient.title && { prefix: [patient.title] }) }],
       ...(patient.birthDate && { birthDate: patient.birthDate }),
-      telecom: [
-        ...(patient.phone ? [{ system: 'phone', value: patient.phone }] : []),
-        ...(patient.email ? [{ system: 'email', value: patient.email }] : []),
-      ],
+      ...(patient.deceasedOn && { deceasedDateTime: patient.deceasedOn + (patient.deceasedTime ? 'T' + patient.deceasedTime : '') }),
+      telecom: patientTelecom(patient),
+      ...(address.length && { address }),
+      ...(extensions.length && { extension: extensions }),
       ...(patient.reference && { identifier: [{ system: baseUrl + '/patient-reference', value: patient.reference }] }),
     },
   }];
@@ -178,17 +213,43 @@ export function patientsFromFhir(input) {
     const address = (Array.isArray(resource.address) && resource.address[0]) || {};
     const identifier = Array.isArray(resource.identifier)
       ? (resource.identifier.find(item => /patient-reference$/.test(item?.system ?? '')) ?? resource.identifier[0]) : undefined;
-    return {
+    const phones = telecom.filter(item => item?.system === 'phone');
+    const phoneUse = use => clean(phones.find(item => item?.use === use)?.value);
+    const phoneMobile = phoneUse('mobile') || clean(phones.find(item => !item?.use)?.value);
+    const phoneHome = phoneUse('home');
+    const phoneWork = phoneUse('work');
+    const emails = telecom.filter(item => item?.system === 'email').map(item => clean(item?.value)).filter(Boolean);
+    const lines = Array.isArray(address.line) ? address.line.filter(item => typeof item === 'string') : [];
+    const extensions = Array.isArray(resource.extension) ? resource.extension : [];
+    const extensionField = field => {
+      const found = extensions.find(item => typeof item?.url === 'string' && item.url.endsWith('/' + field));
+      if (!found) return '';
+      return clean(String(found.valueString ?? found.valueInteger ?? ''));
+    };
+    const deceased = clean(resource.deceasedDateTime);
+    const [deceasedDate = '', deceasedTime = ''] = deceased.includes('T') ? deceased.split('T') : [deceased, ''];
+    const record = {
       firstName: Array.isArray(name.given) ? name.given.filter(item => typeof item === 'string').join(' ').trim() : '',
       lastName: clean(name.family),
       birthDate: clean(resource.birthDate),
-      phone: clean(telecom.find(item => item?.system === 'phone')?.value),
-      email: clean(telecom.find(item => item?.system === 'email')?.value),
-      address: Array.isArray(address.line) ? address.line.filter(item => typeof item === 'string').join(', ') : '',
+      phone: phoneMobile,
+      email: emails[0] ?? '',
+      address: lines[0] ?? '',
       city: clean(address.city), postalCode: clean(address.postalCode), country: clean(address.country),
       reference: clean(identifier?.value),
       ...(['female', 'male', 'other', 'unknown'].includes(resource.gender) && { sex: resource.gender }),
     };
+    const optional = {
+      phoneHome, phoneWork,
+      additionalEmail1: emails[1] ?? '', additionalEmail2: emails[2] ?? '', additionalEmail3: emails[3] ?? '',
+      address2: lines.slice(1).join(', '), province: clean(address.state).toUpperCase(),
+      title: Array.isArray(name.prefix) ? clean(name.prefix[0]) : '',
+      deceasedOn: /^\d{4}-\d{2}-\d{2}$/.test(deceasedDate) ? deceasedDate : '',
+      deceasedTime: /^\d{2}:\d{2}/.test(deceasedTime) ? deceasedTime.slice(0, 5) : '',
+      ...Object.fromEntries(extraFhirFields.filter(field => extensionField(field)).map(field => [field, extensionField(field)])),
+    };
+    for (const [key, value] of Object.entries(optional)) if (value !== '') record[key] = value;
+    return record;
   }));
 }
 

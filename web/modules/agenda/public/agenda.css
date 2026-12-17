@@ -320,6 +320,12 @@ dialog .feedback { margin-top: .8rem; }
 .patient-relationship-list { list-style: none; padding: 0; }
 .patient-relationship-list li { padding-block: .3rem; overflow-wrap: anywhere; }
 .patient-registration-line { overflow-wrap: anywhere; white-space: pre-line; }
+.patient-photo-panel { display: grid; gap: .4rem; margin-block: .45rem; }
+.patient-photo { width: 7rem; height: 7rem; object-fit: cover; border: 1px solid #dfe6ef; border-radius: .5rem; background: #f4f7f5; }
+.patient-photo-actions { display: flex; flex-wrap: wrap; gap: .45rem; align-items: end; }
+.patient-photo-actions label { display: grid; gap: .2rem; font-size: .85rem; font-weight: 600; }
+.patient-photo-actions input { width: auto; min-height: auto; }
+.patient-photo-panel .feedback { margin: 0; }
 
 .patient-alerts ul { list-style: none; padding: 0; margin: .4rem 0; display: grid; gap: .3rem; }
 .patient-alerts li { --alert-ink: #3f4d45; display: flex; align-items: center; gap: .6rem; padding: .35rem .6rem; border-radius: .4rem; border: 1px solid #d5ddd8; background: #f4f7f5; }

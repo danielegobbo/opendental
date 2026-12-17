@@ -112,6 +112,16 @@
         </div>
         <div class="patient-profile" id="patient-profile" aria-live="polite">
           <h3 id="patient-name">Nessun paziente selezionato</h3>
+          <div id="patient-photo-panel" class="patient-photo-panel" hidden>
+            <img id="patient-photo" class="patient-photo" alt="Foto del paziente" hidden>
+            <div class="patient-photo-actions">
+              <label id="patient-photo-upload-label">Foto del paziente (PNG o JPEG, fino a 1 MiB)
+                <input id="patient-photo-input" type="file" accept="image/png,image/jpeg">
+              </label>
+              <button type="button" id="patient-photo-remove" hidden>Rimuovi foto</button>
+            </div>
+            <p id="patient-photo-feedback" class="feedback" role="status" hidden></p>
+          </div>
           <p id="patient-details" class="muted"></p>
           <div id="patient-alerts" class="patient-alerts" hidden>
             <ul aria-label="Avvisi del paziente" hidden></ul>
@@ -642,6 +652,14 @@
           <label>Cognome <input name="lastName" maxlength="60" required></label>
         </div>
         <div class="inline-fields">
+          <label>Secondo nome <input name="middleName" maxlength="60"></label>
+          <label>Nome preferito <input name="preferredName" maxlength="60"></label>
+        </div>
+        <div class="inline-fields">
+          <label>Titolo <input name="title" maxlength="40" placeholder="Sig., Sig.ra…"></label>
+          <label>Saluto <input name="salutation" maxlength="60" placeholder="Gentile…"></label>
+        </div>
+        <div class="inline-fields">
           <label>Data di nascita <input name="birthDate" type="date"></label>
           <label>Sesso
             <select name="sex">
@@ -654,17 +672,36 @@
           </label>
         </div>
         <div class="inline-fields">
-          <label>Telefono <input name="phone" type="tel" maxlength="40"></label>
+          <label>Pronome preferito
+            <select name="preferredPronoun">
+              <option value="">Non indicato</option>
+              <option value="he-him">Lui (he/him)</option>
+              <option value="she-her">Lei (she/her)</option>
+              <option value="they-them">Loro (they/them)</option>
+            </select>
+          </label>
+        </div>
+        <div class="inline-fields">
+          <label>Cellulare <input name="phone" type="tel" maxlength="40"></label>
+          <label>Telefono casa <input name="phoneHome" type="tel" maxlength="40"></label>
+          <label>Telefono lavoro <input name="phoneWork" type="tel" maxlength="40"></label>
         </div>
         <div class="inline-fields">
           <label>E-mail <input name="email" type="email" maxlength="160"></label>
           <label>Numero scheda <input name="reference" maxlength="32"></label>
         </div>
+        <div class="inline-fields">
+          <label>E-mail aggiuntiva 1 <input name="additionalEmail1" type="email" maxlength="160"></label>
+          <label>E-mail aggiuntiva 2 <input name="additionalEmail2" type="email" maxlength="160"></label>
+        </div>
+        <label>E-mail aggiuntiva 3 <input name="additionalEmail3" type="email" maxlength="160"></label>
         <label>Fonte di invio <input name="referralSource" maxlength="80" placeholder="Passaparola, medico, sito…"></label>
         <label>Indirizzo <input name="address" maxlength="140"></label>
+        <label>Indirizzo riga 2 <input name="address2" maxlength="140"></label>
         <div class="inline-fields">
           <label>Città <input name="city" maxlength="80"></label>
           <label>Codice postale <input name="postalCode" maxlength="20"></label>
+          <label>Provincia <input name="province" maxlength="2" placeholder="RM"></label>
         </div>
         <div class="inline-fields">
           <label>Paese <input name="country" maxlength="80"></label>
@@ -677,6 +714,16 @@
             </select>
           </label>
         </div>
+        <label>Note su indirizzo e telefono <textarea name="addressNote" maxlength="500" rows="2"></textarea></label>
+        <div class="inline-fields">
+          <label>Data della prima visita <input name="firstVisit" type="date"></label>
+          <label>Arrivo anticipato (minuti) <input name="arriveEarlyMinutes" type="number" min="0" max="1440" step="1" value="0"></label>
+        </div>
+        <div class="inline-fields">
+          <label>Tipo di fatturazione <select name="billingTypeId"><option value="">Nessun tipo</option></select></label>
+          <label>Operatore primario <select name="primaryProviderId"><option value="">Nessun operatore</option></select></label>
+        </div>
+        <label>Operatore secondario <select name="secondaryProviderId"><option value="">Nessun operatore</option></select></label>
         <label>Canale di contatto preferito
           <select name="preferredContactChannel" aria-describedby="patient-contact-preference-note">
             <option value="">Nessuna preferenza</option>
@@ -731,7 +778,10 @@
         </div>
         <p id="patient-contact-preference-note" class="muted">La campagna dei richiami esclude i canali con consenso negato e i pazienti deceduti.</p>
         <label>Listino <select name="feeScheduleId"><option value="">Listino dello studio</option></select></label>
-        <label>Data del decesso <input name="deceasedOn" type="date" min="1900-01-01" max="2099-12-31"></label>
+        <div class="inline-fields">
+          <label>Data del decesso <input name="deceasedOn" type="date" min="1900-01-01" max="2099-12-31"></label>
+          <label>Ora del decesso <input name="deceasedTime" type="time"></label>
+        </div>
       </div>
       <p id="patient-form-error" class="feedback error" role="alert" hidden></p>
       <div id="patient-duplicate-check" class="fields" hidden>

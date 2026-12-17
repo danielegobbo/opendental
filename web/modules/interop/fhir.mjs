@@ -1,5 +1,5 @@
 import { dayRange } from '../agenda/public/studio-zone.mjs';
-import { patientsFromFhir } from '../exchange/formats.mjs';
+import { patientAddress, patientExtensions, patientTelecom, patientsFromFhir } from '../exchange/formats.mjs';
 import { PatientError } from '../patients/registry.mjs';
 
 // API FHIR R4 in sola lettura (più la registrazione di Patient) su /fhir/R4, autenticata con i token API (Bearer).
@@ -62,16 +62,10 @@ export function capabilityStatement(baseUrl, now = new Date()) {
   };
 }
 
-const telecom = patient => [
-  ...(patient.phone ? [{ system: 'phone', value: patient.phone }] : []),
-  ...(patient.email ? [{ system: 'email', value: patient.email }] : []),
-];
-
 export function patientResource(patient) {
-  const address = [patient.address, patient.city, patient.postalCode, patient.country].some(Boolean)
-    ? [{ ...(patient.address && { line: [patient.address] }), ...(patient.city && { city: patient.city }),
-      ...(patient.postalCode && { postalCode: patient.postalCode }), ...(patient.country && { country: patient.country }) }] : [];
-  const contacts = telecom(patient);
+  const address = patientAddress(patient);
+  const contacts = patientTelecom(patient);
+  const extensions = patientExtensions(patient);
   return {
     resourceType: 'Patient', id: patient.id, meta: { versionId: String(patient.version ?? 1) },
     identifier: [
@@ -80,12 +74,13 @@ export function patientResource(patient) {
         system: system.reference, value: patient.reference }] : []),
     ],
     active: !patient.archivedAt,
-    name: [{ use: 'official', family: patient.lastName, given: [patient.firstName] }],
+    name: [{ use: 'official', family: patient.lastName, given: [patient.firstName], ...(patient.title && { prefix: [patient.title] }) }],
     ...(contacts.length && { telecom: contacts }),
     ...(patient.sex && { gender: patient.sex }),
     ...(patient.birthDate && { birthDate: patient.birthDate }),
-    ...(patient.deceasedOn && { deceasedDateTime: patient.deceasedOn }),
+    ...(patient.deceasedOn && { deceasedDateTime: patient.deceasedOn + (patient.deceasedTime ? 'T' + patient.deceasedTime : '') }),
     ...(address.length && { address }),
+    ...(extensions.length && { extension: extensions }),
     ...(patient.preferredLanguage && { communication: [{ language: { coding: [{ system: 'urn:ietf:bcp:47', code: patient.preferredLanguage }] }, preferred: true }] }),
   };
 }
@@ -206,9 +201,19 @@ const patientReference = raw => {
 export function attachFhirReads(db) {
   const patientColumns = `p.id, p.first_name AS firstName, p.last_name AS lastName, p.birth_date AS birthDate, p.phone,
     COALESCE(r.version, 1) AS version, COALESCE(r.email, '') AS email, COALESCE(r.reference, '') AS reference,
-    r.archived_at AS archivedAt, COALESCE(r.deceased_on, '') AS deceasedOn, COALESCE(r.address, '') AS address,
-    COALESCE(r.city, '') AS city, COALESCE(r.postal_code, '') AS postalCode, COALESCE(r.country, '') AS country,
-    COALESCE(r.preferred_language, '') AS preferredLanguage, COALESCE(r.sex, '') AS sex`;
+    r.archived_at AS archivedAt, COALESCE(r.deceased_on, '') AS deceasedOn,
+    COALESCE(r.deceased_time, '') AS deceasedTime, COALESCE(r.address, '') AS address,
+    COALESCE(r.address2, '') AS address2, COALESCE(r.city, '') AS city, COALESCE(r.province, '') AS province,
+    COALESCE(r.postal_code, '') AS postalCode, COALESCE(r.country, '') AS country,
+    COALESCE(r.preferred_language, '') AS preferredLanguage, COALESCE(r.sex, '') AS sex,
+    COALESCE(r.middle_name, '') AS middleName, COALESCE(r.preferred_name, '') AS preferredName,
+    COALESCE(r.title, '') AS title, COALESCE(r.salutation, '') AS salutation,
+    COALESCE(r.phone_home, '') AS phoneHome, COALESCE(r.phone_work, '') AS phoneWork,
+    COALESCE(r.additional_email_1, '') AS additionalEmail1, COALESCE(r.additional_email_2, '') AS additionalEmail2,
+    COALESCE(r.additional_email_3, '') AS additionalEmail3, COALESCE(r.address_note, '') AS addressNote,
+    COALESCE(r.first_visit, '') AS firstVisit, COALESCE(r.arrive_early_minutes, 0) AS arriveEarlyMinutes,
+    COALESCE(r.billing_type_id, '') AS billingTypeId, COALESCE(r.primary_provider_id, '') AS primaryProviderId,
+    COALESCE(r.secondary_provider_id, '') AS secondaryProviderId, COALESCE(r.preferred_pronoun, '') AS preferredPronoun`;
   const appointmentColumns = `a.id, a.patient_id AS patientId, a.patient_name AS patientName, a.operatory_id AS operatoryId,
     a.start_minute AS startMinute, length(a.pattern) * 5 AS durationMinutes, a.version, a.note,
     CASE WHEN a.completed_at IS NOT NULL THEN 'completed' ELSE a.status END AS status,

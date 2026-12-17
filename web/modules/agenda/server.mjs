@@ -147,6 +147,7 @@ const staticFiles = new Map([
 ]);
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const patientPath = new RegExp('^/api/patients/(' + uuid + ')$');
+const patientPhotoPath = new RegExp('^/api/patients/(' + uuid + ')/photo$');
 const patientStatusPath = new RegExp('^/api/patients/(' + uuid + ')/registration-status$');
 const patientDuplicatesPath = new RegExp('^/api/patients/(' + uuid + ')/duplicates$');
 const patientMergePath = new RegExp('^/api/patients/(' + uuid + ')/merge$');
@@ -1346,6 +1347,14 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         });
         return;
       }
+      if (url.pathname === '/api/patients/options') {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        json(response, 200, {
+          providers: store.availability.providers().map(({ id, name, role, active }) => ({ id, name, role, active })),
+          billingTypes: store.studio.definitions.list('billing-type', { includeInactive: true }),
+        });
+        return;
+      }
       if (url.pathname === '/api/patients') {
         if (method === 'GET') {
           const query = (url.searchParams.get('q') ?? '').trim();
@@ -2505,6 +2514,39 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           ...(extended && permissions.includes('account:read') && { balanceCents: store.account.get(id).balanceCents }),
         });
         return;
+      }
+
+      const patientPhotoMatch = patientPhotoPath.exec(url.pathname);
+      if (patientPhotoMatch) {
+        const [, id] = patientPhotoMatch;
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        if (method === 'GET') {
+          const photo = store.patientRegistry.photo(id);
+          if (!photo) throw new HttpError(404, 'Foto del paziente non trovata.');
+          response.writeHead(200, {
+            'Content-Type': photo.mimeType, 'Content-Length': photo.content.length,
+            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+          });
+          response.end(photo.content);
+          return;
+        }
+        if (method === 'PUT' || method === 'POST') {
+          const body = await parseBody(request, 2 * 1024 * 1024);
+          const before = store.patientRegistry.get(id);
+          const patient = applyInput(() => store.patientRegistry.savePhoto(id, registrationVersion(body.version), body, user));
+          response.auditChanges = { photo: [before?.hasPhoto ?? false, patient.hasPhoto] };
+          json(response, 200, { patient });
+          return;
+        }
+        if (method === 'DELETE') {
+          const body = await parseBody(request);
+          const before = store.patientRegistry.get(id);
+          const patient = applyInput(() => store.patientRegistry.removePhoto(id, registrationVersion(body.version), user));
+          if (before?.hasPhoto || patient.hasPhoto) response.auditChanges = { photo: [before?.hasPhoto ?? false, patient.hasPhoto] };
+          json(response, 200, { patient });
+          return;
+        }
+        throw new HttpError(405, 'Metodo non supportato.');
       }
 
       const lettersMatch = lettersPath.exec(url.pathname);
