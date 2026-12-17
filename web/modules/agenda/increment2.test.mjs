@@ -49,7 +49,7 @@ test('seeds every definition category and protects reserved or used entries', as
   const { store, request, ok } = await setup(context);
   const { categories, definitions } = await ok('/api/tables/definitions');
   assert.deepEqual(categories.map(item => item.id), ['payment-method', 'adjustment-type', 'procedure-category', 'document-folder',
-    'confirmation-status', 'alert-category', 'block-type', 'clinical-note-type']);
+    'confirmation-status', 'alert-category', 'block-type', 'clinical-note-type', 'billing-type']);
   assert.deepEqual(definitions['confirmation-status'].map(item => item.id), ['pending', 'confirmed', 'no-answer']);
   // Lettura delle voci per ogni ruolo, gestione solo per chi gestisce le Tabelle.
   assert.equal((await request('/api/definitions', { roles: ['reception'] })).status, 200);

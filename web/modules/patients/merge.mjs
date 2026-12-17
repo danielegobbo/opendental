@@ -2,11 +2,14 @@ import { PatientError } from './registry.mjs';
 
 // Tabelle con regole proprie: chiavi uniche sul paziente o dati da riconciliare con la scheda di destinazione.
 const handled = new Set([
-  'patient_registration', 'patient_registration_events', 'clinical_profiles', 'clinical_profile_revisions',
+  'patient_registration', 'patient_registration_events', 'patient_photos', 'clinical_profiles', 'clinical_profile_revisions',
   'clinical_teeth', 'patient_household_members', 'patient_households', 'patient_household_history', 'patient_relationships',
 ]);
-// Campi di contatto (e il listino del paziente) copiati dalla scheda unita solo se vuoti nella destinazione.
-const contactFields = ['phone', 'birthDate', 'sex', 'email', 'address', 'city', 'postalCode', 'country', 'reference', 'referralSource', 'feeScheduleId'];
+// Campi anagrafici (e il listino del paziente) copiati dalla scheda unita solo se vuoti nella destinazione.
+const contactFields = ['phone', 'phoneHome', 'phoneWork', 'birthDate', 'sex', 'email', 'additionalEmail1', 'additionalEmail2',
+  'additionalEmail3', 'middleName', 'preferredName', 'title', 'salutation', 'address', 'address2', 'city', 'province',
+  'postalCode', 'country', 'addressNote', 'firstVisit', 'arriveEarlyMinutes', 'reference', 'referralSource', 'deceasedTime',
+  'billingTypeId', 'primaryProviderId', 'secondaryProviderId', 'preferredPronoun', 'feeScheduleId'];
 const quoted = name => '"' + name.replaceAll('"', '""') + '"';
 
 // Colonne che referenziano patients(id), lette dallo schema: le tabelle aggiunte in futuro sono incluse.
@@ -74,7 +77,10 @@ export function attachPatientMerge(db, { write, registry, clinical, households }
   const duplicatesMove = db.prepare('UPDATE patient_registration SET duplicate_of = ? WHERE duplicate_of = ?');
   const ensureRegistration = db.prepare('INSERT OR IGNORE INTO patient_registration (patient_id) VALUES (?)');
   const closeSource = db.prepare(`UPDATE patient_registration SET archived_at = COALESCE(archived_at, ?), duplicate_of = ?,
-    merged_at = ?, reference = '', reference_key = NULL, version = version + 1 WHERE patient_id = ?`);
+    merged_at = ?, reference = '', reference_key = NULL, inactive = 0, version = version + 1 WHERE patient_id = ?`);
+  const photoCount = db.prepare('SELECT count(*) AS total FROM patient_photos WHERE patient_id = ?');
+  const photoMove = db.prepare('UPDATE patient_photos SET patient_id = ? WHERE patient_id = ?');
+  const photoDrop = db.prepare('DELETE FROM patient_photos WHERE patient_id = ?');
 
   function load(sourceId, targetId) {
     if (sourceId === targetId) throw new PatientError(400, 'Scegli due schede diverse.');
@@ -131,11 +137,14 @@ export function attachPatientMerge(db, { write, registry, clinical, households }
     if (relationships) moved.patient_relationships = relationships;
     if (profileOf.get(sourceId)) moved.clinical_profiles = 1;
     if (membership.get(sourceId)) moved.patient_household_members = 1;
+    if (photoCount.get(sourceId).total) moved.patient_photos = 1;
     return moved;
   }
 
   function filledFields(source, target) {
-    return contactFields.filter(field => !target[field] && source[field]);
+    const filled = contactFields.filter(field => !target[field] && source[field]);
+    if (!target.hasPhoto && source.hasPhoto) filled.push('photo');
+    return filled;
   }
 
   function preview(sourceId, targetId) {
@@ -187,6 +196,10 @@ export function attachPatientMerge(db, { write, registry, clinical, households }
       }
 
       for (const { table, column } of references) move.get(table + '.' + column).run(targetId, sourceId);
+      if (source.hasPhoto) {
+        if (target.hasPhoto) photoDrop.run(sourceId);
+        else photoMove.run(targetId, sourceId);
+      }
       duplicatesMove.run(targetId, sourceId);
 
       // Recapiti mancanti nella destinazione, poi la scheda unita resta archiviata e collegata.

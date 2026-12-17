@@ -44,6 +44,10 @@ export const definitionCategories = {
     seed: [['progress', 'Diario clinico', '#2f6f9f'], ['anamnesis', 'Anamnesi', '#8a3f6b'], ['consultation', 'Consulenza', '#267758'],
       ['post-op', 'Indicazioni post-operatorie', '#7a5a1f']],
   },
+  'billing-type': {
+    label: 'Tipi di fatturazione',
+    seed: [['private', 'Privato'], ['insurance', 'Assicurazione']],
+  },
 };
 const maxPerCategory = 60;
 const colorPattern = /^#[0-9a-f]{6}$/;
@@ -64,6 +68,7 @@ const usageQueries = {
   'confirmation-status': [['appointment_confirmation_events', 'SELECT 1 FROM appointment_confirmation_events WHERE status = $id LIMIT 1']],
   'alert-category': [['patient_alerts', 'SELECT 1 FROM patient_alerts WHERE severity = $id LIMIT 1']],
   'clinical-note-type': [['clinical_notes', 'SELECT 1 FROM clinical_notes WHERE note_type = $id LIMIT 1']],
+  'billing-type': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE billing_type_id = $id LIMIT 1']],
   'block-type': [['agenda_windows', "SELECT 1 FROM agenda_windows WHERE kind = 'block' AND block_type = $id LIMIT 1"]],
 };
 

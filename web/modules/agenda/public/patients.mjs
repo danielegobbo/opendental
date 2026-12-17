@@ -1,4 +1,4 @@
-import { feeScheduleName, fillFeeSchedules } from './definitions.mjs';
+import { bindDefinitions, definitionLabel, feeScheduleName, fillFeeSchedules } from './definitions.mjs';
 import { locale, t } from './i18n.mjs';
 import { mountPatientHouseholds, mountPatientRelationships } from './patient-relationships.mjs';
 import { mountPatientAlerts } from './patient-alerts.mjs';
@@ -16,16 +16,23 @@ function fullName(patient) {
 }
 
 const fieldLabels = {
-  firstName: 'Nome', lastName: 'Cognome', birthDate: 'Data di nascita', sex: 'Sesso', phone: 'Telefono', email: 'E-mail',
-  reference: 'Numero scheda', address: 'Indirizzo', city: 'Città', postalCode: 'Codice postale',
-  country: 'Paese', preferredLanguage: 'Lingua di contatto', preferredContactChannel: 'Canale di contatto preferito',
+  firstName: 'Nome', lastName: 'Cognome', middleName: 'Secondo nome', preferredName: 'Nome preferito',
+  title: 'Titolo', salutation: 'Saluto', birthDate: 'Data di nascita', sex: 'Sesso', preferredPronoun: 'Pronome preferito',
+  phone: 'Cellulare', phoneHome: 'Telefono casa', phoneWork: 'Telefono lavoro', email: 'E-mail',
+  additionalEmail1: 'E-mail aggiuntiva 1', additionalEmail2: 'E-mail aggiuntiva 2', additionalEmail3: 'E-mail aggiuntiva 3',
+  reference: 'Numero scheda', address: 'Indirizzo', address2: 'Indirizzo riga 2', city: 'Città', province: 'Provincia',
+  postalCode: 'Codice postale', country: 'Paese', addressNote: 'Note su indirizzo e telefono',
+  preferredLanguage: 'Lingua di contatto', preferredContactChannel: 'Canale di contatto preferito',
   preferredConfirmationChannel: 'Canale preferito per le conferme', preferredRecallChannel: 'Canale preferito per i richiami',
   referralSource: 'Fonte di invio', consentSms: 'Consenso SMS', consentEmail: 'Consenso e-mail',
-  consentMarketing: 'Comunicazioni promozionali', deceasedOn: 'Data del decesso',
-  feeScheduleId: 'Listino',
+  consentMarketing: 'Comunicazioni promozionali', deceasedOn: 'Data del decesso', deceasedTime: 'Ora del decesso',
+  firstVisit: 'Data della prima visita', arriveEarlyMinutes: 'Arrivo anticipato',
+  billingTypeId: 'Tipo di fatturazione', primaryProviderId: 'Operatore primario', secondaryProviderId: 'Operatore secondario',
+  feeScheduleId: 'Listino', photo: 'Foto del paziente',
 };
 const consentLabels = { yes: 'dato', no: 'negato' };
 const sexLabels = { female: 'Femmina', male: 'Maschio', other: 'Altro', unknown: 'Sconosciuto' };
+const pronounLabels = { 'he-him': 'Lui (he/him)', 'she-her': 'Lei (she/her)', 'they-them': 'Loro (they/them)' };
 const languages = { 'it-IT': 'Italiano', 'pt-AO': 'Português (Angola)', 'pt-PT': 'Português (Portugal)' };
 const contactChannels = { phone: 'Telefono', email: 'E-mail', sms: 'SMS', 'in-person': 'Di persona' };
 
@@ -36,7 +43,7 @@ function contactPreference(channel, general, label) {
 const changeLabels = {
   created: 'Anagrafica creata', 'created-after-duplicate-check': 'Anagrafica creata dopo verifica duplicati',
   updated: 'Anagrafica aggiornata', 'updated-after-duplicate-check': 'Anagrafica aggiornata dopo verifica duplicati',
-  archived: 'Paziente archiviato', reactivated: 'Paziente riattivato',
+  archived: 'Paziente archiviato', reactivated: 'Paziente riattivato', inactivated: 'Paziente segnato come inattivo',
   'relationship-added': 'Collegamento aggiunto', 'relationship-updated': 'Collegamento aggiornato',
   'relationship-removed': 'Collegamento rimosso',
   'duplicate-linked': 'Scheda collegata come duplicato', 'duplicate-received': 'Duplicato collegato alla scheda',
@@ -60,11 +67,13 @@ const mergeLabels = {
   outbound_messages: 'Messaggi in uscita', patient_messages: 'Messaggi', online_booking_links: 'Link di prenotazione online',
   online_booking_requests: 'Richieste online',
   patient_relationships: 'Familiari, tutori e contatti', patient_household_members: 'Nucleo familiare',
+  patient_photos: 'Foto del paziente',
 };
 
 function summary(patient) {
   return [fullName(patient), patient.birthDate && formatBirthDate(patient.birthDate), patient.phone,
-    patient.reference, patient.deceasedOn && t('Deceduto'), patient.archivedAt && t('Archiviato')].filter(Boolean).join(' · ');
+    patient.reference, patient.deceasedOn && t('Deceduto'), patient.archivedAt && t('Archiviato'),
+    patient.inactive && t('Inattivo')].filter(Boolean).join(' · ');
 }
 
 function message(element, value = '') {
@@ -77,6 +86,10 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
   const search = document.querySelector('#patient-search');
   const query = document.querySelector('#patient-query');
   const filter = document.querySelector('#patient-search-filter');
+  const guarantor = document.querySelector('#patient-search-guarantor');
+  const liveSearch = document.querySelector('#patient-search-live');
+  const advancedFields = Object.fromEntries(['firstName', 'lastName', 'phone', 'address', 'city', 'postalCode', 'reference', 'birthDate', 'email']
+    .map(key => [key, search.querySelector('[name="' + key + '"]')]));
   const pagination = document.querySelector('#patient-pagination');
   const prev = document.querySelector('#patient-prev');
   const next = document.querySelector('#patient-next');
@@ -92,6 +105,7 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
   const actions = document.querySelector('#patient-profile-actions');
   const edit = document.querySelector('#edit-patient');
   const status = document.querySelector('#status-patient');
+  const inactiveButton = document.querySelector('#inactive-patient');
   const primaryPanel = document.querySelector('#patient-primary');
   const primaryOpen = document.querySelector('#patient-primary-open');
   const review = document.querySelector('#patient-duplicates');
@@ -106,6 +120,32 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
   const save = document.querySelector('#save-patient');
   const close = document.querySelector('#close-patient');
   const error = document.querySelector('#patient-form-error');
+  const photoPanel = document.querySelector('#patient-photo-panel');
+  const photoImage = document.querySelector('#patient-photo');
+  const photoInput = document.querySelector('#patient-photo-input');
+  const photoUploadLabel = document.querySelector('#patient-photo-upload-label');
+  const photoRemove = document.querySelector('#patient-photo-remove');
+  const photoFeedback = document.querySelector('#patient-photo-feedback');
+  const billingTypes = bindDefinitions(form.elements.billingTypeId, 'billing-type');
+  let patientProviders = [];
+  const patientOptions = request('/api/patients/options')
+    .then(data => { patientProviders = data.providers ?? []; })
+    .catch(() => {});
+  function fillProviderSelect(select, current = '') {
+    select.replaceChildren(new Option(t('Nessun operatore'), ''), ...patientProviders
+      .filter(person => person.active || person.id === current)
+      .map(person => new Option(person.active ? person.name : t('{0} (disattivato)', person.name), person.id)));
+    select.value = current;
+  }
+  const providerName = id => patientProviders.find(person => person.id === id)?.name ?? '';
+  function readFileBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+      reader.onerror = () => reject(new Error(t('Lettura del file non riuscita.')));
+      reader.readAsDataURL(file);
+    });
+  }
   const duplicatePanel = document.querySelector('#patient-duplicate-check');
   const duplicateList = duplicatePanel.querySelector('ul');
   const confirmDuplicate = document.querySelector('#patient-confirm-duplicate');
@@ -136,12 +176,29 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
   let editing;
   let statusPatient;
   let duplicateTarget;
+  let statusMode = 'archive';
+  // Modalità del dialogo di stato: archiviazione/riattivazione, duplicato oppure inattivo.
   let possibleDuplicates = [];
   const reviewedDuplicates = new Set();
   let page = 1;
   let searchSequence = 0;
   let profileSequence = 0;
   let reviewSequence = 0;
+  let searchTimer;
+
+  function clearSearchTimer() {
+    clearTimeout(searchTimer);
+    searchTimer = undefined;
+  }
+
+  function scheduleSearch() {
+    clearSearchTimer();
+    if (!liveSearch.checked) return;
+    searchTimer = setTimeout(() => {
+      searchTimer = undefined;
+      loadResults();
+    }, 300);
+  }
 
   async function loadResults(requestedPage = 1) {
     const sequence = ++searchSequence;
@@ -149,9 +206,13 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
     next.disabled = true;
     searchStatus.textContent = t('Ricerca in corso…');
     try {
-      const { patients, hasMore } = await request('/api/patients?' + new URLSearchParams({
-        q: query.value, status: filter.value, page: requestedPage, include: 'registration',
-      }));
+      const parameters = new URLSearchParams({ q: query.value, status: filter.value, page: requestedPage, include: 'registration' });
+      for (const [key, input] of Object.entries(advancedFields)) {
+        const value = input.value.trim();
+        if (value) parameters.set(key, value);
+      }
+      if (guarantor.checked) parameters.set('guarantor', '1');
+      const { patients, hasMore } = await request('/api/patients?' + parameters);
       if (sequence !== searchSequence) return;
       page = requestedPage;
       pagination.hidden = !hasMore && page === 1;
@@ -211,6 +272,12 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
       review.hidden = true;
       review.open = false;
       changes.hidden = true;
+      photoPanel.hidden = true;
+      photoImage.hidden = true;
+      photoImage.removeAttribute('src');
+      photoRemove.hidden = true;
+      message(photoFeedback);
+      photoInput.value = '';
       relationships.render(null);
       households.render(null);
       alerts.select(id ?? null);
@@ -225,17 +292,40 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
       const { patient, appointments } = profile;
       selectedPatient = patient;
       name.textContent = fullName(patient);
-      const address = [patient.address, patient.postalCode, patient.city, patient.country].filter(Boolean).join(', ');
+      const address = [patient.address, patient.address2, patient.postalCode, patient.city, patient.province, patient.country]
+        .filter(Boolean).join(', ');
+      const deceased = patient.deceasedOn
+        ? formatBirthDate(patient.deceasedOn) + (patient.deceasedTime ? ' ' + t('alle {0}', patient.deceasedTime) : '') : '';
+      const additionalEmails = [patient.additionalEmail1, patient.additionalEmail2, patient.additionalEmail3].filter(Boolean);
       details.textContent = [
+        patient.patientNumber && t('Numero paziente: {0}', patient.patientNumber),
         patient.mergedAt && t('Unita a un’altra scheda il {0}', dateTime.format(new Date(patient.mergedAt))),
-        patient.deceasedOn && t('Deceduto il {0}', formatBirthDate(patient.deceasedOn)),
+        patient.deceasedOn && t('Deceduto il {0}', deceased),
         patient.archivedAt && t('Archiviato'),
+        patient.inactive && t('Inattivo'),
         patient.reference && t('Numero scheda: {0}', patient.reference),
+        patient.middleName && t('Secondo nome: {0}', patient.middleName),
+        patient.preferredName && t('Nome preferito: {0}', patient.preferredName),
+        patient.title && t('Titolo: {0}', patient.title),
+        patient.salutation && t('Saluto: {0}', patient.salutation),
         patient.birthDate && t('Data di nascita ') + formatBirthDate(patient.birthDate),
         patient.sex && t('Sesso: {0}', t(sexLabels[patient.sex])),
-        patient.phone && t('Telefono ') + patient.phone,
+        patient.preferredPronoun && t('Pronome preferito: {0}', t(pronounLabels[patient.preferredPronoun])),
+        patient.phone && t('Cellulare: {0}', patient.phone),
+        patient.phoneHome && t('Telefono casa: {0}', patient.phoneHome),
+        patient.phoneWork && t('Telefono lavoro: {0}', patient.phoneWork),
         patient.email && t('E-mail: {0}', patient.email),
+        additionalEmails.length && t('Altre e-mail: {0}', additionalEmails.join(', ')),
         address,
+        patient.addressNote && t('Note su indirizzo e telefono: {0}', patient.addressNote),
+        patient.firstVisit && t('Data della prima visita: {0}', formatBirthDate(patient.firstVisit)),
+        patient.arriveEarlyMinutes > 0 && t('Arrivo anticipato: {0} minuti', patient.arriveEarlyMinutes),
+        patient.billingTypeId && t('Tipo di fatturazione: {0}',
+          definitionLabel('billing-type', patient.billingTypeId, patient.billingTypeId)),
+        patient.primaryProviderId && t('Operatore primario: {0}',
+          providerName(patient.primaryProviderId) || patient.primaryProviderId),
+        patient.secondaryProviderId && t('Operatore secondario: {0}',
+          providerName(patient.secondaryProviderId) || patient.secondaryProviderId),
         patient.preferredLanguage && t('Lingua di contatto: {0}', languages[patient.preferredLanguage]),
         patient.preferredContactChannel && t('Canale di contatto preferito: {0}', t(contactChannels[patient.preferredContactChannel])),
         contactPreference(patient.preferredConfirmationChannel, patient.preferredContactChannel, 'Canale preferito per le conferme: {0}'),
@@ -247,6 +337,18 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
             .filter(([key]) => patient[key]).map(([key, label]) => t(label) + ' ' + t(consentLabels[patient[key]])).join(', ')),
       ].filter(Boolean).join('\n');
       details.classList.add('patient-registration-line');
+      const hasPhoto = Boolean(patient.hasPhoto);
+      photoPanel.hidden = !canWrite && !hasPhoto;
+      photoUploadLabel.hidden = !canWrite;
+      photoImage.hidden = !hasPhoto;
+      photoRemove.hidden = !canWrite || !hasPhoto;
+      if (hasPhoto) {
+        photoImage.src = '/api/patients/' + encodeURIComponent(id) + '/photo?v='
+          + encodeURIComponent(patient.photoUpdatedAt ?? patient.version ?? '');
+        photoImage.alt = t('Foto di {0}', fullName(patient));
+      } else {
+        photoImage.removeAttribute('src');
+      }
       recall.hidden = !Object.hasOwn(profile, 'nextRecall');
       if (!recall.hidden) recall.textContent = profile.nextRecall
         ? t('Prossimo richiamo: {0}', formatBirthDate(profile.nextRecall)) : t('Nessun richiamo in programma');
@@ -260,6 +362,8 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
       actions.hidden = !canWrite;
       status.textContent = t(patient.archivedAt ? 'Riattiva paziente' : 'Archivia paziente');
       status.hidden = Boolean(patient.mergedAt);
+      inactiveButton.textContent = t(patient.inactive ? 'Riattiva paziente' : 'Segna inattivo');
+      inactiveButton.hidden = Boolean(patient.mergedAt) || Boolean(patient.archivedAt) || (!patient.inactive && Boolean(patient.deceasedOn));
       primaryPanel.hidden = !profile.primaryPatient;
       if (profile.primaryPatient) primaryOpen.textContent = t('Apri scheda principale di {0}', fullName(profile.primaryPatient));
       review.hidden = !canWrite || Boolean(patient.mergedAt);
@@ -361,9 +465,19 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
 
   search.addEventListener('submit', event => {
     event.preventDefault();
+    clearSearchTimer();
     loadResults();
   });
-  filter.addEventListener('change', () => loadResults());
+  query.addEventListener('input', scheduleSearch);
+  for (const input of Object.values(advancedFields)) input.addEventListener('input', scheduleSearch);
+  filter.addEventListener('change', () => {
+    clearSearchTimer();
+    loadResults();
+  });
+  guarantor.addEventListener('change', () => {
+    clearSearchTimer();
+    loadResults();
+  });
   recall.addEventListener('click', () => onModule('recalls'));
   insurance.addEventListener('click', () => onModule('insurance'));
   balance.addEventListener('click', () => onModule('account'));
@@ -378,20 +492,71 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
     duplicateList.replaceChildren();
   }
 
-  function openEditor(patient) {
+  async function openEditor(patient) {
     if (!canWrite) return;
+    await patientOptions;
     editing = patient;
     form.reset();
     resetDuplicates();
     message(error);
     dialog.querySelector('h2').textContent = t(patient ? 'Modifica anagrafica' : 'Registra paziente');
     fillFeeSchedules(form.elements.feeScheduleId, patient?.feeScheduleId ?? '');
-    if (patient) for (const key of Object.keys(fieldLabels)) form.elements.namedItem(key).value = patient[key] ?? '';
+    fillProviderSelect(form.elements.primaryProviderId, patient?.primaryProviderId ?? '');
+    fillProviderSelect(form.elements.secondaryProviderId, patient?.secondaryProviderId ?? '');
+    if (patient) {
+      for (const key of Object.keys(fieldLabels)) {
+        const control = form.elements.namedItem(key);
+        if (control) control.value = patient[key] ?? '';
+      }
+    }
+    billingTypes.set(patient?.billingTypeId ?? '');
     dialog.showModal();
   }
 
   document.querySelector('#new-patient').addEventListener('click', () => openEditor());
   edit.addEventListener('click', () => { if (selectedPatient) openEditor(selectedPatient); });
+
+  photoInput.addEventListener('change', async () => {
+    const file = photoInput.files?.[0];
+    if (!file || !selectedPatient || !canWrite) return;
+    message(photoFeedback);
+    photoInput.disabled = true;
+    try {
+      if (!['image/png', 'image/jpeg'].includes(file.type)) throw new Error(t('Scegli un’immagine PNG o JPEG.'));
+      if (file.size < 1 || file.size > 1024 * 1024) throw new Error(t('La foto del paziente deve essere di massimo 1 MiB.'));
+      const contentBase64 = await readFileBase64(file);
+      const id = selectedPatient.id;
+      await request('/api/patients/' + encodeURIComponent(id) + '/photo', {
+        method: 'PUT', body: { version: selectedPatient.version, mimeType: file.type, contentBase64 },
+      });
+      await select(id);
+      message(photoFeedback, t('Foto del paziente salvata.'));
+    } catch (failure) {
+      message(photoFeedback, failure.message);
+      if (failure.details?.code === 'stale-patient' && selectedPatient) select(selectedPatient.id);
+    } finally {
+      photoInput.disabled = false;
+      photoInput.value = '';
+    }
+  });
+  photoRemove.addEventListener('click', async () => {
+    if (!selectedPatient || !canWrite) return;
+    message(photoFeedback);
+    photoRemove.disabled = true;
+    try {
+      const id = selectedPatient.id;
+      await request('/api/patients/' + encodeURIComponent(id) + '/photo', {
+        method: 'DELETE', body: { version: selectedPatient.version },
+      });
+      await select(id);
+      message(photoFeedback, t('Foto del paziente rimossa.'));
+    } catch (failure) {
+      message(photoFeedback, failure.message);
+      if (failure.details?.code === 'stale-patient' && selectedPatient) select(selectedPatient.id);
+    } finally {
+      photoRemove.disabled = false;
+    }
+  });
   form.addEventListener('input', event => {
     if (event.target !== confirmDuplicate && possibleDuplicates.length) {
       resetDuplicates();
@@ -424,7 +589,9 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
       const { patient } = await request(endpoint, { method: editing ? 'PATCH' : 'POST', body });
       dialog.close();
       query.value = fullName(patient);
-      filter.value = patient.archivedAt ? 'archived' : patient.deceasedOn ? 'deceased' : 'active';
+      filter.value = patient.archivedAt ? 'archived' : patient.deceasedOn ? 'deceased' : patient.inactive ? 'inactive' : 'active';
+      for (const input of Object.values(advancedFields)) input.value = '';
+      guarantor.checked = false;
       await Promise.all([select(patient.id), loadResults()]);
       if (before) onRegistrationChanged(before, patient);
     } catch (failure) {
@@ -456,6 +623,7 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
     if (!selectedPatient || !canWrite) return;
     statusPatient = selectedPatient;
     duplicateTarget = primary;
+    statusMode = primary ? 'duplicate' : 'archive';
     statusDialog.querySelector('h2').textContent = t(primary ? 'Collega come duplicato'
       : statusPatient.archivedAt ? 'Riattiva paziente' : 'Archivia paziente');
     statusDialog.querySelector('#patient-status-context').textContent = primary
@@ -467,19 +635,37 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
     message(statusError);
     statusDialog.showModal();
   }
+
+  function openInactive() {
+    if (!selectedPatient || !canWrite) return;
+    statusPatient = selectedPatient;
+    duplicateTarget = null;
+    statusMode = 'inactive';
+    statusDialog.querySelector('h2').textContent = t(statusPatient.inactive ? 'Riattiva paziente' : 'Segna inattivo');
+    statusDialog.querySelector('#patient-status-context').textContent = statusPatient.inactive
+      ? t('Riattivare {0}?', fullName(statusPatient))
+      : t('Segnare {0} come inattivo? La scheda resta consultabile e non compare tra i pazienti attivi.', fullName(statusPatient));
+    message(statusError);
+    statusDialog.showModal();
+  }
+
   status.addEventListener('click', () => openStatus());
+  inactiveButton.addEventListener('click', openInactive);
   statusClose.addEventListener('click', () => statusDialog.close());
   statusDialog.addEventListener('cancel', event => { if (statusSave.disabled) event.preventDefault(); });
   statusForm.addEventListener('submit', async event => {
     event.preventDefault();
     if (statusSave.disabled || !statusPatient) return;
-    const { id, version, archivedAt } = statusPatient;
+    const { id, version, archivedAt, inactive } = statusPatient;
+    if (statusMode === 'duplicate' && !duplicateTarget) return;
     statusSave.disabled = true;
     statusClose.disabled = true;
     message(statusError);
     try {
-      await request('/api/patients/' + id + (duplicateTarget ? '/duplicates' : '/registration-status'), {
-        method: 'PATCH', body: duplicateTarget ? { version, primaryId: duplicateTarget.id } : { version, archived: !archivedAt },
+      await request('/api/patients/' + id + (statusMode === 'duplicate' ? '/duplicates' : '/registration-status'), {
+        method: 'PATCH',
+        body: statusMode === 'duplicate' ? { version, primaryId: duplicateTarget.id }
+          : statusMode === 'inactive' ? { version, inactive: !inactive } : { version, archived: !archivedAt },
       });
       statusDialog.close();
       await Promise.all([select(id), loadResults()]);

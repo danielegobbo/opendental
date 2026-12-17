@@ -147,6 +147,7 @@ const staticFiles = new Map([
 ]);
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const patientPath = new RegExp('^/api/patients/(' + uuid + ')$');
+const patientPhotoPath = new RegExp('^/api/patients/(' + uuid + ')/photo$');
 const patientStatusPath = new RegExp('^/api/patients/(' + uuid + ')/registration-status$');
 const patientDuplicatesPath = new RegExp('^/api/patients/(' + uuid + ')/duplicates$');
 const patientMergePath = new RegExp('^/api/patients/(' + uuid + ')/merge$');
@@ -1346,6 +1347,14 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         });
         return;
       }
+      if (url.pathname === '/api/patients/options') {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        json(response, 200, {
+          providers: store.availability.providers().map(({ id, name, role, active }) => ({ id, name, role, active })),
+          billingTypes: store.studio.definitions.list('billing-type', { includeInactive: true }),
+        });
+        return;
+      }
       if (url.pathname === '/api/patients') {
         if (method === 'GET') {
           const query = (url.searchParams.get('q') ?? '').trim();
@@ -1355,10 +1364,26 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const extended = url.searchParams.get('include') === 'registration';
           const status = url.searchParams.get('status') ?? 'active';
           const page = Number(url.searchParams.get('page') ?? 1);
-          if (!['active', 'archived', 'deceased', 'all'].includes(status) || !Number.isSafeInteger(page) || page < 1 || page > 10000) {
+          const filters = {};
+          for (const [name, maximum] of Object.entries({
+            firstName: 60, lastName: 60, phone: 40, address: 140, city: 80, postalCode: 20,
+            reference: 32, birthDate: 10, email: 160,
+          })) {
+            const value = (url.searchParams.get(name) ?? '').trim();
+            if (value.length > maximum || /[\u0000-\u001f\u007f]/.test(value)) {
+              throw new HttpError(400, 'Filtri di ricerca non validi.');
+            }
+            filters[name] = value;
+          }
+          const guarantorParam = url.searchParams.get('guarantor');
+          if (guarantorParam !== null && !['0', '1', 'true', 'false'].includes(guarantorParam)) {
+            throw new HttpError(400, 'Filtri di ricerca non validi.');
+          }
+          const guarantor = guarantorParam === '1' || guarantorParam === 'true';
+          if (!['active', 'inactive', 'archived', 'deceased', 'all'].includes(status) || !Number.isSafeInteger(page) || page < 1 || page > 10000) {
             throw new HttpError(400, 'Filtri paziente non validi.');
           }
-          const { patients, hasMore } = store.patientRegistry.search(query, { status, page, extended });
+          const { patients, hasMore } = applyInput(() => store.patientRegistry.search(query, { status, page, extended, filters, guarantor }));
           json(response, 200, { patients, ...(extended && { hasMore }) });
           return;
         }
@@ -2491,6 +2516,39 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      const patientPhotoMatch = patientPhotoPath.exec(url.pathname);
+      if (patientPhotoMatch) {
+        const [, id] = patientPhotoMatch;
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        if (method === 'GET') {
+          const photo = store.patientRegistry.photo(id);
+          if (!photo) throw new HttpError(404, 'Foto del paziente non trovata.');
+          response.writeHead(200, {
+            'Content-Type': photo.mimeType, 'Content-Length': photo.content.length,
+            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+          });
+          response.end(photo.content);
+          return;
+        }
+        if (method === 'PUT' || method === 'POST') {
+          const body = await parseBody(request, 2 * 1024 * 1024);
+          const before = store.patientRegistry.get(id);
+          const patient = applyInput(() => store.patientRegistry.savePhoto(id, registrationVersion(body.version), body, user));
+          response.auditChanges = { photo: [before?.hasPhoto ?? false, patient.hasPhoto] };
+          json(response, 200, { patient });
+          return;
+        }
+        if (method === 'DELETE') {
+          const body = await parseBody(request);
+          const before = store.patientRegistry.get(id);
+          const patient = applyInput(() => store.patientRegistry.removePhoto(id, registrationVersion(body.version), user));
+          if (before?.hasPhoto || patient.hasPhoto) response.auditChanges = { photo: [before?.hasPhoto ?? false, patient.hasPhoto] };
+          json(response, 200, { patient });
+          return;
+        }
+        throw new HttpError(405, 'Metodo non supportato.');
+      }
+
       const lettersMatch = lettersPath.exec(url.pathname);
       if (lettersMatch) {
         const [, id] = lettersMatch;
@@ -2538,9 +2596,19 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
 
       const patientStatusMatch = patientStatusPath.exec(url.pathname);
       if (patientStatusMatch && method === 'PATCH') {
-        const { version, archived } = await parseBody(request);
-        if (typeof archived !== 'boolean') throw new HttpError(400, 'Stato paziente non valido.');
-        const patient = store.patientRegistry.changeStatus(patientStatusMatch[1], registrationVersion(version), archived, user);
+        const body = await parseBody(request);
+        let status;
+        if (Object.hasOwn(body, 'status')) {
+          if (!['active', 'inactive', 'archived'].includes(body.status)) throw new HttpError(400, 'Stato paziente non valido.');
+          status = body.status;
+        } else if (typeof body.archived === 'boolean') {
+          status = body.archived ? 'archived' : 'active';
+        } else if (typeof body.inactive === 'boolean') {
+          status = body.inactive ? 'inactive' : 'active';
+        } else {
+          throw new HttpError(400, 'Stato paziente non valido.');
+        }
+        const patient = store.patientRegistry.setStatus(patientStatusMatch[1], registrationVersion(body.version), status, user);
         json(response, 200, { patient });
         return;
       }

@@ -41,7 +41,20 @@ export function attachPatientStore(db) {
     ) STRICT
   `);
 
-  const columns = 'id, first_name AS firstName, last_name AS lastName, birth_date AS birthDate, phone';
+  // Numero paziente progressivo: le schede esistenti sono numerate in ordine di creazione (rowid).
+  const patientColumns = db.prepare('PRAGMA table_info(patients)').all();
+  if (!patientColumns.some(column => column.name === 'patient_number')) {
+    db.exec('ALTER TABLE patients ADD COLUMN patient_number INTEGER');
+  }
+  const missingNumbers = db.prepare('SELECT rowid FROM patients WHERE patient_number IS NULL ORDER BY rowid').all();
+  if (missingNumbers.length) {
+    let nextNumber = db.prepare('SELECT COALESCE(MAX(patient_number), 0) AS next FROM patients').get().next;
+    const numberRow = db.prepare('UPDATE patients SET patient_number = ? WHERE rowid = ?');
+    for (const row of missingNumbers) numberRow.run(++nextNumber, row.rowid);
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS patients_patient_number ON patients(patient_number)');
+
+  const columns = 'id, patient_number AS patientNumber, first_name AS firstName, last_name AS lastName, birth_date AS birthDate, phone';
   const byId = db.prepare(`SELECT ${columns} FROM patients WHERE id = ?`);
   const byQuery = db.prepare(`
     SELECT ${columns} FROM patients
@@ -51,9 +64,10 @@ export function attachPatientStore(db) {
     ORDER BY patient_fold(last_name), patient_fold(first_name), id
     LIMIT 25
   `);
+  const nextNumber = db.prepare('SELECT COALESCE(MAX(patient_number), 0) + 1 AS value FROM patients');
   const insert = db.prepare(`
-    INSERT INTO patients (id, first_name, last_name, birth_date, phone)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO patients (id, first_name, last_name, birth_date, phone, patient_number)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
   const edit = db.prepare('UPDATE patients SET first_name = ?, last_name = ?, birth_date = ?, phone = ? WHERE id = ?');
 
@@ -76,8 +90,9 @@ export function attachPatientStore(db) {
   function create(data) {
     const { firstName, lastName, birthDate, phone } = validate(data);
     const id = randomUUID();
-    insert.run(id, firstName, lastName, birthDate, phone);
-    return { id, firstName, lastName, birthDate, phone };
+    const patientNumber = nextNumber.get().value;
+    insert.run(id, firstName, lastName, birthDate, phone, patientNumber);
+    return { id, patientNumber, firstName, lastName, birthDate, phone };
   }
 
   function get(id) {
