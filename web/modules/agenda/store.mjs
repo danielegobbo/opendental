@@ -29,6 +29,7 @@ import { attachPatientHouseholds, statementRecipientReader } from '../patients/h
 import { sqliteSessions } from '../auth/session.mjs';
 import { attachAccess } from '../auth/access.mjs';
 import { attachPatientMerge } from '../patients/merge.mjs';
+import { attachPatientClones } from '../patients/clones.mjs';
 import { attachReferrals } from '../patients/referrals.mjs';
 import { attachDiscountPlans } from '../patients/discount-plans.mjs';
 import { attachPatientTools } from '../patients/tools.mjs';
@@ -354,10 +355,12 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const patientRelationships = attachPatientRelationships(db, { write, registry: patientRegistry });
   const patientAlerts = attachPatientAlerts(db);
   const carriers = attachCarriers(db);
-  const patientHouseholds = attachPatientHouseholds(db, { write, registry: patientRegistry });
+  const patientHouseholds = attachPatientHouseholds(db, { write, registry: patientRegistry, relationships: patientRelationships });
 
   // Acquire the write lock before reading versions or checking reservations.
+  // Dentro una transazione già aperta l'operazione vi partecipa: un errore annulla tutta la transazione esterna.
   function write(operation) {
+    if (db.isTransaction) return operation();
     db.exec('BEGIN IMMEDIATE');
     try {
       const result = operation();
@@ -699,6 +702,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   // Invii e piani sconto prima dell'unione: le loro righe seguono la scheda unita.
   const referrals = attachReferrals(db, { write, registry: patientRegistry });
   const discountPlans = attachDiscountPlans(db, { write, registry: patientRegistry, today: () => studioDate(studio.settings.get().timeZone) });
+  const patientClones = attachPatientClones(db, { write, registry: patientRegistry });
   const patientMerge = attachPatientMerge(db, { write, registry: patientRegistry, clinical, households: patientHouseholds });
   // Dopo l'unione: l'eliminazione controlla ogni tabella che cita il paziente.
   const patientTools = attachPatientTools(db, { write, registry: patientRegistry, zonedMinute,
@@ -718,7 +722,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     return recalls.get(patientId).recalls.map(recall => ({ ...recall,
       ...(visits.has(recall.id) && { appointmentStartMinute: visits.get(recall.id) }) }));
   };
-  return { studio, appointmentRules, tasks, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, referrals, discountPlans, patientTools, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production,
+  return { studio, appointmentRules, tasks, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, patientClones, referrals, discountPlans, patientTools, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production,
     requestConfirmation: (appointmentId, patientId) => write(() => {
       clearPatientRequests.run(patientId);
       insertConfirmationRequest.run(appointmentId, new Date().toISOString());

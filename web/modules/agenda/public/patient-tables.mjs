@@ -11,7 +11,7 @@ export const summaryFieldLabels = {
   secondaryProviderId: 'Operatore secondario', preferredLanguage: 'Lingua di contatto',
   preferredContactChannel: 'Canale di contatto preferito', preferredConfirmationChannel: 'Canale preferito per le conferme',
   preferredRecallChannel: 'Canale preferito per i richiami', referralSource: 'Fonte di invio', feeScheduleId: 'Listino',
-  consents: 'Consensi',
+  consents: 'Consensi', guardians: 'Tutori',
 };
 
 function element(tag, text, className) {

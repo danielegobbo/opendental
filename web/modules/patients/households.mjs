@@ -4,6 +4,19 @@ import { PatientError } from './registry.mjs';
 
 const isDate = value => typeof value === 'string' && /^20\d\d-\d\d-\d\d$/.test(value)
   && new Date(Date.parse(value + 'T00:00:00Z') || 0).toISOString().slice(0, 10) === value;
+// Posizione nel nucleo (PatientPosition del desktop): vuota se non indicata.
+export const householdPositions = ['', 'single', 'married', 'child', 'widowed', 'divorced'];
+// Campi che «Uguale per tutta la famiglia» copia dalla scheda corrente agli altri membri.
+export const sharedFieldGroups = {
+  address: ['address', 'address2', 'city', 'province', 'postalCode', 'country'],
+  phoneHome: ['phoneHome'],
+  billing: ['billingTypeId', 'feeScheduleId'],
+  providers: ['primaryProviderId', 'secondaryProviderId'],
+  language: ['preferredLanguage'],
+};
+// Dati della scheda corrente proposti a un familiare nuovo.
+const inheritedFields = ['lastName', 'address', 'address2', 'city', 'province', 'postalCode', 'country', 'phoneHome',
+  'billingTypeId', 'feeScheduleId', 'primaryProviderId', 'secondaryProviderId', 'preferredLanguage'];
 const addDays = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 86_400_000).toISOString().slice(0, 10);
 const personFields = `p.id, p.first_name AS firstName, p.last_name AS lastName,
   COALESCE(r.address, '') AS address, COALESCE(r.postal_code, '') AS postalCode, COALESCE(r.city, '') AS city,
@@ -80,7 +93,7 @@ export function statementRecipientReader(db) {
   };
 }
 
-export function attachPatientHouseholds(db, { write, registry }) {
+export function attachPatientHouseholds(db, { write, registry, relationships }) {
   const clock = studioClock(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS patient_households (
@@ -118,16 +131,51 @@ export function attachPatientHouseholds(db, { write, registry }) {
     CREATE INDEX IF NOT EXISTS patient_household_history_household ON patient_household_history(household_id, occurred_at);
     CREATE INDEX IF NOT EXISTS patient_household_history_patient ON patient_household_history(patient_id, occurred_at);
   `);
+  // Super famiglia (SuperFamily del desktop): più nuclei con un nucleo capofila; «billing» include il nucleo
+  // nell'estratto conto della super famiglia intestato al garante del capofila.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS patient_super_families (
+      id TEXT PRIMARY KEY NOT NULL,
+      head_household_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS patient_super_family_households (
+      household_id TEXT PRIMARY KEY NOT NULL REFERENCES patient_households(id) ON DELETE CASCADE,
+      super_family_id TEXT NOT NULL REFERENCES patient_super_families(id) ON DELETE CASCADE,
+      billing INTEGER NOT NULL DEFAULT 0 CHECK (billing IN (0, 1))
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS patient_super_family_households_group ON patient_super_family_households(super_family_id);
+  `);
+  if (!db.prepare('PRAGMA table_info(patient_household_members)').all().some(column => column.name === 'position')) {
+    db.exec("ALTER TABLE patient_household_members ADD COLUMN position TEXT NOT NULL DEFAULT ''");
+  }
+  const hasRecalls = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'patient_recalls'").get());
   const membership = db.prepare(`SELECT h.id, h.contact_id AS contactId, h.version FROM patient_households h
     JOIN patient_household_members m ON m.household_id = h.id WHERE m.patient_id = ?`);
+  // Elenco dei membri come la griglia Family Members: posizione, sesso, stato, età (dalla nascita) e prossimo richiamo.
   const members = db.prepare(`SELECT p.id, p.first_name AS firstName, p.last_name AS lastName,
-    p.birth_date AS birthDate, r.archived_at AS archivedAt
+    p.birth_date AS birthDate, r.archived_at AS archivedAt, m.position, COALESCE(r.sex, '') AS sex,
+    COALESCE(r.inactive, 0) AS inactive, COALESCE(r.deceased_on, '') AS deceasedOn,
+    ${hasRecalls ? `(SELECT MIN(due_date) FROM patient_recalls c WHERE c.patient_id = p.id AND c.status = 'pending')` : 'NULL'} AS nextRecall
     FROM patient_household_members m JOIN patients p ON p.id = m.patient_id
     LEFT JOIN patient_registration r ON r.patient_id = p.id WHERE m.household_id = ?
     ORDER BY p.last_name COLLATE NOCASE, p.first_name COLLATE NOCASE, p.id`);
   const create = db.prepare('INSERT INTO patient_households (id, contact_id) VALUES (?, ?)');
   const join = db.prepare('INSERT INTO patient_household_members (patient_id, household_id) VALUES (?, ?)');
   const leave = db.prepare('DELETE FROM patient_household_members WHERE patient_id = ?');
+  const setPosition = db.prepare('UPDATE patient_household_members SET position = ? WHERE patient_id = ?');
+  const superOf = db.prepare(`SELECT f.id, f.head_household_id AS headHouseholdId, f.version, s.billing
+    FROM patient_super_family_households s JOIN patient_super_families f ON f.id = s.super_family_id WHERE s.household_id = ?`);
+  const superHouseholds = db.prepare(`SELECT s.household_id AS householdId, s.billing, h.contact_id AS contactId
+    FROM patient_super_family_households s JOIN patient_households h ON h.id = s.household_id WHERE s.super_family_id = ?`);
+  const superCreate = db.prepare('INSERT INTO patient_super_families (id, head_household_id, created_at) VALUES (?, ?, ?)');
+  const superJoin = db.prepare('INSERT INTO patient_super_family_households (household_id, super_family_id, billing) VALUES (?, ?, ?)');
+  const superLeave = db.prepare('DELETE FROM patient_super_family_households WHERE household_id = ?');
+  const superDisband = db.prepare('DELETE FROM patient_super_families WHERE id = ?');
+  const superTouch = db.prepare('UPDATE patient_super_families SET version = version + 1 WHERE id = ?');
+  const superHead = db.prepare('UPDATE patient_super_families SET head_household_id = ?, version = version + 1 WHERE id = ?');
+  const superBilling = db.prepare('UPDATE patient_super_family_households SET billing = ? WHERE household_id = ?');
   const dissolve = db.prepare('DELETE FROM patient_households WHERE id = ?');
   const touch = db.prepare('UPDATE patient_households SET version = version + 1 WHERE id = ?');
   const setContact = db.prepare('UPDATE patient_households SET contact_id = ?, version = version + 1 WHERE id = ?');
@@ -166,7 +214,10 @@ export function attachPatientHouseholds(db, { write, registry }) {
     const guarantors = guarantorList(household.id, today);
     const scheduled = guarantors.filter(row => row.status === 'scheduled').at(-1);
     return {
-      ...household, members: members.all(household.id),
+      ...household, members: members.all(household.id).map(({ inactive, deceasedOn, nextRecall, ...member }) => ({
+        ...member, status: member.archivedAt ? 'archived' : deceasedOn ? 'deceased' : inactive ? 'inactive' : 'active',
+        ...(nextRecall && { nextRecall }),
+      })),
       guarantor: current && { id: current.id, firstName: current.firstName, lastName: current.lastName,
         explicit: current.explicit, validFrom: current.validFrom },
       ...(scheduled && { scheduledGuarantor: { id: scheduled.patientId, firstName: scheduled.firstName, lastName: scheduled.lastName,
@@ -203,10 +254,42 @@ export function attachPatientHouseholds(db, { write, registry }) {
     history(household.id, memberId, action, detail, actor);
     if (household.members.length === 1) {
       supersedeFrom.run(new Date().toISOString(), household.id, clock.today());
+      leaveSuperFamily(household.id, memberId, actor);
       dissolve.run(household.id);
       history(household.id, memberId, 'dissolved', '', actor);
     } else touch.run(household.id);
   }
+  // Un nucleo esce dalla super famiglia: se era il capofila subentra il primo rimasto; con un solo nucleo la super famiglia si scioglie.
+  function leaveSuperFamily(householdId, patientId, actor) {
+    const group = superOf.get(householdId);
+    if (!group) return;
+    superLeave.run(householdId);
+    const remaining = superHouseholds.all(group.id);
+    if (remaining.length < 2) {
+      for (const row of remaining) registry.event(row.contactId, 'super-family-disbanded', [], actor);
+      superDisband.run(group.id);
+    } else if (group.headHouseholdId === householdId) {
+      superHead.run(remaining[0].householdId, group.id);
+    } else superTouch.run(group.id);
+    registry.event(patientId, 'super-family-left', [], actor);
+  }
+
+  function superFamily(patientId) {
+    const home = membership.get(patientId);
+    const group = home && superOf.get(home.id);
+    if (!group) return null;
+    const today = clock.today();
+    const families = superHouseholds.all(group.id).map(row => {
+      const guarantor = guarantorAt(row.contactId, today);
+      return {
+        householdId: row.householdId, contactId: row.contactId, billing: Boolean(row.billing), head: row.householdId === group.headHouseholdId,
+        guarantor: guarantor && { id: guarantor.id, firstName: guarantor.firstName, lastName: guarantor.lastName },
+        members: members.all(row.householdId).map(({ id, firstName, lastName, archivedAt }) => ({ id, firstName, lastName, archived: Boolean(archivedAt) })),
+      };
+    }).sort((a, b) => Number(b.head) - Number(a.head) || (a.guarantor?.lastName ?? '').localeCompare(b.guarantor?.lastName ?? ''));
+    return { id: group.id, version: group.version, headHouseholdId: group.headHouseholdId, families };
+  }
+
   function requireCanLeave(household, memberId) {
     if (household.members.length === 1) return;
     if (household.contactId === memberId) throw new PatientError(409, 'Assegna un altro referente prima di rimuovere questa persona.');
@@ -244,7 +327,7 @@ export function attachPatientHouseholds(db, { write, registry }) {
         return get(patientId);
       });
     },
-    change(patientId, { action, version, memberId, validFrom, note, targetId }, actor) {
+    change(patientId, { action, version, memberId, validFrom, note, targetId, position }, actor) {
       return write(() => {
         const household = get(patientId);
         if (!household) throw new PatientError(404, 'Nucleo familiare non trovato.');
@@ -310,12 +393,162 @@ export function attachPatientHouseholds(db, { write, registry }) {
             registry.event(memberId, 'household-moved', [], actor);
             if (memberId !== patientId) registry.event(patientId, 'household-updated', [], actor);
             return get(patientId);
+          } else if (action === 'position') {
+            if (!householdPositions.includes(position)) throw new PatientError(400, 'Scegli una posizione nel nucleo valida.');
+            setPosition.run(position, memberId);
+            touch.run(household.id);
+            registry.event(memberId, 'household-updated', [], actor);
           } else {
             throw new PatientError(400, 'Scegli un’azione e un membro del nucleo validi.');
           }
         }
-        if (memberId !== patientId && !['contact', 'guarantor'].includes(action)) registry.event(patientId, 'household-updated', [], actor);
+        if (memberId !== patientId && !['contact', 'guarantor', 'position'].includes(action)) registry.event(patientId, 'household-updated', [], actor);
         return get(patientId);
+      });
+    },
+    superFamily,
+    // Super famiglia: add (il nucleo di targetId entra in quella della scheda, creata se manca), remove (esce il nucleo
+    // di targetId), billing (inclusione nell'estratto conto), disband (scioglie). La versione è quella della super famiglia.
+    changeSuperFamily(patientId, { action, version, targetId, billing }, actor) {
+      return write(() => {
+        const home = membership.get(patientId);
+        if (!home) throw new PatientError(409, 'Crea prima il nucleo familiare del paziente.');
+        let group = superFamily(patientId);
+        if (group && group.version !== version) throw new PatientError(409, 'La super famiglia è cambiata. Ricarica e riprova.');
+        const target = targetId === undefined || targetId === null ? null : membership.get(targetId);
+        if (action === 'add') {
+          if (!target) throw new PatientError(400, 'Scegli un paziente che appartiene a un nucleo familiare.');
+          if (target.id === home.id) throw new PatientError(409, 'Il nucleo appartiene già a questa super famiglia.');
+          if (superOf.get(target.id)) throw new PatientError(409, 'Il nucleo scelto appartiene già a una super famiglia.');
+          if (!group) {
+            const id = randomUUID();
+            superCreate.run(id, home.id, new Date().toISOString());
+            superJoin.run(home.id, id, 0);
+            registry.event(home.contactId, 'super-family-joined', [], actor);
+            group = { id };
+          } else superTouch.run(group.id);
+          superJoin.run(target.id, group.id, 0);
+          registry.event(target.contactId, 'super-family-joined', [], actor);
+        } else {
+          if (!group) throw new PatientError(404, 'Il paziente non appartiene a una super famiglia.');
+          if (action === 'disband') {
+            for (const family of group.families) registry.event(family.contactId, 'super-family-disbanded', [], actor);
+            superDisband.run(group.id);
+            return null;
+          }
+          const chosen = target ?? home;
+          if (!group.families.some(family => family.householdId === chosen.id)) {
+            throw new PatientError(404, 'Il nucleo non appartiene a questa super famiglia.');
+          }
+          if (action === 'remove') {
+            leaveSuperFamily(chosen.id, chosen.contactId, actor);
+          } else if (action === 'billing') {
+            if (typeof billing !== 'boolean') throw new PatientError(400, 'Indica se il nucleo è incluso nell’estratto conto.');
+            superBilling.run(Number(billing), chosen.id);
+            superTouch.run(group.id);
+          } else if (action === 'head') {
+            superHead.run(chosen.id, group.id);
+          } else {
+            throw new PatientError(400, 'Scegli un’azione valida per la super famiglia.');
+          }
+        }
+        return superFamily(patientId);
+      });
+    },
+    // Aggiungi familiari (Add Family / Add Many): schede nuove con cognome, indirizzo e dati amministrativi della scheda
+    // corrente, nel suo nucleo (creato se manca). Tutto in una transazione.
+    addMembers(patientId, { version, members: people }, actor) {
+      return write(() => {
+        const base = registry.get(patientId);
+        if (!base || base.archivedAt) throw new PatientError(400, 'Seleziona un paziente attivo.');
+        if (!Array.isArray(people) || !people.length || people.length > 10) {
+          throw new PatientError(400, 'Indica da uno a dieci familiari da aggiungere.');
+        }
+        let household = membership.get(patientId);
+        if (household && household.version !== version) throw new PatientError(409, 'Il nucleo familiare è cambiato. Ricarica e riprova.');
+        if (!household) {
+          const id = randomUUID();
+          create.run(id, patientId);
+          join.run(patientId, id);
+          history(id, patientId, 'created', '', actor);
+          registry.event(patientId, 'household-created', [], actor);
+          household = membership.get(patientId);
+        }
+        const family = new Set(members.all(household.id).map(member => member.id));
+        for (const person of people) {
+          if (!person || typeof person !== 'object') throw new PatientError(400, 'Dati del familiare non validi.');
+          const position = person.position ?? '';
+          if (!householdPositions.includes(position)) throw new PatientError(400, 'Scegli una posizione nel nucleo valida.');
+          const inherited = Object.fromEntries(inheritedFields.map(key => [key, base[key] ?? '']));
+          const created = registry.register({
+            ...inherited, firstName: person.firstName, lastName: person.lastName?.trim() || base.lastName,
+            birthDate: person.birthDate ?? '', sex: person.sex ?? '',
+            // I familiari condividono cognome, indirizzo e telefono di casa: non sono possibili duplicati tra loro.
+            duplicateIds: [...family],
+          }, actor);
+          join.run(created.id, household.id);
+          setPosition.run(position, created.id);
+          family.add(created.id);
+          history(household.id, created.id, 'joined', '', actor);
+          registry.event(created.id, 'household-joined', [], actor);
+        }
+        touch.run(household.id);
+        registry.event(patientId, 'household-updated', [], actor);
+        return get(patientId);
+      });
+    },
+    // «Uguale per tutta la famiglia»: copia i gruppi di campi scelti dalla scheda corrente agli altri membri attivi.
+    share(patientId, { version, groups }, actor) {
+      return write(() => {
+        const household = get(patientId);
+        if (!household) throw new PatientError(404, 'Nucleo familiare non trovato.');
+        if (household.version !== version) throw new PatientError(409, 'Il nucleo familiare è cambiato. Ricarica e riprova.');
+        if (!Array.isArray(groups) || !groups.length || groups.some(group => !Object.hasOwn(sharedFieldGroups, group))) {
+          throw new PatientError(400, 'Scegli i dati da rendere uguali per tutta la famiglia.');
+        }
+        const source = registry.get(patientId);
+        const keys = [...new Set(groups.flatMap(group => sharedFieldGroups[group]))];
+        const patch = Object.fromEntries(keys.map(key => [key, source[key] ?? '']));
+        const ids = household.members.map(member => member.id);
+        const updated = [];
+        for (const member of household.members) {
+          if (member.id === patientId || member.status === 'archived') continue;
+          const current = registry.get(member.id);
+          if (keys.every(key => (current[key] ?? '') === patch[key])) continue;
+          registry.update(member.id, current.version, { ...patch, duplicateIds: ids }, actor);
+          updated.push(member.id);
+        }
+        touch.run(household.id);
+        return { household: get(patientId), updated };
+      });
+    },
+    // Tutori predefiniti (SetDefaultRelationships): ogni figlio riceve come tutori l'adulto maschio e la femmina più anziani.
+    setDefaultGuardians(patientId, { version }, actor) {
+      return write(() => {
+        const household = get(patientId);
+        if (!household) throw new PatientError(404, 'Nucleo familiare non trovato.');
+        if (household.version !== version) throw new PatientError(409, 'Il nucleo familiare è cambiato. Ricarica e riprova.');
+        const active = household.members.filter(member => member.status !== 'archived');
+        const children = active.filter(member => member.position === 'child');
+        const adults = active.filter(member => member.position !== 'child');
+        if (!children.length) throw new PatientError(409, 'Nessun figlio nel nucleo: indica la posizione «Figlio» dei membri.');
+        if (!adults.length) throw new PatientError(409, 'Nessun adulto nel nucleo: i tutori non cambiano.');
+        // Il più anziano: data di nascita minore; senza data conta come il più giovane.
+        const eldest = sex => adults.filter(member => member.sex === sex)
+          .sort((a, b) => (a.birthDate || '9999') < (b.birthDate || '9999') ? -1 : 1)[0];
+        const father = eldest('male');
+        const mother = eldest('female');
+        if (!father && !mother) throw new PatientError(409, 'Nessun adulto di sesso maschile o femminile: i tutori non cambiano.');
+        const added = [];
+        for (const child of children) {
+          for (const [guardian, degree] of [[father, 'father'], [mother, 'mother']]) {
+            if (!guardian) continue;
+            const result = relationships.setGuardianWithin(child.id, guardian.id, degree, actor);
+            if (result) added.push(result);
+          }
+        }
+        touch.run(household.id);
+        return { household: get(patientId), added: added.length };
       });
     },
   };

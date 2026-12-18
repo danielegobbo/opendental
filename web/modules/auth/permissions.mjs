@@ -81,7 +81,7 @@ const resourceRules = [
   [/^\/api\/patients\/status-tool$/, 'patients'],
   [/^\/api\/patients\/options$/, 'patients'],
   [new RegExp('^/api/patients(?:/' + id + ')?$'), 'patients'],
-  [new RegExp(patient + '/(?:registration-status|duplicates|photo|household|relationships(?:/' + id + ')?|alerts(?:/' + id + ')?|referrals(?:/' + id + '(?:/slip)?)?|discount-plans(?:/' + id + ')?)$'), 'patients'],
+  [new RegExp(patient + '/(?:registration-status|duplicates|photo|(?:household(?:/(?:members|share|guardians))?|super-family|clones(?:/(?:sync|' + id + '))?)|relationships(?:/' + id + ')?|alerts(?:/' + id + ')?|referrals(?:/' + id + '(?:/slip)?)?|discount-plans(?:/' + id + ')?)$'), 'patients'],
   [new RegExp('^/api/agenda(?:/' + id + ')?$'), 'agenda'],
   [/^\/api\/agenda\/insurance-verification$/, 'insurance'],
   [new RegExp('^/api/agenda/(?:unscheduled|' + id + '/(?:reschedule|unscheduled-close))$'), 'agenda'],

@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { PatientError } from './registry.mjs';
 
 const kinds = ['family', 'guardian', 'emergency'];
+// Grado di parentela o ruolo (GuardianRelationship del desktop), facoltativo.
+export const relationshipDegrees = ['', 'father', 'mother', 'stepfather', 'stepmother', 'grandfather', 'grandmother', 'grandparent',
+  'parent', 'guardian', 'caregiver', 'sitter', 'sibling', 'child', 'spouse', 'other'];
 
 export function attachPatientRelationships(db, { write, registry }) {
   db.exec(`
@@ -20,8 +23,11 @@ export function attachPatientRelationships(db, { write, registry }) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS patient_relationships_related ON patient_relationships(related_id);
   `);
+  if (!db.prepare('PRAGMA table_info(patient_relationships)').all().some(column => column.name === 'degree')) {
+    db.exec("ALTER TABLE patient_relationships ADD COLUMN degree TEXT NOT NULL DEFAULT ''");
+  }
   const all = db.prepare(`
-    SELECT r.id, r.kind, r.version,
+    SELECT r.id, r.kind, r.version, r.degree,
       CASE WHEN r.source_id = ? THEN r.related_id ELSE r.source_id END AS patientId,
       CASE WHEN r.source_id = ? THEN 'outgoing' ELSE 'incoming' END AS direction,
       COALESCE(p.first_name || ' ' || p.last_name, r.name) AS name,
@@ -35,9 +41,11 @@ export function attachPatientRelationships(db, { write, registry }) {
   `);
   const byId = db.prepare(`SELECT source_id AS sourceId, related_id AS relatedId, kind, version
     FROM patient_relationships WHERE id = ? AND (source_id = ? OR related_id = ?)`);
-  const insert = db.prepare(`INSERT INTO patient_relationships (id, source_id, related_id, kind, name, phone, email)
-    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_id, related_id, kind) DO NOTHING`);
-  const edit = db.prepare(`UPDATE patient_relationships SET kind = ?, name = ?, phone = ?, email = ?, version = version + 1 WHERE id = ?`);
+  const insert = db.prepare(`INSERT INTO patient_relationships (id, source_id, related_id, kind, name, phone, email, degree)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_id, related_id, kind) DO NOTHING`);
+  const edit = db.prepare(`UPDATE patient_relationships SET kind = ?, name = ?, phone = ?, email = ?, degree = ?, version = version + 1 WHERE id = ?`);
+  const editDegree = db.prepare('UPDATE patient_relationships SET degree = ?, version = version + 1 WHERE id = ?');
+  const guardianLink = db.prepare(`SELECT id, degree FROM patient_relationships WHERE source_id = ? AND related_id = ? AND kind = 'guardian'`);
   const remove = db.prepare('DELETE FROM patient_relationships WHERE id = ?');
   const contactDuplicate = db.prepare(`SELECT id FROM patient_relationships
     WHERE source_id = ? AND related_id IS NULL AND kind = ? AND registry_fold(name) = registry_fold(?) AND id <> ?`);
@@ -49,6 +57,12 @@ export function attachPatientRelationships(db, { write, registry }) {
       WHERE r.kind = 'guardian' AND r.related_id IS NOT NULL
     ) SELECT id FROM guardians WHERE id = ?
   `);
+
+  function readDegree(value) {
+    const degree = value ?? '';
+    if (!relationshipDegrees.includes(degree)) throw new PatientError(400, 'Scegli un grado di parentela valido.');
+    return degree;
+  }
 
   function list(id) {
     return all.all(id, id, id, id, id);
@@ -105,7 +119,7 @@ export function attachPatientRelationships(db, { write, registry }) {
           if (kind === 'family' && source > target) [source, target] = [target, source];
         }
         const id = randomUUID();
-        if (!insert.run(id, source, target, kind, details.name, details.phone, details.email).changes) {
+        if (!insert.run(id, source, target, kind, details.name, details.phone, details.email, readDegree(body.degree)).changes) {
           throw new PatientError(409, 'Il collegamento esiste già.');
         }
         record(source, target, 'relationship-added', actor);
@@ -115,13 +129,43 @@ export function attachPatientRelationships(db, { write, registry }) {
     update(patientId, id, version, body, actor) {
       return write(() => {
         const current = find(patientId, id, version);
-        if (current.relatedId) throw new PatientError(400, 'Modifica i recapiti nella scheda della persona collegata.');
+        const degree = readDegree(body.degree);
+        // Con un paziente collegato si cambia solo il grado: i recapiti si modificano nella sua scheda.
+        if (current.relatedId) {
+          if (body.kind !== undefined && body.kind !== current.kind) throw new PatientError(400, 'Modifica i recapiti nella scheda della persona collegata.');
+          editDegree.run(degree, id);
+          record(patientId, null, 'relationship-updated', actor);
+          return list(patientId).find(item => item.id === id);
+        }
         if (!kinds.includes(body.kind)) throw new PatientError(400, 'Seleziona un tipo di collegamento valido.');
         const { name, phone, email } = contact(patientId, body, id);
-        edit.run(body.kind, name, phone, email, id);
+        edit.run(body.kind, name, phone, email, degree, id);
         record(patientId, null, 'relationship-updated', actor);
         return list(patientId).find(item => item.id === id);
       });
+    },
+    // Tutore predefinito del nucleo: crea il collegamento o ne aggiorna il grado; null se era già così.
+    setGuardianWithin(childId, guardianId, degree, actor) {
+      return write(() => {
+        if (childId === guardianId) return null;
+        const existing = guardianLink.get(childId, guardianId);
+        if (existing) {
+          if (existing.degree === degree) return null;
+          editDegree.run(readDegree(degree), existing.id);
+          record(childId, null, 'relationship-updated', actor);
+          return existing.id;
+        }
+        if (guardianCycle.get(guardianId, childId)) return null;
+        const id = randomUUID();
+        insert.run(id, childId, guardianId, 'guardian', '', '', '', readDegree(degree));
+        record(childId, guardianId, 'relationship-added', actor);
+        return id;
+      });
+    },
+    // Tutori del paziente con il grado, per la sintesi della scheda e la finestra dell'appuntamento.
+    guardiansOf(patientId) {
+      return list(patientId).filter(item => item.kind === 'guardian' && item.direction === 'outgoing')
+        .map(({ patientId: id, name, degree }) => ({ id, name, degree }));
     },
     remove(patientId, id, version, actor) {
       return write(() => {

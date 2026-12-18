@@ -4,6 +4,7 @@ import { PatientError } from './registry.mjs';
 const handled = new Set([
   'patient_registration', 'patient_registration_events', 'patient_photos', 'clinical_profiles', 'clinical_profile_revisions',
   'clinical_teeth', 'patient_household_members', 'patient_households', 'patient_household_history', 'patient_relationships',
+  'patient_clones',
 ]);
 // Campi anagrafici (e il listino del paziente) copiati dalla scheda unita solo se vuoti nella destinazione.
 const contactFields = ['phone', 'phoneHome', 'phoneWork', 'birthDate', 'sex', 'email', 'additionalEmail1', 'additionalEmail2',
@@ -82,6 +83,7 @@ export function attachPatientMerge(db, { write, registry, clinical, households }
   const photoMove = db.prepare('UPDATE patient_photos SET patient_id = ? WHERE patient_id = ?');
   const photoDrop = db.prepare('DELETE FROM patient_photos WHERE patient_id = ?');
   // Un solo piano sconto per giorno: periodi sovrapposti tra le due schede vanno risolti prima.
+  const cloneLink = hasTable('patient_clones') && db.prepare('SELECT 1 FROM patient_clones WHERE clone_id = ? OR master_id = ? LIMIT 1');
   const discountOverlap = hasTable('patient_discount_plans') && db.prepare(`SELECT 1 FROM patient_discount_plans a
     JOIN patient_discount_plans b ON b.patient_id = ? AND a.start_date <= COALESCE(b.end_date, '9999-12-31')
       AND COALESCE(a.end_date, '9999-12-31') >= b.start_date
@@ -121,6 +123,9 @@ export function attachPatientMerge(db, { write, registry, clinical, households }
       if (merged.medicalHistory.length > 1500 || merged.allergies.length > 1000) {
         issues.push('Anamnesi e allergie unite superano la lunghezza massima: riassumi prima una delle due schede.');
       }
+    }
+    if (cloneLink && (cloneLink.get(source.id, source.id) || cloneLink.get(target.id, target.id))) {
+      issues.push('Una delle due schede è collegata a un clone: interrompi prima il collegamento.');
     }
     if (discountOverlap && discountOverlap.get(target.id, source.id)) {
       issues.push('Le due schede hanno piani sconto nello stesso periodo: rimuovine uno prima dell’unione.');
