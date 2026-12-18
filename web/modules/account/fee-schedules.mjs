@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readRows } from './procedure-import.mjs';
+import { studioClock } from '../studio/clock.mjs';
 
 // Listini (Fee Schedules di Open Dental). Il listino dello studio è quello delle Prestazioni (account_procedure_prices)
 // e resta il predefinito; gli altri listini hanno prezzi propri per prestazione. Una prestazione senza prezzo
@@ -254,15 +255,34 @@ export function attachFeeSchedules(db, { write, catalog }) {
     return apply ? write(run) : run();
   }
 
-  // Prezzo di una prestazione per il paziente e l'operatore: listino del paziente, poi dell'operatore, poi dello studio.
-  function resolve(code, { patientId = null, providerId = null } = {}) {
+  // Piano sconto attivo del paziente alla data (Discount Plan): percentuale sul prezzo oppure prezzi di un listino dedicato.
+  const clock = studioClock(db);
+  let discountQuery;
+  function discountOf(patientId, date) {
+    discountQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'patient_discount_plans'").get()
+      ? db.prepare(`SELECT d.id, d.name, d.kind, d.percent, d.fee_schedule_id AS feeScheduleId FROM patient_discount_plans a
+        JOIN discount_plans d ON d.id = a.plan_id
+        WHERE a.patient_id = $patient AND d.active = 1 AND a.start_date <= $date AND (a.end_date IS NULL OR a.end_date >= $date)
+        ORDER BY a.start_date DESC LIMIT 1`) : false;
+    return patientId && discountQuery ? discountQuery.get({ patient: patientId, date: date ?? clock.today() }) : undefined;
+  }
+
+  // Prezzo di una prestazione per il paziente e l'operatore: listino del paziente, poi dell'operatore, poi dello studio;
+  // il piano sconto in vigore alla data (oggi se non indicata) si applica sul prezzo risultante.
+  function resolve(code, { patientId = null, providerId = null, date = null } = {}) {
     const procedure = catalog.get(code);
     if (!procedure) return undefined;
     const schedule = assigned(patientId, providerId);
     const own = schedule.id === studioScheduleId ? undefined : priceOf.get(schedule.id, code)?.priceCents;
+    const listed = own ?? procedure.priceCents;
+    const discount = discountOf(patientId, date);
+    let priceCents = listed;
+    if (discount?.kind === 'percent') priceCents = Math.round(listed * (100 - discount.percent) / 100);
+    else if (discount) priceCents = priceOf.get(discount.feeScheduleId, code)?.priceCents ?? listed;
     return {
-      ...procedure, priceCents: own ?? procedure.priceCents,
+      ...procedure, priceCents,
       feeScheduleId: schedule.id, feeScheduleName: schedule.name, feeScheduleSource: schedule.source, inherited: own === undefined && schedule.id !== studioScheduleId,
+      ...(discount && priceCents !== listed && { listPriceCents: listed, discountPlanId: discount.id, discountPlanName: discount.name }),
     };
   }
 
@@ -277,7 +297,8 @@ export function attachFeeSchedules(db, { write, catalog }) {
     detail, save, setPrices, adjust, importCsv, resolve,
     applies: (patientId, providerId) => {
       const { id, name, source } = assigned(patientId, providerId);
-      return { id, name, source };
+      const discount = discountOf(patientId);
+      return { id, name, source, ...(discount && { discountPlan: { id: discount.id, name: discount.name } }) };
     },
   };
 }

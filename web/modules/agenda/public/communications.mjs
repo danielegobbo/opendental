@@ -11,7 +11,7 @@ const actionLabels = {
 };
 const errorLabels = {
   network: 'gateway non raggiungibile', timeout: 'il gateway non ha risposto in tempo', lease: 'invio interrotto',
-  'sender-missing': 'manca l’e-mail dello studio', consent: 'consenso negato', deceased: 'paziente deceduto', staff: 'annullato dallo staff', address: 'recapito cambiato in anagrafica',
+  'sender-missing': 'manca l’e-mail dello studio', consent: 'consenso negato', 'opt-out': 'categoria rifiutata dal paziente', deceased: 'paziente deceduto', staff: 'annullato dallo staff', address: 'recapito cambiato in anagrafica',
 };
 const when = value => zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(value);
 

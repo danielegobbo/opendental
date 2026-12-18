@@ -12,6 +12,12 @@ export function fieldText(field) {
   return String(field.value);
 }
 
+// Riga «Campi aggiuntivi» per Contabilità e Piano di cura: nome e valore dei campi compilati per quel luogo.
+export function fieldsLine(fields = []) {
+  const parts = fields.map(field => field.name + ': ' + fieldText(field)).filter(Boolean);
+  return parts.length ? t('Campi aggiuntivi: {0}', parts.join(' · ')) : '';
+}
+
 // Campi aggiuntivi nella scheda del paziente (PatFields): elenco dei valori e modifica secondo il tipo.
 export function mountPatientFields({ request, canWrite }) {
   const box = document.createElement('details');

@@ -19,6 +19,10 @@ export function planCampaign(entries, patientFor, { today, channel = 'sms', minD
       skipped.push({ ...base, reason: 'deceased' });
       continue;
     }
+    if ((patient.messageOptOuts ?? '').split(',').includes('recall')) {
+      skipped.push({ ...base, reason: 'opted-out' });
+      continue;
+    }
     if (preferred && !automatic.has(preferred)) {
       skipped.push({ ...base, reason: 'preferred-manual', channel: preferred });
       continue;

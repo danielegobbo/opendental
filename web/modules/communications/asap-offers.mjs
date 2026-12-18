@@ -16,7 +16,10 @@ function effectiveStatus(offer, now) {
 
 // SMS se c'è un cellulare internazionale con consenso non negato, altrimenti e-mail con consenso.
 function contactFor(patient) {
-  if (!patient || patient.archivedAt || patient.deceasedOn) return { channel: null, address: null };
+  // Chi ha rifiutato link di prenotazione e posti liberi non riceve offerte.
+  if (!patient || patient.archivedAt || patient.deceasedOn || (patient.messageOptOuts ?? '').split(',').includes('booking')) {
+    return { channel: null, address: null };
+  }
   if (patient.consentSms !== 'no') {
     const sms = normalizeAddress('sms', patient.phone);
     if (sms) return { channel: 'sms', address: sms };

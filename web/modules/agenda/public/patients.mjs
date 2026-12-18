@@ -31,7 +31,8 @@ const fieldLabels = {
   consentMarketing: 'Comunicazioni promozionali', deceasedOn: 'Data del decesso', deceasedTime: 'Ora del decesso',
   firstVisit: 'Data della prima visita', arriveEarlyMinutes: 'Arrivo anticipato',
   billingTypeId: 'Tipo di fatturazione', primaryProviderId: 'Operatore primario', secondaryProviderId: 'Operatore secondario',
-  feeScheduleId: 'Listino', photo: 'Foto del paziente',
+  feeScheduleId: 'Listino', photo: 'Foto del paziente', patientClassId: 'Classe del paziente', creditTypeId: 'Tipo di credito',
+  siteId: 'Sede', schedulingRestricted: 'Prenotazione limitata', messageOptOuts: 'Messaggi rifiutati',
 };
 const consentLabels = { yes: 'dato', no: 'negato' };
 const sexLabels = { female: 'Femmina', male: 'Maschio', other: 'Altro', unknown: 'Sconosciuto' };
@@ -91,8 +92,12 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
   const filter = document.querySelector('#patient-search-filter');
   const guarantor = document.querySelector('#patient-search-guarantor');
   const liveSearch = document.querySelector('#patient-search-live');
-  const advancedFields = Object.fromEntries(['firstName', 'lastName', 'phone', 'address', 'city', 'postalCode', 'reference', 'birthDate', 'email']
-    .map(key => [key, search.querySelector('[name="' + key + '"]')]));
+  const advancedFields = Object.fromEntries(['firstName', 'lastName', 'phone', 'address', 'city', 'postalCode', 'reference', 'birthDate', 'email',
+    'invoice', 'billingTypeId', 'siteId', 'patientClassId'].map(key => [key, search.querySelector('[name="' + key + '"]')]));
+  // Filtri per voce di Definizioni: comprese le voci disattivate, per ritrovare le schede che le usano ancora.
+  for (const [key, category] of [['billingTypeId', 'billing-type'], ['siteId', 'studio-site'], ['patientClassId', 'patient-class']]) {
+    bindDefinitions(advancedFields[key], category, { includeInactive: true });
+  }
   const pagination = document.querySelector('#patient-pagination');
   const prev = document.querySelector('#patient-prev');
   const next = document.querySelector('#patient-next');
@@ -131,6 +136,8 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
   const photoFeedback = document.querySelector('#patient-photo-feedback');
   const billingTypes = bindDefinitions(form.elements.billingTypeId, 'billing-type');
   const referralSources = bindDefinitions(form.elements.referralSource, 'referral-source', { byName: true });
+  const assignmentLists = [['preferredLanguage', 'patient-language'], ['patientClassId', 'patient-class'], ['creditTypeId', 'credit-type'],
+    ['siteId', 'studio-site']].map(([key, category]) => [key, bindDefinitions(form.elements.namedItem(key), category)]);
   let requiredRules = [];
   let patientProviders = [];
   const patientOptions = request('/api/patients/options')
@@ -357,7 +364,14 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
           providerName(patient.primaryProviderId) || patient.primaryProviderId)],
         ['secondaryProviderId', patient.secondaryProviderId && t('Operatore secondario: {0}',
           providerName(patient.secondaryProviderId) || patient.secondaryProviderId)],
-        ['preferredLanguage', patient.preferredLanguage && t('Lingua di contatto: {0}', languages[patient.preferredLanguage])],
+        ['preferredLanguage', patient.preferredLanguage && t('Lingua di contatto: {0}',
+          definitionLabel('patient-language', patient.preferredLanguage, languages[patient.preferredLanguage] ?? patient.preferredLanguage))],
+        ['patientClassId', patient.patientClassId && t('Classe del paziente: {0}', definitionLabel('patient-class', patient.patientClassId, patient.patientClassId))],
+        ['creditTypeId', patient.creditTypeId && t('Tipo di credito: {0}', definitionLabel('credit-type', patient.creditTypeId, patient.creditTypeId))],
+        ['siteId', patient.siteId && t('Sede: {0}', definitionLabel('studio-site', patient.siteId, patient.siteId))],
+        ['schedulingRestricted', patient.schedulingRestricted === 'yes' && t('Prenotazione limitata')],
+        ['messageOptOuts', patient.messageOptOuts && t('Messaggi rifiutati: {0}', patient.messageOptOuts.split(',')
+          .map(key => t({ recall: 'Richiami', reminder: 'Promemoria degli appuntamenti', booking: 'Link di prenotazione e posti liberi' }[key] ?? key)).join(', '))],
         ['preferredContactChannel', patient.preferredContactChannel && t('Canale di contatto preferito: {0}', t(contactChannels[patient.preferredContactChannel]))],
         ['preferredConfirmationChannel', contactPreference(patient.preferredConfirmationChannel, patient.preferredContactChannel, 'Canale preferito per le conferme: {0}')],
         ['preferredRecallChannel', contactPreference(patient.preferredRecallChannel, patient.preferredContactChannel, 'Canale preferito per i richiami: {0}')],
@@ -510,7 +524,7 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
     loadResults();
   });
   query.addEventListener('input', scheduleSearch);
-  for (const input of Object.values(advancedFields)) input.addEventListener('input', scheduleSearch);
+  for (const input of Object.values(advancedFields)) input.addEventListener(input.tagName === 'SELECT' ? 'change' : 'input', scheduleSearch);
   filter.addEventListener('change', () => {
     clearSearchTimer();
     loadResults();
@@ -547,11 +561,15 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
     if (patient) {
       for (const key of Object.keys(fieldLabels)) {
         const control = form.elements.namedItem(key);
-        if (control) control.value = patient[key] ?? '';
+        if (control && !['schedulingRestricted', 'messageOptOuts'].includes(key)) control.value = patient[key] ?? '';
       }
     }
     billingTypes.set(patient?.billingTypeId ?? '');
     referralSources.set(patient?.referralSource ?? '');
+    for (const [key, list] of assignmentLists) list.set(patient?.[key] ?? '');
+    form.elements.namedItem('schedulingRestricted').checked = patient?.schedulingRestricted === 'yes';
+    const optOuts = (patient?.messageOptOuts ?? '').split(',');
+    for (const box of form.querySelectorAll('[name="messageOptOuts"]')) box.checked = optOuts.includes(box.value);
     // Campi sempre obbligatori (Tabelle › Campi obbligatori): segnati nel modulo; quelli con condizione li controlla il server.
     const always = new Set(requiredRules.filter(rule => rule.condition === 'always').map(rule => rule.field));
     for (const key of Object.keys(fieldLabels)) {
@@ -631,6 +649,9 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
     error.hidden = true;
     try {
       const body = Object.fromEntries(new FormData(form));
+      // Caselle: inviate sempre, così togliere la spunta azzera il valore.
+      body.schedulingRestricted = form.elements.namedItem('schedulingRestricted').checked ? 'yes' : '';
+      body.messageOptOuts = [...form.querySelectorAll('[name="messageOptOuts"]:checked')].map(box => box.value);
       for (const patient of possibleDuplicates) reviewedDuplicates.add(patient.id);
       if (reviewedDuplicates.size) body.duplicateIds = [...reviewedDuplicates];
       if (editing) body.version = editing.version;

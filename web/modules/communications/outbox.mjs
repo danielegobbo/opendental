@@ -48,13 +48,15 @@ export function attachOutbox(db, write, { recordDelivery } = {}) {
     ORDER BY m.retry_minute, m.created_at LIMIT 1`);
   // Verifica al momento dell'invio: consenso negato o decesso registrati dopo l'accodamento fermano il messaggio.
   let blockQuery;
-  const blockOf = (patientId, channel) => {
-    blockQuery ??= db.prepare(`SELECT COALESCE(deceased_on, '') AS deceasedOn, consent_sms AS consentSms, consent_email AS consentEmail
-      FROM patient_registration WHERE patient_id = ?`);
+  // Rifiuto dei richiami registrato in anagrafica dopo l'accodamento: il messaggio non parte.
+  const blockOf = (patientId, channel, kind) => {
+    blockQuery ??= db.prepare(`SELECT COALESCE(deceased_on, '') AS deceasedOn, consent_sms AS consentSms, consent_email AS consentEmail,
+      COALESCE(message_opt_outs, '') AS optOuts FROM patient_registration WHERE patient_id = ?`);
     const row = blockQuery.get(patientId);
     if (!row) return null;
     if (row.deceasedOn) return 'deceased';
     if ((channel === 'sms' ? row.consentSms : row.consentEmail) === 'no') return 'consent';
+    if (kind === 'recall' && row.optOuts.split(',').includes('recall')) return 'opt-out';
     return null;
   };
   const claim = db.prepare(`UPDATE outbound_messages SET state = 'sending', attempts = attempts + 1, retry_minute = ?,
@@ -99,7 +101,7 @@ export function attachOutbox(db, write, { recordDelivery } = {}) {
         expire.run(now);
         const row = due.get(now, Number(channels.includes('sms')), Number(channels.includes('email')));
         if (!row) return null;
-        const blocked = blockOf(row.patientId, row.channel);
+        const blocked = blockOf(row.patientId, row.channel, row.kind);
         if (blocked) {
           cancelBlocked.run(blocked, row.id);
           return { skipped: true };

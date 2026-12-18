@@ -11,7 +11,8 @@ export const summaryFieldLabels = {
   secondaryProviderId: 'Operatore secondario', preferredLanguage: 'Lingua di contatto',
   preferredContactChannel: 'Canale di contatto preferito', preferredConfirmationChannel: 'Canale preferito per le conferme',
   preferredRecallChannel: 'Canale preferito per i richiami', referralSource: 'Fonte di invio', feeScheduleId: 'Listino',
-  consents: 'Consensi', guardians: 'Tutori',
+  consents: 'Consensi', guardians: 'Tutori', patientClassId: 'Classe del paziente', creditTypeId: 'Tipo di credito', siteId: 'Sede',
+  schedulingRestricted: 'Prenotazione limitata', messageOptOuts: 'Messaggi rifiutati',
 };
 
 function element(tag, text, className) {
@@ -217,7 +218,7 @@ export function mountPatientTables({ request, container, canWrite }) {
 
   // Campi aggiuntivi del paziente: definizioni con tipo, scelte, ordine, luoghi e visibilità.
   const fieldTypes = { text: 'Testo', list: 'Elenco', date: 'Data', bool: 'Sì o no', currency: 'Importo' };
-  const fieldPlaces = { patient: 'Scheda del paziente', appointment: 'Foglio dell’appuntamento' };
+  const fieldPlaces = { patient: 'Scheda del paziente', appointment: 'Foglio dell’appuntamento', account: 'Contabilità', treatment: 'Piano di cura' };
   const extra = section(container, 'patient-field-table', `
     <summary>Campi aggiuntivi del paziente</summary>
     <p class="muted">Dati propri dello studio compilati nella scheda del paziente. Un campo già compilato non si elimina: si nasconde.</p>
@@ -231,6 +232,8 @@ export function mountPatientTables({ request, container, canWrite }) {
       <fieldset><legend>Dove compare</legend>
         <label><input type="checkbox" name="location" value="patient" checked> Scheda del paziente</label>
         <label><input type="checkbox" name="location" value="appointment"> Foglio dell’appuntamento</label>
+        <label><input type="checkbox" name="location" value="account"> Contabilità</label>
+        <label><input type="checkbox" name="location" value="treatment"> Piano di cura</label>
       </fieldset>
       <label><input name="hidden" type="checkbox"> Nascosto</label>
       <div class="patient-actions"><button type="submit">Salva campo</button> <button type="button" data-new>Nuovo campo</button></div>

@@ -86,7 +86,7 @@ export function mountDefinitionTables({ request, container, onOpenConflicts }) {
   }
 
   function render() {
-    const { locked, color: colored, blockOptions } = category();
+    const { locked, color: colored, blockOptions, fixed } = category();
     find('color-field').hidden = !colored;
     find('no-schedule-field').hidden = !blockOptions;
     find('allowed-field').hidden = !blockOptions;
@@ -108,9 +108,9 @@ export function mountDefinitionTables({ request, container, onOpenConflicts }) {
         item.append(
           action(t(entry.active ? 'Disattiva' : 'Riattiva'), t(entry.active ? 'Disattiva {0}' : 'Riattiva {0}', t(entry.name)),
             () => send('PUT', { ...entry, active: !entry.active }, t('Voce aggiornata.'))),
-          action(t('Elimina'), t('Elimina {0}', t(entry.name)), () => {
+          ...(fixed ? [] : [action(t('Elimina'), t('Elimina {0}', t(entry.name)), () => {
             if (window.confirm(t('Eliminare la voce «{0}»?', t(entry.name)))) send('DELETE', { id: entry.id, version: entry.version }, t('Voce eliminata.'));
-          }),
+          })]),
         );
       }
       return item;

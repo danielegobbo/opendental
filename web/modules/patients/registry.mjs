@@ -10,7 +10,11 @@ export class PatientError extends Error {
 
 const fold = value => value.normalize('NFKD').replace(/\p{M}/gu, '').toUpperCase().replace(/\s+/gu, ' ').trim();
 const digits = value => value.replace(/\D/g, '');
-const languageCodes = new Set(['', 'it-IT', 'pt-AO', 'pt-PT']);
+// Lingue di contatto: codici BCP 47; quelle offerte si scelgono in Tabelle › Definizioni › Lingue di contatto.
+const languagePattern = /^(?:[a-z]{2,3}(?:-[A-Z]{2})?)?$/;
+// Categorie di messaggi che il paziente può rifiutare (CommOptOut): richiami, promemoria degli appuntamenti,
+// link di prenotazione e offerte di posti liberi.
+export const messageOptOutCategories = ['recall', 'reminder', 'booking'];
 const contactChannels = new Set(['', 'phone', 'email', 'sms', 'in-person']);
 const extendedFields = ['sex', 'email', 'address', 'city', 'postalCode', 'country', 'preferredLanguage', 'preferredContactChannel',
   'preferredConfirmationChannel', 'preferredRecallChannel', 'reference', 'referralSource', 'deceasedOn',
@@ -18,7 +22,7 @@ const extendedFields = ['sex', 'email', 'address', 'city', 'postalCode', 'countr
   'middleName', 'preferredName', 'title', 'salutation', 'deceasedTime', 'address2', 'province',
   'phoneHome', 'phoneWork', 'additionalEmail1', 'additionalEmail2', 'additionalEmail3',
   'firstVisit', 'addressNote', 'arriveEarlyMinutes', 'billingTypeId', 'primaryProviderId', 'secondaryProviderId',
-  'preferredPronoun'];
+  'preferredPronoun', 'patientClassId', 'creditTypeId', 'siteId', 'schedulingRestricted', 'messageOptOuts'];
 const consentValues = new Set(['', 'yes', 'no']);
 const pronounValues = new Set(['', 'he-him', 'she-her', 'they-them']);
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
@@ -86,7 +90,13 @@ function extension(input, today = '9999-12-31') {
   const additionalEmail2 = emailField(input.additionalEmail2, 'E-mail aggiuntiva 2');
   const additionalEmail3 = emailField(input.additionalEmail3, 'E-mail aggiuntiva 3');
   const preferredLanguage = input.preferredLanguage ?? '';
-  if (!languageCodes.has(preferredLanguage)) throw new TypeError('Seleziona una lingua di contatto valida.');
+  if (typeof preferredLanguage !== 'string' || !languagePattern.test(preferredLanguage)) throw new TypeError('Seleziona una lingua di contatto valida.');
+  const schedulingRestricted = input.schedulingRestricted ?? '';
+  if (!['', 'yes'].includes(schedulingRestricted)) throw new TypeError('Indica se la prenotazione del paziente è limitata.');
+  const optOuts = typeof input.messageOptOuts === 'string' ? input.messageOptOuts.split(',').filter(Boolean)
+    : Array.isArray(input.messageOptOuts) ? input.messageOptOuts : input.messageOptOuts === undefined ? [] : null;
+  if (!optOuts || optOuts.some(item => !messageOptOutCategories.includes(item))) throw new TypeError('Scegli categorie di messaggi valide.');
+  const messageOptOuts = messageOptOutCategories.filter(item => optOuts.includes(item)).join(',');
   const preferredPronoun = input.preferredPronoun ?? '';
   if (!pronounValues.has(preferredPronoun)) throw new TypeError('Seleziona un pronome preferito valido.');
   const sex = input.sex ?? '';
@@ -134,6 +144,10 @@ function extension(input, today = '9999-12-31') {
     consentMarketing: consent(input.consentMarketing, 'Consenso comunicazioni promozionali'),
     // Listino del paziente (vuoto = listino dell'operatore o dello studio).
     feeScheduleId: field(input.feeScheduleId ?? '', 'Listino', 40),
+    patientClassId: field(input.patientClassId ?? '', 'Classe del paziente', 40),
+    creditTypeId: field(input.creditTypeId ?? '', 'Tipo di credito', 40),
+    siteId: field(input.siteId ?? '', 'Sede', 40),
+    schedulingRestricted, messageOptOuts,
   };
 }
 
@@ -225,7 +239,9 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       ['first_visit', "TEXT NOT NULL DEFAULT ''"], ['address_note', "TEXT NOT NULL DEFAULT ''"],
       ['arrive_early_minutes', 'INTEGER NOT NULL DEFAULT 0'], ['billing_type_id', "TEXT NOT NULL DEFAULT ''"],
       ['primary_provider_id', "TEXT NOT NULL DEFAULT ''"], ['secondary_provider_id', "TEXT NOT NULL DEFAULT ''"],
-      ['preferred_pronoun', "TEXT NOT NULL DEFAULT ''"],
+      ['preferred_pronoun', "TEXT NOT NULL DEFAULT ''"], ['patient_class_id', "TEXT NOT NULL DEFAULT ''"],
+      ['credit_type_id', "TEXT NOT NULL DEFAULT ''"], ['site_id', "TEXT NOT NULL DEFAULT ''"],
+      ['scheduling_restricted', "TEXT NOT NULL DEFAULT ''"], ['message_opt_outs', "TEXT NOT NULL DEFAULT ''"],
     ];
     for (const [name, definition] of extraColumns) {
       if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE patient_registration ADD COLUMN ${name} ${definition}`);
@@ -258,6 +274,9 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     COALESCE(r.address_note, '') AS addressNote, COALESCE(r.arrive_early_minutes, 0) AS arriveEarlyMinutes,
     COALESCE(r.billing_type_id, '') AS billingTypeId, COALESCE(r.primary_provider_id, '') AS primaryProviderId,
     COALESCE(r.secondary_provider_id, '') AS secondaryProviderId, COALESCE(r.preferred_pronoun, '') AS preferredPronoun,
+    COALESCE(r.patient_class_id, '') AS patientClassId, COALESCE(r.credit_type_id, '') AS creditTypeId,
+    COALESCE(r.site_id, '') AS siteId, COALESCE(r.scheduling_restricted, '') AS schedulingRestricted,
+    COALESCE(r.message_opt_outs, '') AS messageOptOuts,
     COALESCE(r.deceased_time, '') AS deceasedTime,
     COALESCE(r.preferred_contact_channel, '') AS preferredContactChannel,
     COALESCE(r.preferred_confirmation_channel, '') AS preferredConfirmationChannel,
@@ -307,6 +326,12 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       AND ($fEmail = '' OR instr(registry_fold(COALESCE(r.email, '') || ' ' || COALESCE(r.additional_email_1, '') || ' '
         || COALESCE(r.additional_email_2, '') || ' ' || COALESCE(r.additional_email_3, '')), $fEmail) > 0)
       AND ($fBirthDate = '' OR p.birth_date = $fBirthDate)
+      AND ($fBillingType = '' OR COALESCE(r.billing_type_id, '') = $fBillingType)
+      AND ($fSite = '' OR COALESCE(r.site_id, '') = $fSite)
+      AND ($fClass = '' OR COALESCE(r.patient_class_id, '') = $fClass)
+      ${db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'account_invoices'").get()
+    ? "AND ($fInvoice = '' OR EXISTS (SELECT 1 FROM account_invoices i WHERE i.patient_id = p.id AND upper(i.number) = $fInvoice))"
+    : "AND $fInvoice = ''"}
       ${withGuarantor ? 'AND ' + guarantorCondition : ''}
     ORDER BY ($number <> '' AND CAST(p.patient_number AS TEXT) = $number) DESC,
       registry_fold(p.last_name), registry_fold(p.first_name), p.id LIMIT 26 OFFSET $offset`;
@@ -336,7 +361,8 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     'address_note', 'arrive_early_minutes', 'billing_type_id', 'primary_provider_id', 'secondary_provider_id',
     'preferred_pronoun', 'preferred_contact_channel', 'preferred_confirmation_channel', 'preferred_recall_channel',
     'reference', 'reference_key', 'archived_at', 'referral_source', 'deceased_on', 'deceased_time',
-    'consent_sms', 'consent_email', 'consent_marketing', 'sex', 'fee_schedule_id', 'inactive'];
+    'consent_sms', 'consent_email', 'consent_marketing', 'sex', 'fee_schedule_id', 'inactive',
+    'patient_class_id', 'credit_type_id', 'site_id', 'scheduling_restricted', 'message_opt_outs'];
   const put = db.prepare(`INSERT INTO patient_registration
     (${putColumns.join(', ')})
     VALUES (${putColumns.map(() => '?').join(', ')}) ON CONFLICT(patient_id) DO UPDATE SET
@@ -375,7 +401,8 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       firstVisit = '', addressNote = '', arriveEarlyMinutes = 0,
       billingTypeId = '', primaryProviderId = '', secondaryProviderId = '', preferredPronoun = '',
       preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel, referralSource = '',
-      deceasedOn = '', consentSms = '', consentEmail = '', consentMarketing = '', sex = '', feeScheduleId = '' } = patient;
+      deceasedOn = '', consentSms = '', consentEmail = '', consentMarketing = '', sex = '', feeScheduleId = '',
+      patientClassId = '', creditTypeId = '', siteId = '', schedulingRestricted = '', messageOptOuts = '' } = patient;
     const key = reference ? fold(reference) : null;
     const owner = referenceOwner.get(key);
     if (owner && owner.patient_id !== id) throw new PatientError(409, 'Il numero scheda è già assegnato a un paziente.');
@@ -385,7 +412,8 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
       addressNote, arriveEarlyMinutes, billingTypeId, primaryProviderId, secondaryProviderId,
       preferredPronoun, preferredContactChannel, preferredConfirmationChannel, preferredRecallChannel,
       reference, key, archivedAt, referralSource, deceasedOn, deceasedTime,
-      consentSms, consentEmail, consentMarketing, sex, feeScheduleId, inactive ? 1 : 0);
+      consentSms, consentEmail, consentMarketing, sex, feeScheduleId, inactive ? 1 : 0,
+      patientClassId, creditTypeId, siteId, schedulingRestricted, messageOptOuts);
   }
 
   function possibleDuplicates(patient, reviewed = [], candidate = null) {
@@ -442,8 +470,25 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
     if (!providerQuery || !providerQuery.get(id)) throw new TypeError(label);
   }
 
+  // Voci di Definizioni: attive, oppure già assegnate alla scheda. Senza Definizioni valgono le voci di ripiego.
+  const definitionQueries = new Map();
+  function requireDefinition(category, id, previous, message, fallback = []) {
+    if (!id || id === previous) return;
+    if (!definitionQueries.has(category)) {
+      definitionQueries.set(category, db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_definitions'").get()
+        ? db.prepare('SELECT 1 FROM studio_definitions WHERE category = ? AND id = ? AND active = 1') : false);
+    }
+    const query = definitionQueries.get(category);
+    if (query ? !query.get(category, id) : !fallback.includes(id)) throw new TypeError(message);
+  }
+
   function requirePatientReferences(extra, previous = {}) {
     requireBillingType(extra.billingTypeId, previous.billingTypeId);
+    requireDefinition('patient-language', extra.preferredLanguage, previous.preferredLanguage, 'Seleziona una lingua di contatto valida.',
+      ['it-IT', 'pt-PT', 'pt-AO']);
+    requireDefinition('patient-class', extra.patientClassId, previous.patientClassId, 'Scegli una classe del paziente attiva.');
+    requireDefinition('credit-type', extra.creditTypeId, previous.creditTypeId, 'Scegli un tipo di credito attivo.');
+    requireDefinition('studio-site', extra.siteId, previous.siteId, 'Scegli una sede attiva.');
     requireProvider(extra.primaryProviderId, previous.primaryProviderId, 'Scegli un operatore primario attivo.');
     requireProvider(extra.secondaryProviderId, previous.secondaryProviderId, 'Scegli un operatore secondario attivo.');
   }
@@ -701,6 +746,8 @@ export function attachPatientRegistry(db, { write, patients, hasFutureVisits, is
         fPhoneGiven: phoneFilterText ? 1 : 0, fPhone: phoneFilterText ? digits(phoneFilterText) : '',
         fAddress: filterText('address'), fCity: filterText('city'), fPostalCode: filterText('postalCode'),
         fReference: filterText('reference'), fEmail: filterText('email'), fBirthDate: parsedBirthDate,
+        fBillingType: String(filters.billingTypeId ?? ''), fSite: String(filters.siteId ?? ''), fClass: String(filters.patientClassId ?? ''),
+        fInvoice: String(filters.invoice ?? '').trim().toUpperCase(),
         ...(guarantor && { today: patients.today?.() ?? new Date().toISOString().slice(0, 10) }),
       });
       return {
