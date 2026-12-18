@@ -48,6 +48,25 @@ export const definitionCategories = {
     label: 'Tipi di fatturazione',
     seed: [['private', 'Privato'], ['insurance', 'Assicurazione']],
   },
+  // Liste del paziente: la scheda conserva il nome della fonte di invio, rinominata in cascata.
+  'referral-source': {
+    label: 'Fonti di invio del paziente', byName: true, maxName: 80,
+    seed: [['word-of-mouth', 'Passaparola'], ['doctor', 'Medico curante'], ['website', 'Sito web'], ['social', 'Social network'],
+      ['other', 'Altro']],
+  },
+  // Posizioni nel nucleo e gradi di parentela: le voci predefinite hanno gli stessi codici del programma;
+  // «Figlio», «Padre» e «Madre» servono ai tutori predefiniti e non si disattivano.
+  'household-position': {
+    label: 'Posizioni nel nucleo familiare', locked: ['child'],
+    seed: [['single', 'Celibe o nubile'], ['married', 'Coniugato'], ['child', 'Figlio'], ['widowed', 'Vedovo'], ['divorced', 'Divorziato']],
+  },
+  'relationship-degree': {
+    label: 'Gradi di parentela', locked: ['father', 'mother'],
+    seed: [['father', 'Padre'], ['mother', 'Madre'], ['stepfather', 'Patrigno'], ['stepmother', 'Matrigna'], ['grandfather', 'Nonno'],
+      ['grandmother', 'Nonna'], ['grandparent', 'Nonno o nonna'], ['parent', 'Genitore'], ['guardian', 'Tutore legale'],
+      ['caregiver', 'Assistente familiare'], ['sitter', 'Baby-sitter'], ['sibling', 'Fratello o sorella'], ['child', 'Figlio o figlia'],
+      ['spouse', 'Coniuge'], ['other', 'Altro']],
+  },
 };
 const maxPerCategory = 60;
 const colorPattern = /^#[0-9a-f]{6}$/;
@@ -69,6 +88,9 @@ const usageQueries = {
   'alert-category': [['patient_alerts', 'SELECT 1 FROM patient_alerts WHERE severity = $id LIMIT 1']],
   'clinical-note-type': [['clinical_notes', 'SELECT 1 FROM clinical_notes WHERE note_type = $id LIMIT 1']],
   'billing-type': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE billing_type_id = $id LIMIT 1']],
+  'referral-source': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE referral_source = $name LIMIT 1']],
+  'household-position': [['patient_household_members', 'SELECT 1 FROM patient_household_members WHERE position = $id LIMIT 1']],
+  'relationship-degree': [['patient_relationships', 'SELECT 1 FROM patient_relationships WHERE degree = $id LIMIT 1']],
   'block-type': [['agenda_windows', "SELECT 1 FROM agenda_windows WHERE kind = 'block' AND block_type = $id LIMIT 1"]],
 };
 

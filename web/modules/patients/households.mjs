@@ -93,7 +93,10 @@ export function statementRecipientReader(db) {
   };
 }
 
-export function attachPatientHouseholds(db, { write, registry, relationships }) {
+export function attachPatientHouseholds(db, { write, registry, relationships, definitions }) {
+  // Posizioni in Definizioni (voci attive dello studio); senza Definizioni, quelle predefinite.
+  const validPosition = (position, current = null) => typeof position === 'string' && (position === '' || position === current
+    || (definitions ? definitions.isActive('household-position', position) : householdPositions.includes(position)));
   const clock = studioClock(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS patient_households (
@@ -394,7 +397,9 @@ export function attachPatientHouseholds(db, { write, registry, relationships }) 
             if (memberId !== patientId) registry.event(patientId, 'household-updated', [], actor);
             return get(patientId);
           } else if (action === 'position') {
-            if (!householdPositions.includes(position)) throw new PatientError(400, 'Scegli una posizione nel nucleo valida.');
+            if (!validPosition(position, household.members.find(member => member.id === memberId)?.position ?? null)) {
+              throw new PatientError(400, 'Scegli una posizione nel nucleo valida.');
+            }
             setPosition.run(position, memberId);
             touch.run(household.id);
             registry.event(memberId, 'household-updated', [], actor);
@@ -478,7 +483,7 @@ export function attachPatientHouseholds(db, { write, registry, relationships }) 
         for (const person of people) {
           if (!person || typeof person !== 'object') throw new PatientError(400, 'Dati del familiare non validi.');
           const position = person.position ?? '';
-          if (!householdPositions.includes(position)) throw new PatientError(400, 'Scegli una posizione nel nucleo valida.');
+          if (!validPosition(position)) throw new PatientError(400, 'Scegli una posizione nel nucleo valida.');
           const inherited = Object.fromEntries(inheritedFields.map(key => [key, base[key] ?? '']));
           const created = registry.register({
             ...inherited, firstName: person.firstName, lastName: person.lastName?.trim() || base.lastName,

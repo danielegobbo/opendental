@@ -6,7 +6,7 @@ const kinds = ['family', 'guardian', 'emergency'];
 export const relationshipDegrees = ['', 'father', 'mother', 'stepfather', 'stepmother', 'grandfather', 'grandmother', 'grandparent',
   'parent', 'guardian', 'caregiver', 'sitter', 'sibling', 'child', 'spouse', 'other'];
 
-export function attachPatientRelationships(db, { write, registry }) {
+export function attachPatientRelationships(db, { write, registry, definitions }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS patient_relationships (
       id TEXT PRIMARY KEY NOT NULL,
@@ -58,9 +58,12 @@ export function attachPatientRelationships(db, { write, registry }) {
     ) SELECT id FROM guardians WHERE id = ?
   `);
 
-  function readDegree(value) {
+  // Gradi in Definizioni: voci attive, predefinite o aggiunte dallo studio; senza Definizioni, i gradi predefiniti.
+  function readDegree(value, current = null) {
     const degree = value ?? '';
-    if (!relationshipDegrees.includes(degree)) throw new PatientError(400, 'Scegli un grado di parentela valido.');
+    const valid = degree === '' || degree === current
+      || (definitions ? definitions.isActive('relationship-degree', degree) : relationshipDegrees.includes(degree));
+    if (typeof degree !== 'string' || !valid) throw new PatientError(400, 'Scegli un grado di parentela valido.');
     return degree;
   }
 
@@ -129,7 +132,7 @@ export function attachPatientRelationships(db, { write, registry }) {
     update(patientId, id, version, body, actor) {
       return write(() => {
         const current = find(patientId, id, version);
-        const degree = readDegree(body.degree);
+        const degree = readDegree(body.degree, current.degree ?? null);
         // Con un paziente collegato si cambia solo il grado: i recapiti si modificano nella sua scheda.
         if (current.relatedId) {
           if (body.kind !== undefined && body.kind !== current.kind) throw new PatientError(400, 'Modifica i recapiti nella scheda della persona collegata.');

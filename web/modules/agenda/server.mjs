@@ -119,6 +119,7 @@ const staticFiles = new Map([
   ['/patient-extras.mjs', ['patient-extras.mjs', 'text/javascript; charset=utf-8']],
   ['/patient-tables.mjs', ['patient-tables.mjs', 'text/javascript; charset=utf-8']],
   ['/patient-family-links.mjs', ['patient-family-links.mjs', 'text/javascript; charset=utf-8']],
+  ['/patient-fields.mjs', ['patient-fields.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical.mjs', ['clinical.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-note-templates.mjs', ['clinical-note-templates.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical.css', ['clinical.css', 'text/css; charset=utf-8']],
@@ -155,6 +156,15 @@ const patientStatusPath = new RegExp('^/api/patients/(' + uuid + ')/registration
 const patientDuplicatesPath = new RegExp('^/api/patients/(' + uuid + ')/duplicates$');
 const patientMergePath = new RegExp('^/api/patients/(' + uuid + ')/merge$');
 const patientHouseholdPath = new RegExp('^/api/patients/(' + uuid + ')/household$');
+// Campi obbligatori (Tabelle › Campi obbligatori): alla registrazione tutti, nella modifica quelli inviati dal modulo.
+// Le altre scritture sull'anagrafica (nucleo, cloni, importazione) non li richiedono, come nel desktop.
+function requireFilled(store, body, before = null) {
+  if (!body || typeof body !== 'object') return;
+  const missing = store.patientFields.required.missing({ ...before, ...body })
+    .filter(field => !before || Object.hasOwn(body, field));
+  if (missing.length) throw new HttpError(400, 'Compila i campi obbligatori indicati.', { missing });
+}
+
 // Super famiglia con il saldo netto di ogni nucleo e il totale dei nuclei inclusi nell'estratto conto.
 function superFamilyView(store, group) {
   if (!group) return null;
@@ -166,6 +176,7 @@ function superFamilyView(store, group) {
   });
   return { ...group, families, billingNetCents: String(netCents) };
 }
+const patientFieldsPath = new RegExp('^/api/patients/(' + uuid + ')/fields$');
 const patientClonesPath = new RegExp('^/api/patients/(' + uuid + ')/clones(?:/(sync|' + uuid + '))?$');
 const patientSuperFamilyPath = new RegExp('^/api/patients/(' + uuid + ')/super-family$');
 const patientHouseholdToolPath = new RegExp('^/api/patients/(' + uuid + ')/household/(members|share|guardians)$');
@@ -1277,6 +1288,39 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         json(response, 200, referrers ? { referrers: read() } : { plans: read() });
         return;
       }
+      // Tabelle › Campi aggiuntivi del paziente (definizioni) e Campi obbligatori (regole con condizione).
+      const patientFieldTable = /^\/api\/tables\/patient-(fields|required-fields)(?:\/([0-9a-f-]{36}))?$/.exec(url.pathname);
+      if (patientFieldTable) {
+        const [, kind, itemId] = patientFieldTable;
+        const fields = store.patientFields;
+        if (kind === 'fields') {
+          if (method === 'PUT' && !itemId) {
+            const body = await parseBody(request);
+            const saved = applyInput(() => fields.definitions.save(body));
+            response.auditChanges = { patientField: [body?.id ? saved.id : null, saved.name + ' (' + saved.type + ')'] };
+          } else if (method === 'DELETE' && itemId) {
+            const removed = applyInput(() => fields.definitions.remove(itemId, Number(url.searchParams.get('version'))));
+            response.auditChanges = { patientField: [removed.name, null] };
+          } else if (method !== 'GET' || itemId) {
+            throw new HttpError(405, 'Metodo non supportato.');
+          }
+          json(response, 200, { fields: fields.definitions.list() });
+          return;
+        }
+        if (method === 'POST' && !itemId) {
+          const body = await parseBody(request);
+          applyInput(() => fields.required.add(body));
+          response.auditChanges = { requiredField: [null, [body.field, body.condition ?? 'always', body.conditionValue ?? ''].filter(Boolean).join(':')] };
+        } else if (method === 'DELETE' && itemId) {
+          const rule = fields.required.list().find(item => item.id === itemId);
+          applyInput(() => fields.required.remove(itemId));
+          response.auditChanges = { requiredField: [rule ? rule.field + ':' + rule.condition : itemId, null] };
+        } else if (method !== 'GET' || itemId) {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, 200, { rules: fields.required.list() });
+        return;
+      }
       if (url.pathname === '/api/tables/patient-summary') {
         if (method === 'PUT') {
           const body = await parseBody(request);
@@ -1402,6 +1446,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           billingTypes: store.studio.definitions.list('billing-type', { includeInactive: true }),
           referrers: store.referrals.referrers.list(),
           discountPlans: store.discountPlans.plans.list().filter(plan => plan.active),
+          requiredFields: store.patientFields.required.list(),
         });
         return;
       }
@@ -1453,6 +1498,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
         if (method === 'POST') {
           const body = await parseBody(request);
+          requireFilled(store, body);
           const patient = applyInput(() => store.patientRegistry.register(body, user));
           json(response, 201, { patient: url.searchParams.get('include') === 'registration' ? patient : store.patients.get(patient.id) });
           return;
@@ -2555,6 +2601,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (method === 'PATCH') {
           const body = await parseBody(request);
           const before = store.patientRegistry.get(id);
+          if (before) requireFilled(store, body, before);
           const patient = applyInput(() => store.patientRegistry.update(id, registrationVersion(body.version), body, user));
           response.auditChanges = fieldChanges(before, patient);
           json(response, 200, { patient });
@@ -2569,6 +2616,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           ...(extended && { relationships: store.patientRelationships.list(id), household: store.patientHouseholds.get(id),
             guardians: store.patientRelationships.guardiansOf(id),
             superFamily: superFamilyView(store, store.patientHouseholds.superFamily(id)), clones: store.patientClones.list(id),
+            fields: store.patientFields.forPatient(id, { location: 'patient' }),
             ...(patient.duplicateOf && { primaryPatient: store.patients.get(patient.duplicateOf) }),
           }),
           ...(extended && permissions.includes('patients:write') && { changes: store.patientRegistry.history(id) }),
@@ -2826,6 +2874,24 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           : tool === 'share' ? { shared: [null, (body.groups ?? []).join(',')], updated: [null, result.updated.length] }
             : { guardians: [null, result.added] };
         json(response, tool === 'members' ? 201 : 200, result);
+        return;
+      }
+
+      // Campi aggiuntivi della scheda: lettura (anche per luogo) e salvataggio dei valori.
+      const patientFieldsMatch = patientFieldsPath.exec(url.pathname);
+      if (patientFieldsMatch) {
+        const [, id] = patientFieldsMatch;
+        if (method === 'GET') {
+          const location = url.searchParams.get('location');
+          if (location !== null && !['patient', 'appointment'].includes(location)) throw new HttpError(400, 'Luogo dei campi non valido.');
+          json(response, 200, { fields: applyInput(() => store.patientFields.forPatient(id, location ? { location } : {})) });
+          return;
+        }
+        if (method !== 'PUT') throw new HttpError(405, 'Metodo non supportato.');
+        const body = await parseBody(request);
+        const result = applyInput(() => store.patientFields.save(id, body, user));
+        response.auditChanges = { patientFields: [null, result.changed.join(', ') || null] };
+        json(response, 200, result);
         return;
       }
 
@@ -3613,6 +3679,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           sheet.alerts = store.patientAlerts.list(patientId).map(({ text, severity }) => ({ text, severity }));
           // Tutori del paziente, come nella griglia del desktop.
           sheet.guardians = store.patientRelationships.guardiansOf(patientId).map(({ name, degree }) => ({ name, degree }));
+          sheet.fields = store.patientFields.forPatient(patientId, { location: 'appointment' }).filter(field => field.value !== null)
+            .map(({ name, type, value }) => ({ name, type, value }));
           // Etichetta del nucleo: garante oggi, altrimenti il paziente stesso.
           const recipient = store.statementRecipient(patientId, studioToday(timeZone));
           if (recipient) {
