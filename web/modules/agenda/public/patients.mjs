@@ -2,6 +2,7 @@ import { bindDefinitions, definitionLabel, feeScheduleName, fillFeeSchedules } f
 import { locale, t } from './i18n.mjs';
 import { mountPatientHouseholds, mountPatientRelationships } from './patient-relationships.mjs';
 import { mountPatientAlerts } from './patient-alerts.mjs';
+import { mountPatientExtras, mountPatientStatusTool } from './patient-extras.mjs';
 import { mountPatientMessages } from './communications.mjs';
 import { zonedFormat } from './studio-zone.mjs';
 
@@ -81,7 +82,7 @@ function message(element, value = '') {
   element.hidden = !value;
 }
 
-export function mountPatients({ request, canWrite, canMerge = false, messaging, onSelect, onAppointment, onRegistrationChanged, onModule,
+export function mountPatients({ request, canWrite, canMerge = false, canDelete = false, canArchive = false, messaging, onSelect, onAppointment, onRegistrationChanged, onModule,
   appointmentActions = () => [], onAppointmentAction = () => {} }) {
   const search = document.querySelector('#patient-search');
   const query = document.querySelector('#patient-query');
@@ -170,6 +171,23 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
     request, canWrite, onSelect: select, refresh: id => selectedId === id ? select(id) : undefined,
   });
   const alerts = mountPatientAlerts({ request, canWrite });
+  const extras = mountPatientExtras({ request, canWrite, canDelete, onModule: module => onModule(module),
+    onDeleted() {
+      selectedId = undefined;
+      selectedPatient = undefined;
+      name.textContent = t('Scheda eliminata');
+      details.textContent = '';
+      for (const node of [actions, context, historyTitle, changes, review, photoPanel]) node.hidden = true;
+      history.replaceChildren();
+      relationships.render(null);
+      households.render(null);
+      alerts.select(null);
+      messages?.select(null);
+      extras.render(null);
+      onSelect(null);
+      loadResults(page);
+    } });
+  if (canArchive) mountPatientStatusTool({ request, onChanged: () => { loadResults(page); if (selectedId) select(selectedId); } });
   const messages = messaging && mountPatientMessages({ request, ...messaging });
   let selectedId;
   let selectedPatient;
@@ -282,6 +300,7 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
       households.render(null);
       alerts.select(id ?? null);
       messages?.select(id ?? null);
+      extras.render(null);
     }
     for (const button of results.querySelectorAll('button[data-patient]')) {
       button.setAttribute('aria-pressed', String(button.dataset.patient === id));
@@ -297,45 +316,50 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
       const deceased = patient.deceasedOn
         ? formatBirthDate(patient.deceasedOn) + (patient.deceasedTime ? ' ' + t('alle {0}', patient.deceasedTime) : '') : '';
       const additionalEmails = [patient.additionalEmail1, patient.additionalEmail2, patient.additionalEmail3].filter(Boolean);
-      details.textContent = [
-        patient.patientNumber && t('Numero paziente: {0}', patient.patientNumber),
-        patient.mergedAt && t('Unita a un’altra scheda il {0}', dateTime.format(new Date(patient.mergedAt))),
-        patient.deceasedOn && t('Deceduto il {0}', deceased),
-        patient.archivedAt && t('Archiviato'),
-        patient.inactive && t('Inattivo'),
-        patient.reference && t('Numero scheda: {0}', patient.reference),
-        patient.middleName && t('Secondo nome: {0}', patient.middleName),
-        patient.preferredName && t('Nome preferito: {0}', patient.preferredName),
-        patient.title && t('Titolo: {0}', patient.title),
-        patient.salutation && t('Saluto: {0}', patient.salutation),
-        patient.birthDate && t('Data di nascita ') + formatBirthDate(patient.birthDate),
-        patient.sex && t('Sesso: {0}', t(sexLabels[patient.sex])),
-        patient.preferredPronoun && t('Pronome preferito: {0}', t(pronounLabels[patient.preferredPronoun])),
-        patient.phone && t('Cellulare: {0}', patient.phone),
-        patient.phoneHome && t('Telefono casa: {0}', patient.phoneHome),
-        patient.phoneWork && t('Telefono lavoro: {0}', patient.phoneWork),
-        patient.email && t('E-mail: {0}', patient.email),
-        additionalEmails.length && t('Altre e-mail: {0}', additionalEmails.join(', ')),
-        address,
-        patient.addressNote && t('Note su indirizzo e telefono: {0}', patient.addressNote),
-        patient.firstVisit && t('Data della prima visita: {0}', formatBirthDate(patient.firstVisit)),
-        patient.arriveEarlyMinutes > 0 && t('Arrivo anticipato: {0} minuti', patient.arriveEarlyMinutes),
-        patient.billingTypeId && t('Tipo di fatturazione: {0}',
-          definitionLabel('billing-type', patient.billingTypeId, patient.billingTypeId)),
-        patient.primaryProviderId && t('Operatore primario: {0}',
-          providerName(patient.primaryProviderId) || patient.primaryProviderId),
-        patient.secondaryProviderId && t('Operatore secondario: {0}',
-          providerName(patient.secondaryProviderId) || patient.secondaryProviderId),
-        patient.preferredLanguage && t('Lingua di contatto: {0}', languages[patient.preferredLanguage]),
-        patient.preferredContactChannel && t('Canale di contatto preferito: {0}', t(contactChannels[patient.preferredContactChannel])),
-        contactPreference(patient.preferredConfirmationChannel, patient.preferredContactChannel, 'Canale preferito per le conferme: {0}'),
-        contactPreference(patient.preferredRecallChannel, patient.preferredContactChannel, 'Canale preferito per i richiami: {0}'),
-        patient.referralSource && t('Fonte di invio: {0}', patient.referralSource),
-        patient.feeScheduleId && t('Listino: {0}', feeScheduleName(patient.feeScheduleId)),
-        ['consentSms', 'consentEmail', 'consentMarketing'].some(key => patient[key]) && t('Consensi: {0}',
+      const summaryEntries = [
+        ['patientNumber', patient.patientNumber && t('Numero paziente: {0}', patient.patientNumber)],
+        [null, patient.mergedAt && t('Unita a un’altra scheda il {0}', dateTime.format(new Date(patient.mergedAt)))],
+        [null, patient.deceasedOn && t('Deceduto il {0}', deceased)],
+        [null, patient.archivedAt && t('Archiviato')],
+        [null, patient.inactive && t('Inattivo')],
+        ['reference', patient.reference && t('Numero scheda: {0}', patient.reference)],
+        ['middleName', patient.middleName && t('Secondo nome: {0}', patient.middleName)],
+        ['preferredName', patient.preferredName && t('Nome preferito: {0}', patient.preferredName)],
+        ['title', patient.title && t('Titolo: {0}', patient.title)],
+        ['salutation', patient.salutation && t('Saluto: {0}', patient.salutation)],
+        ['birthDate', patient.birthDate && t('Data di nascita ') + formatBirthDate(patient.birthDate)],
+        ['sex', patient.sex && t('Sesso: {0}', t(sexLabels[patient.sex]))],
+        ['preferredPronoun', patient.preferredPronoun && t('Pronome preferito: {0}', t(pronounLabels[patient.preferredPronoun]))],
+        ['phone', patient.phone && t('Cellulare: {0}', patient.phone)],
+        ['phoneHome', patient.phoneHome && t('Telefono casa: {0}', patient.phoneHome)],
+        ['phoneWork', patient.phoneWork && t('Telefono lavoro: {0}', patient.phoneWork)],
+        ['email', patient.email && t('E-mail: {0}', patient.email)],
+        ['additionalEmails', additionalEmails.length && t('Altre e-mail: {0}', additionalEmails.join(', '))],
+        ['address', address],
+        ['addressNote', patient.addressNote && t('Note su indirizzo e telefono: {0}', patient.addressNote)],
+        ['firstVisit', patient.firstVisit && t('Data della prima visita: {0}', formatBirthDate(patient.firstVisit))],
+        ['arriveEarlyMinutes', patient.arriveEarlyMinutes > 0 && t('Arrivo anticipato: {0} minuti', patient.arriveEarlyMinutes)],
+        ['billingTypeId', patient.billingTypeId && t('Tipo di fatturazione: {0}',
+          definitionLabel('billing-type', patient.billingTypeId, patient.billingTypeId))],
+        ['primaryProviderId', patient.primaryProviderId && t('Operatore primario: {0}',
+          providerName(patient.primaryProviderId) || patient.primaryProviderId)],
+        ['secondaryProviderId', patient.secondaryProviderId && t('Operatore secondario: {0}',
+          providerName(patient.secondaryProviderId) || patient.secondaryProviderId)],
+        ['preferredLanguage', patient.preferredLanguage && t('Lingua di contatto: {0}', languages[patient.preferredLanguage])],
+        ['preferredContactChannel', patient.preferredContactChannel && t('Canale di contatto preferito: {0}', t(contactChannels[patient.preferredContactChannel]))],
+        ['preferredConfirmationChannel', contactPreference(patient.preferredConfirmationChannel, patient.preferredContactChannel, 'Canale preferito per le conferme: {0}')],
+        ['preferredRecallChannel', contactPreference(patient.preferredRecallChannel, patient.preferredContactChannel, 'Canale preferito per i richiami: {0}')],
+        ['referralSource', patient.referralSource && t('Fonte di invio: {0}', patient.referralSource)],
+        ['feeScheduleId', patient.feeScheduleId && t('Listino: {0}', feeScheduleName(patient.feeScheduleId))],
+        ['consents', ['consentSms', 'consentEmail', 'consentMarketing'].some(key => patient[key]) && t('Consensi: {0}',
           [['consentSms', 'SMS'], ['consentEmail', 'E-mail'], ['consentMarketing', 'Promozioni']]
-            .filter(([key]) => patient[key]).map(([key, label]) => t(label) + ' ' + t(consentLabels[patient[key]])).join(', ')),
-      ].filter(Boolean).join('\n');
+            .filter(([key]) => patient[key]).map(([key, label]) => t(label) + ' ' + t(consentLabels[patient[key]])).join(', '))],
+      ];
+      // Campi della sintesi scelti in Tabelle, nell'ordine configurato; gli stati della scheda restano sempre visibili.
+      const chosen = profile.summaryFields ?? summaryEntries.map(([key]) => key).filter(Boolean);
+      const values = new Map(summaryEntries.filter(([key]) => key));
+      details.textContent = [...summaryEntries.filter(([key]) => !key).map(([, value]) => value),
+        ...chosen.map(key => values.get(key))].filter(Boolean).join('\n');
       details.classList.add('patient-registration-line');
       const hasPhoto = Boolean(patient.hasPhoto);
       photoPanel.hidden = !canWrite && !hasPhoto;
@@ -370,6 +394,7 @@ export function mountPatients({ request, canWrite, canMerge = false, messaging, 
       if (review.open) loadDuplicates();
       relationships.render(id, profile.relationships);
       households.render(patient, profile.household);
+      extras.render(patient, profile);
       showChanges(profile.changes);
       historyTitle.hidden = false;
       history.replaceChildren(...appointments.map(appointment => {

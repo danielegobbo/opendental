@@ -29,6 +29,9 @@ import { attachPatientHouseholds, statementRecipientReader } from '../patients/h
 import { sqliteSessions } from '../auth/session.mjs';
 import { attachAccess } from '../auth/access.mjs';
 import { attachPatientMerge } from '../patients/merge.mjs';
+import { attachReferrals } from '../patients/referrals.mjs';
+import { attachDiscountPlans } from '../patients/discount-plans.mjs';
+import { attachPatientTools } from '../patients/tools.mjs';
 import { placementConflicts } from './placement.mjs';
 import { attachTreatmentWorkflow } from './treatment-workflow.mjs';
 import { attachAppointmentRules } from './appointment-rules.mjs';
@@ -54,7 +57,7 @@ import { attachPatientMessages } from '../communications/messages.mjs';
 import { attachOnlineBooking } from '../communications/booking.mjs';
 import { attachAsapOffers } from '../communications/asap-offers.mjs';
 import { attachStudio, weekdayIndex } from '../studio/store.mjs';
-import { addDays, zonedMinute } from './public/studio-zone.mjs';
+import { addDays, today as studioDate, zonedMinute } from './public/studio-zone.mjs';
 import { attachProgramLinks } from '../interop/program-links.mjs';
 import { attachHl7Interface } from '../interop/hl7-interface.mjs';
 import { attachFhirReads } from '../interop/fhir.mjs';
@@ -693,14 +696,29 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const patientNotes = attachPatientNotes(db, write);
   const staff = attachStaff(db, write);
   const orthoChart = attachOrthoChart(db, write);
+  // Invii e piani sconto prima dell'unione: le loro righe seguono la scheda unita.
+  const referrals = attachReferrals(db, { write, registry: patientRegistry });
+  const discountPlans = attachDiscountPlans(db, { write, registry: patientRegistry, today: () => studioDate(studio.settings.get().timeZone) });
   const patientMerge = attachPatientMerge(db, { write, registry: patientRegistry, clinical, households: patientHouseholds });
+  // Dopo l'unione: l'eliminazione controlla ogni tabella che cita il paziente.
+  const patientTools = attachPatientTools(db, { write, registry: patientRegistry, zonedMinute,
+    timeZone: () => studio.settings.get().timeZone });
   // Interoperabilità: collegamenti a programmi terzi, interfaccia HL7 v2 e letture FHIR R4.
   const programLinks = attachProgramLinks(db, { write, allowedSchemes: programLinkSchemes });
   const fhir = attachFhirReads(db);
   const listByPatient = id => byPatient.all(id).map(publicRecord);
   const recallBooking = attachRecallBooking(db, { write, saveWithin, findOpenings, listByPatient, studio });
   const planned = attachPlannedTracker(db);
-  return { studio, appointmentRules, tasks, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production,
+  // Griglia dei richiami nella scheda: ogni richiamo con il prossimo appuntamento prenotato collegato.
+  const recallVisits = db.prepare(`SELECT link.recall_id AS recallId, MIN(visit.start_minute) AS startMinute
+    FROM appointment_recalls link JOIN appointments visit ON visit.id = link.appointment_id
+    WHERE visit.patient_id = ? AND visit.status = 'scheduled' AND visit.completed_at IS NULL GROUP BY link.recall_id`);
+  const recallGrid = patientId => {
+    const visits = new Map(recallVisits.all(patientId).map(row => [row.recallId, row.startMinute]));
+    return recalls.get(patientId).recalls.map(recall => ({ ...recall,
+      ...(visits.has(recall.id) && { appointmentStartMinute: visits.get(recall.id) }) }));
+  };
+  return { studio, appointmentRules, tasks, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, referrals, discountPlans, patientTools, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production,
     requestConfirmation: (appointmentId, patientId) => write(() => {
       clearPatientRequests.run(patientId);
       insertConfirmationRequest.run(appointmentId, new Date().toISOString());
@@ -708,5 +726,5 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     confirmations, appointmentHistory, documents, captures, recalls, insurance, appointmentInsurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
     waitlist, reminders, arrivals, checkin, savedViews, communicationSettings, outbox, messages, onlineBooking, asapOffers, findOpenings, findWaitlistMatches,
-    list, agendaList, listByPatient, planned, recallBooking, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
+    list, agendaList, listByPatient, planned, recallBooking, recallGrid, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

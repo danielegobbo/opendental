@@ -116,6 +116,8 @@ const staticFiles = new Map([
   ['/patients.mjs', ['patients.mjs', 'text/javascript; charset=utf-8']],
   ['/patient-relationships.mjs', ['patient-relationships.mjs', 'text/javascript; charset=utf-8']],
   ['/patient-alerts.mjs', ['patient-alerts.mjs', 'text/javascript; charset=utf-8']],
+  ['/patient-extras.mjs', ['patient-extras.mjs', 'text/javascript; charset=utf-8']],
+  ['/patient-tables.mjs', ['patient-tables.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical.mjs', ['clinical.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-note-templates.mjs', ['clinical-note-templates.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical.css', ['clinical.css', 'text/css; charset=utf-8']],
@@ -155,6 +157,9 @@ const patientHouseholdPath = new RegExp('^/api/patients/(' + uuid + ')/household
 const lettersPath = new RegExp('^/api/patients/(' + uuid + ')/letters$');
 const patientAlertsPath = new RegExp('^/api/patients/(' + uuid + ')/alerts(?:/(' + uuid + '))?$');
 const patientRelationshipPath = new RegExp('^/api/patients/(' + uuid + ')/relationships(?:/(' + uuid + '))?$');
+const patientReferralPath = new RegExp('^/api/patients/(' + uuid + ')/referrals(?:/(' + uuid + ')(/slip)?)?$');
+const patientDiscountPath = new RegExp('^/api/patients/(' + uuid + ')/discount-plans(?:/(' + uuid + '))?$');
+const patientDeletionPath = new RegExp('^/api/patients/(' + uuid + ')/deletion$');
 const patientModulePath = new RegExp('^/api/patients/(' + uuid + ')/(treatment|account)$');
 const documentsPath = new RegExp('^/api/patients/(' + uuid + ')/documents(?:/(' + uuid + '))?$');
 const consentsPath = new RegExp('^/api/patients/(' + uuid + ')/documents/consents$');
@@ -1242,6 +1247,34 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         json(response, 200, { carriers: store.carriers.list({ archived: true }) });
         return;
       }
+      // Tabelle › Referenti, Piani sconto e campi della sintesi del paziente.
+      if (url.pathname === '/api/tables/referrers' || url.pathname === '/api/tables/discount-plans') {
+        const referrers = url.pathname.endsWith('referrers');
+        const read = referrers ? () => store.referrals.referrers.list({ includeInactive: true }) : store.discountPlans.plans.list;
+        if (method === 'PUT') {
+          const body = await parseBody(request);
+          const outcome = recorded(read, () => (referrers ? store.referrals.referrers : store.discountPlans.plans).save(body));
+          if (outcome === 'stale') throw new HttpError(409, referrers ? 'Il referente è cambiato. Aggiorna l’elenco e riprova.' : 'Il piano sconto è cambiato. Aggiorna l’elenco e riprova.');
+          if (outcome === 'missing') throw new HttpError(404, referrers ? 'Referente non trovato.' : 'Piano sconto non trovato.');
+        } else if (method !== 'GET') {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, 200, referrers ? { referrers: read() } : { plans: read() });
+        return;
+      }
+      if (url.pathname === '/api/tables/patient-summary') {
+        if (method === 'PUT') {
+          const body = await parseBody(request);
+          const before = store.patientTools.summary();
+          const outcome = applyInput(() => store.patientTools.saveSummary(body));
+          if (outcome === 'stale') throw new HttpError(409, 'Le impostazioni della sintesi sono cambiate. Aggiorna e riprova.');
+          response.auditChanges = { fields: [before.fields.join(','), store.patientTools.summary().fields.join(',')] };
+        } else if (method !== 'GET') {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, 200, store.patientTools.summary());
+        return;
+      }
       const recallRule = /^\/api\/tables\/recall-rules(?:\/([^/]+))?$/.exec(url.pathname);
       if (recallRule) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
@@ -1352,7 +1385,23 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         json(response, 200, {
           providers: store.availability.providers().map(({ id, name, role, active }) => ({ id, name, role, active })),
           billingTypes: store.studio.definitions.list('billing-type', { includeInactive: true }),
+          referrers: store.referrals.referrers.list(),
+          discountPlans: store.discountPlans.plans.list().filter(plan => plan.active),
         });
+        return;
+      }
+      // Cambio di stato in blocco (FormPatientStatusTool): anteprima dei pazienti senza visite, poi applicazione.
+      if (url.pathname === '/api/patients/status-tool') {
+        if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+        const body = await parseBody(request);
+        if (body?.action === 'preview') {
+          json(response, 200, { patients: applyInput(() => store.patientTools.statusCandidates(body.since)) });
+          return;
+        }
+        if (body?.action !== 'apply') throw new HttpError(400, 'Azione dello strumento non valida.');
+        const result = applyInput(() => store.patientTools.applyStatus(body, user));
+        response.auditChanges = { status: [null, body.status], patients: [null, result.changed.length] };
+        json(response, 200, result);
         return;
       }
       if (url.pathname === '/api/patients') {
@@ -2507,6 +2556,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           }),
           ...(extended && permissions.includes('patients:write') && { changes: store.patientRegistry.history(id) }),
           ...(extended && permissions.includes('recalls:read') && { nextRecall: store.recalls.nextPending(id) }),
+          ...(extended && permissions.includes('recalls:read') && { recalls: store.recallGrid(id) }),
+          ...(extended && { summaryFields: store.patientTools.summary().fields, discountPlan: store.discountPlans.current(id) }),
           ...(extended && permissions.includes('insurance:read') && {
             activeInsurance: store.insurance.list(id).filter(item =>
               item.validFrom <= today && (item.validTo === null || item.validTo >= today)).length,
@@ -2572,6 +2623,72 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           contentBase64: pdf.toString('base64'), folder: letter.folder, description: input?.recipient ? 'Destinatario: ' + String(input.recipient).trim().slice(0, 120) : '',
         }));
         json(response, 201, { documents: store.documents.list(id, { editable: true }) });
+        return;
+      }
+
+      const referralMatch = patientReferralPath.exec(url.pathname);
+      if (referralMatch) {
+        const [, id, referralId, slip] = referralMatch;
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        if (slip) {
+          if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+          const data = store.referrals.slip(id, referralId);
+          const profile = store.studio.profile.get();
+          json(response, 200, { ...data, patient: store.patientRegistry.get(id), studio: {
+            name: profile.name ?? '', ...letterClinic(profile) }, date: studioToday(timeZone) });
+          return;
+        }
+        const read = () => store.referrals.list(id);
+        if (method === 'POST' && !referralId) {
+          const body = await parseBody(request);
+          recorded(read, () => store.referrals.add(id, body));
+        } else if (method === 'PATCH' && referralId) {
+          const body = await parseBody(request);
+          recorded(read, () => store.referrals.update(id, referralId, body));
+        } else if (method === 'DELETE' && referralId) {
+          const body = await parseBody(request);
+          recorded(read, () => store.referrals.remove(id, referralId, body?.version));
+        } else if (method !== 'GET' || referralId) {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, method === 'POST' ? 201 : 200, { referrals: read() });
+        return;
+      }
+
+      const discountMatch = patientDiscountPath.exec(url.pathname);
+      if (discountMatch) {
+        const [, id, assignmentId] = discountMatch;
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        const read = () => store.discountPlans.list(id);
+        if (method === 'POST' && !assignmentId) {
+          const body = await parseBody(request);
+          recorded(read, () => store.discountPlans.assign(id, body));
+        } else if (method === 'DELETE' && assignmentId) {
+          const body = await parseBody(request);
+          recorded(read, () => store.discountPlans.remove(id, assignmentId, body?.version));
+        } else if (method !== 'GET' || assignmentId) {
+          throw new HttpError(405, 'Metodo non supportato.');
+        }
+        json(response, method === 'POST' ? 201 : 200, { assignments: read() });
+        return;
+      }
+
+      // Eliminazione della scheda (F01): GET elenca i dati che la impediscono, DELETE la esegue se non ce ne sono.
+      const deletionMatch = patientDeletionPath.exec(url.pathname);
+      if (deletionMatch) {
+        const [, id] = deletionMatch;
+        const patient = store.patientRegistry.get(id);
+        if (!patient) throw new HttpError(404, 'Paziente non trovato.');
+        if (method === 'GET') {
+          const blockers = store.patientTools.blockers(id);
+          json(response, 200, { blockers, canDelete: blockers.length === 0 });
+          return;
+        }
+        if (method !== 'DELETE') throw new HttpError(405, 'Metodo non supportato.');
+        const body = await parseBody(request);
+        const removed = store.patientTools.remove(id, registrationVersion(body.version));
+        response.auditChanges = { patient: [removed.firstName + ' ' + removed.lastName, null] };
+        json(response, 200, { removed: true });
         return;
       }
 

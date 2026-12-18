@@ -59,10 +59,11 @@ const patchUser = (call, cookie, user, change) => call('/api/tables/users/' + us
 
 test('the default groups keep exactly the permissions of the previous roles', () => {
   // Ogni funzione appartiene al modulo di chi poteva già modificarlo: nessuno perde né guadagna operazioni.
+  // Unione ed eliminazione delle schede sono permessi distinti, riservati all'amministratore.
   for (const [id, { permissions }] of defaultGroups) {
     for (const permission of permissions) assert.ok(allPermissions.includes(permission), id + ' ' + permission);
     for (const module of new Set(permissions.filter(item => item.endsWith(':write')).map(item => item.split(':')[0]))) {
-      for (const item of allPermissions.filter(entry => entry.startsWith(module + ':') && entry !== 'patients:merge')) {
+      for (const item of allPermissions.filter(entry => entry.startsWith(module + ':') && !['patients:merge', 'patients:delete'].includes(entry))) {
         assert.ok(permissions.includes(item), id + ' must keep ' + item);
       }
     }

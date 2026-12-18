@@ -4,7 +4,7 @@ import { addDays } from '../agenda/public/studio-zone.mjs';
 // del modulo. Un gruppo senza il permesso di una funzione può usare il resto del modulo. Sul modello di GroupPermissions.
 export const permissionCatalog = [
   ['patients', 'Pazienti', [['read', 'Consultare'], ['write', 'Modificare'],
-    ['archive', 'Archiviare e riattivare schede'], ['merge', 'Unire schede duplicate']]],
+    ['archive', 'Archiviare e riattivare schede'], ['merge', 'Unire schede duplicate'], ['delete', 'Eliminare schede senza dati collegati']]],
   ['agenda', 'Agenda', [['read', 'Consultare'], ['write', 'Modificare'], ['create', 'Creare appuntamenti'],
     ['edit', 'Spostare e modificare appuntamenti'], ['break', 'Disdire appuntamenti'], ['delete', 'Eliminare appuntamenti'],
     ['online', 'Gestire le prenotazioni online']]],
@@ -42,14 +42,14 @@ const modulePermissions = (id, excluded = []) => allPermissions.filter(permissio
 // Gruppi predefiniti: i ruoli delle versioni precedenti, con gli stessi effetti.
 export const defaultGroups = new Map([
   // programs:launch avvia i collegamenti a programmi terzi (imaging, telecamere intraorali) con i dati del paziente.
-  ['reception', { name: 'Reception', permissions: [...modulePermissions('patients', ['patients:merge']), ...modulePermissions('agenda'),
+  ['reception', { name: 'Reception', permissions: [...modulePermissions('patients', ['patients:merge', 'patients:delete']), ...modulePermissions('agenda'),
     ...modulePermissions('recalls'), ...modulePermissions('messages'), ...modulePermissions('tasks'), 'programs:launch'] }],
   ['clinico', { name: 'Clinico', permissions: ['patients:read', 'agenda:read', ...modulePermissions('clinical'), ...modulePermissions('treatment'),
     ...modulePermissions('documents'), ...modulePermissions('workflow'), ...modulePermissions('tasks'), 'programs:launch'] }],
   ['contabilita', { name: 'Contabilità', permissions: ['patients:read', ...modulePermissions('account'), ...modulePermissions('insurance'),
     'reports:read', 'data:export'] }],
   // L'unione delle schede sposta dati clinici e contabili: permesso distinto, come in Open Dental.
-  ['amministratore', { name: 'Amministratore', permissions: ['audit:read', ...modulePermissions('tables'), 'patients:merge', 'users:manage', 'data:export'] }],
+  ['amministratore', { name: 'Amministratore', permissions: ['audit:read', ...modulePermissions('tables'), 'patients:merge', 'patients:delete', 'users:manage', 'data:export'] }],
   ['esportazione', { name: 'Esportazione', permissions: ['patients:read', 'exchange:read', 'exchange:write', 'data:export'] }],
 ]);
 
@@ -76,9 +76,12 @@ export const profilePath = /^\/api\/profile(?:\/(password|totp|sessions))?$/;
 const resourceRules = [
   [usersPath, 'users', 'manage'], [groupsPath, 'users', 'manage'], [providerGroupsPath, 'users', 'manage'],
   [new RegExp(patient + '/merge$'), 'patients', 'merge'],
+  // Eliminazione della scheda: l'anteprima dei dati collegati con la lettura, l'eliminazione con il permesso dedicato.
+  [new RegExp(patient + '/deletion$'), 'patients', method => method === 'GET' ? 'read' : 'delete'],
+  [/^\/api\/patients\/status-tool$/, 'patients'],
   [/^\/api\/patients\/options$/, 'patients'],
   [new RegExp('^/api/patients(?:/' + id + ')?$'), 'patients'],
-  [new RegExp(patient + '/(?:registration-status|duplicates|photo|household|relationships(?:/' + id + ')?|alerts(?:/' + id + ')?)$'), 'patients'],
+  [new RegExp(patient + '/(?:registration-status|duplicates|photo|household|relationships(?:/' + id + ')?|alerts(?:/' + id + ')?|referrals(?:/' + id + '(?:/slip)?)?|discount-plans(?:/' + id + ')?)$'), 'patients'],
   [new RegExp('^/api/agenda(?:/' + id + ')?$'), 'agenda'],
   [/^\/api\/agenda\/insurance-verification$/, 'insurance'],
   [new RegExp('^/api/agenda/(?:unscheduled|' + id + '/(?:reschedule|unscheduled-close))$'), 'agenda'],
@@ -134,7 +137,7 @@ const resourceRules = [
   [/^\/api\/tables\/prescription-drugs(?:[.]csv|\/import\/(?:preview|apply)|\/[A-Za-z0-9-]{1,64})?$/, 'tables'],
   [/^\/api\/account\/definitions$/, 'account'],
   [/^\/api\/account\/(?:statements|daily-close)$/, 'account'],
-  [/^\/api\/tables\/(?:agenda-views|agenda-preferences|operatories|providers|message-templates|communications|api-tokens|appointment-types|appointment-fields|appointment-rules|studio|studio-profile|carriers(?:\/[^/]+)?|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
+  [/^\/api\/tables\/(?:agenda-views|agenda-preferences|operatories|providers|message-templates|communications|api-tokens|appointment-types|appointment-fields|appointment-rules|studio|studio-profile|carriers(?:\/[^/]+)?|referrers|discount-plans|patient-summary|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
   [agendaAvailabilityPath, 'tables'],
   // Interoperabilità: collegamenti a programmi terzi e interfaccia HL7 v2.
   [/^\/api\/program-links$/, 'programs', 'launch'],
@@ -153,6 +156,7 @@ const exportPaths = /^\/api\/(?:reports[.]csv|audit[.]csv|tables\/procedures[.]c
 const functionRules = [
   ['GET', exportPaths, 'data:export'],
   ['PATCH', new RegExp(patient + '/(?:registration-status|duplicates)$'), 'patients:archive'],
+  ['POST', /^\/api\/patients\/status-tool$/, body => body.action === 'apply' ? ['patients:archive'] : []],
   ['POST', /^\/api\/agenda$/, 'agenda:create'],
   ['GET', /^\/api\/agenda\/planned$/, 'treatment:read'],
   ['POST', /^\/api\/agenda\/(?:planned-visits|notes)$/, 'agenda:create'],
