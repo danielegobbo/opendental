@@ -244,7 +244,7 @@ I collegamenti di **Familiari, tutori e contatti** hanno un grado di parentela (
 
 L’anagrafica registra anche **Prenotazione limitata** (`schedulingRestricted: 'yes'`: nessun nuovo appuntamento finché resta, errore 409 con `code: 'scheduling-restricted'`) e **Messaggi rifiutati** (`messageOptOuts`, tra `recall`, `reminder`, `booking`): i richiami sono esclusi dalla campagna (`opted-out`) e annullati in coda, i promemoria non si programmano né partono, link di prenotazione e offerte di posti liberi non si inviano. Le risposte alle richieste del paziente non sono toccate. La ricerca avanzata filtra per tipo di fatturazione, sede, classe e numero di fattura (`billingTypeId`, `siteId`, `patientClassId`, `invoice`).
 
-Il **piano sconto** in vigore alla data si applica ai prezzi proposti in Contabilità e nei piani di cura: percentuale sul prezzo del listino risolto, oppure prezzo del listino dedicato (quello pieno se il listino non ha la prestazione). `resolve` riporta `listPriceCents`, `discountPlanId` e `discountPlanName`; un piano disattivato non si applica. I campi aggiuntivi possono comparire anche in **Contabilità** e **Piano di cura** (luoghi `account`, `treatment`).
+Il **piano sconto** in vigore alla data si applica ai prezzi proposti in Contabilità e nei piani di cura: percentuale sul prezzo del listino risolto, oppure prezzo del listino dedicato (quello pieno se il listino non ha la prestazione). `resolve` riporta `listPriceCents`, `discountPlanId` e `discountPlanName`; un piano disattivato non si applica. I campi aggiuntivi possono comparire anche in **Contabilità**, **Piano di cura** e **Scheda ortodontica** (luoghi `account`, `treatment`, `ortho`).
 
 ## Report operativi
 

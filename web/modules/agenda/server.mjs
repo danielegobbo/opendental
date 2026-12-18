@@ -1547,7 +1547,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
         response.auditTarget = patientId;
         if (method === 'GET') {
-          json(response, 200, store.orthoChart.chart(patientId));
+          json(response, 200, { ...store.orthoChart.chart(patientId),
+            ...(permissions.includes('patients:read') && { patientFields: filledFields(store, patientId, 'ortho') }) });
           return;
         }
         const body = await parseBody(request);

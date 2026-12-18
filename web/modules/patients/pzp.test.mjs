@@ -147,8 +147,8 @@ test('contact languages in Definitions: fixed entries, non-Portuguese languages 
 test('additional fields shown in Accounting and Treatment plan locations', async t => {
   const { store, request } = await setup(t);
   const fields = (await request('/api/tables/patient-fields', { method: 'PUT', body: { name: 'Convenzione aziendale', type: 'text',
-    locations: ['account', 'treatment'] } })).data.fields;
-  assert.deepEqual(fields[0].locations, ['account', 'treatment']);
+    locations: ['account', 'treatment', 'ortho'] } })).data.fields;
+  assert.deepEqual(fields[0].locations, ['account', 'treatment', 'ortho']);
   const patient = store.patientRegistry.register({ firstName: 'Olga', lastName: 'Luoghi', birthDate: '1980-01-01' });
   await request('/api/patients/' + patient.id + '/fields', { method: 'PUT', body: { values: { [fields[0].id]: 'ACME' } } });
   const account = (await request('/api/patients/' + patient.id + '/account?include=procedures')).data;
@@ -156,5 +156,6 @@ test('additional fields shown in Accounting and Treatment plan locations', async
   const treatment = (await request('/api/patients/' + patient.id + '/treatment?include=catalog')).data;
   assert.deepEqual(treatment.patientFields, [{ name: 'Convenzione aziendale', type: 'text', value: 'ACME' }]);
   assert.equal((await request('/api/patients/' + patient.id + '/fields?location=treatment')).data.fields.length, 1);
+  assert.deepEqual((await request('/api/patients/' + patient.id + '/ortho-chart')).data.patientFields, [{ name: 'Convenzione aziendale', type: 'text', value: 'ACME' }]);
   assert.equal((await request('/api/patients/' + patient.id + '?include=registration')).data.fields.length, 0);
 });
