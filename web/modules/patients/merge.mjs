@@ -81,6 +81,11 @@ export function attachPatientMerge(db, { write, registry, clinical, households }
   const photoCount = db.prepare('SELECT count(*) AS total FROM patient_photos WHERE patient_id = ?');
   const photoMove = db.prepare('UPDATE patient_photos SET patient_id = ? WHERE patient_id = ?');
   const photoDrop = db.prepare('DELETE FROM patient_photos WHERE patient_id = ?');
+  // Un solo piano sconto per giorno: periodi sovrapposti tra le due schede vanno risolti prima.
+  const discountOverlap = hasTable('patient_discount_plans') && db.prepare(`SELECT 1 FROM patient_discount_plans a
+    JOIN patient_discount_plans b ON b.patient_id = ? AND a.start_date <= COALESCE(b.end_date, '9999-12-31')
+      AND COALESCE(a.end_date, '9999-12-31') >= b.start_date
+    WHERE a.patient_id = ? LIMIT 1`);
 
   function load(sourceId, targetId) {
     if (sourceId === targetId) throw new PatientError(400, 'Scegli due schede diverse.');
@@ -116,6 +121,9 @@ export function attachPatientMerge(db, { write, registry, clinical, households }
       if (merged.medicalHistory.length > 1500 || merged.allergies.length > 1000) {
         issues.push('Anamnesi e allergie unite superano la lunghezza massima: riassumi prima una delle due schede.');
       }
+    }
+    if (discountOverlap && discountOverlap.get(target.id, source.id)) {
+      issues.push('Le due schede hanno piani sconto nello stesso periodo: rimuovine uno prima dell’unione.');
     }
     return issues;
   }

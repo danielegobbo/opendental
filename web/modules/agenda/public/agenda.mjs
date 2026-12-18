@@ -17,6 +17,7 @@ import { mountAppointmentInsurance, mountInsuranceVerification } from './agenda-
 import { mountAppointmentHistory } from './appointment-history.mjs';
 import { bindDefinitions, loadDefinitions, onDefinitions } from './definitions.mjs';
 import { mountPatients } from './patients.mjs';
+import { mountPatientTables } from './patient-tables.mjs';
 import { mountClinical } from './clinical.mjs';
 import { mountTreatment } from './treatment.mjs';
 import { mountAccount } from './account.mjs';
@@ -1584,6 +1585,7 @@ const modules = {
         onOpenConflicts: allowed.has('agenda:read') ? () => conflicts.open(29) : undefined,
       });
       mountProgramLinkTable({ ...options, onChanged: () => programLinks?.refresh() });
+      mountPatientTables({ ...options, canWrite: allowed.has('tables:write') });
       if (allowed.has('users:manage')) mountUsers({ request, container: options.container });
       return panel;
     },
@@ -1831,7 +1833,9 @@ async function startAgenda(session) {
     canWrite: allowed.has('patients:write'),
     canMerge: allowed.has('patients:merge'),
     messaging: allowed.has('messages:read') ? { canWrite: allowed.has('messages:write'), canBook: allowed.has('agenda:write') } : undefined,
-    onModule(module) { if (allowed.has(module + ':read')) showModule(module); },
+    onModule(module) { if (allowed.has(module + ':read')) return showModule(module); },
+    canDelete: allowed.has('patients:delete') && allowed.has('patients:read'),
+    canArchive: allowed.has('patients:archive') && allowed.has('patients:write'),
     onRegistrationChanged(before, after) {
       if (allowed.has('agenda:read')) loadAgenda(lastDate);
       if ((before.feeScheduleId ?? '') === (after.feeScheduleId ?? '')) return;

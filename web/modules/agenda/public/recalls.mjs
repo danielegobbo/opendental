@@ -399,6 +399,7 @@ export function mountRecalls({ request, container, onPatient, onBook, canReadMes
     associatedRecall.value = mappedRecalls.has(linked) ? linked : '';
     recallItems.replaceChildren(...recalls.map(recall => {
       const row = element('li');
+      row.dataset.recall = recall.id;
       const info = element('div', undefined, 'recall-info');
       info.append(element('strong', recall.title), element('p', t('Scadenza ') + formatDate(recall.dueDate)
         + (recall.intervalMonths ? ' · ' + t('ogni {0} mesi', recall.intervalMonths) : ''), 'muted'));
