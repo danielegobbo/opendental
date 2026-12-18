@@ -41,6 +41,7 @@ import { availableChannels, createEmailGateway, createSmsGateway } from '../comm
 import { createCommunicationRoutes, runCommunications } from '../communications/routes.mjs';
 import { normalizeAddress } from '../communications/address.mjs';
 import { PatientError } from '../patients/registry.mjs';
+import { patientFieldLocations } from '../patients/fields.mjs';
 import { ClaimError } from '../insurance/store.mjs';
 import { AllergyWarning } from '../clinical/prescriptions.mjs';
 import { drugsCsv } from '../clinical/drugs.mjs';
@@ -156,6 +157,12 @@ const patientStatusPath = new RegExp('^/api/patients/(' + uuid + ')/registration
 const patientDuplicatesPath = new RegExp('^/api/patients/(' + uuid + ')/duplicates$');
 const patientMergePath = new RegExp('^/api/patients/(' + uuid + ')/merge$');
 const patientHouseholdPath = new RegExp('^/api/patients/(' + uuid + ')/household$');
+// Campi aggiuntivi compilati per un luogo (Contabilità, Piano di cura, foglio dell'appuntamento).
+function filledFields(store, patientId, location) {
+  return store.patientFields.forPatient(patientId, { location }).filter(field => field.value !== null)
+    .map(({ name, type, value }) => ({ name, type, value }));
+}
+
 // Campi obbligatori (Tabelle › Campi obbligatori): alla registrazione tutti, nella modifica quelli inviati dal modulo.
 // Le altre scritture sull'anagrafica (nucleo, cloni, importazione) non li richiedono, come nel desktop.
 function requireFilled(store, body, before = null) {
@@ -1476,7 +1483,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const filters = {};
           for (const [name, maximum] of Object.entries({
             firstName: 60, lastName: 60, phone: 40, address: 140, city: 80, postalCode: 20,
-            reference: 32, birthDate: 10, email: 160,
+            reference: 32, birthDate: 10, email: 160, billingTypeId: 64, siteId: 64, patientClassId: 64, invoice: 40,
           })) {
             const value = (url.searchParams.get(name) ?? '').trim();
             if (value.length > maximum || /[\u0000-\u001f\u007f]/.test(value)) {
@@ -1540,7 +1547,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
         response.auditTarget = patientId;
         if (method === 'GET') {
-          json(response, 200, store.orthoChart.chart(patientId));
+          json(response, 200, { ...store.orthoChart.chart(patientId),
+            ...(permissions.includes('patients:read') && { patientFields: filledFields(store, patientId, 'ortho') }) });
           return;
         }
         const body = await parseBody(request);
@@ -1878,6 +1886,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           if (method === 'GET' && include.includes('procedures')) {
             account.procedures = store.account.listProcedures({ pricing: { patientId: id } });
             account.feeSchedule = store.account.feeSchedules.applies(id, null);
+            if (permissions.includes('patients:read')) account.patientFields = filledFields(store, id, 'account');
             account.pendingCharges = store.workflow.pendingCharges(id);
           }
           json(response, method === 'POST' ? 201 : 200, account);
@@ -1903,6 +1912,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           if (url.searchParams.get('include') === 'catalog') {
             result.catalog = store.account.listProcedures({ pricing: { patientId: id } });
             result.feeSchedule = store.account.feeSchedules.applies(id, null);
+            if (permissions.includes('patients:read')) result.patientFields = filledFields(store, id, 'treatment');
             if (permissions.includes('agenda:write') && permissions.includes('workflow:write')) {
               result.bookablePlanIds = store.workflow.bookablePlanIds(id, result.plans);
             }
@@ -2883,7 +2893,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const [, id] = patientFieldsMatch;
         if (method === 'GET') {
           const location = url.searchParams.get('location');
-          if (location !== null && !['patient', 'appointment'].includes(location)) throw new HttpError(400, 'Luogo dei campi non valido.');
+          if (location !== null && !patientFieldLocations.includes(location)) throw new HttpError(400, 'Luogo dei campi non valido.');
           json(response, 200, { fields: applyInput(() => store.patientFields.forPatient(id, location ? { location } : {})) });
           return;
         }
@@ -3679,8 +3689,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           sheet.alerts = store.patientAlerts.list(patientId).map(({ text, severity }) => ({ text, severity }));
           // Tutori del paziente, come nella griglia del desktop.
           sheet.guardians = store.patientRelationships.guardiansOf(patientId).map(({ name, degree }) => ({ name, degree }));
-          sheet.fields = store.patientFields.forPatient(patientId, { location: 'appointment' }).filter(field => field.value !== null)
-            .map(({ name, type, value }) => ({ name, type, value }));
+          sheet.fields = filledFields(store, patientId, 'appointment');
           // Etichetta del nucleo: garante oggi, altrimenti il paziente stesso.
           const recipient = store.statementRecipient(patientId, studioToday(timeZone));
           if (recipient) {

@@ -1,6 +1,7 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
 import { priceInputValue } from './account.mjs';
+import { fieldsLine } from './patient-fields.mjs';
 
 const procedureLabels = { 'DEMO-VISITA': t('Visita'), 'DEMO-IGIENE': t('Igiene'), 'DEMO-RESTAURO': t('Restauro') };
 const priorityLabels = { low: t('Bassa'), normal: t('Normale'), high: 'Alta' };
@@ -558,13 +559,24 @@ export function mountTreatment({ request, container, onBook }) {
 
   async function refresh() {
     const token = generation;
-    const { plans, catalog: procedures, bookablePlanIds = [], feeSchedule } = await request(endpoint() + '?include=catalog');
+    const { plans, catalog: procedures, bookablePlanIds = [], feeSchedule, patientFields } = await request(endpoint() + '?include=catalog');
     if (token === generation) {
       catalog = new Map(procedures.map(item => [item.code, item]));
       bookablePlans = new Set(bookablePlanIds);
       render(plans);
       $('#treatment-fee-schedule').hidden = !feeSchedule;
-      $('#treatment-fee-schedule').textContent = feeSchedule ? t('Listino applicato: {0}', t(feeSchedule.name)) : '';
+      $('#treatment-fee-schedule').textContent = feeSchedule ? t('Listino applicato: {0}', t(feeSchedule.name))
+        + (feeSchedule.discountPlan ? ' · ' + t('Piano sconto: {0}', feeSchedule.discountPlan.name) : '') : '';
+      const note = $('#treatment-fee-schedule');
+      let fieldsNote = document.querySelector('#treatment-patient-fields');
+      if (!fieldsNote) {
+        fieldsNote = document.createElement('p');
+        fieldsNote.id = 'treatment-patient-fields';
+        fieldsNote.className = 'muted';
+        note.after(fieldsNote);
+      }
+      fieldsNote.textContent = fieldsLine(patientFields);
+      fieldsNote.hidden = !fieldsNote.textContent;
     }
   }
 

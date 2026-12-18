@@ -2,6 +2,7 @@ import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
 import { mountAccountOperations } from './account-operations.mjs';
+import { fieldsLine } from './patient-fields.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -999,7 +1000,17 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       renderProcedures(account.procedures ?? []);
       const feeSchedule = find('account-fee-schedule');
       feeSchedule.hidden = !account.feeSchedule;
-      feeSchedule.textContent = account.feeSchedule ? t('Listino applicato: {0}', t(account.feeSchedule.name)) : '';
+      feeSchedule.textContent = account.feeSchedule ? t('Listino applicato: {0}', t(account.feeSchedule.name))
+        + (account.feeSchedule.discountPlan ? ' · ' + t('Piano sconto: {0}', account.feeSchedule.discountPlan.name) : '') : '';
+      let fieldsNote = find('account-patient-fields');
+      if (!fieldsNote) {
+        fieldsNote = document.createElement('p');
+        fieldsNote.id = 'account-patient-fields';
+        fieldsNote.className = 'muted';
+        feeSchedule.after(fieldsNote);
+      }
+      fieldsNote.textContent = fieldsLine(account.patientFields);
+      fieldsNote.hidden = !fieldsNote.textContent;
       renderPending(account.pendingCharges ?? []);
       render(account);
       content.hidden = false;

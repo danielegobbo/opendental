@@ -7,6 +7,7 @@ export const summaryFields = [
   'phone', 'phoneHome', 'phoneWork', 'email', 'additionalEmails', 'address', 'addressNote', 'firstVisit', 'arriveEarlyMinutes',
   'billingTypeId', 'primaryProviderId', 'secondaryProviderId', 'preferredLanguage', 'preferredContactChannel',
   'preferredConfirmationChannel', 'preferredRecallChannel', 'referralSource', 'feeScheduleId', 'consents', 'guardians',
+  'patientClassId', 'creditTypeId', 'siteId', 'schedulingRestricted', 'messageOptOuts',
 ];
 
 // Tabelle di sola anagrafica: si eliminano con la scheda. Ogni altra riga collegata al paziente blocca l'eliminazione.

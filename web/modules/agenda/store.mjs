@@ -517,6 +517,10 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
         if (patientId && (id === undefined || existing.startMinute !== startMinute)) {
           const patient = patientRegistry.get(patientId);
           if (patient?.archivedAt) throw new PatientError(409, 'Riattiva il paziente prima di prenotare.');
+          // Prenotazione limitata in anagrafica (PatRestriction del desktop): nessun nuovo appuntamento finché resta.
+          if (id === undefined && patient?.schedulingRestricted === 'yes') {
+            throw new PatientError(409, 'La prenotazione del paziente è limitata: togli la limitazione in anagrafica dopo la verifica.', { code: 'scheduling-restricted' });
+          }
           if (patient) patientName = patient.firstName + ' ' + patient.lastName;
         }
         if (!existing || ['startMinute', 'operatoryId', 'pattern', 'providerId', 'hygienistId']

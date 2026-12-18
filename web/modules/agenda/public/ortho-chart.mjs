@@ -1,4 +1,5 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { fieldsLine } from './patient-fields.mjs';
 
 // Scheda ortodontica (C07) dal menu della visita: una riga per data con le colonne dello studio. La riga del giorno
 // della visita si compila o si aggiorna con la versione letta; con la scrittura delle Tabelle si gestiscono le colonne.
@@ -17,6 +18,7 @@ export function mountOrthoChart({ container, request, can }) {
     <dialog aria-labelledby="ortho-title" class="ortho-chart">
       <h2 id="ortho-title">Scheda ortodontica</h2>
       <p class="muted" data-scope></p>
+      <p class="muted" data-patient-fields hidden></p>
       <form class="fields" data-row>
         <label>Data della visita <input name="visitDate" type="date" min="2000-01-01" max="2099-12-31" required></label>
         <div class="ortho-chart__cells" data-cells></div>
@@ -105,6 +107,9 @@ export function mountOrthoChart({ container, request, can }) {
       return line;
     }));
     container.querySelector('[data-empty]').hidden = chart.rows.length > 0;
+    const fieldsNote = container.querySelector('[data-patient-fields]');
+    fieldsNote.textContent = fieldsLine(chart.patientFields);
+    fieldsNote.hidden = !fieldsNote.textContent;
     const manage = container.querySelector('[data-columns]');
     manage.hidden = !can('tables:write');
     container.querySelector('.ortho-chart__columns').replaceChildren(...chart.columns.map(column => {

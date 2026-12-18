@@ -99,6 +99,12 @@
                   <label>Numero scheda <input name="reference" maxlength="32"></label>
                   <label>Data di nascita <input name="birthDate" type="date"></label>
                 </div>
+                <div class="inline-fields">
+                  <label>Tipo di fatturazione <select name="billingTypeId"><option value="">Tutti</option></select></label>
+                  <label>Sede <select name="siteId"><option value="">Tutte</option></select></label>
+                  <label>Classe <select name="patientClassId"><option value="">Tutte</option></select></label>
+                </div>
+                <label>Numero fattura <input name="invoice" maxlength="40"></label>
               </div>
             </details>
           </form>
@@ -708,9 +714,9 @@
           <label>Lingua di contatto
             <select name="preferredLanguage">
               <option value="">Lingua dell’app</option>
-              <option value="it-IT">Italiano</option>
-              <option value="pt-AO">Português (Angola)</option>
-              <option value="pt-PT">Português (Portugal)</option>
+              <option value="it-IT" data-definition>Italiano</option>
+              <option value="pt-AO" data-definition>Português (Angola)</option>
+              <option value="pt-PT" data-definition>Português (Portugal)</option>
             </select>
           </label>
         </div>
@@ -724,6 +730,18 @@
           <label>Operatore primario <select name="primaryProviderId"><option value="">Nessun operatore</option></select></label>
         </div>
         <label>Operatore secondario <select name="secondaryProviderId"><option value="">Nessun operatore</option></select></label>
+        <div class="inline-fields">
+          <label>Classe del paziente <select name="patientClassId"><option value="">Nessuna classe</option></select></label>
+          <label>Tipo di credito <select name="creditTypeId"><option value="">Nessun tipo</option></select></label>
+          <label>Sede <select name="siteId"><option value="">Nessuna sede</option></select></label>
+        </div>
+        <label><input type="checkbox" name="schedulingRestricted" value="yes"> Prenotazione limitata: nuovi appuntamenti solo dopo verifica</label>
+        <fieldset>
+          <legend>Messaggi rifiutati dal paziente</legend>
+          <label><input type="checkbox" name="messageOptOuts" value="recall"> Richiami</label>
+          <label><input type="checkbox" name="messageOptOuts" value="reminder"> Promemoria degli appuntamenti</label>
+          <label><input type="checkbox" name="messageOptOuts" value="booking"> Link di prenotazione e posti liberi</label>
+        </fieldset>
         <label>Canale di contatto preferito
           <select name="preferredContactChannel" aria-describedby="patient-contact-preference-note">
             <option value="">Nessuna preferenza</option>

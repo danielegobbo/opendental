@@ -561,6 +561,9 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
     if (!patient) fail(404, 'Paziente non trovato.');
     if (patient.archivedAt || patient.deceasedOn) fail(409, 'Scegli un paziente attivo.');
     const { channel = null } = await parseBody(request);
+    if (channel !== null && (patient.messageOptOuts ?? '').split(',').includes('booking')) {
+      fail(409, 'Il paziente ha rifiutato i link di prenotazione in anagrafica.');
+    }
     if (!store.communicationSettings.get().bookingEnabled) fail(409, 'Attiva la prenotazione online in Tabelle.');
     let address;
     if (channel !== null) {

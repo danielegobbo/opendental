@@ -74,7 +74,7 @@ export function attachReminders(db, { write, getAppointment, confirmations, getP
       AND COALESCE((SELECT status FROM appointment_confirmation_events WHERE appointment_id = a.id ORDER BY id DESC LIMIT 1), '') <> 'confirmed'
       AND NOT EXISTS (SELECT 1 FROM patient_registration g WHERE g.patient_id = a.patient_id
         AND ((r.channel = 'sms' AND g.consent_sms = 'no') OR (r.channel = 'email' AND g.consent_email = 'no')
-          OR COALESCE(g.deceased_on, '') <> ''))
+          OR COALESCE(g.deceased_on, '') <> '' OR instr(',' || COALESCE(g.message_opt_outs, '') || ',', ',reminder,') > 0))
       AND (r.source = 'manual' OR EXISTS (SELECT 1 FROM patient_registration g WHERE g.patient_id = a.patient_id
         AND CASE r.channel WHEN 'sms' THEN g.consent_sms ELSE g.consent_email END = 'yes'))
     ORDER BY r.start_minute LIMIT 1
@@ -103,7 +103,8 @@ export function attachReminders(db, { write, getAppointment, confirmations, getP
   const visit = {
     get: id => (visitQuery ??= db.prepare(`SELECT a.status, a.start_minute AS startMinute, p.id AS patientId, p.phone,
         COALESCE(r.email, '') AS email, COALESCE(r.consent_sms, '') AS consentSms,
-        COALESCE(r.consent_email, '') AS consentEmail, COALESCE(r.deceased_on, '') AS deceasedOn
+        COALESCE(r.consent_email, '') AS consentEmail, COALESCE(r.deceased_on, '') AS deceasedOn,
+        COALESCE(r.message_opt_outs, '') AS optOuts
       FROM appointments a JOIN patients p ON p.id = a.patient_id
       LEFT JOIN patient_registration r ON r.patient_id = p.id
       WHERE a.id = ? AND a.completed_at IS NULL`)).get(id),
@@ -118,6 +119,7 @@ export function attachReminders(db, { write, getAppointment, confirmations, getP
       FROM appointments a JOIN patients p ON p.id = a.patient_id LEFT JOIN patient_registration g ON g.patient_id = p.id
       WHERE a.status = 'scheduled' AND a.completed_at IS NULL AND a.start_minute > ? AND a.start_minute <= ?
         AND g.archived_at IS NULL AND COALESCE(g.deceased_on, '') = ''
+        AND instr(',' || COALESCE(g.message_opt_outs, '') || ',', ',reminder,') = 0
         AND NOT EXISTS (SELECT 1 FROM agenda_reminders r WHERE r.appointment_id = a.id)
         AND COALESCE((SELECT status FROM appointment_confirmation_events WHERE appointment_id = a.id ORDER BY id DESC LIMIT 1), '') <> 'confirmed'
       ORDER BY a.start_minute LIMIT 500`)).all(...args),
@@ -168,6 +170,9 @@ export function attachReminders(db, { write, getAppointment, confirmations, getP
         throw new AvailabilityError(409, 'Scegli un appuntamento futuro.');
       }
       if (current.deceasedOn) throw new AvailabilityError(409, 'Il paziente risulta deceduto.');
+      if (current.optOuts.split(',').includes('reminder')) {
+        throw new AvailabilityError(409, 'Il paziente ha rifiutato i promemoria degli appuntamenti in anagrafica.');
+      }
       const address = addressFor(current, channel);
       const previous = byId.get(id);
       const active = previous && previous.source !== 'off';

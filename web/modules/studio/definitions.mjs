@@ -60,6 +60,27 @@ export const definitionCategories = {
     label: 'Posizioni nel nucleo familiare', locked: ['child'],
     seed: [['single', 'Celibe o nubile'], ['married', 'Coniugato'], ['child', 'Figlio'], ['widowed', 'Vedovo'], ['divorced', 'Divorziato']],
   },
+  // Lingue di contatto (codici BCP 47): i messaggi sono tradotti in italiano e portoghese; per le altre lingue
+  // si usa la lingua dello studio. Le voci sono fisse: si attivano quelle che servono e si rinominano.
+  'patient-language': {
+    label: 'Lingue di contatto', locked: ['it-IT'], fixed: true,
+    seed: [['it-IT', 'Italiano'], ['pt-PT', 'Português (Portugal)'], ['pt-AO', 'Português (Angola)'], ['en-GB', 'English'],
+      ['fr-FR', 'Français'], ['es-ES', 'Español'], ['de-DE', 'Deutsch'], ['ro-RO', 'Română'], ['uk-UA', 'Українська'],
+      ['ar', 'العربية'], ['zh-CN', '中文']],
+    seedInactive: ['en-GB', 'fr-FR', 'es-ES', 'de-DE', 'ro-RO', 'uk-UA', 'ar', 'zh-CN'],
+  },
+  'patient-class': {
+    label: 'Classi del paziente',
+    seed: [['adult', 'Adulto'], ['pediatric', 'Pedodonzia'], ['orthodontic', 'Ortodonzia'], ['special-needs', 'Bisogni speciali']],
+  },
+  'credit-type': {
+    label: 'Tipi di credito',
+    seed: [['regular', 'Regolare'], ['prepay', 'Pagamento anticipato'], ['hold', 'In sospeso']],
+  },
+  'studio-site': {
+    label: 'Sedi dello studio',
+    seed: [['main', 'Sede principale']],
+  },
   'relationship-degree': {
     label: 'Gradi di parentela', locked: ['father', 'mother'],
     seed: [['father', 'Padre'], ['mother', 'Madre'], ['stepfather', 'Patrigno'], ['stepmother', 'Matrigna'], ['grandfather', 'Nonno'],
@@ -90,6 +111,10 @@ const usageQueries = {
   'billing-type': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE billing_type_id = $id LIMIT 1']],
   'referral-source': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE referral_source = $name LIMIT 1']],
   'household-position': [['patient_household_members', 'SELECT 1 FROM patient_household_members WHERE position = $id LIMIT 1']],
+  'patient-language': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE preferred_language = $id LIMIT 1']],
+  'patient-class': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE patient_class_id = $id LIMIT 1']],
+  'credit-type': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE credit_type_id = $id LIMIT 1']],
+  'studio-site': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE site_id = $id LIMIT 1']],
   'relationship-degree': [['patient_relationships', 'SELECT 1 FROM patient_relationships WHERE degree = $id LIMIT 1']],
   'block-type': [['agenda_windows', "SELECT 1 FROM agenda_windows WHERE kind = 'block' AND block_type = $id LIMIT 1"]],
 };
@@ -135,9 +160,11 @@ export function attachDefinitions(db, transaction) {
     if (!definitionColumns.includes('options')) db.exec("ALTER TABLE studio_definitions ADD COLUMN options TEXT NOT NULL DEFAULT ''");
     const seed = db.prepare('INSERT INTO studio_definitions (category, id, name, position, color, options) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING');
     const any = db.prepare('SELECT 1 FROM studio_definitions WHERE category = ? LIMIT 1');
-    for (const [category, { seed: rows }] of Object.entries(definitionCategories)) {
+    const deactivate = db.prepare('UPDATE studio_definitions SET active = 0 WHERE category = ? AND id = ?');
+    for (const [category, { seed: rows, seedInactive = [] }] of Object.entries(definitionCategories)) {
       if (!any.get(category)) {
         rows.forEach(([id, name, color = '', options], index) => seed.run(category, id, name, index + 1, color, options ? JSON.stringify(options) : ''));
+        for (const id of seedInactive) deactivate.run(category, id);
       }
     }
   });
@@ -205,7 +232,7 @@ export function attachDefinitions(db, transaction) {
   const definitions = {
     categories: () => Object.keys(definitionCategories),
     // Descrizione delle categorie per l'interfaccia delle Tabelle.
-    meta: () => Object.entries(definitionCategories).map(([id, { label, locked = [], color = false, blockOptions = false }]) => ({ id, label, locked, color, blockOptions })),
+    meta: () => Object.entries(definitionCategories).map(([id, { label, locked = [], color = false, blockOptions = false, fixed = false }]) => ({ id, label, locked, color, blockOptions, fixed })),
     list(category, { includeInactive = false } = {}) {
       return read.all(requireCategory(category), Number(includeInactive)).map(publicRow);
     },
@@ -258,6 +285,7 @@ export function attachDefinitions(db, transaction) {
           throw new DefinitionError(409, 'Esiste già una voce con questo nome nella stessa categoria.');
         }
         if (!existing) {
+          if (definitionCategories[category].fixed) throw new DefinitionError(409, 'Le voci di questa categoria non si aggiungono: attiva quelle che servono.');
           if (count.get(category).total >= maxPerCategory) throw new DefinitionError(409, `Puoi configurare al massimo ${maxPerCategory} voci.`);
           const id = 'def-' + randomUUID().slice(0, 8);
           insert.run(category, id, name, position, color, options);
@@ -289,7 +317,7 @@ export function attachDefinitions(db, transaction) {
       return transaction(() => {
         const existing = typeof id === 'string' ? byId.get(category, id) : undefined;
         if (!existing) throw new DefinitionError(404, 'Definizione non trovata.');
-        if ((definitionCategories[category].locked ?? []).includes(id)) {
+        if ((definitionCategories[category].locked ?? []).includes(id) || definitionCategories[category].fixed) {
           throw new DefinitionError(409, 'Questa voce è usata dal programma e non si può eliminare.');
         }
         if (used(category, existing)) throw new DefinitionError(409, 'La voce è già usata: disattivala invece di eliminarla.');

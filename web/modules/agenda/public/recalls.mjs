@@ -207,7 +207,7 @@ export function mountRecalls({ request, container, onPatient, onBook, canReadMes
   const skipReasons = {
     'recent-contact': 'contattato negli ultimi 14 giorni', 'recent-campaign': 'campagna negli ultimi 14 giorni', 'preferred-manual': 'preferisce telefono o visita',
     'missing-phone': 'telefono mancante', 'missing-email': 'e-mail mancante', 'same-patient': 'incluso nel messaggio precedente',
-    deceased: 'paziente deceduto', 'no-consent': 'consenso al canale negato',
+    deceased: 'paziente deceduto', 'no-consent': 'consenso al canale negato', 'opted-out': 'ha rifiutato i richiami',
     'invalid-address': 'recapito non valido per il gateway', queued: 'messaggio già in coda o da riprovare',
   };
   // I modelli attivi di Tabelle arrivano con l'anteprima della campagna.

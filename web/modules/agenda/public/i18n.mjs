@@ -48,7 +48,8 @@ function inAngolanPortuguese(text) {
 
 export function translate(language, message, ...values) {
   const key = message.trim();
-  const translated = language !== defaultLocale && Object.hasOwn(portuguese, key) ? portuguese[key] : key;
+  // Solo le lingue portoghesi hanno traduzioni; le altre lingue di contatto ricevono il testo in italiano.
+  const translated = (language === 'pt-PT' || language === 'pt-AO') && Object.hasOwn(portuguese, key) ? portuguese[key] : key;
   const localized = language === 'pt-AO' && translated !== key ? inAngolanPortuguese(translated) : translated;
   return message.replace(key, () => localized.replace(/\{(\d+)\}/g, (placeholder, index) => values[index] ?? placeholder));
 }
