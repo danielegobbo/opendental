@@ -1,8 +1,9 @@
 import { bindDefinitions, definitionLabel, feeScheduleName, fillFeeSchedules } from './definitions.mjs';
 import { locale, t } from './i18n.mjs';
-import { mountPatientHouseholds, mountPatientRelationships } from './patient-relationships.mjs';
+import { degreeLabels, mountPatientHouseholds, mountPatientRelationships } from './patient-relationships.mjs';
 import { mountPatientAlerts } from './patient-alerts.mjs';
 import { mountPatientExtras, mountPatientStatusTool } from './patient-extras.mjs';
+import { mountPatientFamilyLinks } from './patient-family-links.mjs';
 import { mountPatientMessages } from './communications.mjs';
 import { zonedFormat } from './studio-zone.mjs';
 
@@ -170,6 +171,9 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
   const households = mountPatientHouseholds({
     request, canWrite, onSelect: select, refresh: id => selectedId === id ? select(id) : undefined,
   });
+  const familyLinks = mountPatientFamilyLinks({
+    request, canWrite, onSelect: select, refresh: id => selectedId === id ? select(id) : undefined, providers: () => patientProviders,
+  });
   const alerts = mountPatientAlerts({ request, canWrite });
   const extras = mountPatientExtras({ request, canWrite, canDelete, onModule: module => onModule(module),
     onDeleted() {
@@ -181,6 +185,7 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
       history.replaceChildren();
       relationships.render(null);
       households.render(null);
+      familyLinks.render(null);
       alerts.select(null);
       messages?.select(null);
       extras.render(null);
@@ -298,6 +303,7 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
       photoInput.value = '';
       relationships.render(null);
       households.render(null);
+      familyLinks.render(null);
       alerts.select(id ?? null);
       messages?.select(id ?? null);
       extras.render(null);
@@ -354,6 +360,8 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
         ['consents', ['consentSms', 'consentEmail', 'consentMarketing'].some(key => patient[key]) && t('Consensi: {0}',
           [['consentSms', 'SMS'], ['consentEmail', 'E-mail'], ['consentMarketing', 'Promozioni']]
             .filter(([key]) => patient[key]).map(([key, label]) => t(label) + ' ' + t(consentLabels[patient[key]])).join(', '))],
+        ['guardians', profile.guardians?.length && t('Tutori: {0}', profile.guardians
+          .map(item => item.name + (item.degree ? ' (' + t(degreeLabels[item.degree] ?? item.degree) + ')' : '')).join(', '))],
       ];
       // Campi della sintesi scelti in Tabelle, nell'ordine configurato; gli stati della scheda restano sempre visibili.
       const chosen = profile.summaryFields ?? summaryEntries.map(([key]) => key).filter(Boolean);
@@ -394,6 +402,7 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
       if (review.open) loadDuplicates();
       relationships.render(id, profile.relationships);
       households.render(patient, profile.household);
+      familyLinks.render(patient, profile);
       extras.render(patient, profile);
       showChanges(profile.changes);
       historyTitle.hidden = false;

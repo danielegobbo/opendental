@@ -18,7 +18,7 @@ const blockerLabels = {
   patient_consents: 'Consensi firmati', patient_insurance: 'Coperture assicurative', insurance_claims: 'Pratiche assicurative',
   patient_recalls: 'Richiami', patient_communications: 'Comunicazioni', patient_alerts: 'Avvisi',
   outbound_messages: 'Messaggi in uscita', patient_messages: 'Messaggi', patient_relationships: 'Familiari, tutori e contatti',
-  patient_household_members: 'Nucleo familiare', patient_households: 'Nucleo familiare', patient_referrals: 'Invii',
+  patient_household_members: 'Nucleo familiare', patient_households: 'Nucleo familiare', patient_referrals: 'Invii', patient_clones: 'Cloni',
   patient_discount_plans: 'Piani sconto', patient_registration: 'Schede duplicate collegate',
 };
 

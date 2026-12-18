@@ -1,3 +1,4 @@
+import { degreeLabels } from './patient-relationships.mjs';
 import { locale, t } from './i18n.mjs';
 import { appointmentStatusLabel, cardBadges, trackAppointments, wallPosition } from './agenda-grid.mjs';
 import { labBadgeText, labIsLate } from './agenda-lab.mjs';
@@ -150,6 +151,9 @@ export function renderRouteSheet(root, sheet) {
   if (patient) {
     fact(t('Data di nascita'), patient.birthDate && calendar(patient.birthDate));
     fact(t('Telefono'), patient.phone);
+  }
+  if (sheet.guardians?.length) {
+    fact(t('Tutori'), sheet.guardians.map(item => item.name + (item.degree ? ' (' + t(degreeLabels[item.degree] ?? item.degree) + ')' : '')).join(', '));
   }
   fact(t('Nota'), appointment.note);
   const section = (title, entries, emptyText, single = false) => {

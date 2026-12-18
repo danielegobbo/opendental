@@ -1,4 +1,4 @@
-import { locale, t } from './i18n.mjs';
+import { locale, t, translateMarkup } from './i18n.mjs';
 import { today as studioToday } from './studio-zone.mjs';
 
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -10,6 +10,23 @@ const historyLabels = {
 const guarantorStatus = { current: 'in vigore', scheduled: 'programmato', past: 'concluso', superseded: 'sostituito' };
 
 const typeLabels = { family: 'Familiare', guardian: 'Tutore', emergency: 'Contatto di emergenza' };
+// Grado di parentela dei collegamenti (GuardianRelationship del desktop).
+export const degreeLabels = {
+  father: 'Padre', mother: 'Madre', stepfather: 'Patrigno', stepmother: 'Matrigna', grandfather: 'Nonno', grandmother: 'Nonna',
+  grandparent: 'Nonno o nonna', parent: 'Genitore', guardian: 'Tutore legale', caregiver: 'Assistente familiare', sitter: 'Baby-sitter',
+  sibling: 'Fratello o sorella', child: 'Figlio o figlia', spouse: 'Coniuge', other: 'Altro',
+};
+export const positionLabels = { single: 'Celibe o nubile', married: 'Coniugato', child: 'Figlio', widowed: 'Vedovo', divorced: 'Divorziato' };
+const memberStatusLabels = { active: 'Attivo', inactive: 'Inattivo', archived: 'Archiviato', deceased: 'Deceduto' };
+const sexShort = { female: 'F', male: 'M', other: 'Altro', unknown: '' };
+// Età in anni compiuti alla data odierna dello studio.
+function ageOf(birthDate) {
+  if (!birthDate) return null;
+  const now = studioToday();
+  let age = Number(now.slice(0, 4)) - Number(birthDate.slice(0, 4));
+  if (now.slice(5) < birthDate.slice(5)) age -= 1;
+  return age >= 0 ? age : null;
+}
 
 function button(text, action) {
   const element = document.createElement('button');
@@ -26,7 +43,7 @@ export function mountPatientRelationships({ request, canWrite, onSelect, refresh
   const feedback = document.querySelector('#patient-relationship-feedback');
   const dialog = document.querySelector('#patient-relationship-dialog');
   const form = dialog.querySelector('form');
-  const { kind, mode, query, relatedId, name, phone, email } = form.elements;
+  const { kind, mode, query, relatedId, name, phone, email, degree } = form.elements;
   const title = dialog.querySelector('h2');
   const modeLabel = dialog.querySelector('#patient-relationship-mode');
   const searchGroup = dialog.querySelector('#patient-related-search');
@@ -92,6 +109,7 @@ export function mountPatientRelationships({ request, canWrite, onSelect, refresh
     mode.value = relationship ? 'external' : 'patient';
     if (relationship) {
       kind.value = relationship.kind;
+      degree.value = relationship.degree ?? '';
       name.value = relationship.name;
       phone.value = relationship.phone;
       email.value = relationship.email;
@@ -122,8 +140,8 @@ export function mountPatientRelationships({ request, canWrite, onSelect, refresh
     if (!patientId || busy || (mode.value === 'patient' && loading)) return;
     const id = patientId;
     const body = mode.value === 'patient'
-      ? { kind: kind.value, relatedId: relatedId.value }
-      : { kind: kind.value, name: name.value, phone: phone.value, email: email.value };
+      ? { kind: kind.value, relatedId: relatedId.value, degree: degree.value }
+      : { kind: kind.value, name: name.value, phone: phone.value, email: email.value, degree: degree.value };
     if (editing) body.version = editing.version;
     const endpoint = '/api/patients/' + id + '/relationships' + (editing ? '/' + editing.id : '');
     busy = true;
@@ -154,13 +172,32 @@ export function mountPatientRelationships({ request, canWrite, onSelect, refresh
         const label = relationship.direction === 'incoming' && relationship.kind !== 'family'
           ? (relationship.kind === 'guardian' ? 'Persona sotto tutela' : 'Contatto per')
           : typeLabels[relationship.kind];
-        const info = [t(label), relationship.name, relationship.phone, relationship.email,
+        const info = [t(label), relationship.name, relationship.degree && t(degreeLabels[relationship.degree] ?? relationship.degree),
+          relationship.phone, relationship.email,
           relationship.archivedAt && t('Archiviato')].filter(Boolean).join(' · ');
         row.append(document.createTextNode(info));
         const controls = document.createElement('div');
         controls.className = 'patient-actions';
         if (relationship.patientId) controls.append(button('Apri scheda', () => onSelect(relationship.patientId)));
         if (canWrite && !relationship.patientId) controls.append(button('Modifica contatto', () => open(relationship)));
+        // Con un paziente collegato si cambia solo il grado di parentela.
+        if (canWrite && relationship.patientId && relationship.direction === 'outgoing') {
+          const select = document.createElement('select');
+          select.setAttribute('aria-label', t('Grado di parentela di {0}', relationship.name));
+          select.append(new Option(t('Non indicato'), ''), ...Object.entries(degreeLabels).map(([value, text]) => new Option(t(text), value)));
+          select.value = relationship.degree ?? '';
+          select.addEventListener('change', async () => {
+            try {
+              await request('/api/patients/' + id + '/relationships/' + relationship.id, {
+                method: 'PATCH', body: { degree: select.value, version: relationship.version },
+              });
+              await refresh(id);
+            } catch (error) {
+              showMessage(feedback, error.message);
+            }
+          });
+          controls.append(select);
+        }
         if (canWrite) controls.append(button('Rimuovi collegamento', async event => {
           const control = event.currentTarget;
           control.disabled = true;
@@ -199,6 +236,36 @@ export function mountPatientHouseholds({ request, canWrite, onSelect, refresh })
   const guarantorForm = panel.querySelector('[data-guarantor-form]');
   const moveForm = panel.querySelector('[data-move-form]');
   const historyPanel = panel.querySelector('[data-history]');
+  // Strumenti del nucleo creati qui: aggiungi familiari, «Uguale per tutta la famiglia» e tutori predefiniti.
+  const tools = document.createElement('div');
+  tools.className = 'household-tools';
+  tools.innerHTML = translateMarkup(`
+    <details data-add-family>
+      <summary>Aggiungi familiari</summary>
+      <p class="muted">Schede nuove con cognome, indirizzo, telefono di casa, listino e operatori della scheda aperta.</p>
+      <form class="fields">
+        <div data-rows></div>
+        <div class="patient-actions"><button type="button" data-row>Altro familiare</button> <button type="submit">Registra familiari</button></div>
+      </form>
+    </details>
+    <details data-share>
+      <summary>Uguale per tutta la famiglia</summary>
+      <p class="muted">Copia i dati scelti da questa scheda agli altri membri attivi del nucleo.</p>
+      <form class="fields">
+        <label><input type="checkbox" name="group" value="address"> Indirizzo</label>
+        <label><input type="checkbox" name="group" value="phoneHome"> Telefono di casa</label>
+        <label><input type="checkbox" name="group" value="billing"> Tipo di fatturazione e listino</label>
+        <label><input type="checkbox" name="group" value="providers"> Operatori primario e secondario</label>
+        <label><input type="checkbox" name="group" value="language"> Lingua di contatto</label>
+        <button type="submit">Applica a tutta la famiglia</button>
+      </form>
+    </details>
+    <div class="patient-actions"><button type="button" data-guardians>Tutori predefiniti</button></div>`);
+  panel.insertBefore(tools, feedback);
+  const familyForm = tools.querySelector('[data-add-family] form');
+  const familyRows = familyForm.querySelector('[data-rows]');
+  const shareForm = tools.querySelector('[data-share] form');
+  const guardiansButton = tools.querySelector('[data-guardians]');
   let patientId;
   let household;
   let busy = false;
@@ -210,15 +277,16 @@ export function mountPatientHouseholds({ request, canWrite, onSelect, refresh })
     feedback.textContent = text;
   }
 
-  async function change(method, body) {
+  async function change(method, body, path = '', done) {
     if (!patientId || busy) return;
     const id = patientId;
     busy = true;
     panel.setAttribute('aria-busy', 'true');
     message();
     try {
-      await request('/api/patients/' + id + '/household', { method, body });
+      const result = await request('/api/patients/' + id + '/household' + path, { method, body });
       await refresh(id);
+      if (done && id === patientId) message(done(result));
     } catch (error) {
       if (id === patientId) message(error.message);
     } finally {
@@ -226,6 +294,38 @@ export function mountPatientHouseholds({ request, canWrite, onSelect, refresh })
       panel.removeAttribute('aria-busy');
     }
   }
+
+  function familyRow() {
+    const row = document.createElement('div');
+    row.className = 'inline-fields';
+    row.innerHTML = translateMarkup(`
+      <label>Nome <input name="firstName" maxlength="60" required></label>
+      <label>Cognome <input name="lastName" maxlength="60"></label>
+      <label>Data di nascita <input name="birthDate" type="date"></label>
+      <label>Sesso <select name="sex"><option value="">Non indicato</option><option value="female">Femmina</option><option value="male">Maschio</option><option value="other">Altro</option></select></label>
+      <label>Posizione <select name="position"><option value="">Non indicata</option><option value="single">Celibe o nubile</option><option value="married">Coniugato</option><option value="child">Figlio</option><option value="widowed">Vedovo</option><option value="divorced">Divorziato</option></select></label>`);
+    familyRows.append(row);
+    return row;
+  }
+  tools.querySelector('[data-row]').addEventListener('click', () => {
+    if (familyRows.children.length < 10) familyRow().querySelector('input').focus();
+  });
+  familyForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const members = [...familyRows.children].map(row => Object.fromEntries(['firstName', 'lastName', 'birthDate', 'sex', 'position']
+      .map(key => [key, row.querySelector('[name="' + key + '"]').value])));
+    change('POST', { members, version: household?.version }, '/members', () => t('Familiari registrati: {0}.', members.length));
+  });
+  shareForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const groups = [...shareForm.querySelectorAll('input:checked')].map(box => box.value);
+    if (household) change('POST', { groups, version: household.version }, '/share', result => t('Schede aggiornate: {0}.', result.updated.length));
+  });
+  guardiansButton.addEventListener('click', () => {
+    if (household && window.confirm(t('Assegnare a ogni figlio come tutori l’adulto maschio e la femmina più anziani del nucleo?'))) {
+      change('POST', { version: household.version }, '/guardians', result => t('Tutori aggiunti o aggiornati: {0}.', result.added));
+    }
+  });
 
   async function searchMembers() {
     const token = ++sequence;
@@ -333,6 +433,11 @@ export function mountPatientHouseholds({ request, canWrite, onSelect, refresh })
       create.hidden = !patient || !canWrite || Boolean(value) || Boolean(patient.archivedAt);
       form.hidden = !canWrite || !value;
       form.reset();
+      tools.hidden = !canWrite || !patient || Boolean(patient.archivedAt);
+      shareForm.closest('details').hidden = guardiansButton.parentElement.hidden = !value;
+      familyRows.replaceChildren();
+      familyRow().querySelector('[name="lastName"]').placeholder = patient?.lastName ?? '';
+      shareForm.reset();
       memberId.replaceChildren(new Option(t('Seleziona un paziente'), ''));
       message();
       renderGuarantor(value);
@@ -340,8 +445,11 @@ export function mountPatientHouseholds({ request, canWrite, onSelect, refresh })
         const row = document.createElement('li');
         const name = member.firstName + ' ' + member.lastName;
         const contact = member.id === value.contactId;
-        row.append(document.createTextNode([name, contact && t('Referente del nucleo'), member.id === value.guarantor?.id && t('Garante'),
-          member.archivedAt && t('Archiviato')].filter(Boolean).join(' · ')));
+        const age = ageOf(member.birthDate);
+        row.append(document.createTextNode([name, member.position && t(positionLabels[member.position]), sexShort[member.sex] && t(sexShort[member.sex]),
+          age !== null && t('{0} anni', age), member.status !== 'active' && t(memberStatusLabels[member.status]),
+          member.nextRecall && t('Richiamo {0}', formatDay(member.nextRecall)),
+          contact && t('Referente del nucleo'), member.id === value.guarantor?.id && t('Garante')].filter(Boolean).join(' · ')));
         const controls = document.createElement('div');
         controls.className = 'patient-actions';
         if (member.id !== patient.id) controls.append(button('Apri scheda', () => onSelect(member.id)));
@@ -350,6 +458,12 @@ export function mountPatientHouseholds({ request, canWrite, onSelect, refresh })
             () => change('PATCH', { action: 'contact', memberId: member.id, version: value.version })));
           if (!contact || value.members.length === 1) controls.append(button('Rimuovi dal nucleo',
             () => change('PATCH', { action: 'remove', memberId: member.id, version: value.version })));
+          const position = document.createElement('select');
+          position.setAttribute('aria-label', t('Posizione nel nucleo di {0}', name));
+          position.append(new Option(t('Posizione non indicata'), ''), ...Object.entries(positionLabels).map(([key, text]) => new Option(t(text), key)));
+          position.value = member.position ?? '';
+          position.addEventListener('change', () => change('PATCH', { action: 'position', memberId: member.id, position: position.value, version: value.version }));
+          controls.append(position);
         }
         if (controls.childElementCount) row.append(controls);
         return row;

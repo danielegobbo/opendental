@@ -118,6 +118,7 @@ const staticFiles = new Map([
   ['/patient-alerts.mjs', ['patient-alerts.mjs', 'text/javascript; charset=utf-8']],
   ['/patient-extras.mjs', ['patient-extras.mjs', 'text/javascript; charset=utf-8']],
   ['/patient-tables.mjs', ['patient-tables.mjs', 'text/javascript; charset=utf-8']],
+  ['/patient-family-links.mjs', ['patient-family-links.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical.mjs', ['clinical.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-note-templates.mjs', ['clinical-note-templates.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical.css', ['clinical.css', 'text/css; charset=utf-8']],
@@ -154,6 +155,20 @@ const patientStatusPath = new RegExp('^/api/patients/(' + uuid + ')/registration
 const patientDuplicatesPath = new RegExp('^/api/patients/(' + uuid + ')/duplicates$');
 const patientMergePath = new RegExp('^/api/patients/(' + uuid + ')/merge$');
 const patientHouseholdPath = new RegExp('^/api/patients/(' + uuid + ')/household$');
+// Super famiglia con il saldo netto di ogni nucleo e il totale dei nuclei inclusi nell'estratto conto.
+function superFamilyView(store, group) {
+  if (!group) return null;
+  let netCents = 0n;
+  const families = group.families.map(family => {
+    const account = store.householdAccount(family.contactId);
+    if (family.billing && account) netCents += BigInt(account.netCents);
+    return { ...family, netCents: account?.netCents ?? '0' };
+  });
+  return { ...group, families, billingNetCents: String(netCents) };
+}
+const patientClonesPath = new RegExp('^/api/patients/(' + uuid + ')/clones(?:/(sync|' + uuid + '))?$');
+const patientSuperFamilyPath = new RegExp('^/api/patients/(' + uuid + ')/super-family$');
+const patientHouseholdToolPath = new RegExp('^/api/patients/(' + uuid + ')/household/(members|share|guardians)$');
 const lettersPath = new RegExp('^/api/patients/(' + uuid + ')/letters$');
 const patientAlertsPath = new RegExp('^/api/patients/(' + uuid + ')/alerts(?:/(' + uuid + '))?$');
 const patientRelationshipPath = new RegExp('^/api/patients/(' + uuid + ')/relationships(?:/(' + uuid + '))?$');
@@ -2552,6 +2567,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         json(response, 200, {
           patient, appointments: permissions.includes('agenda:read') ? store.listByPatient(id) : [],
           ...(extended && { relationships: store.patientRelationships.list(id), household: store.patientHouseholds.get(id),
+            guardians: store.patientRelationships.guardiansOf(id),
+            superFamily: superFamilyView(store, store.patientHouseholds.superFamily(id)), clones: store.patientClones.list(id),
             ...(patient.duplicateOf && { primaryPatient: store.patients.get(patient.duplicateOf) }),
           }),
           ...(extended && permissions.includes('patients:write') && { changes: store.patientRegistry.history(id) }),
@@ -2792,6 +2809,84 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         throw new HttpError(405, 'Metodo non supportato.');
       }
 
+      // Strumenti del nucleo: aggiungi familiari, «Uguale per tutta la famiglia», tutori predefiniti.
+      const householdToolMatch = patientHouseholdToolPath.exec(url.pathname);
+      if (householdToolMatch) {
+        const [, id, tool] = householdToolMatch;
+        if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+        const body = await parseBody(request);
+        const before = store.patientHouseholds.get(id);
+        const version = before ? registrationVersion(body.version) : null;
+        const households = store.patientHouseholds;
+        const result = applyInput(() => tool === 'members' ? { household: households.addMembers(id, { ...body, version }, user) }
+          : tool === 'share' ? households.share(id, { ...body, version }, user)
+            : households.setDefaultGuardians(id, { version }, user));
+        const ids = value => value?.members.map(member => member.id).sort().join(',') ?? '';
+        response.auditChanges = tool === 'members' ? { members: [ids(before), ids(result.household)] }
+          : tool === 'share' ? { shared: [null, (body.groups ?? []).join(',')], updated: [null, result.updated.length] }
+            : { guardians: [null, result.added] };
+        json(response, tool === 'members' ? 201 : 200, result);
+        return;
+      }
+
+      // Cloni: elenco, creazione (POST), sincronizzazione (POST …/sync), interruzione (DELETE, del clone indicato o della scheda stessa).
+      const clonesMatch = patientClonesPath.exec(url.pathname);
+      if (clonesMatch) {
+        const [, id, sub] = clonesMatch;
+        const clones = store.patientClones;
+        if (method === 'GET' && !sub) {
+          json(response, 200, applyInput(() => clones.list(id)));
+          return;
+        }
+        if (method === 'POST' && !sub) {
+          const body = await parseBody(request);
+          const result = applyInput(() => clones.create(id, body, user));
+          response.auditChanges = { clone: [null, result.clone.id], primaryProviderId: [null, result.clone.primaryProviderId || null] };
+          json(response, 201, result);
+          return;
+        }
+        if (method === 'POST' && sub === 'sync') {
+          const result = applyInput(() => clones.sync(id, user));
+          response.auditChanges = { synced: [null, result.updated.length] };
+          json(response, 200, result);
+          return;
+        }
+        if (method === 'DELETE' && sub !== 'sync') {
+          const result = applyInput(() => clones.break(id, sub ?? null, user));
+          response.auditChanges = { clone: [sub ?? id, null] };
+          json(response, 200, result);
+          return;
+        }
+        throw new HttpError(405, 'Metodo non supportato.');
+      }
+
+      // Super famiglia: nuclei collegati, inclusione nell'estratto conto e saldi per nucleo.
+      const superFamilyMatch = patientSuperFamilyPath.exec(url.pathname);
+      if (superFamilyMatch) {
+        const [, id] = superFamilyMatch;
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        const view = group => superFamilyView(store, group);
+        if (method === 'GET') {
+          json(response, 200, { superFamily: view(store.patientHouseholds.superFamily(id)) });
+          return;
+        }
+        if (method !== 'PATCH') throw new HttpError(405, 'Metodo non supportato.');
+        const { action, version, targetId = null, billing } = await parseBody(request);
+        if (!['add', 'remove', 'billing', 'head', 'disband'].includes(action)
+          || (targetId !== null && (typeof targetId !== 'string' || !recordId.test(targetId)))) {
+          throw new HttpError(400, 'Scegli un’azione valida per la super famiglia.');
+        }
+        const before = store.patientHouseholds.superFamily(id);
+        const summary = group => group ? { superFamily: group.id, head: group.headHouseholdId,
+          households: group.families.map(family => family.householdId + (family.billing ? ':estratto' : '')).sort().join(',') } : {};
+        const group = store.patientHouseholds.changeSuperFamily(id, {
+          action, version: before ? registrationVersion(version) : null, targetId, billing,
+        }, user);
+        response.auditChanges = fieldChanges(summary(before), summary(group));
+        json(response, 200, { superFamily: view(group) });
+        return;
+      }
+
       const householdMatch = patientHouseholdPath.exec(url.pathname);
       if (householdMatch) {
         const [, id] = householdMatch;
@@ -2800,18 +2895,19 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           return;
         }
         if (method === 'PATCH') {
-          const { action, version, memberId, validFrom, note, targetId = null } = await parseBody(request);
-          if (!['add', 'contact', 'remove', 'guarantor', 'move'].includes(action) || typeof memberId !== 'string' || !recordId.test(memberId)
+          const { action, version, memberId, validFrom, note, targetId = null, position } = await parseBody(request);
+          if (!['add', 'contact', 'remove', 'guarantor', 'move', 'position'].includes(action) || typeof memberId !== 'string' || !recordId.test(memberId)
             || (targetId !== null && (typeof targetId !== 'string' || !recordId.test(targetId)))) {
             throw new HttpError(400, 'Scegli un’azione e un membro del nucleo validi.');
           }
           // Audit: referente, garante e membri prima e dopo la modifica.
           const summary = value => value && { household: value.id, contact: value.contactId, guarantor: value.guarantor?.id ?? null,
             guarantorFrom: value.guarantor?.validFrom ?? null, scheduledGuarantor: value.scheduledGuarantor?.id ?? null,
-            scheduledFrom: value.scheduledGuarantor?.validFrom ?? null, members: value.members.map(member => member.id).sort().join(',') };
+            scheduledFrom: value.scheduledGuarantor?.validFrom ?? null, members: value.members.map(member => member.id).sort().join(','),
+            positions: value.members.filter(member => member.position).map(member => member.id + ':' + member.position).sort().join(',') };
           const before = store.patientHouseholds.get(id);
           const household = store.patientHouseholds.change(id, {
-            action, memberId, version: registrationVersion(version), validFrom, note, targetId,
+            action, memberId, version: registrationVersion(version), validFrom, note, targetId, position,
           }, user);
           response.auditChanges = fieldChanges(summary(before) ?? {}, summary(household) ?? {});
           json(response, 200, { household });
@@ -3515,6 +3611,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
               .map(field => [field, patient[field] ?? '']));
           }
           sheet.alerts = store.patientAlerts.list(patientId).map(({ text, severity }) => ({ text, severity }));
+          // Tutori del paziente, come nella griglia del desktop.
+          sheet.guardians = store.patientRelationships.guardiansOf(patientId).map(({ name, degree }) => ({ name, degree }));
           // Etichetta del nucleo: garante oggi, altrimenti il paziente stesso.
           const recipient = store.statementRecipient(patientId, studioToday(timeZone));
           if (recipient) {
