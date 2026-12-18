@@ -1,4 +1,5 @@
-import { degreeLabels } from './patient-relationships.mjs';
+import { degreeName } from './patient-relationships.mjs';
+import { fieldText } from './patient-fields.mjs';
 import { locale, t } from './i18n.mjs';
 import { appointmentStatusLabel, cardBadges, trackAppointments, wallPosition } from './agenda-grid.mjs';
 import { labBadgeText, labIsLate } from './agenda-lab.mjs';
@@ -153,8 +154,9 @@ export function renderRouteSheet(root, sheet) {
     fact(t('Telefono'), patient.phone);
   }
   if (sheet.guardians?.length) {
-    fact(t('Tutori'), sheet.guardians.map(item => item.name + (item.degree ? ' (' + t(degreeLabels[item.degree] ?? item.degree) + ')' : '')).join(', '));
+    fact(t('Tutori'), sheet.guardians.map(item => item.name + (item.degree ? ' (' + degreeName(item.degree) + ')' : '')).join(', '));
   }
+  for (const field of sheet.fields ?? []) fact(field.name, fieldText(field));
   fact(t('Nota'), appointment.note);
   const section = (title, entries, emptyText, single = false) => {
     const block = node('section', 'route-sheet__section', undefined, root);

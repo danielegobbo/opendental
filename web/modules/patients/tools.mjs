@@ -10,7 +10,7 @@ export const summaryFields = [
 ];
 
 // Tabelle di sola anagrafica: si eliminano con la scheda. Ogni altra riga collegata al paziente blocca l'eliminazione.
-const registrationTables = new Set(['patient_registration', 'patient_registration_events', 'patient_photos']);
+const registrationTables = new Set(['patient_registration', 'patient_registration_events', 'patient_photos', 'patient_field_values']);
 const quoted = name => '"' + name.replaceAll('"', '""') + '"';
 const isDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
   && new Date(value + 'T00:00:00Z').toISOString().startsWith(value);

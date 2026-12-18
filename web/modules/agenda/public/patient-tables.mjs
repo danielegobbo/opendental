@@ -1,4 +1,4 @@
-import { feeScheduleName, fillFeeSchedules, loadDefinitions } from './definitions.mjs';
+import { definitionLabel, definitionOptions, feeScheduleName, fillFeeSchedules, loadDefinitions } from './definitions.mjs';
 import { t, translateMarkup } from './i18n.mjs';
 
 // Etichette dei campi della sintesi del paziente (Tabelle › Sintesi del paziente).
@@ -213,6 +213,161 @@ export function mountPatientTables({ request, container, canWrite }) {
       ...(kind === 'percent' ? { percent: Number(planField('percent').value) } : { feeScheduleId: planField('feeScheduleId').value }),
       ...(editingPlan && { id: editingPlan.id, version: editingPlan.version }),
     }, t('Piano sconto salvato.'));
+  });
+
+  // Campi aggiuntivi del paziente: definizioni con tipo, scelte, ordine, luoghi e visibilità.
+  const fieldTypes = { text: 'Testo', list: 'Elenco', date: 'Data', bool: 'Sì o no', currency: 'Importo' };
+  const fieldPlaces = { patient: 'Scheda del paziente', appointment: 'Foglio dell’appuntamento' };
+  const extra = section(container, 'patient-field-table', `
+    <summary>Campi aggiuntivi del paziente</summary>
+    <p class="muted">Dati propri dello studio compilati nella scheda del paziente. Un campo già compilato non si elimina: si nasconde.</p>
+    <form class="clinical-fields" hidden>
+      <div class="inline-fields">
+        <label>Nome <input name="name" maxlength="60" required></label>
+        <label>Tipo <select name="type"><option value="text">Testo</option><option value="list">Elenco</option><option value="date">Data</option><option value="bool">Sì o no</option><option value="currency">Importo</option></select></label>
+        <label>Ordine <input name="position" type="number" min="1" max="999" step="1" value="1" required></label>
+      </div>
+      <label data-choices hidden>Scelte, una per riga <textarea name="choices" rows="4"></textarea></label>
+      <fieldset><legend>Dove compare</legend>
+        <label><input type="checkbox" name="location" value="patient" checked> Scheda del paziente</label>
+        <label><input type="checkbox" name="location" value="appointment"> Foglio dell’appuntamento</label>
+      </fieldset>
+      <label><input name="hidden" type="checkbox"> Nascosto</label>
+      <div class="patient-actions"><button type="submit">Salva campo</button> <button type="button" data-new>Nuovo campo</button></div>
+    </form>
+    <ul class="recall-rules-list" role="list"></ul>
+    <p class="feedback" role="status" hidden></p>`);
+  const extraForm = extra.querySelector('form');
+  const extraList = extra.querySelector('ul');
+  const extraFeedback = extra.querySelector('.feedback');
+  const extraField = name => extraForm.elements.namedItem(name);
+  let editingExtra = null;
+  extraForm.hidden = !canWrite;
+  const showChoices = () => {
+    const list = extraField('type').value === 'list';
+    extraForm.querySelector('[data-choices]').hidden = !list;
+    extraField('choices').required = list;
+  };
+  function editExtra(item = null) {
+    editingExtra = item;
+    extraForm.reset();
+    if (item) {
+      extraField('name').value = item.name;
+      extraField('type').value = item.type;
+      extraField('position').value = item.position;
+      extraField('choices').value = item.choices.join('\n');
+      extraField('hidden').checked = item.hidden;
+      for (const box of extraForm.querySelectorAll('[name="location"]')) box.checked = item.locations.includes(box.value);
+    }
+    showChoices();
+  }
+  function renderExtras({ fields: rows }) {
+    extraList.replaceChildren(...rows.map(item => {
+      const row = element('li');
+      row.append(element('span', [item.position + '. ' + item.name, t(fieldTypes[item.type]),
+        item.type === 'list' && item.choices.join(', '), item.locations.map(place => t(fieldPlaces[place])).join(', ') || t('Nessun luogo'),
+        item.hidden && t('Nascosto'), item.used && t('Compilato in {0} schede', item.used)].filter(Boolean).join(' · ')));
+      if (canWrite) {
+        const actions = element('span');
+        actions.append(button(t('Modifica'), t('Modifica campo {0}', item.name), () => { editExtra(item); extraField('name').focus(); }), ' ');
+        if (item.used) {
+          actions.append(button(t(item.hidden ? 'Mostra' : 'Nascondi'), t(item.hidden ? 'Mostra campo {0}' : 'Nascondi campo {0}', item.name),
+            () => sendExtra({ method: 'PUT', body: { ...item, hidden: !item.hidden } }, t('Campo aggiornato.'))));
+        } else {
+          actions.append(button(t('Elimina'), t('Elimina campo {0}', item.name),
+            () => sendExtra({ method: 'DELETE', path: '/' + item.id + '?version=' + item.version }, t('Campo eliminato.'))));
+        }
+        row.append(actions);
+      }
+      return row;
+    }));
+    if (!rows.length) extraList.append(element('li', t('Nessun campo aggiuntivo.')));
+  }
+  async function sendExtra({ method = 'GET', body, path = '' } = {}, message) {
+    try {
+      renderExtras(await request('/api/tables/patient-fields' + path, method === 'GET' ? undefined : { method, body }));
+      if (method !== 'GET') editExtra();
+      show(extraFeedback, message ?? '');
+    } catch (error) {
+      show(extraFeedback, error.message, true);
+    }
+  }
+  extra.addEventListener('toggle', () => { if (extra.open) sendExtra(); });
+  extraField('type').addEventListener('change', showChoices);
+  extra.querySelector('[data-new]').addEventListener('click', () => { editExtra(); extraField('name').focus(); });
+  extraForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const type = extraField('type').value;
+    sendExtra({ method: 'PUT', body: {
+      name: extraField('name').value, type, position: Number(extraField('position').value), hidden: extraField('hidden').checked,
+      choices: type === 'list' ? extraField('choices').value.split('\n').map(item => item.trim()).filter(Boolean) : [],
+      locations: [...extraForm.querySelectorAll('[name="location"]:checked')].map(box => box.value),
+      ...(editingExtra && { id: editingExtra.id, version: editingExtra.version }),
+    } }, t('Campo salvato.'));
+  });
+
+  // Campi obbligatori dell'anagrafica, sempre o con una condizione (minore, sesso, tipo di fatturazione).
+  const requiredFieldLabels = { middleName: 'Secondo nome', preferredName: 'Nome preferito', title: 'Titolo', birthDate: 'Data di nascita',
+    sex: 'Sesso', phone: 'Cellulare', phoneHome: 'Telefono casa', phoneWork: 'Telefono lavoro', email: 'E-mail', address: 'Indirizzo',
+    city: 'Città', postalCode: 'Codice postale', province: 'Provincia', country: 'Paese', preferredLanguage: 'Lingua di contatto',
+    reference: 'Numero scheda', referralSource: 'Fonte di invio', firstVisit: 'Data della prima visita',
+    billingTypeId: 'Tipo di fatturazione', primaryProviderId: 'Operatore primario', feeScheduleId: 'Listino' };
+  const sexNames = { female: 'Femmina', male: 'Maschio', other: 'Altro', unknown: 'Sconosciuto' };
+  const required = section(container, 'patient-required-table', `
+    <summary>Campi obbligatori</summary>
+    <p class="muted">Campi da compilare nel modulo dell’anagrafica. Le altre registrazioni (familiari, cloni, importazioni) non li richiedono.</p>
+    <form class="inline-fields" hidden>
+      <label>Campo <select name="field" required></select></label>
+      <label>Quando <select name="condition"><option value="always">Sempre</option><option value="minor">Paziente minorenne</option><option value="sex">Sesso</option><option value="billingType">Tipo di fatturazione</option></select></label>
+      <label data-condition="sex" hidden>Sesso <select name="sex"><option value="female">Femmina</option><option value="male">Maschio</option><option value="other">Altro</option><option value="unknown">Sconosciuto</option></select></label>
+      <label data-condition="billingType" hidden>Tipo di fatturazione <select name="billingType"></select></label>
+      <button type="submit">Aggiungi regola</button>
+    </form>
+    <ul class="recall-rules-list" role="list"></ul>
+    <p class="feedback" role="status" hidden></p>`);
+  const requiredForm = required.querySelector('form');
+  const requiredList = required.querySelector('ul');
+  const requiredFeedback = required.querySelector('.feedback');
+  requiredForm.hidden = !canWrite;
+  requiredForm.elements.field.append(...Object.entries(requiredFieldLabels).map(([key, label]) => new Option(t(label), key)));
+  const showCondition = () => {
+    for (const node of requiredForm.querySelectorAll('[data-condition]')) node.hidden = node.dataset.condition !== requiredForm.elements.condition.value;
+  };
+  const conditionText = rule => rule.condition === 'always' ? t('Sempre') : rule.condition === 'minor' ? t('Paziente minorenne')
+    : rule.condition === 'sex' ? t('Sesso: {0}', t(sexNames[rule.conditionValue] ?? rule.conditionValue))
+      : t('Tipo di fatturazione: {0}', definitionLabel('billing-type', rule.conditionValue, rule.conditionValue));
+  function renderRequired({ rules }) {
+    requiredList.replaceChildren(...rules.map(rule => {
+      const row = element('li');
+      const label = t(requiredFieldLabels[rule.field] ?? rule.field);
+      row.append(element('span', label + ' · ' + conditionText(rule)));
+      if (canWrite) row.append(button(t('Rimuovi'), t('Rimuovi regola {0}', label),
+        () => sendRequired({ method: 'DELETE', path: '/' + rule.id }, t('Regola rimossa.'))));
+      return row;
+    }));
+    if (!rules.length) requiredList.append(element('li', t('Nessun campo obbligatorio oltre a nome e cognome.')));
+  }
+  async function sendRequired({ method = 'GET', body, path = '' } = {}, message) {
+    try {
+      renderRequired(await request('/api/tables/patient-required-fields' + path, method === 'GET' ? undefined : { method, body }));
+      show(requiredFeedback, message ?? '');
+    } catch (error) {
+      show(requiredFeedback, error.message, true);
+    }
+  }
+  required.addEventListener('toggle', async () => {
+    if (!required.open) return;
+    await loadDefinitions(request).catch(() => {});
+    requiredForm.elements.billingType.replaceChildren(...definitionOptions('billing-type'));
+    sendRequired();
+  });
+  requiredForm.elements.condition.addEventListener('change', showCondition);
+  requiredForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const { field, condition, sex, billingType } = requiredForm.elements;
+    sendRequired({ method: 'POST', body: { field: field.value, condition: condition.value,
+      ...(condition.value === 'sex' && { conditionValue: sex.value }), ...(condition.value === 'billingType' && { conditionValue: billingType.value }) } },
+    t('Regola aggiunta.'));
   });
 
   // Sintesi del paziente: campi mostrati nella scheda e loro ordine.

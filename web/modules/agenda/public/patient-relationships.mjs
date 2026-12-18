@@ -1,5 +1,6 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { today as studioToday } from './studio-zone.mjs';
+import { definitionLabel, definitionOptions } from './definitions.mjs';
 
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const formatDay = value => day.format(new Date(value + 'T00:00:00Z'));
@@ -17,6 +18,13 @@ export const degreeLabels = {
   sibling: 'Fratello o sorella', child: 'Figlio o figlia', spouse: 'Coniuge', other: 'Altro',
 };
 export const positionLabels = { single: 'Celibe o nubile', married: 'Coniugato', child: 'Figlio', widowed: 'Vedovo', divorced: 'Divorziato' };
+// Voci di Tabelle › Definizioni (gradi e posizioni dello studio); senza Definizioni caricate, quelle predefinite.
+export const degreeName = key => definitionLabel('relationship-degree', key, t(degreeLabels[key] ?? key));
+export const positionName = key => definitionLabel('household-position', key, t(positionLabels[key] ?? key));
+function listOptions(category, labels, current) {
+  const options = definitionOptions(category, current);
+  return options.length ? options : Object.entries(labels).map(([value, text]) => new Option(t(text), value));
+}
 const memberStatusLabels = { active: 'Attivo', inactive: 'Inattivo', archived: 'Archiviato', deceased: 'Deceduto' };
 const sexShort = { female: 'F', male: 'M', other: 'Altro', unknown: '' };
 // Età in anni compiuti alla data odierna dello studio.
@@ -107,6 +115,7 @@ export function mountPatientRelationships({ request, canWrite, onSelect, refresh
     title.textContent = t(relationship ? 'Modifica contatto' : 'Aggiungi collegamento');
     modeLabel.hidden = Boolean(relationship);
     mode.value = relationship ? 'external' : 'patient';
+    degree.replaceChildren(new Option(t('Non indicato'), ''), ...listOptions('relationship-degree', degreeLabels, relationship?.degree ?? ''));
     if (relationship) {
       kind.value = relationship.kind;
       degree.value = relationship.degree ?? '';
@@ -172,7 +181,7 @@ export function mountPatientRelationships({ request, canWrite, onSelect, refresh
         const label = relationship.direction === 'incoming' && relationship.kind !== 'family'
           ? (relationship.kind === 'guardian' ? 'Persona sotto tutela' : 'Contatto per')
           : typeLabels[relationship.kind];
-        const info = [t(label), relationship.name, relationship.degree && t(degreeLabels[relationship.degree] ?? relationship.degree),
+        const info = [t(label), relationship.name, relationship.degree && degreeName(relationship.degree),
           relationship.phone, relationship.email,
           relationship.archivedAt && t('Archiviato')].filter(Boolean).join(' · ');
         row.append(document.createTextNode(info));
@@ -184,7 +193,7 @@ export function mountPatientRelationships({ request, canWrite, onSelect, refresh
         if (canWrite && relationship.patientId && relationship.direction === 'outgoing') {
           const select = document.createElement('select');
           select.setAttribute('aria-label', t('Grado di parentela di {0}', relationship.name));
-          select.append(new Option(t('Non indicato'), ''), ...Object.entries(degreeLabels).map(([value, text]) => new Option(t(text), value)));
+          select.append(new Option(t('Non indicato'), ''), ...listOptions('relationship-degree', degreeLabels, relationship.degree ?? ''));
           select.value = relationship.degree ?? '';
           select.addEventListener('change', async () => {
             try {
@@ -304,6 +313,7 @@ export function mountPatientHouseholds({ request, canWrite, onSelect, refresh })
       <label>Data di nascita <input name="birthDate" type="date"></label>
       <label>Sesso <select name="sex"><option value="">Non indicato</option><option value="female">Femmina</option><option value="male">Maschio</option><option value="other">Altro</option></select></label>
       <label>Posizione <select name="position"><option value="">Non indicata</option><option value="single">Celibe o nubile</option><option value="married">Coniugato</option><option value="child">Figlio</option><option value="widowed">Vedovo</option><option value="divorced">Divorziato</option></select></label>`);
+    row.querySelector('[name="position"]').replaceChildren(new Option(t('Non indicata'), ''), ...listOptions('household-position', positionLabels, ''));
     familyRows.append(row);
     return row;
   }
@@ -446,7 +456,7 @@ export function mountPatientHouseholds({ request, canWrite, onSelect, refresh })
         const name = member.firstName + ' ' + member.lastName;
         const contact = member.id === value.contactId;
         const age = ageOf(member.birthDate);
-        row.append(document.createTextNode([name, member.position && t(positionLabels[member.position]), sexShort[member.sex] && t(sexShort[member.sex]),
+        row.append(document.createTextNode([name, member.position && positionName(member.position), sexShort[member.sex] && t(sexShort[member.sex]),
           age !== null && t('{0} anni', age), member.status !== 'active' && t(memberStatusLabels[member.status]),
           member.nextRecall && t('Richiamo {0}', formatDay(member.nextRecall)),
           contact && t('Referente del nucleo'), member.id === value.guarantor?.id && t('Garante')].filter(Boolean).join(' · ')));
@@ -460,7 +470,7 @@ export function mountPatientHouseholds({ request, canWrite, onSelect, refresh })
             () => change('PATCH', { action: 'remove', memberId: member.id, version: value.version })));
           const position = document.createElement('select');
           position.setAttribute('aria-label', t('Posizione nel nucleo di {0}', name));
-          position.append(new Option(t('Posizione non indicata'), ''), ...Object.entries(positionLabels).map(([key, text]) => new Option(t(text), key)));
+          position.append(new Option(t('Posizione non indicata'), ''), ...listOptions('household-position', positionLabels, member.position ?? ''));
           position.value = member.position ?? '';
           position.addEventListener('change', () => change('PATCH', { action: 'position', memberId: member.id, position: position.value, version: value.version }));
           controls.append(position);

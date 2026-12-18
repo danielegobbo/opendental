@@ -1,9 +1,10 @@
 import { bindDefinitions, definitionLabel, feeScheduleName, fillFeeSchedules } from './definitions.mjs';
 import { locale, t } from './i18n.mjs';
-import { degreeLabels, mountPatientHouseholds, mountPatientRelationships } from './patient-relationships.mjs';
+import { degreeName, mountPatientHouseholds, mountPatientRelationships } from './patient-relationships.mjs';
 import { mountPatientAlerts } from './patient-alerts.mjs';
 import { mountPatientExtras, mountPatientStatusTool } from './patient-extras.mjs';
 import { mountPatientFamilyLinks } from './patient-family-links.mjs';
+import { mountPatientFields } from './patient-fields.mjs';
 import { mountPatientMessages } from './communications.mjs';
 import { zonedFormat } from './studio-zone.mjs';
 
@@ -129,9 +130,11 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
   const photoRemove = document.querySelector('#patient-photo-remove');
   const photoFeedback = document.querySelector('#patient-photo-feedback');
   const billingTypes = bindDefinitions(form.elements.billingTypeId, 'billing-type');
+  const referralSources = bindDefinitions(form.elements.referralSource, 'referral-source', { byName: true });
+  let requiredRules = [];
   let patientProviders = [];
   const patientOptions = request('/api/patients/options')
-    .then(data => { patientProviders = data.providers ?? []; })
+    .then(data => { patientProviders = data.providers ?? []; requiredRules = data.requiredFields ?? []; })
     .catch(() => {});
   function fillProviderSelect(select, current = '') {
     select.replaceChildren(new Option(t('Nessun operatore'), ''), ...patientProviders
@@ -175,6 +178,7 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
     request, canWrite, onSelect: select, refresh: id => selectedId === id ? select(id) : undefined, providers: () => patientProviders,
   });
   const alerts = mountPatientAlerts({ request, canWrite });
+  const patientFields = mountPatientFields({ request, canWrite });
   const extras = mountPatientExtras({ request, canWrite, canDelete, onModule: module => onModule(module),
     onDeleted() {
       selectedId = undefined;
@@ -186,6 +190,7 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
       relationships.render(null);
       households.render(null);
       familyLinks.render(null);
+      patientFields.render(null);
       alerts.select(null);
       messages?.select(null);
       extras.render(null);
@@ -304,6 +309,7 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
       relationships.render(null);
       households.render(null);
       familyLinks.render(null);
+      patientFields.render(null);
       alerts.select(id ?? null);
       messages?.select(id ?? null);
       extras.render(null);
@@ -361,7 +367,7 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
           [['consentSms', 'SMS'], ['consentEmail', 'E-mail'], ['consentMarketing', 'Promozioni']]
             .filter(([key]) => patient[key]).map(([key, label]) => t(label) + ' ' + t(consentLabels[patient[key]])).join(', '))],
         ['guardians', profile.guardians?.length && t('Tutori: {0}', profile.guardians
-          .map(item => item.name + (item.degree ? ' (' + t(degreeLabels[item.degree] ?? item.degree) + ')' : '')).join(', '))],
+          .map(item => item.name + (item.degree ? ' (' + degreeName(item.degree) + ')' : '')).join(', '))],
       ];
       // Campi della sintesi scelti in Tabelle, nell'ordine configurato; gli stati della scheda restano sempre visibili.
       const chosen = profile.summaryFields ?? summaryEntries.map(([key]) => key).filter(Boolean);
@@ -403,6 +409,7 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
       relationships.render(id, profile.relationships);
       households.render(patient, profile.household);
       familyLinks.render(patient, profile);
+      patientFields.render(patient, profile);
       extras.render(patient, profile);
       showChanges(profile.changes);
       historyTitle.hidden = false;
@@ -544,6 +551,15 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
       }
     }
     billingTypes.set(patient?.billingTypeId ?? '');
+    referralSources.set(patient?.referralSource ?? '');
+    // Campi sempre obbligatori (Tabelle › Campi obbligatori): segnati nel modulo; quelli con condizione li controlla il server.
+    const always = new Set(requiredRules.filter(rule => rule.condition === 'always').map(rule => rule.field));
+    for (const key of Object.keys(fieldLabels)) {
+      const control = form.elements.namedItem(key);
+      if (!control || !('required' in control) || ['firstName', 'lastName'].includes(key)) continue;
+      control.required = always.has(key);
+      control.removeAttribute('aria-invalid');
+    }
     dialog.showModal();
   }
 
@@ -630,6 +646,12 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
       if (before) onRegistrationChanged(before, patient);
     } catch (failure) {
       message(error, failure.message);
+      if (Array.isArray(failure.details?.missing)) {
+        message(error, t('Compila i campi obbligatori: {0}.', failure.details.missing.map(key => t(fieldLabels[key] ?? key)).join(', ')));
+        const controls = failure.details.missing.map(key => form.elements.namedItem(key)).filter(Boolean);
+        for (const control of controls) control.setAttribute('aria-invalid', 'true');
+        controls[0]?.focus();
+      }
       if (failure.details?.code === 'stale-patient' && editing?.id === selectedId) select(selectedId);
       if (Array.isArray(failure.details?.duplicates)) {
         resetDuplicates({ keepReviewed: true });

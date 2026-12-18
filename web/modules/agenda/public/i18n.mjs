@@ -91,6 +91,16 @@ export function renderLocalizedPage(markup, language, path) {
 }
 
 const dynamicErrors = [
+  [/^«(.+)»: testo fino a 500 caratteri\.$/,
+    (language, [name]) => translate(language, '«{0}»: testo fino a 500 caratteri.', name)],
+  [/^«(.+)»: scegli una delle voci dell’elenco\.$/,
+    (language, [name]) => translate(language, '«{0}»: scegli una delle voci dell’elenco.', name)],
+  [/^«(.+)»: data non valida\.$/,
+    (language, [name]) => translate(language, '«{0}»: data non valida.', name)],
+  [/^«(.+)»: indica sì o no\.$/,
+    (language, [name]) => translate(language, '«{0}»: indica sì o no.', name)],
+  [/^«(.+)»: importo in centesimi non valido\.$/,
+    (language, [name]) => translate(language, '«{0}»: importo in centesimi non valido.', name)],
   [/^La colonna «(.+)» non è più attiva\.$/,
     (language, [name]) => translate(language, 'La colonna «{0}» non è più attiva.', name)],
   [/^La colonna «(.+)» accetta un testo fino a 500 caratteri\.$/,

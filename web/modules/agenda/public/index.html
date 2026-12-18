@@ -695,7 +695,7 @@
           <label>E-mail aggiuntiva 2 <input name="additionalEmail2" type="email" maxlength="160"></label>
         </div>
         <label>E-mail aggiuntiva 3 <input name="additionalEmail3" type="email" maxlength="160"></label>
-        <label>Fonte di invio <input name="referralSource" maxlength="80" placeholder="Passaparola, medico, sito…"></label>
+        <label>Fonte di invio <select name="referralSource"><option value="">Nessuna fonte</option></select></label>
         <label>Indirizzo <input name="address" maxlength="140"></label>
         <label>Indirizzo riga 2 <input name="address2" maxlength="140"></label>
         <div class="inline-fields">
@@ -832,21 +832,6 @@
         <label>Grado di parentela
           <select name="degree">
             <option value="">Non indicato</option>
-            <option value="father">Padre</option>
-            <option value="mother">Madre</option>
-            <option value="stepfather">Patrigno</option>
-            <option value="stepmother">Matrigna</option>
-            <option value="grandfather">Nonno</option>
-            <option value="grandmother">Nonna</option>
-            <option value="grandparent">Nonno o nonna</option>
-            <option value="parent">Genitore</option>
-            <option value="guardian">Tutore legale</option>
-            <option value="caregiver">Assistente familiare</option>
-            <option value="sitter">Baby-sitter</option>
-            <option value="sibling">Fratello o sorella</option>
-            <option value="child">Figlio o figlia</option>
-            <option value="spouse">Coniuge</option>
-            <option value="other">Altro</option>
           </select>
         </label>
         <label id="patient-relationship-mode">Persona
