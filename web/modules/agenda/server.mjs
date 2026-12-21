@@ -57,6 +57,7 @@ import { actorContext } from './history.mjs';
 import { FeeScheduleError } from '../account/fee-schedules.mjs';
 import { FinancialNoteError } from '../account/family.mjs';
 import { AccountToolError } from '../account/tools.mjs';
+import { OrthoCaseError } from '../account/ortho-cases.mjs';
 import { odontogramOverlay } from '../clinical/odontogram.mjs';
 import { ProgramLinkError, parseAllowedSchemes, programLinkKinds, programLinkLocations, programLinkPlaceholders } from '../interop/program-links.mjs';
 import { Hl7Error, hl7States } from '../interop/hl7-interface.mjs';
@@ -137,6 +138,7 @@ const staticFiles = new Map([
   ['/account-operations.mjs', ['account-operations.mjs', 'text/javascript; charset=utf-8']],
   ['/account-entry-tools.mjs', ['account-entry-tools.mjs', 'text/javascript; charset=utf-8']],
   ['/account-ledger.mjs', ['account-ledger.mjs', 'text/javascript; charset=utf-8']],
+  ['/account-ortho.mjs', ['account-ortho.mjs', 'text/javascript; charset=utf-8']],
   ['/account-tools.mjs', ['account-tools.mjs', 'text/javascript; charset=utf-8']],
   ['/account-family.mjs', ['account-family.mjs', 'text/javascript; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
@@ -248,6 +250,7 @@ const accountReversePath = new RegExp('^/api/patients/(' + uuid + ')/account/ent
 const accountStatementPath = new RegExp('^/api/patients/(' + uuid + ')/account/statement$');
 const accountEntryPath = new RegExp('^/api/patients/(' + uuid + ')/account/entries/(' + uuid + ')(?:/(not-performed|history))?$');
 const accountAdjustmentsPath = new RegExp('^/api/patients/(' + uuid + ')/account/adjustments$');
+const orthoCasesPath = new RegExp('^/api/patients/(' + uuid + ')/account/ortho-cases(?:/(' + uuid + ')(/charges)?)?$');
 const accountToolsPath = new RegExp('^/api/patients/(' + uuid + ')/account/(quick-charges|repeating-charges|payments|prepayments|walkout|statement-email)(?:/(' + uuid + '|post))?$');
 const accountFamilyPath = new RegExp('^/api/patients/(' + uuid + ')/account/(transfers|financial-note|communications|super-family)$');
 const householdPaymentPath = new RegExp('^/api/patients/(' + uuid + ')/account/household-payments(?:/(' + uuid + ')/reverse)?$');
@@ -1727,6 +1730,30 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
         const posted = store.account.tools.postRepeating();
         json(response, 201, { posted });
+        return;
+      }
+
+      const orthoCaseMatch = orthoCasesPath.exec(url.pathname);
+      if (orthoCaseMatch) {
+        const [, id, caseId, chargePath] = orthoCaseMatch;
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        const ortho = store.account.orthoCases;
+        const rows = () => ortho.list(id).map(({ charges, ...item }) => item);
+        if (!caseId && method === 'GET') {
+          json(response, 200, { cases: ortho.list(id) });
+        } else if (!caseId && method === 'POST') {
+          const body = await parseBody(request);
+          response.auditTarget = recorded(rows, () => ortho.create(id, body));
+          json(response, 201, { cases: ortho.list(id) });
+        } else if (caseId && !chargePath && method === 'PATCH') {
+          const body = await parseBody(request);
+          recorded(rows, () => ortho.change(id, caseId, body));
+          json(response, 200, { cases: ortho.list(id) });
+        } else if (caseId && chargePath && method === 'POST') {
+          const body = await parseBody(request);
+          recorded(() => [...accountRows(id), ...rows()], () => ortho.charge(id, caseId, body));
+          json(response, 201, { cases: ortho.list(id), account: store.account.get(id, { includeAllocations: true, includeSummary: true }) });
+        } else throw new HttpError(405, 'Metodo non supportato.');
         return;
       }
 
@@ -3949,7 +3976,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (error instanceof HttpError || error instanceof AuthHttpError || error instanceof AccountPriceChangedError
         || error instanceof ProcedureCatalogError || error instanceof TreatmentWorkflowError
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
-        || error instanceof AccountEntryError || error instanceof FinancialNoteError || error instanceof AccountToolError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
+        || error instanceof AccountEntryError || error instanceof FinancialNoteError || error instanceof AccountToolError || error instanceof OrthoCaseError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
         || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });

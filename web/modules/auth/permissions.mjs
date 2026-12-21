@@ -112,7 +112,7 @@ const resourceRules = [
   [new RegExp('^/api/tables/patient-(?:fields|required-fields)(?:/' + id + ')?$'), 'tables'],
   [new RegExp(patient + '/treatment$'), 'treatment'],
   [new RegExp('^/api/treatment/templates(?:/' + id + ')?$'), 'treatment'],
-  [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|invoices(?:/' + id + '(?:/fatturapa[.]xml)?)?|adjustments|transfers|financial-note|communications|super-family|quick-charges|repeating-charges(?:/(?:post|' + id + '))?|payments|prepayments|walkout|statement-email|entries/' + id + '(?:/(?:reverse|not-performed|history))?))?$'), 'account'],
+  [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|invoices(?:/' + id + '(?:/fatturapa[.]xml)?)?|adjustments|transfers|financial-note|communications|super-family|quick-charges|repeating-charges(?:/(?:post|' + id + '))?|payments|prepayments|walkout|statement-email|ortho-cases(?:/' + id + '(?:/charges)?)?|entries/' + id + '(?:/(?:reverse|not-performed|history))?))?$'), 'account'],
   [new RegExp(patient + '/account/household-payments(?:/' + id + '/reverse)?$'), 'account'],
   [new RegExp(patient + '/documents(?:/' + id + '|/consents|/mounts(?:/' + id + ')?)?$'), 'documents'],
   [new RegExp(patient + '/letters$'), 'documents'],
@@ -204,7 +204,7 @@ const functionRules = [
   ['POST', new RegExp(patient + '/account/adjustments$'), body => ['account:adjust', ...onDate(body.date)]],
   // Trasferimento di incassi tra pazienti del nucleo: è una coppia di rettifiche.
   ['POST', new RegExp(patient + '/account/transfers$'), body => ['account:adjust', ...onDate(body.date)]],
-  ['POST', new RegExp(patient + '/account/(?:quick-charges|payments)$'), body => onDate(body.date)],
+  ['POST', new RegExp(patient + '/account/(?:quick-charges|payments|ortho-cases/' + id + '/charges)$'), body => onDate(body.date)],
   ['POST', new RegExp(patient + '/account/statement-email$'), 'messages:send'],
   ['POST', new RegExp('^/api/patients/(' + id + ')/account/entries/(' + id + ')/not-performed$'), (body, [, patientId, entryId], facts) =>
     ['account:adjust', 'account:void-entry', ...onDate(facts.accountEntry(patientId, entryId)?.date), ...onDate(body.date)]],
