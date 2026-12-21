@@ -4,6 +4,7 @@ import { can } from './access.mjs';
 import { mountAccountOperations } from './account-operations.mjs';
 import { fieldsLine } from './patient-fields.mjs';
 import { mountEntryTools, isChargeAdjustment, isOpenDebit } from './account-entry-tools.mjs';
+import { mountLedger } from './account-ledger.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -63,6 +64,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
           <h3 id="account-balance-title">Saldo</h3>
           <output id="account-balance-value" aria-labelledby="account-balance-title"></output>
           <p id="account-balance-context"></p>
+          <div id="account-summary" hidden></div>
         </section>
         <section class="account-form-card" aria-labelledby="account-form-title">
           <h3 id="account-form-title">Nuovo movimento</h3>
@@ -211,18 +213,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
         <div id="account-plans"></div>
       </section>
       <div id="account-entry-tools"></div>
-      <section class="account-ledger" aria-labelledby="account-ledger-title">
-        <h3 id="account-ledger-title">Movimenti</h3>
-        <p id="account-empty" class="account-meta">Nessun movimento registrato.</p>
-        <div id="account-table-wrap" class="table-wrap" role="region" aria-labelledby="account-ledger-title" tabindex="0" hidden>
-          <table aria-labelledby="account-ledger-title">
-            <thead>
-              <tr><th scope="col">Data</th><th scope="col">Descrizione</th><th scope="col">Tipo</th><th scope="col">Importo</th><th scope="col">Residuo</th><th scope="col"><span class="visually-hidden">Azioni</span></th></tr>
-            </thead>
-            <tbody id="account-entries"></tbody>
-          </table>
-        </div>
-      </section>
+      <section id="account-ledger" class="account-ledger" aria-labelledby="account-ledger-title"></section>
     </div>`);
 
   const find = id => container.querySelector('#' + id);
@@ -275,7 +266,14 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
   const feedback = find('account-feedback');
   const chargeFeedback = find('account-charge-feedback');
   const pendingList = find('account-pending');
-  const entries = find('account-entries');
+  const ledger = mountLedger({
+    section: find('account-ledger'), summaryContainer: find('account-summary'), formatAmount, dateLabel,
+    entryLabel: entry => entry.procedureCode ? t(entry.label) : entry.label,
+    typeLine: entry => [entryKind(entry), entry.method && (methods[entry.method] ?? entry.method),
+      entry.adjustmentType && (adjustmentTypes[entry.adjustmentType] ?? entry.adjustmentType), entry.receiptNumber,
+      entry.providerId && (names.providers[entry.providerId]?.name ?? '')].filter(Boolean).join(' · '),
+    entryActions: entry => entryActions(entry),
+  });
   const allocation = find('account-allocations');
   const allocationForm = allocation.querySelector('form');
   const allocationButton = allocationForm.querySelector('button');
@@ -554,30 +552,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     invoiceRequest();
     find('account-balance-context').textContent = account.balanceCents < 0 ? t('Credito del paziente')
       : account.balanceCents > 0 ? t('Addebiti residui') : t('Saldo in pari');
-    const rows = document.createDocumentFragment();
-    for (const entry of account.entries) {
-      const row = document.createElement('tr');
-      const amount = entry.kind === 'payment' ? -entry.amountCents : entry.amountCents;
-      row.append(
-        cell('td', day.format(new Date(entry.date + 'T00:00:00Z')), 'account-entry-date'),
-        cell('th', entry.procedureCode ? t(entry.label) : entry.label, 'account-entry-label'),
-        cell('td', [entryKind(entry), entry.method && (methods[entry.method] ?? entry.method),
-          entry.adjustmentType && (adjustmentTypes[entry.adjustmentType] ?? entry.adjustmentType), entry.receiptNumber,
-          entry.providerId && (names.providers[entry.providerId]?.name ?? '')].filter(Boolean).join(' · ')),
-        cell('td', formatAmount(amount), 'account-entry-amount'),
-        cell('td', formatAmount(residual(entry)), 'account-entry-amount'),
-        entryActions(entry),
-      );
-      if (entry.reversedBy) row.classList.add('account-reversed');
-      if (entry.note) row.querySelector('th').append(cell('small', entry.note, 'account-entry-note'));
-      const related = entry.relatedEntryId && account.entries.find(item => item.id === entry.relatedEntryId);
-      if (related) row.querySelector('th').append(cell('small', t('Riferita a: {0}', entryLabel(related)), 'account-entry-note'));
-      row.querySelector('th').scope = 'row';
-      rows.append(row);
-    }
-    entries.replaceChildren(rows);
-    find('account-empty').hidden = account.entries.length > 0;
-    find('account-table-wrap').hidden = account.entries.length === 0;
+    ledger.render(account);
   }
 
   function entryActions(entry) {
@@ -1013,7 +988,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     refresh.disabled = true;
     pendingList.querySelectorAll('button').forEach(button => { button.disabled = true; });
     showChargeFeedback(t('Registrazione in corso…'));
-    const saving = request(path(patient) + '/charge-completed?include=allocations', { method: 'POST', body: { id } });
+    const saving = request(path(patient) + '/charge-completed?include=allocations,summary', { method: 'POST', body: { id } });
     pending.set(patient.id, saving);
     try {
       const account = await saving;
@@ -1050,7 +1025,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     refresh.hidden = !patient;
     patientName.hidden = !patient;
     patientName.textContent = patient ? patient.firstName + ' ' + patient.lastName : '';
-    entries.replaceChildren();
+    ledger.reset();
     entryTools.reset();
     resetForm();
     updateFeedback();
@@ -1064,7 +1039,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       const previousWrite = pending.get(patient.id);
       if (previousWrite) await previousWrite.catch(() => {});
       if (token !== generation) return;
-      const account = await request(path(patient) + '?include=procedures,allocations');
+      const account = await request(path(patient) + '?include=procedures,allocations,summary');
       if (token !== generation) return;
       renderProcedures(account.procedures ?? []);
       const feeSchedule = find('account-fee-schedule');
@@ -1128,7 +1103,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       ...(!methodInput.disabled && methodInput.value && { method: methodInput.value }),
       ...(!adjustmentTypeInput.disabled && adjustmentTypeInput.value && { adjustmentType: adjustmentTypeInput.value }),
       ...(!noteInput.disabled && { note: noteInput.value }) };
-    const saving = request(path(patient) + '?include=allocations', { method: 'POST', body });
+    const saving = request(path(patient) + '?include=allocations,summary', { method: 'POST', body });
     pending.set(patient.id, saving);
     try {
       const account = await saving;

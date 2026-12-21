@@ -11,6 +11,7 @@ import { attachDailyClose } from './daily-close.mjs';
 import { attachHouseholdPayments } from './household-payments.mjs';
 import { attachFeeSchedules } from './fee-schedules.mjs';
 import { actorContext } from '../agenda/history.mjs';
+import { attachAccountSummary } from './summary.mjs';
 
 const maxBalance = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -262,7 +263,7 @@ export function attachAccountStore(db) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  function get(patientId, { includeAllocations = false } = {}) {
+  function get(patientId, { includeAllocations = false, includeSummary = false } = {}) {
     db.exec('SAVEPOINT read_patient_account');
     try {
       const entries = read.all(patientId).map(publicEntry);
@@ -270,6 +271,7 @@ export function attachAccountStore(db) {
         entries,
         balanceCents: Number(netAmount(entries)),
         ...(includeAllocations && { allocations: allocations.list(patientId) }),
+        ...(includeSummary && { summary: summary(patientId) }),
       };
     } finally {
       db.exec('RELEASE read_patient_account');
@@ -767,6 +769,7 @@ export function attachAccountStore(db) {
   const invoices = attachInvoices(db, write, { lockDate, today: clock.today });
   const dailyClose = attachDailyClose(db, { write, requireDate, AccountEntryError });
   const statementBatches = attachStatementBatches(db, { write, requireDate, statement, AccountEntryError });
+  const summary = attachAccountSummary(db, { today: clock.today });
   return {
     get, add, addAdjustments, notPerformed, update, entryHistory, reverse, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
     procedureHistory, restoreProcedureRevision,

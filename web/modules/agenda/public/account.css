@@ -155,3 +155,17 @@
 .account-entry-history { padding-left: 1.1rem; margin: .4rem 0 0; display: grid; gap: .4rem; font-size: .9rem; }
 .account-entry-history ul { padding-left: 1rem; margin: .15rem 0 0; }
 .account-multiple .account-meta { margin: .4rem 0 0; }
+/* Griglia dei movimenti: filtro, sottorighe delle imputazioni, saldo precedente; riepilogo del saldo. */
+.account-ledger-filter { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: end; margin: .4rem 0 .8rem; }
+.account-ledger-presets { display: flex; gap: .3rem; flex-wrap: wrap; }
+.account-ledger-presets [aria-pressed="true"] { background: var(--accent, #23594c); color: #fff; }
+.account-subrow :is(th, td) { font-size: .88rem; color: #4d5d56; padding-top: .2rem; padding-bottom: .2rem; }
+.account-subrow th { padding-left: 1.4rem; font-weight: 400; }
+.account-opening th, .account-group th { font-weight: 600; text-align: left; }
+.account-group th { padding-top: .8rem; }
+.account-summary { display: grid; gap: .2rem; margin: .5rem 0; }
+.account-summary div { display: flex; justify-content: space-between; gap: 1rem; }
+.account-summary dd { margin: 0; font-variant-numeric: tabular-nums; }
+.account-aging { width: 100%; margin-top: .5rem; font-size: .85rem; }
+.account-aging :is(th, td) { text-align: right; padding: .15rem .3rem; }
+.account-unallocated { padding-left: 1.1rem; margin: .3rem 0 0; font-size: .88rem; }
