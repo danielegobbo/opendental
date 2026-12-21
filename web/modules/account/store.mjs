@@ -10,6 +10,7 @@ import { attachStatementBatches } from './batches.mjs';
 import { attachDailyClose } from './daily-close.mjs';
 import { attachHouseholdPayments } from './household-payments.mjs';
 import { attachFeeSchedules } from './fee-schedules.mjs';
+import { actorContext } from '../agenda/history.mjs';
 
 const maxBalance = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -114,7 +115,9 @@ export function attachAccountStore(db) {
     ) STRICT;
   `);
 
+  // Rientrante: dentro una transazione già aperta (rettifiche multiple, chiamanti di altri moduli) esegue e basta.
   function write(operation) {
+    if (db.isTransaction) return operation();
     db.exec('BEGIN IMMEDIATE');
     try {
       const result = operation();
@@ -139,11 +142,25 @@ export function attachAccountStore(db) {
       ['reverses_id', 'TEXT REFERENCES account_entries(id)'],
       ['note', 'TEXT'],
       ['adjustment_type', 'TEXT'],
+      // Operatore del movimento, addebito a cui si riferiscono rettifica o rimborso, versione per le modifiche.
+      ['provider_id', 'TEXT'],
+      ['related_entry_id', 'TEXT REFERENCES account_entries(id)'],
+      ['version', 'INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)'],
     ]) {
       if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE account_entries ADD COLUMN ${name} ${definition}`);
     }
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS account_entries_reverses ON account_entries (reverses_id) WHERE reverses_id IS NOT NULL;
-      CREATE UNIQUE INDEX IF NOT EXISTS account_entries_receipt ON account_entries (receipt_number) WHERE receipt_number IS NOT NULL;`);
+      CREATE UNIQUE INDEX IF NOT EXISTS account_entries_receipt ON account_entries (receipt_number) WHERE receipt_number IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS account_entries_related ON account_entries (related_entry_id) WHERE related_entry_id IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS account_entry_revisions (
+        entry_id TEXT NOT NULL REFERENCES account_entries(id),
+        version INTEGER NOT NULL CHECK (version > 1),
+        changed_at TEXT NOT NULL,
+        actor_sub TEXT NOT NULL,
+        actor_name TEXT NOT NULL,
+        changes TEXT NOT NULL,
+        PRIMARY KEY (entry_id, version)
+      ) STRICT;`);
     const catalogColumns = db.prepare('PRAGMA table_info(account_procedure_prices)').all();
     if (!catalogColumns.some(column => column.name === 'active')) {
       db.exec('ALTER TABLE account_procedure_prices ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))');
@@ -198,6 +215,7 @@ export function attachAccountStore(db) {
   });
   const entryColumns = `id, kind, amount_cents AS amountCents, date, label, created_at AS createdAt,
       procedure_code AS procedureCode, subtype, method, adjustment_type AS adjustmentType, receipt_number AS receiptNumber, reverses_id AS reversesId, note,
+      provider_id AS providerId, related_entry_id AS relatedEntryId, version,
       (SELECT r.id FROM account_entries r WHERE r.reverses_id = account_entries.id) AS reversedBy,
       (SELECT s.payment_id FROM account_household_payment_shares s WHERE s.entry_id = account_entries.id) AS householdPaymentId`;
   const read = db.prepare(`
@@ -210,7 +228,8 @@ export function attachAccountStore(db) {
   const readBefore = db.prepare('SELECT kind, amount_cents AS amountCents FROM account_entries WHERE patient_id = ? AND date < ?');
   const lastReceipt = db.prepare(`SELECT receipt_number AS number FROM account_entries WHERE receipt_number LIKE ?
     ORDER BY LENGTH(receipt_number) DESC, receipt_number DESC LIMIT 1`);
-  const setExtras = db.prepare('UPDATE account_entries SET subtype = ?, method = ?, receipt_number = ?, reverses_id = ?, note = ?, adjustment_type = ? WHERE id = ?');
+  const setExtras = db.prepare(`UPDATE account_entries SET subtype = ?, method = ?, receipt_number = ?, reverses_id = ?, note = ?, adjustment_type = ?,
+    provider_id = ?, related_entry_id = ? WHERE id = ?`);
   // Metodi di pagamento e tipi di rettifica dalle definizioni dello studio; senza studio valgono i metodi storici.
   let definitionQuery;
   function activeDefinition(category, id) {
@@ -275,7 +294,7 @@ export function attachAccountStore(db) {
       throw new AccountEntryError(409, `Il periodo contabile è chiuso fino al ${locked}: registra il movimento con una data successiva.`);
     }
     if (dailyClose.isClosed(date)) throw new AccountEntryError(409, 'La giornata contabile è chiusa. Scegli un’altra data.');
-    const entry = { id: randomUUID(), kind, amountCents, date, label, createdAt: new Date().toISOString() };
+    const entry = { id: randomUUID(), kind, amountCents, date, label, createdAt: new Date().toISOString(), version: 1 };
     const balance = netAmount(readAmounts.iterate(patientId)) + signedAmount(entry);
     if (balance > maxBalance || balance < -maxBalance) {
       throw new TypeError('Questo movimento porterebbe il saldo oltre il limite consentito.');
@@ -291,12 +310,13 @@ export function attachAccountStore(db) {
     return prefix + String((last ? Number(last.slice(prefix.length)) : 0) + 1).padStart(5, '0');
   }
 
-  function extras(entry, { subtype = null, method = null, reversesId = null, note = null, adjustmentType = null, issueReceipt = true }) {
+  function extras(entry, { subtype = null, method = null, reversesId = null, note = null, adjustmentType = null, issueReceipt = true,
+    providerId = null, relatedEntryId = null }) {
     const receiptNumber = issueReceipt && entry.kind === 'payment' && subtype === null ? nextReceipt(entry.date) : null;
-    if (subtype || method || receiptNumber || reversesId || note || adjustmentType) {
-      setExtras.run(subtype, method, receiptNumber, reversesId, note, adjustmentType, entry.id);
+    if (subtype || method || receiptNumber || reversesId || note || adjustmentType || providerId || relatedEntryId) {
+      setExtras.run(subtype, method, receiptNumber, reversesId, note, adjustmentType, providerId, relatedEntryId, entry.id);
     }
-    return publicEntry({ ...entry, subtype, method, adjustmentType, receiptNumber, reversesId, note });
+    return publicEntry({ ...entry, subtype, method, adjustmentType, receiptNumber, reversesId, note, providerId, relatedEntryId });
   }
 
   function requireNote(value) {
@@ -307,17 +327,59 @@ export function attachAccountStore(db) {
     return value.trim() || null;
   }
 
+  // Direzione del tipo di rettifica nelle Definizioni: a credito (sconto, stralcio) o in aumento (maggiorazione).
+  let directionQuery;
+  function typeDirection(id) {
+    directionQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_definitions'").get()
+      ? db.prepare("SELECT options FROM studio_definitions WHERE category = 'adjustment-type' AND id = ?") : false;
+    const options = directionQuery ? directionQuery.get(id)?.options : '';
+    return options ? JSON.parse(options).direction ?? 'credit' : 'credit';
+  }
+
+  // Operatore del movimento: una voce della tabella degli operatori; per un movimento nuovo deve essere attiva.
+  let providerQuery;
+  function requireProvider(value, { current = null } = {}) {
+    if (value === undefined || value === null || value === '') return null;
+    if (typeof value !== 'string' || value.length > 64) throw new TypeError('Scegli un operatore valido.');
+    if (value === current) return value;
+    providerQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agenda_providers'").get()
+      ? db.prepare('SELECT active FROM agenda_providers WHERE id = ?') : false;
+    const row = providerQuery ? providerQuery.get(value) : undefined;
+    if (!row || row.active === 0) throw new TypeError('Scegli un operatore attivo.');
+    return value;
+  }
+
+  let receivedQuery;
+  const receivedBy = { get: id => (receivedQuery ??= db.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS total FROM account_allocations WHERE debit_id = ?')).get(id) };
+  // Addebito a cui si riferisce una rettifica o un rimborso: addebito ordinario del paziente, non stornato.
+  function requireRelatedDebit(patientId, id) {
+    const debit = typeof id === 'string' ? readOne.get(patientId, id) : undefined;
+    if (!debit || debit.kind !== 'debit' || debit.subtype || debit.reversesId) {
+      throw new AccountEntryError(404, 'Addebito di riferimento non trovato nel conto del paziente.');
+    }
+    if (debit.reversedBy) throw new AccountEntryError(409, 'L’addebito di riferimento è stato stornato.');
+    return { ...debit, openCents: debit.amountCents - receivedBy.get(debit.id).total };
+  }
+
+  // Rettifica: la direzione viene dal corpo o dal tipo; se entrambi sono indicati devono coincidere.
+  function adjustmentDirection(body, adjustmentType) {
+    const requested = body.direction ?? null;
+    if (requested !== null && requested !== 'credit' && requested !== 'charge') throw new TypeError('Scegli se la rettifica è a credito o in aumento.');
+    const fromType = adjustmentType === null ? null : typeDirection(adjustmentType);
+    if (requested && fromType && requested !== fromType) {
+      throw new TypeError(fromType === 'charge' ? 'Il tipo di rettifica scelto aumenta il saldo.' : 'Il tipo di rettifica scelto riduce il saldo.');
+    }
+    return requested ?? fromType ?? 'credit';
+  }
+
   function add(patientId, body) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw new TypeError('Inserisci i dati del movimento.');
     }
     const { amountCents, date, label, procedureCode } = body;
-    // Rettifica (sconto, abbuono) e rimborso sono movimenti di tipo pagamento e addebito con un sottotipo.
+    // Rettifica (sconto, abbuono, maggiorazione) e rimborso sono movimenti di tipo pagamento o addebito con un sottotipo.
     const subtype = body.kind === 'adjustment' || body.kind === 'refund' ? body.kind : null;
-    const kind = body.kind === 'adjustment' ? 'payment' : body.kind === 'refund' ? 'debit' : body.kind;
-    if (kind !== 'debit' && kind !== 'payment') {
-      throw new TypeError('Scegli un tipo di movimento valido.');
-    }
+    if (body.direction !== undefined && body.kind !== 'adjustment') throw new TypeError('La direzione vale solo per le rettifiche.');
     const method = body.method ?? null;
     if (method !== null && (body.kind !== 'payment' && body.kind !== 'refund' || !activeDefinition('payment-method', method))) {
       throw new TypeError('Scegli un metodo di pagamento valido.');
@@ -325,6 +387,11 @@ export function attachAccountStore(db) {
     const adjustmentType = body.adjustmentType ?? null;
     if (adjustmentType !== null && (body.kind !== 'adjustment' || !activeDefinition('adjustment-type', adjustmentType))) {
       throw new TypeError('Scegli un tipo di rettifica valido.');
+    }
+    const direction = body.kind === 'adjustment' ? adjustmentDirection(body, adjustmentType) : null;
+    const kind = body.kind === 'adjustment' ? (direction === 'charge' ? 'debit' : 'payment') : body.kind === 'refund' ? 'debit' : body.kind;
+    if (kind !== 'debit' && kind !== 'payment') {
+      throw new TypeError('Scegli un tipo di movimento valido.');
     }
     const note = requireNote(body.note);
     if (subtype && !note) throw new TypeError('Indica la motivazione della rettifica o del rimborso.');
@@ -336,10 +403,13 @@ export function attachAccountStore(db) {
     if (procedureCode !== undefined && (kind !== 'debit' || typeof procedureCode !== 'string')) {
       throw new TypeError('Seleziona una prestazione valida per l’addebito.');
     }
+    const relatedEntryId = body.relatedEntryId ?? null;
+    if (relatedEntryId !== null && !subtype) throw new TypeError('Solo rettifiche e rimborsi si collegano a un addebito.');
 
     const providerId = body.providerId ?? null;
     if (providerId !== null && typeof providerId !== 'string') throw new TypeError('Scegli un operatore valido.');
     return write(() => {
+      requireProvider(providerId);
       let description = typeof label === 'string' ? label.trim() : '';
       if (procedureCode !== undefined) {
         // Prezzo del listino che vale per il paziente (o per l'operatore indicato), altrimenti dello studio.
@@ -348,8 +418,141 @@ export function attachAccountStore(db) {
         if (amountCents !== procedure.priceCents) throw new AccountPriceChangedError();
         description = procedure.label;
       }
-      return extras(record(patientId, { kind, amountCents, date, label: description, procedureCode }), { subtype, method, note, adjustmentType });
+      const related = relatedEntryId === null ? null : requireRelatedDebit(patientId, relatedEntryId);
+      // Una rettifica a credito riferita a un addebito ne copre il residuo: non può superarlo e vi resta imputata.
+      if (related && kind === 'payment' && amountCents > related.openCents) {
+        throw new AccountEntryError(409, 'La rettifica supera il residuo dell’addebito di riferimento.');
+      }
+      const entry = extras(record(patientId, { kind, amountCents, date, label: description, procedureCode }),
+        { subtype, method, note, adjustmentType, providerId, relatedEntryId });
+      if (related && kind === 'payment') allocations.allocateInOrder(patientId, entry.id, [related.id]);
+      return entry;
     });
+  }
+
+  // Rettifiche multiple (Add Multiple): una rettifica per ogni addebito scelto, con lo stesso tipo, data e motivazione.
+  function addAdjustments(patientId, body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TypeError('Inserisci i dati delle rettifiche.');
+    const { items } = body;
+    if (!Array.isArray(items) || items.length < 1 || items.length > 100) throw new TypeError('Seleziona da 1 a 100 addebiti.');
+    if (new Set(items.map(item => item?.debitId)).size !== items.length) throw new TypeError('Ogni addebito compare una sola volta.');
+    const common = { kind: 'adjustment', date: body.date, note: body.note,
+      ...(body.direction !== undefined && { direction: body.direction }),
+      ...(body.adjustmentType !== undefined && { adjustmentType: body.adjustmentType }),
+      ...(body.providerId !== undefined && { providerId: body.providerId }) };
+    return write(() => items.map(item => {
+      if (!item || typeof item !== 'object') throw new TypeError('Indica addebito e importo per ogni rettifica.');
+      const debit = requireRelatedDebit(patientId, item.debitId);
+      const label = (typeof body.label === 'string' && body.label.trim() ? body.label.trim() : 'Rettifica') + ': ' + debit.label;
+      return add(patientId, { ...common, amountCents: item.amountCents, relatedEntryId: debit.id, label: label.slice(0, 120) });
+    }));
+  }
+
+  // Prestazione non eseguita: storno dell'addebito e rimborso di quanto vi era imputato, nella stessa transazione.
+  function notPerformed(patientId, debitId, body) {
+    const note = requireNote(body?.note);
+    if (!note) throw new TypeError('Indica la motivazione.');
+    const date = body?.date ?? clock.today();
+    requireDate(date);
+    const method = body?.method ?? null;
+    return write(() => {
+      const debit = requireRelatedDebit(patientId, debitId);
+      // Si rimborsano solo i pagamenti imputati; le rettifiche a credito imputate all'addebito si stornano con lui.
+      const covering = allocatedTo.all(debit.id);
+      const paidCents = covering.filter(row => !row.subtype).reduce((total, row) => total + row.amountCents, 0);
+      if (paidCents > 0 && !activeDefinition('payment-method', method)) {
+        throw new TypeError('Scegli il metodo del rimborso.');
+      }
+      const reversal = reverseEntry(patientId, debit.id, { date, note });
+      for (const row of covering) {
+        if (row.subtype === 'adjustment' && !row.reversed && row.amountCents === row.entryCents) reverseEntry(patientId, row.id, { date, note });
+      }
+      setRelated.run(debit.id, reversal.id);
+      const refund = paidCents > 0
+        ? extras(record(patientId, { kind: 'debit', amountCents: paidCents, date, label: ('Rimborso: ' + debit.label).slice(0, 120) }),
+          { subtype: 'refund', method, note, relatedEntryId: debit.id, providerId: debit.providerId ?? null })
+        : null;
+      return { reversal: { ...reversal, relatedEntryId: debit.id }, ...(refund && { refund }) };
+    });
+  }
+  const setRelated = db.prepare('UPDATE account_entries SET related_entry_id = ? WHERE id = ?');
+  let allocatedQuery;
+  const allocatedTo = { all: debitId => (allocatedQuery ??= db.prepare(`SELECT p.id, p.subtype, p.amount_cents AS entryCents, a.amount_cents AS amountCents,
+    EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = p.id) AS reversed
+    FROM account_allocations a JOIN account_entries p ON p.id = a.payment_id WHERE a.debit_id = ? AND p.reverses_id IS NULL`)).all(debitId) };
+
+  // Modifica dei campi non contabili (descrizione libera, motivazione, operatore, metodo, tipo di rettifica) con storico.
+  // Importo, data e tipo non cambiano: per correggerli si storna il movimento.
+  const editable = ['label', 'note', 'providerId', 'method', 'adjustmentType'];
+  const updateEntry = db.prepare(`UPDATE account_entries SET label = ?, note = ?, provider_id = ?, method = ?, adjustment_type = ?,
+    version = version + 1 WHERE id = ? AND version = ?`);
+  const insertRevision = db.prepare(`INSERT INTO account_entry_revisions (entry_id, version, changed_at, actor_sub, actor_name, changes)
+    VALUES (?, ?, ?, ?, ?, ?)`);
+  const readRevisions = db.prepare(`SELECT version, changed_at AS changedAt, actor_name AS actor, changes
+    FROM account_entry_revisions WHERE entry_id = ? ORDER BY version DESC`);
+  function update(patientId, entryId, body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TypeError('Inserisci i dati del movimento.');
+    if (!Number.isSafeInteger(body.version) || body.version < 1) throw new TypeError('Versione del movimento mancante o non valida.');
+    const unknown = Object.keys(body).find(key => key !== 'version' && !editable.includes(key));
+    if (unknown) throw new TypeError('Si possono modificare solo descrizione, motivazione, operatore, metodo e tipo di rettifica.');
+    return write(() => {
+      const entry = readOne.get(patientId, entryId);
+      if (!entry) throw new AccountEntryError(404, 'Movimento non trovato nel conto del paziente.');
+      if (entry.version !== body.version) throw new AccountEntryError(409, 'Il movimento è cambiato. Aggiorna il conto e riprova.');
+      if (entry.reversesId) throw new AccountEntryError(409, 'Uno storno non si modifica.');
+      const locked = lockDate();
+      if (locked && entry.date <= locked) {
+        throw new AccountEntryError(409, `Il periodo contabile è chiuso fino al ${locked}: il movimento non si può modificare.`);
+      }
+      const next = { label: entry.label, note: entry.note, providerId: entry.providerId, method: entry.method, adjustmentType: entry.adjustmentType };
+      if (Object.hasOwn(body, 'label')) {
+        if (entry.procedureCode || entry.subtype || householdPayments.isShare(entry.id)) {
+          throw new AccountEntryError(409, 'La descrizione di questo movimento non si modifica.');
+        }
+        const label = typeof body.label === 'string' ? body.label.trim() : '';
+        if (!label || label.length > 120 || /[\u0000-\u001f\u007f]/.test(label)) {
+          throw new TypeError('Inserisci una descrizione del movimento di massimo 120 caratteri.');
+        }
+        next.label = label;
+      }
+      if (Object.hasOwn(body, 'note')) {
+        next.note = requireNote(body.note);
+        if (entry.subtype && !next.note) throw new TypeError('Indica la motivazione della rettifica o del rimborso.');
+      }
+      if (Object.hasOwn(body, 'providerId')) next.providerId = requireProvider(body.providerId, { current: entry.providerId });
+      if (Object.hasOwn(body, 'method') && (body.method ?? null) !== entry.method) {
+        const isPayment = entry.kind === 'payment' && !entry.subtype;
+        if (!isPayment && entry.subtype !== 'refund') throw new AccountEntryError(409, 'Il metodo vale solo per pagamenti e rimborsi.');
+        if (body.method !== null && !activeDefinition('payment-method', body.method)) throw new TypeError('Scegli un metodo di pagamento valido.');
+        // Il metodo entra nei versamenti della giornata: chiusa la giornata non cambia più.
+        if (dailyClose.isClosed(entry.date)) throw new AccountEntryError(409, 'La giornata contabile è chiusa: il metodo non si può modificare.');
+        next.method = body.method;
+      }
+      if (Object.hasOwn(body, 'adjustmentType') && (body.adjustmentType ?? null) !== entry.adjustmentType) {
+        if (entry.subtype !== 'adjustment') throw new AccountEntryError(409, 'Il tipo vale solo per le rettifiche.');
+        if (body.adjustmentType !== null) {
+          if (!activeDefinition('adjustment-type', body.adjustmentType)) throw new TypeError('Scegli un tipo di rettifica valido.');
+          if (typeDirection(body.adjustmentType) !== (entry.kind === 'debit' ? 'charge' : 'credit')) {
+            throw new TypeError('Il tipo di rettifica scelto ha una direzione diversa dal movimento.');
+          }
+        }
+        next.adjustmentType = body.adjustmentType;
+      }
+      const changes = Object.fromEntries(editable.filter(field => (next[field] ?? null) !== (entry[field] ?? null))
+        .map(field => [field, [entry[field] ?? null, next[field] ?? null]]));
+      if (!Object.keys(changes).length) return publicEntry(entry);
+      updateEntry.run(next.label, next.note, next.providerId, next.method, next.adjustmentType, entry.id, entry.version);
+      const actor = actorContext.getStore()?.user;
+      insertRevision.run(entry.id, entry.version + 1, new Date().toISOString(), actor?.sub ?? 'demo', actor?.name ?? 'Demo locale',
+        JSON.stringify(changes));
+      return publicEntry(readOne.get(patientId, entryId));
+    });
+  }
+
+  function entryHistory(patientId, entryId) {
+    const entry = readOne.get(patientId, entryId);
+    if (!entry) throw new AccountEntryError(404, 'Movimento non trovato nel conto del paziente.');
+    return { version: entry.version, revisions: readRevisions.all(entryId).map(row => ({ ...row, changes: JSON.parse(row.changes) })) };
   }
 
   // Storno: movimento opposto collegato all'originale. L'originale resta visibile e non si storna due volte.
@@ -565,7 +768,7 @@ export function attachAccountStore(db) {
   const dailyClose = attachDailyClose(db, { write, requireDate, AccountEntryError });
   const statementBatches = attachStatementBatches(db, { write, requireDate, statement, AccountEntryError });
   return {
-    get, add, reverse, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
+    get, add, addAdjustments, notPerformed, update, entryHistory, reverse, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
     procedureHistory, restoreProcedureRevision,
     allocations, paymentPlans, invoices, dailyClose, statementBatches, householdPayments,
     feeSchedules,

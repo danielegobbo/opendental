@@ -112,7 +112,7 @@ const resourceRules = [
   [new RegExp('^/api/tables/patient-(?:fields|required-fields)(?:/' + id + ')?$'), 'tables'],
   [new RegExp(patient + '/treatment$'), 'treatment'],
   [new RegExp('^/api/treatment/templates(?:/' + id + ')?$'), 'treatment'],
-  [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|invoices(?:/' + id + '(?:/fatturapa[.]xml)?)?|entries/' + id + '/reverse))?$'), 'account'],
+  [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|invoices(?:/' + id + '(?:/fatturapa[.]xml)?)?|adjustments|entries/' + id + '(?:/(?:reverse|not-performed|history))?))?$'), 'account'],
   [new RegExp(patient + '/account/household-payments(?:/' + id + '/reverse)?$'), 'account'],
   [new RegExp(patient + '/documents(?:/' + id + '|/consents|/mounts(?:/' + id + ')?)?$'), 'documents'],
   [new RegExp(patient + '/letters$'), 'documents'],
@@ -200,6 +200,12 @@ const functionRules = [
     if (!entry) return ['account:void-entry'];
     return [entry.kind === 'payment' && !entry.subtype ? 'account:void-payment' : 'account:void-entry', ...onDate(entry.date), ...onDate(body.date)];
   }],
+  // Rettifiche multiple; prestazione non eseguita (storno e rimborso); modifica dei campi non contabili nei giorni passati.
+  ['POST', new RegExp(patient + '/account/adjustments$'), body => ['account:adjust', ...onDate(body.date)]],
+  ['POST', new RegExp('^/api/patients/(' + id + ')/account/entries/(' + id + ')/not-performed$'), (body, [, patientId, entryId], facts) =>
+    ['account:adjust', 'account:void-entry', ...onDate(facts.accountEntry(patientId, entryId)?.date), ...onDate(body.date)]],
+  ['PATCH', new RegExp('^/api/patients/(' + id + ')/account/entries/(' + id + ')$'), (body, [, patientId, entryId], facts) =>
+    ['account:write', ...onDate(facts.accountEntry(patientId, entryId)?.date)]],
   ['POST', new RegExp(patient + '/account/household-payments$'), body => onDate(body.date)],
   ['POST', new RegExp('^/api/patients/(' + id + ')/account/household-payments/(' + id + ')/reverse$'), (body, [, patientId, paymentId], facts) =>
     ['account:void-payment', ...onDate(facts.householdPaymentDate(patientId, paymentId)), ...onDate(body.date)]],

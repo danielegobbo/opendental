@@ -35,6 +35,10 @@ export function mountDefinitionTables({ request, container, onOpenConflicts }) {
       <label>Nome <input id="definitions-name" maxlength="60" required></label>
       <label>Ordine <input id="definitions-position" type="number" min="1" max="999" step="1" required value="1"></label>
       <label id="definitions-color-field">Colore <input id="definitions-color" type="color" value="#2f6f9f"></label>
+      <label id="definitions-direction-field" hidden>Direzione <select id="definitions-direction">
+        <option value="credit">A credito (riduce il saldo)</option>
+        <option value="charge">In aumento (accresce il saldo)</option>
+      </select></label>
       <label id="definitions-no-schedule-field" class="planning-consent" hidden><input id="definitions-no-schedule" type="checkbox"> Impedisci le prenotazioni</label>
       <fieldset id="definitions-allowed-field" class="availability-weekdays" hidden>
         <legend>Tipi di appuntamento ammessi (nessuno: tutti)</legend>
@@ -54,6 +58,7 @@ export function mountDefinitionTables({ request, container, onOpenConflicts }) {
   let definitions = {};
   let appointmentTypes = [];
   const noSchedule = find('no-schedule');
+  const direction = find('direction');
   const allowed = find('allowed');
   let editing = null;
   let busy = false;
@@ -65,6 +70,7 @@ export function mountDefinitionTables({ request, container, onOpenConflicts }) {
     name.value = entry?.name ?? '';
     position.value = entry?.position ?? Math.min(999, Math.max(0, ...entries().map(item => item.position)) + 1);
     color.value = entry?.color ?? '#2f6f9f';
+    direction.value = entry?.direction ?? 'credit';
     // Tipi di blocco: le voci riservate hanno l'opzione fissa; un tipo non prenotabile non ammette appuntamenti.
     noSchedule.checked = entry?.noSchedule ?? false;
     noSchedule.disabled = Boolean(entry && category()?.locked.includes(entry.id));
@@ -86,8 +92,9 @@ export function mountDefinitionTables({ request, container, onOpenConflicts }) {
   }
 
   function render() {
-    const { locked, color: colored, blockOptions, fixed } = category();
+    const { locked, color: colored, blockOptions, adjustmentOptions, fixed } = category();
     find('color-field').hidden = !colored;
+    find('direction-field').hidden = !adjustmentOptions;
     find('no-schedule-field').hidden = !blockOptions;
     find('allowed-field').hidden = !blockOptions;
     find('list').replaceChildren(...entries().map(entry => {
@@ -95,6 +102,7 @@ export function mountDefinitionTables({ request, container, onOpenConflicts }) {
       const typeNames = (entry.allowedTypes ?? []).map(id => appointmentTypes.find(type => type.id === id)?.name).filter(Boolean);
       const label = element('span', [entry.position + '. ' + t(entry.name), !entry.active && t('Disattivata'),
         locked.includes(entry.id) && t('Riservata'), entry.noSchedule && t('Non prenotabile'),
+        adjustmentOptions && t(entry.direction === 'charge' ? 'In aumento' : 'A credito'),
         typeNames.length && t('Ammessi: {0}', typeNames.join(', '))].filter(Boolean).join(' · '));
       if (entry.color) {
         const swatch = element('span');
@@ -159,6 +167,7 @@ export function mountDefinitionTables({ request, container, onOpenConflicts }) {
     event.preventDefault();
     if (!category()) return;
     send('PUT', { name: name.value, position: position.valueAsNumber, ...(category().color && { color: color.value }),
+      ...(category().adjustmentOptions && { direction: direction.value }),
       ...(category().blockOptions && { noSchedule: noSchedule.checked,
         allowedTypes: noSchedule.checked ? [] : [...allowed.querySelectorAll('input:checked')].map(box => box.value) }),
       ...(editing && { id: editing.id, active: editing.active, version: editing.version }) }, t('Voce salvata.'));

@@ -81,7 +81,7 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS account_invoices_credit ON account_invoices (credit_number) WHERE credit_number IS NOT NULL');
   const invoiceable = db.prepare(`
     SELECT e.id, e.date, e.label, e.amount_cents AS amountCents FROM account_entries e
-    WHERE e.patient_id = ? AND e.kind = 'debit' AND e.subtype IS NULL AND e.reverses_id IS NULL
+    WHERE e.patient_id = ? AND e.kind = 'debit' AND (e.subtype IS NULL OR e.subtype = 'adjustment') AND e.reverses_id IS NULL
       AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id)
       AND NOT EXISTS (SELECT 1 FROM account_invoice_lines l JOIN account_invoices i ON i.id = l.invoice_id
         WHERE l.entry_id = e.id AND i.voided_at IS NULL)
