@@ -51,6 +51,16 @@ export const definitionCategories = {
     seed: [['progress', 'Diario clinico', '#2f6f9f'], ['anamnesis', 'Anamnesi', '#8a3f6b'], ['consultation', 'Consulenza', '#267758'],
       ['post-op', 'Indicazioni post-operatorie', '#7a5a1f']],
   },
+  // Prognosi e diagnosi delle voci dei piani di cura (Prognosis e Diagnosis del desktop).
+  prognosis: {
+    label: 'Prognosi delle voci del piano',
+    seed: [['good', 'Buona'], ['fair', 'Discreta'], ['guarded', 'Riservata'], ['poor', 'Sfavorevole'], ['hopeless', 'Infausta']],
+  },
+  diagnosis: {
+    label: 'Diagnosi delle voci del piano',
+    seed: [['caries', 'Carie'], ['pulpitis', 'Pulpite'], ['periodontitis', 'Parodontite'], ['fracture', 'Frattura'],
+      ['missing', 'Elemento mancante'], ['wear', 'Usura']],
+  },
   'billing-type': {
     label: 'Tipi di fatturazione',
     seed: [['private', 'Privato'], ['insurance', 'Assicurazione']],

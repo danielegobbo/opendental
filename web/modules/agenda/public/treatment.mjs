@@ -13,7 +13,7 @@ const limit = 30;
 const templatesPath = '/api/treatment/templates';
 const showKey = 'odw-treatment-show';
 const sortKey = 'odw-treatment-sort';
-const showDefaults = { fees: true, estimates: true, subtotals: true, totals: true, remaining: true };
+const showDefaults = { fees: true, discounts: true, estimates: true, subtotals: true, totals: true, remaining: true };
 const restrictionLabels = {
   age: 'Fuori dai limiti di età della copertura',
   frequency: 'Limite annuo di frequenza raggiunto',
@@ -36,6 +36,22 @@ function phaseGroups(entries) {
     groups.get(key).push(entry);
   }
   return [...groups].sort((a, b) => (a[0] || 99) - (b[0] || 99));
+}
+
+// Sconto in punti base da un testo percentuale (fino a 99,99); vuoto vale 0, null se non valido.
+function toBps(value) {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) return 0;
+  if (!/^\d{1,2}(?:[.,]\d{1,2})?$/.test(trimmed)) return null;
+  return Math.round(Number(trimmed.replace(',', '.')) * 100);
+}
+
+function bpsText(bps) {
+  return bps ? new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(bps / 100) : '';
+}
+
+function discounted(feeCents, bps) {
+  return Math.max(1, feeCents - Math.round(feeCents * bps / 10000));
 }
 
 function readPreference(key, fallback) {
@@ -130,6 +146,7 @@ export function mountTreatment({ request, container, onBook }) {
         <details id="treatment-show">
           <summary>Mostra</summary>
           <label><input type="checkbox" name="fees"><span>Onorari</span></label>
+          <label><input type="checkbox" name="discounts"><span>Sconti</span></label>
           <label data-insurance><input type="checkbox" name="estimates"><span>Stime assicurative</span></label>
           <label><input type="checkbox" name="subtotals"><span>Subtotali per fase</span></label>
           <label><input type="checkbox" name="totals"><span>Totali</span></label>
@@ -157,6 +174,18 @@ export function mountTreatment({ request, container, onBook }) {
         <button id="treatment-accept" class="primary" type="button">Conferma accettazione</button>
       </div>
     </dialog>
+    <dialog id="treatment-line-dialog" aria-labelledby="treatment-line-dialog-title">
+      <form id="treatment-line-form" method="dialog">
+        <h2 id="treatment-line-dialog-title">Modifica voce</h2>
+        <p id="treatment-line-context" class="muted"></p>
+        <div id="treatment-line-fields"></div>
+        <p id="treatment-line-feedback" class="feedback" role="status" hidden></p>
+        <div class="dialog-actions">
+          <button id="treatment-line-cancel" type="button">Chiudi</button>
+          <button id="treatment-line-save" class="primary" type="submit">Salva voce</button>
+        </div>
+      </form>
+    </dialog>
     <template id="treatment-line-template">
       <fieldset class="treatment-line">
         <legend></legend>
@@ -168,6 +197,11 @@ export function mountTreatment({ request, container, onBook }) {
           <label>Fase<select name="phase"><option value="">—</option></select></label>
           <label>Quantità<input name="quantity" type="number" min="1" max="1000" step="1" required value="1"></label>
           <label>Prezzo unitario (EUR)<input name="price" type="text" inputmode="decimal" required maxlength="10"></label>
+          <label data-line-detail>Sconto (%)<input name="discount" type="text" inputmode="decimal" maxlength="5" autocomplete="off"></label>
+          <label data-line-detail>Operatore<select name="providerId"></select></label>
+          <label data-line-detail>Prognosi<select name="prognosis"></select></label>
+          <label data-line-detail>Diagnosi<select name="diagnosis"></select></label>
+          <label data-line-detail>Data della voce<input name="date" type="date"></label>
         </div>
         <button type="button" data-remove>Rimuovi voce</button>
       </fieldset>
@@ -215,6 +249,92 @@ export function mountTreatment({ request, container, onBook }) {
   let templateEditor = null;
   let visiblePlans = [];
   let catalog = new Map();
+  let lineOptions = { providers: [], prognoses: [], diagnoses: [] };
+  let editedLine = null;
+  const lineDialog = $('#treatment-line-dialog');
+  const lineFields = $('#treatment-line-fields');
+  const lineFeedback = $('#treatment-line-feedback');
+  const optionName = (list, id) => list.find(item => item.id === id)?.name ?? id;
+
+  // Scelte di operatore, prognosi e diagnosi: solo le voci attive, più quella già assegnata.
+  function fillChoices(select, list, value = '') {
+    select.replaceChildren(new Option('—', ''),
+      ...list.filter(item => item.active || item.id === value).map(item => new Option(t(item.name), item.id)));
+    select.value = value;
+  }
+
+  function setDetails(element, values = {}) {
+    fillChoices(element.querySelector('[name="providerId"]'), lineOptions.providers, values.providerId ?? '');
+    fillChoices(element.querySelector('[name="prognosis"]'), lineOptions.prognoses, values.prognosis ?? '');
+    fillChoices(element.querySelector('[name="diagnosis"]'), lineOptions.diagnoses, values.diagnosis ?? '');
+    element.querySelector('[name="date"]').value = values.date ?? '';
+    element.querySelector('[name="discount"]').value = bpsText(values.discountBps ?? 0);
+  }
+
+  function readDetails(element) {
+    const value = name => element.querySelector(`[name="${name}"]`).value;
+    return { providerId: value('providerId') || null, prognosis: value('prognosis') || null, diagnosis: value('diagnosis') || null,
+      date: value('date') || null, discountBps: toBps(value('discount')) };
+  }
+
+  function detailText(line) {
+    return [
+      line.providerId ? t('Operatore {0}', optionName(lineOptions.providers, line.providerId)) : '',
+      line.prognosis ? t('Prognosi {0}', t(optionName(lineOptions.prognoses, line.prognosis)).toLowerCase()) : '',
+      line.diagnosis ? t('Diagnosi {0}', t(optionName(lineOptions.diagnoses, line.diagnosis)).toLowerCase()) : '',
+      line.date ? t('Data {0}', dates.format(new Date(line.date))) : '',
+    ].filter(Boolean).join(' · ');
+  }
+
+  async function changePlan(plan, body, message, onError = feedback) {
+    if (busy) return false;
+    const token = generation;
+    setBusy(true);
+    notify(onError);
+    try {
+      const { plans, bookablePlanIds } = await request(endpoint() + '?include=booking', { method: 'PATCH',
+        body: { ...body, planId: plan.id, version: plan.version } });
+      if (token !== generation) return false;
+      if (bookablePlanIds) bookablePlans = new Set(bookablePlanIds);
+      render(plans);
+      notify(feedback, message);
+      return true;
+    } catch (error) {
+      if (token === generation) notify(onError, error.message, true);
+      return false;
+    } finally {
+      if (token === generation) setBusy(false);
+    }
+  }
+
+  function openLineEditor(plan, position) {
+    if (busy) return;
+    const line = plan.lines[position];
+    editedLine = { plan, position };
+    const element = $('#treatment-line-template').content.firstElementChild.cloneNode(true);
+    element.querySelector('[data-remove]').remove();
+    element.querySelector('legend').textContent = line.label ? t(line.label) : procedureLabels[line.code] ?? line.code;
+    const code = element.querySelector('[name="code"]');
+    code.append(new Option(line.label ? t(line.label) : procedureLabels[line.code] ?? line.code, line.code));
+    code.disabled = true;
+    element.querySelector('[name="tooth"]').append(...buildTeeth());
+    element.querySelector('[name="tooth"]').value = line.tooth;
+    element.querySelector('[name="surfaces"]').value = line.surfaces ?? '';
+    const priority = element.querySelector('[name="priority"]');
+    priority.append(...Object.entries(priorityLabels).map(([value, name]) => new Option(name, value)));
+    priority.value = line.priority;
+    const phase = element.querySelector('[name="phase"]');
+    for (let value = 1; value <= 9; value++) phase.append(new Option(value, value));
+    phase.value = line.phase ? String(line.phase) : '';
+    element.querySelector('[name="quantity"]').value = line.quantity;
+    element.querySelector('[name="price"]').value = priceInputValue(line.feeCents ?? line.unitCents);
+    setDetails(element, line);
+    lineFields.replaceChildren(element);
+    $('#treatment-line-context').textContent = plan.title + ' · ' + t('Voce ') + (position + 1);
+    notify(lineFeedback);
+    lineDialog.showModal();
+    element.querySelector('[name="tooth"]').focus();
+  }
   let bookablePlans = new Set();
   // Stime per piano alla data scelta, valide finché la versione del piano non cambia.
   let estimates = new Map();
@@ -300,15 +420,19 @@ export function mountTreatment({ request, container, onBook }) {
       const estimate = estimateFor(plan);
       const estimated = show.estimates && estimate;
       const secondary = estimate?.coverages.some(coverage => coverage.ordinal === 2);
-      const lineValues = (line, index) => ({ feeCents: line.totalCents, ...estimate?.lines[index] });
+      const lineValues = (line, index) => ({ feeCents: line.totalCents, discountCents: line.discountCents ?? 0, ...estimate?.lines[index] });
       const sumValues = entries => entries.reduce((sum, { line, index }) => {
         const values = lineValues(line, index);
         for (const key of Object.keys(sum)) sum[key] += values[key] ?? 0;
         return sum;
-      }, { feeCents: 0, primaryCents: 0, secondaryCents: 0, patientCents: 0 });
+      }, { feeCents: 0, discountCents: 0, primaryCents: 0, secondaryCents: 0, patientCents: 0 });
       const amounts = (values, strong) => {
         const box = node('div', undefined, 'treatment-amounts');
         if (show.fees) box.append(node(strong ? 'strong' : 'span', currency.format(values.feeCents / 100), 'treatment-amount'));
+        if (show.discounts && values.discountCents) {
+          box.append(node('span', (values.discountBps ? t('Sconto {0}%', bpsText(values.discountBps)) + ' ' : t('Sconto') + ' ')
+            + '−' + currency.format(values.discountCents / 100), 'treatment-discount'));
+        }
         if (estimated) {
           const parts = [['primary', t('Primaria'), values.primaryCents]];
           if (secondary) parts.push(['secondary', t('Secondaria'), values.secondaryCents]);
@@ -340,7 +464,17 @@ export function mountTreatment({ request, container, onBook }) {
           const restriction = estimated && estimate.lines[index]?.restriction;
           if (restriction) detail.append(node('span', t(restrictionLabels[restriction]), 'treatment-restriction'));
           if (line.completed) item.classList.add('treatment-line-done');
-          item.append(detail, amounts(lineValues(line, index), true));
+          const extra = detailText(line);
+          if (extra) detail.append(node('span', extra, 'muted treatment-line-details'));
+          const open = !declined && !line.completed && can('treatment:write');
+          if (open) {
+            const change = node('button', t('Modifica voce'), 'treatment-line-edit');
+            change.type = 'button';
+            change.setAttribute('aria-label', t('Modifica voce {0}', index + 1));
+            change.addEventListener('click', () => openLineEditor(plan, index));
+            detail.append(change);
+          }
+          item.append(detail, amounts({ ...lineValues(line, index), discountBps: line.discountBps }, true));
           lines.append(item);
         }
         if (grouped) {
@@ -352,6 +486,9 @@ export function mountTreatment({ request, container, onBook }) {
       const footer = node('footer', undefined, 'treatment-plan-foot');
       if (show.totals) {
         footer.append(node('p', t('Totale ') + currency.format(plan.totalCents / 100), 'treatment-amount'));
+        if (show.discounts && plan.discountCents) {
+          footer.append(node('p', t('Sconti applicati {0}', currency.format(plan.discountCents / 100)), 'muted treatment-discount'));
+        }
         if (estimated) {
           const { primaryCents, secondaryCents, patientCents } = estimate.totals;
           const total = node('p', [
@@ -449,6 +586,47 @@ export function mountTreatment({ request, container, onBook }) {
           reason.focus();
         });
         footer.append(decline);
+      }
+      const openLines = plan.lines.map((line, index) => ({ line, index })).filter(({ line }) => !line.completed);
+      if (!declined && openLines.length && can('treatment:write')) {
+        const fees = node('button', t('Aggiorna onorari'));
+        fees.type = 'button';
+        fees.setAttribute('aria-label', t('Aggiorna onorari di {0}', plan.title));
+        fees.addEventListener('click', () => changePlan(plan, { action: 'update-fees' }, t('Onorari aggiornati dal listino.')));
+        footer.append(fees);
+        const discountPanel = node('details', undefined, 'treatment-discount-panel');
+        discountPanel.append(node('summary', t('Sconto sulle voci')));
+        const choices = node('fieldset');
+        choices.append(node('legend', t('Voci da scontare')));
+        for (const { line, index } of openLines) {
+          const label = node('label');
+          const box = node('input');
+          box.type = 'checkbox';
+          box.value = String(index);
+          box.checked = true;
+          label.append(box, node('span', (line.label ? t(line.label) : procedureLabels[line.code] ?? line.code)
+            + (line.tooth ? ' · ' + t('Dente') + ' ' + line.tooth : '')));
+          choices.append(label);
+        }
+        const percent = node('input');
+        percent.inputMode = 'decimal';
+        percent.maxLength = 5;
+        percent.setAttribute('aria-label', t('Sconto (%)'));
+        percent.placeholder = t('Sconto (%)');
+        const apply = node('button', t('Applica sconto'));
+        apply.type = 'button';
+        apply.addEventListener('click', () => {
+          const positions = [...choices.querySelectorAll('input:checked')].map(box => Number(box.value));
+          const bps = toBps(percent.value);
+          if (!positions.length || bps === null) {
+            notify(feedback, t('Scegli le voci e uno sconto da 0 a 99,99%.'), true);
+            percent.focus();
+            return;
+          }
+          changePlan(plan, { action: 'discount', positions, discountBps: bps }, bps ? t('Sconto applicato.') : t('Sconto rimosso.'));
+        });
+        discountPanel.append(choices, percent, apply);
+        footer.append(discountPanel);
       }
       const print = node('button', t('Stampa preventivo'));
       print.type = 'button';
@@ -592,7 +770,8 @@ export function mountTreatment({ request, container, onBook }) {
           for (const line of revision.lines) {
             const fields = [line.label ? t(line.label) : line.code, line.tooth ? t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '',
               line.phase ? t('Fase {0}', line.phase) : '', t('Priorità ') + priorityLabels[line.priority].toLowerCase(),
-              line.quantity + ' × ' + currency.format(line.unitCents / 100)];
+              line.quantity + ' × ' + currency.format(line.unitCents / 100),
+              line.discountBps ? t('Sconto {0}%', bpsText(line.discountBps)) : '', detailText(line)];
             list.append(node('li', fields.filter(Boolean).join(' · ')));
           }
           entry.append(list, node('p', t('Totale ') + currency.format(revision.totalCents / 100)));
@@ -619,6 +798,9 @@ export function mountTreatment({ request, container, onBook }) {
       ...(element.querySelector('[name="phase"]').value && { phase: Number(element.querySelector('[name="phase"]').value) }),
       quantity: element.querySelector('[name="quantity"]').valueAsNumber,
       unitCents: toCents(element.querySelector('[name="price"]').value),
+      ...templateEditor === null && Object.fromEntries(Object.entries(readDetails(element))
+        .filter(([key, value]) => value !== null && !(key === 'discountBps' && value === 0))),
+      ...templateEditor === null && toBps(element.querySelector('[name="discount"]').value) === null && { discountBps: null },
     }));
   }
 
@@ -634,7 +816,8 @@ export function mountTreatment({ request, container, onBook }) {
     const values = collect();
     total.textContent = values.every(line => line.unitCents && Number.isSafeInteger(line.quantity)
       && line.quantity >= 1 && line.quantity <= 1000)
-      ? currency.format(values.reduce((balance, line) => balance + line.unitCents * line.quantity, 0) / 100)
+      && values.every(line => line.discountBps !== null)
+      ? currency.format(values.reduce((balance, line) => balance + discounted(line.unitCents, line.discountBps ?? 0) * line.quantity, 0) / 100)
       : '—';
   }
 
@@ -646,6 +829,8 @@ export function mountTreatment({ request, container, onBook }) {
     const price = line.querySelector('[name="price"]');
     price.disabled = templateEditor !== null;
     price.closest('label').hidden = price.disabled;
+    for (const label of line.querySelectorAll('[data-line-detail]')) label.hidden = price.disabled;
+    setDetails(line);
     const applyCatalogPrice = () => {
       const item = catalog.get(code.value);
       price.value = item && item.priceCents <= 100_000_000 ? priceInputValue(item.priceCents) : '';
@@ -673,7 +858,8 @@ export function mountTreatment({ request, container, onBook }) {
       phase.value = values.phase ? String(values.phase) : '';
       line.querySelector('[name="quantity"]').value = values.quantity;
       if (code.value && values.unitCents === undefined) applyCatalogPrice();
-      else price.value = code.value ? priceInputValue(values.unitCents) : '';
+      else price.value = code.value ? priceInputValue(values.feeCents ?? values.unitCents) : '';
+      setDetails(line, values);
     }
     if (focus) code.focus();
   }
@@ -722,11 +908,12 @@ export function mountTreatment({ request, container, onBook }) {
   async function refresh() {
     const token = generation;
     const query = estimatesQuery();
-    const { plans, catalog: procedures, bookablePlanIds = [], feeSchedule, patientFields, estimates: received }
+    const { plans, catalog: procedures, bookablePlanIds = [], feeSchedule, patientFields, estimates: received, lineOptions: options }
       = await request(endpoint() + '?include=catalog' + (query ? '&' + query : ''));
     if (token === generation) {
       ++estimateToken;
       keepEstimates(plans, received);
+      if (options) lineOptions = options;
       catalog = new Map(procedures.map(item => [item.code, item]));
       bookablePlans = new Set(bookablePlanIds);
       render(plans);
@@ -870,6 +1057,12 @@ export function mountTreatment({ request, container, onBook }) {
     }
     if (alternativeSource) body.alternativeFor = alternativeSource.id;
     const source = editingPlan;
+    const badDiscount = body.lines.findIndex(line => line.discountBps === null);
+    if (badDiscount >= 0) {
+      notify(formFeedback, t('Inserisci uno sconto da 0 a 99,99% nella voce {0}.', badDiscount + 1), true);
+      draft.children[badDiscount].querySelector('[name="discount"]').focus();
+      return;
+    }
     const invalid = body.lines.findIndex(line => line.unitCents === null);
     if (invalid >= 0) {
       notify(formFeedback, t('Inserisci un prezzo da 0,01 a 1.000.000,00 EUR nella voce ') + (invalid + 1) + '.', true);
@@ -950,7 +1143,8 @@ export function mountTreatment({ request, container, onBook }) {
         const share = estimate?.lines[position];
         for (const [index, text] of [
           line.label ? t(line.label) : line.code, line.tooth ? t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '',
-          line.quantity + ' × ' + currency.format(line.unitCents / 100), currency.format(line.totalCents / 100),
+          line.quantity + ' × ' + currency.format(line.unitCents / 100)
+            + (line.discountBps ? ' (' + t('Sconto {0}%', bpsText(line.discountBps)) + ')' : ''), currency.format(line.totalCents / 100),
           ...share ? [t('Primaria') + ' ' + currency.format(share.primaryCents / 100),
             ...secondary ? [t('Secondaria') + ' ' + currency.format(share.secondaryCents / 100)] : [],
             t('Paziente') + ' ' + currency.format(share.patientCents / 100)] : [],
@@ -975,6 +1169,27 @@ export function mountTreatment({ request, container, onBook }) {
     view.print();
   }
 
+  $('#treatment-line-cancel').addEventListener('click', () => lineDialog.close());
+  lineDialog.addEventListener('close', () => { editedLine = null; lineFields.replaceChildren(); });
+  $('#treatment-line-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!editedLine) return;
+    const element = lineFields.firstElementChild;
+    const value = name => element.querySelector(`[name="${name}"]`).value;
+    const unitCents = toCents(value('price'));
+    const details = readDetails(element);
+    const quantity = element.querySelector('[name="quantity"]').valueAsNumber;
+    if (unitCents === null || details.discountBps === null || !Number.isSafeInteger(quantity)) {
+      notify(lineFeedback, t('Controlla quantità, prezzo e sconto della voce.'), true);
+      return;
+    }
+    const { plan, position } = editedLine;
+    const saved = await changePlan(plan, { action: 'edit-line', position, line: {
+      tooth: value('tooth'), surfaces: value('surfaces').trim().toUpperCase(), priority: value('priority'), quantity, unitCents,
+      phase: value('phase') ? Number(value('phase')) : null, ...details,
+    } }, t('Voce aggiornata.'), lineFeedback);
+    if (saved) lineDialog.close();
+  });
   cancelAcceptance.addEventListener('click', () => confirm.close());
   $('#treatment-signature-clear').addEventListener('click', clearSignature);
   channel.addEventListener('change', () => { signatureDetails.hidden = channel.value !== 'in_person'; });

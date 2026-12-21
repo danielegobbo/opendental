@@ -188,7 +188,8 @@ const functionRules = [
   ['PATCH', new RegExp(patient + '/clinical/procedures/' + id + '$'), 'clinical:void-procedure'],
   ['POST', new RegExp(patient + '/clinical/prescriptions$'), 'clinical:prescribe'],
   ['PATCH', new RegExp(patient + '/clinical/prescriptions/' + id + '$'), 'clinical:prescribe'],
-  ['PATCH', new RegExp(patient + '/treatment$'), body => body.action === 'revise' ? [] : ['treatment:accept']],
+  // Revisione, sconto, aggiornamento onorari e modifica della voce bastano con treatment:write; accettare e rifiutare no.
+  ['PATCH', new RegExp(patient + '/treatment$'), body => ['revise', 'discount', 'update-fees', 'edit-line'].includes(body.action) ? [] : ['treatment:accept']],
   ['POST', new RegExp('^/api/agenda/' + id + '/treatment/complete$'), 'workflow:complete'],
   ['PATCH', new RegExp(patient + '/documents/' + id + '$'), body => Object.hasOwn(body, 'archived') ? ['documents:archive'] : []],
   ['POST', new RegExp(patient + '/documents/consents$'), body => body.action === 'preview' ? [] : ['documents:sign']],

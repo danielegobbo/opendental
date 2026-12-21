@@ -164,3 +164,46 @@ test('links a demonstration signature to the accepted quote and rolls back a fai
   assert.equal(signature.acceptedBy, 'Operatore');
   assert.match(signature.quoteHash, /^[a-f0-9]{64}$/);
 });
+
+test('keeps provider, prognosis, diagnosis, date and discount per line, also after acceptance, with history', t => {
+  const { db, patient, store } = setup(t);
+  db.exec("CREATE TABLE agenda_providers (id TEXT PRIMARY KEY, name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1); INSERT INTO agenda_providers VALUES ('dr-a', 'Dott. A', 1), ('dr-old', 'Dott. Vecchio', 0)");
+  const details = { providerId: 'dr-a', prognosis: 'good', diagnosis: 'caries', date: '2026-12-21' };
+  const plan = store.create(patient.id, { title: 'Dettagli', lines: [{ ...line, ...details }, { ...line, code: 'DEMO-VISITA', tooth: '', quantity: 1, unitCents: 5000 }] });
+  assert.deepEqual(store.list(patient.id)[0].lines[0], { code: 'DEMO-IGIENE', label: 'Igiene', tooth: '11', priority: 'normal', quantity: 3,
+    unitCents: 1999, totalCents: 5997, ...details });
+  for (const [field, value, message] of [['providerId', 'dr-old', /operatore attivo/], ['prognosis', 'nessuna', /prognosi/],
+    ['diagnosis', 'x', /diagnosi/], ['date', '2026-02-30', /data valida/], ['discountBps', 10000, /sconto/]]) {
+    assert.throws(() => store.create(patient.id, { title: 'Errata', lines: [{ ...line, [field]: value }] }), message);
+  }
+
+  // Sconto del 10% sulla prima voce: netto per unità 1799, sconto 3 × 200.
+  assert.equal(store.discount(patient.id, { planId: plan.id, version: 1, positions: [0], discountBps: 1000 }), 'revised');
+  let [current] = store.list(patient.id);
+  assert.deepEqual([current.version, current.lines[0].unitCents, current.lines[0].feeCents, current.lines[0].discountCents, current.discountCents, current.totalCents],
+    [2, 1799, 1999, 600, 600, 5397 + 5000]);
+  assert.equal(current.lines[0].providerId, 'dr-a');
+  assert.throws(() => store.discount(patient.id, { planId: plan.id, version: 2, positions: [5], discountBps: 1000 }), /voci del piano/);
+  assert.equal(store.discount(patient.id, { planId: plan.id, version: 1, positions: [0], discountBps: 0 }), 'stale');
+
+  assert.equal(store.accept(patient.id, { planId: plan.id, version: 2 }), 'accepted');
+  // Nel piano accettato si modifica la singola voce: operatore tolto, prezzo e dente nuovi, sconto conservato.
+  assert.equal(store.editLine(patient.id, { planId: plan.id, version: 3, position: 0,
+    line: { providerId: null, tooth: '21', unitCents: 2000, prognosis: 'fair' } }), 'revised');
+  [current] = store.list(patient.id);
+  assert.equal(current.status, 'accepted');
+  assert.deepEqual([current.lines[0].tooth, current.lines[0].feeCents, current.lines[0].unitCents, current.lines[0].prognosis, current.lines[0].providerId],
+    ['21', 2000, 1800, 'fair', undefined]);
+  assert.throws(() => store.editLine(patient.id, { planId: plan.id, version: 4, position: 0, line: { code: 'DEMO-VISITA' } }), /non validi/);
+
+  // Aggiorna onorari: prezzi dal listino (Igiene 60,00, Visita 40,00), sconto del 10% sulla prima voce mantenuto.
+  assert.equal(store.updateFees(patient.id, { planId: plan.id, version: 4 }), 'revised');
+  [current] = store.list(patient.id);
+  assert.deepEqual(current.lines.map(item => [item.feeCents, item.unitCents]), [[6000, 5400], [undefined, 4000]]);
+  assert.deepEqual(store.history(patient.id, plan.id).map(item => item.revision), [4, 3, 1]);
+  assert.equal(store.history(patient.id, plan.id)[0].lines[0].unitCents, 1800);
+
+  const declined = store.create(patient.id, { title: 'Rifiutato', lines: [line] });
+  store.decline(patient.id, { planId: declined.id, version: 1, reason: 'Prova' });
+  assert.equal(store.updateFees(patient.id, { planId: declined.id, version: 2 }), 'stale');
+});
