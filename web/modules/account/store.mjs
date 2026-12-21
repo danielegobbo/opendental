@@ -12,6 +12,7 @@ import { attachHouseholdPayments } from './household-payments.mjs';
 import { attachFeeSchedules } from './fee-schedules.mjs';
 import { actorContext } from '../agenda/history.mjs';
 import { attachAccountSummary } from './summary.mjs';
+import { attachAccountFamily } from './family.mjs';
 
 const maxBalance = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -147,12 +148,15 @@ export function attachAccountStore(db) {
       ['provider_id', 'TEXT'],
       ['related_entry_id', 'TEXT REFERENCES account_entries(id)'],
       ['version', 'INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)'],
+      // Trasferimento di incassi tra pazienti del nucleo: due rettifiche collegate dallo stesso identificativo.
+      ['transfer_id', 'TEXT'],
     ]) {
       if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE account_entries ADD COLUMN ${name} ${definition}`);
     }
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS account_entries_reverses ON account_entries (reverses_id) WHERE reverses_id IS NOT NULL;
       CREATE UNIQUE INDEX IF NOT EXISTS account_entries_receipt ON account_entries (receipt_number) WHERE receipt_number IS NOT NULL;
       CREATE INDEX IF NOT EXISTS account_entries_related ON account_entries (related_entry_id) WHERE related_entry_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS account_entries_transfer ON account_entries (transfer_id) WHERE transfer_id IS NOT NULL;
       CREATE TABLE IF NOT EXISTS account_entry_revisions (
         entry_id TEXT NOT NULL REFERENCES account_entries(id),
         version INTEGER NOT NULL CHECK (version > 1),
@@ -216,7 +220,7 @@ export function attachAccountStore(db) {
   });
   const entryColumns = `id, kind, amount_cents AS amountCents, date, label, created_at AS createdAt,
       procedure_code AS procedureCode, subtype, method, adjustment_type AS adjustmentType, receipt_number AS receiptNumber, reverses_id AS reversesId, note,
-      provider_id AS providerId, related_entry_id AS relatedEntryId, version,
+      provider_id AS providerId, related_entry_id AS relatedEntryId, transfer_id AS transferId, version,
       (SELECT r.id FROM account_entries r WHERE r.reverses_id = account_entries.id) AS reversedBy,
       (SELECT s.payment_id FROM account_household_payment_shares s WHERE s.entry_id = account_entries.id) AS householdPaymentId`;
   const read = db.prepare(`
@@ -531,7 +535,7 @@ export function attachAccountStore(db) {
         next.method = body.method;
       }
       if (Object.hasOwn(body, 'adjustmentType') && (body.adjustmentType ?? null) !== entry.adjustmentType) {
-        if (entry.subtype !== 'adjustment') throw new AccountEntryError(409, 'Il tipo vale solo per le rettifiche.');
+        if (entry.subtype !== 'adjustment' || entry.transferId) throw new AccountEntryError(409, 'Il tipo vale solo per le rettifiche.');
         if (body.adjustmentType !== null) {
           if (!activeDefinition('adjustment-type', body.adjustmentType)) throw new TypeError('Scegli un tipo di rettifica valido.');
           if (typeDirection(body.adjustmentType) !== (entry.kind === 'debit' ? 'charge' : 'credit')) {
@@ -578,7 +582,58 @@ export function attachAccountStore(db) {
     const kind = original.kind === 'debit' ? 'payment' : 'debit';
     allocations.release(original.id);
     const entry = record(patientId, { kind, amountCents: original.amountCents, date, label: 'Storno: ' + original.label.slice(0, 112) });
-    return extras(entry, { subtype: kind === 'payment' ? 'adjustment' : 'refund', reversesId: original.id, note });
+    // Lo storno di un trasferimento è una rettifica come l'originale; i due lati si stornano insieme.
+    const reversal = extras(entry, { subtype: kind === 'payment' || original.transferId ? 'adjustment' : 'refund', reversesId: original.id, note });
+    if (original.transferId) {
+      setTransfer.run(original.transferId, reversal.id);
+      const pair = transferPair.get(original.transferId, original.id);
+      if (pair && !pair.reversed) reverseEntry(pair.patientId, pair.id, { date: date < pair.date ? pair.date : date, note }, true);
+      return { ...reversal, subtype: 'adjustment', transferId: original.transferId };
+    }
+    return reversal;
+  }
+  const setTransfer = db.prepare('UPDATE account_entries SET transfer_id = ? WHERE id = ?');
+  const transferPair = db.prepare(`SELECT e.id, e.patient_id AS patientId, e.date,
+    EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id) AS reversed
+    FROM account_entries e WHERE e.transfer_id = ? AND e.id <> ? AND e.reverses_id IS NULL`);
+  const patientName = db.prepare("SELECT first_name || ' ' || last_name AS name FROM patients WHERE id = ?");
+  let sourceCreditsQuery;
+  const sourceCredits = { all: patientId => (sourceCreditsQuery ??= db.prepare(`SELECT e.id FROM account_entries e
+    WHERE e.patient_id = ? AND e.kind = 'payment' AND e.reverses_id IS NULL AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id)
+      AND e.amount_cents > COALESCE((SELECT SUM(a.amount_cents) FROM account_allocations a WHERE a.payment_id = e.id), 0)
+    ORDER BY e.date, e.created_at, e.rowid`)).all(patientId) };
+
+  // Trasferimento di incassi (Income Transfer): sposta il credito di un paziente a un altro del nucleo o della super famiglia.
+  // Non è un incasso né una produzione: due rettifiche collegate, in aumento da chi cede e a credito per chi riceve.
+  function transfer(patientId, body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TypeError('Inserisci i dati del trasferimento.');
+    const { toPatientId, amountCents, date } = body;
+    const note = requireNote(body.note);
+    if (!note) throw new TypeError('Indica la motivazione del trasferimento.');
+    if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new TypeError('Inserisci un importo positivo in centesimi interi.');
+    requireDate(date);
+    if (typeof toPatientId !== 'string' || toPatientId === patientId) throw new TypeError('Scegli un altro paziente del nucleo.');
+    return write(() => {
+      if (!family.relatedPatients(patientId).includes(toPatientId)) {
+        throw new AccountEntryError(409, 'Il trasferimento è possibile solo tra pazienti dello stesso nucleo o della stessa super famiglia.');
+      }
+      const balance = netAmount(readAmounts.iterate(patientId));
+      if (-balance < BigInt(amountCents)) throw new AccountEntryError(409, 'Il paziente non ha un credito sufficiente da trasferire.');
+      const transferId = randomUUID();
+      const from = patientName.get(patientId)?.name ?? '';
+      const to = patientName.get(toPatientId)?.name ?? '';
+      const out = extras(record(patientId, { kind: 'debit', amountCents, date, label: ('Trasferimento a ' + to).slice(0, 120) }),
+        { subtype: 'adjustment', note });
+      const incoming = extras(record(toPatientId, { kind: 'payment', amountCents, date, label: ('Trasferimento da ' + from).slice(0, 120) }),
+        { subtype: 'adjustment', note });
+      setTransfer.run(transferId, out.id);
+      setTransfer.run(transferId, incoming.id);
+      // Il credito ceduto copre il movimento in uscita, dal più vecchio.
+      for (const credit of sourceCredits.all(patientId)) {
+        if (allocations.allocateInOrder(patientId, credit.id, [out.id]) && receivedBy.get(out.id).total >= amountCents) break;
+      }
+      return { out: { ...out, transferId }, in: { ...incoming, transferId } };
+    });
   }
 
   // Estratto conto del periodo: saldo iniziale, movimenti in ordine con saldo progressivo e saldo finale.
@@ -770,8 +825,9 @@ export function attachAccountStore(db) {
   const dailyClose = attachDailyClose(db, { write, requireDate, AccountEntryError });
   const statementBatches = attachStatementBatches(db, { write, requireDate, statement, AccountEntryError });
   const summary = attachAccountSummary(db, { today: clock.today });
+  const family = attachAccountFamily(db, { write });
   return {
-    get, add, addAdjustments, notPerformed, update, entryHistory, reverse, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
+    get, add, addAdjustments, notPerformed, update, entryHistory, reverse, transfer, family, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
     procedureHistory, restoreProcedureRevision,
     allocations, paymentPlans, invoices, dailyClose, statementBatches, householdPayments,
     feeSchedules,

@@ -169,3 +169,9 @@
 .account-aging { width: 100%; margin-top: .5rem; font-size: .85rem; }
 .account-aging :is(th, td) { text-align: right; padding: .15rem .3rem; }
 .account-unallocated { padding-left: 1.1rem; margin: .3rem 0 0; font-size: .88rem; }
+/* Nucleo nel conto: nota urgente, note finanziarie, comunicazioni. */
+.account-urgent { margin: 0 0 .8rem; padding: .6rem .8rem; border-left: .3rem solid #a44938; background: #fbeeea; color: #6d2418; font-weight: 600; white-space: pre-wrap; }
+.account-notes-form { display: grid; gap: .5rem; max-width: 42rem; }
+.account-notes-form label { display: grid; gap: .2rem; }
+.account-communications { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .4rem; font-size: .9rem; }
+.account-communications .account-entry-note { display: block; }

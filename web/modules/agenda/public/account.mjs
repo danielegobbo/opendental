@@ -5,17 +5,18 @@ import { mountAccountOperations } from './account-operations.mjs';
 import { fieldsLine } from './patient-fields.mjs';
 import { mountEntryTools, isChargeAdjustment, isOpenDebit } from './account-entry-tools.mjs';
 import { mountLedger } from './account-ledger.mjs';
+import { mountAccountFamily } from './account-family.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const kinds = { debit: t('Addebito'), payment: t('Pagamento simulato'), adjustment: t('Rettifica a credito'), refund: t('Rimborso'),
-  'adjustment-charge': t('Rettifica in aumento') };
+  'adjustment-charge': t('Rettifica in aumento'), transfer: t('Trasferimento') };
 // Etichette predefinite; le voci configurate in Tabelle le sostituiscono al caricamento.
 const methods = { cash: t('Contanti'), card: t('Carta'), transfer: t('Bonifico'), check: t('Assegno'), other: t('Altro') };
 const adjustmentTypes = {};
 // Voci delle definizioni con stato e direzione, per i menu dei movimenti e la finestra di modifica.
 const names = { providers: {}, methods: {}, adjustmentTypes: {} };
-const entryKind = entry => kinds[isChargeAdjustment(entry) ? 'adjustment-charge' : entry.subtype ?? entry.kind];
+const entryKind = entry => kinds[entry.transferId ? 'transfer' : isChargeAdjustment(entry) ? 'adjustment-charge' : entry.subtype ?? entry.kind];
 const dateLabel = date => day.format(new Date(date + 'T00:00:00Z'));
 
 export function formatAmount(amountCents) {
@@ -59,6 +60,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     <div id="account-operations" class="account-operations"></div>
     <p id="account-state" class="account-state" role="status">Seleziona un paziente per consultare i movimenti.</p>
     <div id="account-content" class="account-content" hidden>
+      <p id="account-urgent"></p>
       <div class="account-overview">
         <section class="account-balance" aria-labelledby="account-balance-title">
           <h3 id="account-balance-title">Saldo</h3>
@@ -156,6 +158,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
         </section>
         <p id="account-household-feedback" class="feedback" role="status" hidden></p>
       </details>
+      <div id="account-family"></div>
       <section id="account-pending-section" class="account-ledger" aria-labelledby="account-pending-title" hidden>
         <h3 id="account-pending-title">Prestazioni da addebitare</h3>
         <ul id="account-pending" class="account-pending"></ul>
@@ -284,6 +287,14 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
   let selectedPatient = null;
   let generation = 0;
   let lastEntries = new Map();
+  const familyTools = mountAccountFamily({
+    banner: find('account-urgent'), container: find('account-family'), request, path: patient => path(patient),
+    patient: () => selectedPatient, formatAmount, parseAmount,
+    onAccount(account, message) {
+      render(account);
+      updateFeedback(message);
+    },
+  });
   const entryLabel = entry => entry.procedureCode ? t(entry.label) : entry.label;
   const entryTools = mountEntryTools({
     container: find('account-entry-tools'), request, path: patient => path(patient), patient: () => selectedPatient, names,
@@ -1027,6 +1038,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     patientName.textContent = patient ? patient.firstName + ' ' + patient.lastName : '';
     ledger.reset();
     entryTools.reset();
+    familyTools.reset();
     resetForm();
     updateFeedback();
     showChargeFeedback();
@@ -1057,6 +1069,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       fieldsNote.hidden = !fieldsNote.textContent;
       renderPending(account.pendingCharges ?? []);
       render(account);
+      void familyTools.load();
       content.hidden = false;
       state.hidden = true;
       fields.disabled = false;
