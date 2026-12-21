@@ -586,6 +586,39 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
     return coordinate(totalCents, shares);
   }
 
+  // Stima per voce del piano (colonne Pri Ins, Sec Ins e Pat del desktop): la primaria sulle righe, con il taglio
+  // da massimale ripartito in ordine come nelle pratiche; la secondaria sulla parte non coperta dalla primaria.
+  // Per ogni copertura anche massimale e franchigia residui nell'anno della data (Ins Rem).
+  function planLineEstimates(patientId, body) {
+    requireBody(body);
+    requireDate(body.date);
+    const lines = linesInput(body.lines);
+    const chosen = [1, 2].map(ordinal => readValid.all(patientId, body.date, body.date).find(coverage => coverage.ordinal === ordinal))
+      .filter(Boolean);
+    const result = lines.map(line => ({ code: line.code, amountCents: line.amountCents, primaryCents: 0, secondaryCents: 0 }));
+    const coverages = chosen.map(coverage => {
+      const field = coverage.ordinal === 1 ? 'primaryCents' : 'secondaryCents';
+      const base = result.map((line, index) => ({ ...lines[index], amountCents: line.amountCents - line.primaryCents }));
+      const share = shareFor(patientId, coverage, base, body.date);
+      let left = share.insuranceCents;
+      share.lines.forEach((line, index) => {
+        const cents = Math.min(line.insuranceCents, left, base[index].amountCents);
+        left -= cents;
+        result[index][field] = cents;
+        if (line.restriction) result[index].restriction = line.restriction;
+      });
+      const used = usage.get(coverage.id, body.date.slice(0, 4), '');
+      return { coverageId: coverage.id, ordinal: coverage.ordinal, insurer: share.insurer,
+        insuranceCents: share.insuranceCents - left, deductibleCents: share.deductibleCents,
+        ...(share.annualRemainingCents != null && { annualRemainingCents: share.annualRemainingCents }),
+        deductibleRemainingCents: Math.max(0, coverage.deductibleCents - used.deductibleCents) };
+    });
+    const rows = result.map(line => ({ ...line, patientCents: line.amountCents - line.primaryCents - line.secondaryCents }));
+    const sum = field => rows.reduce((total, line) => total + line[field], 0);
+    return { date: body.date, coverages, lines: rows,
+      totals: { feeCents: sum('amountCents'), primaryCents: sum('primaryCents'), secondaryCents: sum('secondaryCents'), patientCents: sum('patientCents') } };
+  }
+
   function appointmentWarnings({ id, patientId, startMinute }) {
     const clock = studioClock(db);
     const date = clock.dateOfMinute(startMinute);
@@ -859,7 +892,7 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
     });
   }
 
-  return { plans, worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, appointmentWarnings, claimable, listClaims, createClaim,
+  return { plans, worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, planLineEstimates, appointmentWarnings, claimable, listClaims, createClaim,
     changeClaimStatus, claimStatuses, activeCoverages: (patientId, date) => active.all(patientId, date, date),
     recordVerification, verificationHistory: coverageId => readVerifications.all(coverageId) };
 }

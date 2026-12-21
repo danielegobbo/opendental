@@ -2,6 +2,7 @@ import { locale, t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
 import { priceInputValue } from './account.mjs';
 import { fieldsLine } from './patient-fields.mjs';
+import { today as studioToday } from './studio-zone.mjs';
 
 const procedureLabels = { 'DEMO-VISITA': t('Visita'), 'DEMO-IGIENE': t('Igiene'), 'DEMO-RESTAURO': t('Restauro') };
 const priorityLabels = { low: t('Bassa'), normal: t('Normale'), high: 'Alta' };
@@ -10,6 +11,45 @@ const currency = new Intl.NumberFormat(locale, { style: 'currency', currency: 'E
 const dates = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const limit = 30;
 const templatesPath = '/api/treatment/templates';
+const showKey = 'odw-treatment-show';
+const sortKey = 'odw-treatment-sort';
+const showDefaults = { fees: true, estimates: true, subtotals: true, totals: true, remaining: true };
+const restrictionLabels = {
+  age: 'Fuori dai limiti di età della copertura',
+  frequency: 'Limite annuo di frequenza raggiunto',
+  birthDate: 'Data di nascita necessaria per la copertura',
+};
+
+// Ordine delle voci: quello di inserimento o per dente FDI; le voci senza dente restano in fondo.
+function orderLines(lines, mode) {
+  const indexed = lines.map((line, index) => ({ line, index }));
+  if (mode !== 'tooth') return indexed;
+  return indexed.sort((a, b) => (Number(a.line.tooth) || 99) - (Number(b.line.tooth) || 99) || a.index - b.index);
+}
+
+// Raggruppa le voci per fase (le voci senza fase in fondo) quando il piano ne usa più d'una.
+function phaseGroups(entries) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const key = entry.line.phase ?? 0;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(entry);
+  }
+  return [...groups].sort((a, b) => (a[0] || 99) - (b[0] || 99));
+}
+
+function readPreference(key, fallback) {
+  try {
+    const value = localStorage.getItem(key);
+    return value === null ? fallback : JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+}
+
+function savePreference(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* preferenza non salvata */ }
+}
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -81,6 +121,21 @@ export function mountTreatment({ request, container, onBook }) {
           </div>
         </fieldset>
       </form>
+      <div id="treatment-view" class="treatment-view">
+        <label id="treatment-estimate-field" hidden>Stime alla data<input id="treatment-estimate-date" type="date" required></label>
+        <label>Ordina le voci<select id="treatment-sort">
+          <option value="entered">Ordine di inserimento</option>
+          <option value="tooth">Per dente</option>
+        </select></label>
+        <details id="treatment-show">
+          <summary>Mostra</summary>
+          <label><input type="checkbox" name="fees"><span>Onorari</span></label>
+          <label data-insurance><input type="checkbox" name="estimates"><span>Stime assicurative</span></label>
+          <label><input type="checkbox" name="subtotals"><span>Subtotali per fase</span></label>
+          <label><input type="checkbox" name="totals"><span>Totali</span></label>
+          <label data-insurance><input type="checkbox" name="remaining"><span>Residuo assicurativo</span></label>
+        </details>
+      </div>
       <p id="treatment-empty">Nessun piano registrato.</p>
       <div id="treatment-plans"></div>
     </div>
@@ -161,9 +216,53 @@ export function mountTreatment({ request, container, onBook }) {
   let visiblePlans = [];
   let catalog = new Map();
   let bookablePlans = new Set();
+  // Stime per piano alla data scelta, valide finché la versione del piano non cambia.
+  let estimates = new Map();
+  let estimateToken = 0;
+  let estimateFailed = false;
+  const insuranceAllowed = can('insurance:read');
+  const estimateField = $('#treatment-estimate-field');
+  const estimateDate = $('#treatment-estimate-date');
+  const sortSelect = $('#treatment-sort');
+  const showPanel = $('#treatment-show');
+  const show = { ...showDefaults, ...readPreference(showKey, {}) };
+  sortSelect.value = readPreference(sortKey, 'entered') === 'tooth' ? 'tooth' : 'entered';
+  estimateField.hidden = !insuranceAllowed;
+  showPanel.querySelectorAll('[data-insurance]').forEach(label => { label.hidden = !insuranceAllowed; });
+  for (const box of showPanel.querySelectorAll('input')) box.checked = show[box.name] !== false;
 
   function endpoint() {
     return '/api/patients/' + encodeURIComponent(current.id) + '/treatment';
+  }
+
+  function estimatesQuery() {
+    return insuranceAllowed && estimateDate.value ? 'estimates=' + encodeURIComponent(estimateDate.value) : '';
+  }
+
+  function keepEstimates(plans, received) {
+    if (!received) return;
+    for (const plan of plans) {
+      if (received[plan.id]) estimates.set(plan.id, { version: plan.version, data: received[plan.id] });
+    }
+  }
+
+  // Dopo un salvataggio i piani arrivano senza stime: le ricarica una volta per la data scelta.
+  async function loadEstimates() {
+    const query = estimatesQuery();
+    if (!query || !current || estimateFailed) return;
+    const token = ++estimateToken;
+    const patient = current;
+    try {
+      const { plans, estimates: received } = await request(endpoint() + '?' + query);
+      if (token !== estimateToken || patient !== current) return;
+      if (!received) estimateFailed = true;
+      keepEstimates(plans, received);
+      render(plans);
+    } catch (error) {
+      if (token !== estimateToken || patient !== current) return;
+      estimateFailed = true;
+      notify(feedback, error.message, true);
+    }
   }
 
   function setBusy(value) {
@@ -198,25 +297,82 @@ export function mountTreatment({ request, container, onBook }) {
       if (declined) status.dataset.declined = 'true';
       header.append(identity, status);
       const lines = node('ul', undefined, 'treatment-plan-lines');
-      for (const line of plan.lines) {
-        const item = node('li');
-        const detail = node('div');
-        detail.append(
-          node('strong', line.label ? t(line.label) : procedureLabels[line.code] ?? line.code),
-          node('span', [
-            line.phase ? t('Fase {0}', line.phase) : '',
-            line.completed ? t('Eseguita') : '',
-            line.tooth ? t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '',
-            t('Priorità ') + priorityLabels[line.priority].toLowerCase(),
-            line.quantity + ' × ' + currency.format(line.unitCents / 100),
-          ].filter(Boolean).join(' · '), 'muted'),
-        );
-        if (line.completed) item.classList.add('treatment-line-done');
-        item.append(detail, node('strong', currency.format(line.totalCents / 100), 'treatment-amount'));
-        lines.append(item);
+      const estimate = estimateFor(plan);
+      const estimated = show.estimates && estimate;
+      const secondary = estimate?.coverages.some(coverage => coverage.ordinal === 2);
+      const lineValues = (line, index) => ({ feeCents: line.totalCents, ...estimate?.lines[index] });
+      const sumValues = entries => entries.reduce((sum, { line, index }) => {
+        const values = lineValues(line, index);
+        for (const key of Object.keys(sum)) sum[key] += values[key] ?? 0;
+        return sum;
+      }, { feeCents: 0, primaryCents: 0, secondaryCents: 0, patientCents: 0 });
+      const amounts = (values, strong) => {
+        const box = node('div', undefined, 'treatment-amounts');
+        if (show.fees) box.append(node(strong ? 'strong' : 'span', currency.format(values.feeCents / 100), 'treatment-amount'));
+        if (estimated) {
+          const parts = [['primary', t('Primaria'), values.primaryCents]];
+          if (secondary) parts.push(['secondary', t('Secondaria'), values.secondaryCents]);
+          parts.push(['patient', t('Paziente'), values.patientCents]);
+          for (const [kind, label, cents] of parts) {
+            const part = node('span', label + ' ' + currency.format((cents ?? 0) / 100), 'treatment-estimate');
+            part.dataset.estimate = kind;
+            box.append(part);
+          }
+        }
+        return box;
+      };
+      const groups = phaseGroups(orderLines(plan.lines, sortSelect.value));
+      const grouped = show.subtotals && groups.length > 1;
+      for (const [phase, entries] of grouped ? groups : [[0, orderLines(plan.lines, sortSelect.value)]]) {
+        for (const { line, index } of entries) {
+          const item = node('li');
+          const detail = node('div');
+          detail.append(
+            node('strong', line.label ? t(line.label) : procedureLabels[line.code] ?? line.code),
+            node('span', [
+              line.phase ? t('Fase {0}', line.phase) : '',
+              line.completed ? t('Eseguita') : '',
+              line.tooth ? t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '',
+              t('Priorità ') + priorityLabels[line.priority].toLowerCase(),
+              line.quantity + ' × ' + currency.format(line.unitCents / 100),
+            ].filter(Boolean).join(' · '), 'muted'),
+          );
+          const restriction = estimated && estimate.lines[index]?.restriction;
+          if (restriction) detail.append(node('span', t(restrictionLabels[restriction]), 'treatment-restriction'));
+          if (line.completed) item.classList.add('treatment-line-done');
+          item.append(detail, amounts(lineValues(line, index), true));
+          lines.append(item);
+        }
+        if (grouped) {
+          const subtotal = node('li', undefined, 'treatment-subtotal');
+          subtotal.append(node('span', phase ? t('Subtotale fase {0}', phase) : t('Subtotale senza fase')), amounts(sumValues(entries)));
+          lines.append(subtotal);
+        }
       }
       const footer = node('footer', undefined, 'treatment-plan-foot');
-      footer.append(node('p', t('Totale ') + currency.format(plan.totalCents / 100), 'treatment-amount'));
+      if (show.totals) {
+        footer.append(node('p', t('Totale ') + currency.format(plan.totalCents / 100), 'treatment-amount'));
+        if (estimated) {
+          const { primaryCents, secondaryCents, patientCents } = estimate.totals;
+          const total = node('p', [
+            t('Assicurazione primaria {0}', currency.format(primaryCents / 100)),
+            secondary ? t('Assicurazione secondaria {0}', currency.format(secondaryCents / 100)) : '',
+            t('Quota paziente {0}', currency.format(patientCents / 100)),
+          ].filter(Boolean).join(' · '), 'muted treatment-estimate-total');
+          footer.append(total);
+        }
+      }
+      if (show.remaining && estimate) {
+        for (const coverage of estimate.coverages) {
+          footer.append(node('p', t('Residuo {0} ({1}): massimale annuo {2} · franchigia {3}', coverage.insurer,
+            coverage.ordinal === 1 ? t('primaria') : t('secondaria'),
+            coverage.annualRemainingCents === undefined ? t('senza limite') : currency.format(coverage.annualRemainingCents / 100),
+            currency.format(coverage.deductibleRemainingCents / 100)), 'muted treatment-remaining'));
+        }
+      }
+      if ((estimated || show.remaining) && estimate && !estimate.coverages.length) {
+        footer.append(node('p', t('Nessuna copertura valida al {0}.', dates.format(new Date(estimate.date))), 'muted treatment-remaining'));
+      }
       if (plan.completedCents) {
         const done = plan.lines.filter(line => line.completed).length;
         const progress = node('p', t('Eseguite {0} di {1} voci · {2}', done, plan.lines.length, currency.format(plan.completedCents / 100)), 'muted');
@@ -318,6 +474,12 @@ export function mountTreatment({ request, container, onBook }) {
       allPlans.append(card);
     }
     setBusy(busy);
+    if ((show.estimates || show.remaining) && plans.some(plan => !estimateFor(plan))) loadEstimates();
+  }
+
+  function estimateFor(plan) {
+    const saved = estimates.get(plan.id);
+    return saved?.version === plan.version ? saved.data : null;
   }
 
   function compareOptions(plans) {
@@ -559,8 +721,12 @@ export function mountTreatment({ request, container, onBook }) {
 
   async function refresh() {
     const token = generation;
-    const { plans, catalog: procedures, bookablePlanIds = [], feeSchedule, patientFields } = await request(endpoint() + '?include=catalog');
+    const query = estimatesQuery();
+    const { plans, catalog: procedures, bookablePlanIds = [], feeSchedule, patientFields, estimates: received }
+      = await request(endpoint() + '?include=catalog' + (query ? '&' + query : ''));
     if (token === generation) {
+      ++estimateToken;
+      keepEstimates(plans, received);
       catalog = new Map(procedures.map(item => [item.code, item]));
       bookablePlans = new Set(bookablePlanIds);
       render(plans);
@@ -627,6 +793,10 @@ export function mountTreatment({ request, container, onBook }) {
     const token = ++generation;
     current = patient;
     pendingPlan = null;
+    estimates = new Map();
+    estimateFailed = false;
+    ++estimateToken;
+    if (!estimateDate.value) estimateDate.value = studioToday();
     if (confirm.open) confirm.close();
     $('#treatment-confirm-context').textContent = '';
     workspace.hidden = true;
@@ -665,6 +835,23 @@ export function mountTreatment({ request, container, onBook }) {
     title.focus();
   });
   newTemplate.addEventListener('click', () => openProposal({ title: '', lines: [] }, { template: true }));
+  estimateDate.addEventListener('change', () => {
+    if (!estimateDate.value) return;
+    estimates = new Map();
+    estimateFailed = false;
+    notify(feedback);
+    if (current && !workspace.hidden) loadEstimates();
+  });
+  sortSelect.addEventListener('change', () => {
+    savePreference(sortKey, sortSelect.value);
+    render(visiblePlans);
+  });
+  showPanel.addEventListener('change', event => {
+    if (!event.target.name) return;
+    show[event.target.name] = event.target.checked;
+    savePreference(showKey, show);
+    render(visiblePlans);
+  });
   retry.addEventListener('click', () => select(current, { force: true }));
   add.addEventListener('click', () => addLine({ focus: true }));
   editor.addEventListener('input', updateDraft);
@@ -748,22 +935,25 @@ export function mountTreatment({ request, container, onBook }) {
     add('h1', t('Preventivo') + ' · ' + plan.title);
     add('p', subject.textContent);
     add('p', t('Proposta del ') + dates.format(new Date(plan.createdAt)));
-    const phases = new Map();
-    for (const line of plan.lines) {
-      const key = line.phase ?? 0;
-      if (!phases.has(key)) phases.set(key, []);
-      phases.get(key).push(line);
-    }
-    for (const [phase, lines] of [...phases].sort((a, b) => (a[0] || 99) - (b[0] || 99))) {
-      if (phases.size > 1 || phase) add('h2', phase ? t('Fase {0}', phase) : t('Senza fase'));
+    const estimate = show.estimates ? estimateFor(plan) : null;
+    const secondary = estimate?.coverages.some(coverage => coverage.ordinal === 2);
+    const phases = phaseGroups(orderLines(plan.lines, sortSelect.value));
+    if (estimate) add('p', t('Stime assicurative al {0}', dates.format(new Date(estimate.date))));
+    for (const [phase, entries] of phases) {
+      const lines = entries.map(entry => entry.line);
+      if (phases.length > 1 || phase) add('h2', phase ? t('Fase {0}', phase) : t('Senza fase'));
       const table = add('table');
       table.style.width = '100%';
       table.style.borderCollapse = 'collapse';
-      for (const line of lines) {
+      for (const { line, index: position } of entries) {
         const row = add('tr', undefined, table);
+        const share = estimate?.lines[position];
         for (const [index, text] of [
           line.label ? t(line.label) : line.code, line.tooth ? t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '',
           line.quantity + ' × ' + currency.format(line.unitCents / 100), currency.format(line.totalCents / 100),
+          ...share ? [t('Primaria') + ' ' + currency.format(share.primaryCents / 100),
+            ...secondary ? [t('Secondaria') + ' ' + currency.format(share.secondaryCents / 100)] : [],
+            t('Paziente') + ' ' + currency.format(share.patientCents / 100)] : [],
         ].entries()) {
           const cell = add('td', text, row);
           cell.style.padding = '.3rem';
@@ -771,9 +961,15 @@ export function mountTreatment({ request, container, onBook }) {
           if (index >= 2) cell.style.textAlign = 'right';
         }
       }
-      if (phases.size > 1) add('p', t('Subtotale') + ' ' + currency.format(lines.reduce((sum, line) => sum + line.totalCents, 0) / 100)).style.textAlign = 'right';
+      if (phases.length > 1) add('p', t('Subtotale') + ' ' + currency.format(lines.reduce((sum, line) => sum + line.totalCents, 0) / 100)).style.textAlign = 'right';
     }
     add('h2', t('Totale ') + currency.format(plan.totalCents / 100)).style.textAlign = 'right';
+    if (estimate) {
+      add('p', [t('Assicurazione primaria {0}', currency.format(estimate.totals.primaryCents / 100)),
+        secondary ? t('Assicurazione secondaria {0}', currency.format(estimate.totals.secondaryCents / 100)) : '',
+        t('Quota paziente {0}', currency.format(estimate.totals.patientCents / 100))].filter(Boolean).join(' · ')).style.textAlign = 'right';
+      add('p', t('Le stime assicurative sono indicative e non costituiscono garanzia di rimborso.'));
+    }
     add('p', t('Firma del paziente per accettazione') + ': ______________________________   ' + t('Data') + ': ____________');
     add('p', t('Documento dimostrativo con dati fittizi.'));
     view.print();
