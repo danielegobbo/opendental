@@ -3,14 +3,18 @@ import { locale, t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
 import { mountAccountOperations } from './account-operations.mjs';
 import { fieldsLine } from './patient-fields.mjs';
+import { mountEntryTools, isChargeAdjustment, isOpenDebit } from './account-entry-tools.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
-const kinds = { debit: t('Addebito'), payment: t('Pagamento simulato'), adjustment: t('Rettifica a credito'), refund: t('Rimborso') };
+const kinds = { debit: t('Addebito'), payment: t('Pagamento simulato'), adjustment: t('Rettifica a credito'), refund: t('Rimborso'),
+  'adjustment-charge': t('Rettifica in aumento') };
 // Etichette predefinite; le voci configurate in Tabelle le sostituiscono al caricamento.
 const methods = { cash: t('Contanti'), card: t('Carta'), transfer: t('Bonifico'), check: t('Assegno'), other: t('Altro') };
 const adjustmentTypes = {};
-const entryKind = entry => kinds[entry.subtype ?? entry.kind];
+// Voci delle definizioni con stato e direzione, per i menu dei movimenti e la finestra di modifica.
+const names = { providers: {}, methods: {}, adjustmentTypes: {} };
+const entryKind = entry => kinds[isChargeAdjustment(entry) ? 'adjustment-charge' : entry.subtype ?? entry.kind];
 const dateLabel = date => day.format(new Date(date + 'T00:00:00Z'));
 
 export function formatAmount(amountCents) {
@@ -71,6 +75,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
                     <option value="debit">Addebito</option>
                     <option value="payment">Pagamento simulato</option>
                     <option value="adjustment">Rettifica a credito</option>
+                    <option value="adjustment-charge">Rettifica in aumento</option>
                     <option value="refund">Rimborso</option>
                   </select>
                 </label>
@@ -88,6 +93,12 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
                   <select id="account-adjustment-type">
                     <option value="">Non indicato</option>
                   </select>
+                </label>
+                <label for="account-related" id="account-related-field" hidden>Riferita all’addebito
+                  <select id="account-related"><option value="">Nessuno</option></select>
+                </label>
+                <label for="account-provider">Operatore
+                  <select id="account-provider"><option value="">Non indicato</option></select>
                 </label>
                 <label for="account-note" id="account-note-field" hidden>Motivazione
                   <input id="account-note" type="text" maxlength="300" disabled>
@@ -199,6 +210,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
         <p id="account-plan-feedback" class="feedback" role="status" hidden></p>
         <div id="account-plans"></div>
       </section>
+      <div id="account-entry-tools"></div>
       <section class="account-ledger" aria-labelledby="account-ledger-title">
         <h3 id="account-ledger-title">Movimenti</h3>
         <p id="account-empty" class="account-meta">Nessun movimento registrato.</p>
@@ -226,7 +238,11 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
   const fields = form.querySelector('fieldset');
   const kindInput = find('account-kind');
   // Rettifiche e rimborsi richiedono un permesso proprio.
-  if (!can('account:adjust')) for (const option of kindInput.querySelectorAll('option[value="adjustment"], option[value="refund"]')) option.remove();
+  if (!can('account:adjust')) {
+    for (const option of kindInput.querySelectorAll('option[value="adjustment"], option[value="adjustment-charge"], option[value="refund"]')) option.remove();
+  }
+  const providerInput = find('account-provider');
+  const relatedInput = find('account-related');
   const amountInput = find('account-amount');
   const dateInput = find('account-date');
   const procedureInput = find('account-procedure');
@@ -234,13 +250,25 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
   const methodInput = find('account-method');
   const adjustmentTypeInput = find('account-adjustment-type');
   // Metodi di pagamento e tipi di rettifica attivi dalle definizioni dello studio.
-  request('/api/account/definitions').then(({ paymentMethods, adjustmentTypes: types }) => {
+  request('/api/account/definitions').then(({ paymentMethods, adjustmentTypes: types, providers = [] }) => {
     for (const entry of paymentMethods) methods[entry.id] = entry.name;
     for (const entry of types) adjustmentTypes[entry.id] = entry.name;
+    for (const [target, list] of [[names.methods, paymentMethods], [names.adjustmentTypes, types], [names.providers, providers]]) {
+      for (const { id, name, active, direction } of list) target[id] = { name, active, ...(direction && { direction }) };
+    }
     const options = (list, empty) => [new Option(t(empty), ''), ...list.filter(entry => entry.active).map(entry => new Option(entry.name, entry.id))];
     methodInput.replaceChildren(...options(paymentMethods, 'Non indicato'));
-    adjustmentTypeInput.replaceChildren(...options(types, 'Non indicato'));
+    providerInput.replaceChildren(...options(providers, 'Non indicato'));
+    syncAdjustmentTypes();
   }).catch(() => {});
+  // Tipi di rettifica coerenti con la direzione scelta (a credito o in aumento).
+  function syncAdjustmentTypes() {
+    const direction = kindInput.value === 'adjustment-charge' ? 'charge' : 'credit';
+    const previous = adjustmentTypeInput.value;
+    adjustmentTypeInput.replaceChildren(new Option(t('Non indicato'), ''), ...Object.entries(names.adjustmentTypes)
+      .filter(([, type]) => type.active && (type.direction ?? 'credit') === direction).map(([id, type]) => new Option(type.name, id)));
+    if ([...adjustmentTypeInput.options].some(option => option.value === previous)) adjustmentTypeInput.value = previous;
+  }
   const noteInput = find('account-note');
   const statementForm = find('account-statement');
   const statementFeedback = find('account-statement-feedback');
@@ -257,6 +285,16 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
   let procedures = new Map();
   let selectedPatient = null;
   let generation = 0;
+  let lastEntries = new Map();
+  const entryLabel = entry => entry.procedureCode ? t(entry.label) : entry.label;
+  const entryTools = mountEntryTools({
+    container: find('account-entry-tools'), request, path: patient => path(patient), patient: () => selectedPatient, names,
+    formatAmount, parseAmount, entryLabel,
+    onAccount(account, message) {
+      render(account);
+      updateFeedback(message);
+    },
+  });
   let blockedByUncertainSave = false;
   let applied = [];
 
@@ -450,13 +488,17 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
 
   function syncDescription() {
     const isDebit = kindInput.value === 'debit';
+    const isAdjustment = kindInput.value === 'adjustment' || kindInput.value === 'adjustment-charge';
     const withMethod = kindInput.value === 'payment' || kindInput.value === 'refund';
-    const withNote = kindInput.value === 'adjustment' || kindInput.value === 'refund';
+    const withNote = isAdjustment || kindInput.value === 'refund';
     find('account-method-field').hidden = !withMethod;
     methodInput.disabled = !withMethod;
     find('account-note-field').hidden = !withNote;
-    find('account-adjustment-type-field').hidden = kindInput.value !== 'adjustment';
-    adjustmentTypeInput.disabled = kindInput.value !== 'adjustment';
+    find('account-adjustment-type-field').hidden = !isAdjustment;
+    adjustmentTypeInput.disabled = !isAdjustment;
+    if (isAdjustment) syncAdjustmentTypes();
+    find('account-related-field').hidden = !withNote;
+    relatedInput.disabled = !withNote;
     noteInput.disabled = !withNote;
     noteInput.required = withNote;
     const procedure = isDebit ? procedures.get(procedureInput.value) : undefined;
@@ -484,6 +526,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
 
   function render(account) {
     void loadHousehold();
+    lastEntries = new Map(account.entries.map(entry => [entry.id, entry]));
     applied = account.allocations ?? [];
     const assigned = new Map();
     for (const { paymentId, debitId, amountCents } of applied) {
@@ -498,6 +541,11 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     }
     allocation.hidden = payment.options.length < 2 || debit.options.length < 2;
     syncAllocation();
+    const previousRelated = relatedInput.value;
+    relatedInput.replaceChildren(new Option(t('Nessuno'), ''), ...account.entries.filter(isOpenDebit).map(entry =>
+      new Option(entryLabel(entry) + ' · ' + t('residuo {0}', formatAmount(residual(entry))), entry.id)));
+    if ([...relatedInput.options].some(option => option.value === previousRelated)) relatedInput.value = previousRelated;
+    entryTools.render(account.entries, residual);
     find('account-balance-value').textContent = formatAmount(account.balanceCents);
     find('account-plan-total').value = account.balanceCents > 0 ? priceInputValue(account.balanceCents) : '';
     if (!find('account-plan-first').value) find('account-plan-first').value = studioToday();
@@ -514,13 +562,16 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
         cell('td', day.format(new Date(entry.date + 'T00:00:00Z')), 'account-entry-date'),
         cell('th', entry.procedureCode ? t(entry.label) : entry.label, 'account-entry-label'),
         cell('td', [entryKind(entry), entry.method && (methods[entry.method] ?? entry.method),
-          entry.adjustmentType && (adjustmentTypes[entry.adjustmentType] ?? entry.adjustmentType), entry.receiptNumber].filter(Boolean).join(' · ')),
+          entry.adjustmentType && (adjustmentTypes[entry.adjustmentType] ?? entry.adjustmentType), entry.receiptNumber,
+          entry.providerId && (names.providers[entry.providerId]?.name ?? '')].filter(Boolean).join(' · ')),
         cell('td', formatAmount(amount), 'account-entry-amount'),
         cell('td', formatAmount(residual(entry)), 'account-entry-amount'),
         entryActions(entry),
       );
       if (entry.reversedBy) row.classList.add('account-reversed');
       if (entry.note) row.querySelector('th').append(cell('small', entry.note, 'account-entry-note'));
+      const related = entry.relatedEntryId && account.entries.find(item => item.id === entry.relatedEntryId);
+      if (related) row.querySelector('th').append(cell('small', t('Riferita a: {0}', entryLabel(related)), 'account-entry-note'));
       row.querySelector('th').scope = 'row';
       rows.append(row);
     }
@@ -536,6 +587,23 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       receipt.type = 'button';
       receipt.addEventListener('click', () => printReceipt(entry));
       actions.append(receipt);
+    }
+    if (!entry.reversesId && can('account:write')) {
+      const edit = cell('button', t('Modifica'));
+      edit.type = 'button';
+      edit.addEventListener('click', () => entryTools.openEditor(entry));
+      actions.append(edit);
+    }
+    // Prestazione non eseguita: storno dell'addebito e rimborso di quanto vi era pagato.
+    if (isOpenDebit(entry) && can('account:adjust') && can('account:void-entry')) {
+      const skip = cell('button', t('Non eseguita'));
+      skip.type = 'button';
+      skip.addEventListener('click', () => {
+        const paid = applied.filter(item => item.debitId === entry.id && lastEntries.get(item.paymentId)?.subtype == null)
+          .reduce((total, item) => total + item.amountCents, 0);
+        entryTools.notPerformedForm(entry, paid, actions, message => updateFeedback(message, true));
+      });
+      actions.append(skip);
     }
     // Annullare un pagamento e stornare gli altri movimenti sono permessi distinti.
     const reversible = can(entry.kind === 'payment' && !entry.subtype ? 'account:void-payment' : 'account:void-entry');
@@ -983,6 +1051,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     patientName.hidden = !patient;
     patientName.textContent = patient ? patient.firstName + ' ' + patient.lastName : '';
     entries.replaceChildren();
+    entryTools.reset();
     resetForm();
     updateFeedback();
     showChargeFeedback();
@@ -1051,7 +1120,10 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     fields.disabled = true;
     refresh.disabled = true;
     updateFeedback(t('Registrazione in corso…'));
-    const body = { kind, amountCents, date: dateInput.value,
+    const body = { kind: kind === 'adjustment-charge' ? 'adjustment' : kind, amountCents, date: dateInput.value,
+      ...((kind === 'adjustment' || kind === 'adjustment-charge') && { direction: kind === 'adjustment-charge' ? 'charge' : 'credit' }),
+      ...(!relatedInput.disabled && relatedInput.value && { relatedEntryId: relatedInput.value }),
+      ...(providerInput.value && { providerId: providerInput.value }),
       ...(procedure ? { procedureCode: procedure.code } : { label: labelInput.value }),
       ...(!methodInput.disabled && methodInput.value && { method: methodInput.value }),
       ...(!adjustmentTypeInput.disabled && adjustmentTypeInput.value && { adjustmentType: adjustmentTypeInput.value }),

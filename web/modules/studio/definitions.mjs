@@ -9,9 +9,11 @@ export const definitionCategories = {
     label: 'Metodi di pagamento',
     seed: [['cash', 'Contanti'], ['card', 'Carta'], ['transfer', 'Bonifico'], ['check', 'Assegno'], ['other', 'Altro']],
   },
+  // Tipi di rettifica: direzione a credito (riduce il saldo) o in aumento (lo accresce), come il segno in Open Dental.
   'adjustment-type': {
-    label: 'Tipi di rettifica',
-    seed: [['courtesy', 'Sconto di cortesia'], ['write-off', 'Stralcio del credito'], ['correction', 'Correzione']],
+    label: 'Tipi di rettifica', adjustmentOptions: true,
+    seed: [['courtesy', 'Sconto di cortesia'], ['write-off', 'Stralcio del credito'], ['correction', 'Correzione'],
+      ['surcharge', 'Maggiorazione', '', { direction: 'charge' }]],
   },
   'procedure-category': {
     label: 'Categorie delle prestazioni', byName: true, maxName: 60, color: true,
@@ -204,7 +206,18 @@ export function attachDefinitions(db, transaction) {
     syncStatement ??= db.prepare("UPDATE agenda_windows SET blocking = ?1, version = version + 1 WHERE kind = 'block' AND block_type = ?2 AND blocking <> ?1");
     syncStatement.run(blocking, type);
   } };
+  // Direzione del tipo di rettifica; una voce già usata nei movimenti non cambia direzione.
+  function readAdjustmentOptions(category, body, existing) {
+    const previous = existing?.options ? JSON.parse(existing.options).direction ?? 'credit' : 'credit';
+    const direction = body.direction ?? previous;
+    if (direction !== 'credit' && direction !== 'charge') throw new TypeError('Scegli se il tipo di rettifica riduce o aumenta il saldo.');
+    if (existing && direction !== previous && used(category, existing)) {
+      throw new DefinitionError(409, 'Il tipo è già usato nei movimenti: la direzione non si può cambiare.');
+    }
+    return direction === 'charge' ? JSON.stringify({ direction }) : '';
+  }
   function readOptions(category, body, existing) {
+    if (definitionCategories[category].adjustmentOptions) return readAdjustmentOptions(category, body, existing);
     if (!definitionCategories[category].blockOptions) return '';
     const previous = existing?.options ? JSON.parse(existing.options) : { noSchedule: false, allowedTypes: [] };
     const fixed = { blocking: true, informative: false }[existing?.id];
@@ -232,7 +245,8 @@ export function attachDefinitions(db, transaction) {
   const definitions = {
     categories: () => Object.keys(definitionCategories),
     // Descrizione delle categorie per l'interfaccia delle Tabelle.
-    meta: () => Object.entries(definitionCategories).map(([id, { label, locked = [], color = false, blockOptions = false, fixed = false }]) => ({ id, label, locked, color, blockOptions, fixed })),
+    meta: () => Object.entries(definitionCategories).map(([id, { label, locked = [], color = false, blockOptions = false, adjustmentOptions = false, fixed = false }]) =>
+      ({ id, label, locked, color, blockOptions, adjustmentOptions, fixed })),
     list(category, { includeInactive = false } = {}) {
       return read.all(requireCategory(category), Number(includeInactive)).map(publicRow);
     },

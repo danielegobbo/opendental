@@ -149,3 +149,9 @@
 .account-household-payments { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: none; }
 .account-household-payments li { padding: .4rem .6rem; border: 1px solid #d5ddd8; border-radius: .4rem; overflow-wrap: anywhere; }
 .account-household-payments input { margin-inline-end: .3rem; }
+/* Modifica dei movimenti: campi in colonna e storico delle modifiche. */
+.account-entry-dialog form { display: grid; gap: .6rem; }
+.account-entry-dialog label { display: grid; gap: .2rem; }
+.account-entry-history { padding-left: 1.1rem; margin: .4rem 0 0; display: grid; gap: .4rem; font-size: .9rem; }
+.account-entry-history ul { padding-left: 1rem; margin: .15rem 0 0; }
+.account-multiple .account-meta { margin: .4rem 0 0; }

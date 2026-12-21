@@ -133,6 +133,7 @@ const staticFiles = new Map([
   ['/procedure-tables.css', ['procedure-tables.css', 'text/css; charset=utf-8']],
   ['/account.mjs', ['account.mjs', 'text/javascript; charset=utf-8']],
   ['/account-operations.mjs', ['account-operations.mjs', 'text/javascript; charset=utf-8']],
+  ['/account-entry-tools.mjs', ['account-entry-tools.mjs', 'text/javascript; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
   ['/documents.mjs', ['documents.mjs', 'text/javascript; charset=utf-8']],
   ['/captures.mjs', ['captures.mjs', 'text/javascript; charset=utf-8']],
@@ -240,6 +241,8 @@ const completedChargePath = new RegExp('^/api/patients/(' + uuid + ')/account/ch
 const accountAllocationsPath = new RegExp('^/api/patients/(' + uuid + ')/account/allocations$');
 const accountReversePath = new RegExp('^/api/patients/(' + uuid + ')/account/entries/(' + uuid + ')/reverse$');
 const accountStatementPath = new RegExp('^/api/patients/(' + uuid + ')/account/statement$');
+const accountEntryPath = new RegExp('^/api/patients/(' + uuid + ')/account/entries/(' + uuid + ')(?:/(not-performed|history))?$');
+const accountAdjustmentsPath = new RegExp('^/api/patients/(' + uuid + ')/account/adjustments$');
 const householdPaymentPath = new RegExp('^/api/patients/(' + uuid + ')/account/household-payments(?:/(' + uuid + ')/reverse)?$');
 const fatturaPaPath = new RegExp('^/api/patients/(' + uuid + ')/account/invoices/(' + uuid + ')/fatturapa[.]xml$');
 const invoicesPath = new RegExp('^/api/patients/(' + uuid + ')/account/invoices(?:/(' + uuid + '))?$');
@@ -1256,6 +1259,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         json(response, 200, {
           paymentMethods: store.studio.definitions.list('payment-method', { includeInactive: true }),
           adjustmentTypes: store.studio.definitions.list('adjustment-type', { includeInactive: true }),
+          // Operatori per il movimento: nome e stato, senza gli altri dati della tabella.
+          providers: store.availability.providers().map(({ id, name, active }) => ({ id, name, active: Boolean(active) })),
         });
         return;
       }
@@ -1690,6 +1695,33 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         recorded(() => accountRows(patientId), () => store.workflow.charge(patientId, id));
         const account = store.account.get(patientId, { includeAllocations: url.searchParams.get('include') === 'allocations' });
         json(response, 200, { ...account, pendingCharges: store.workflow.pendingCharges(patientId) });
+        return;
+      }
+
+      const entryMatch = accountEntryPath.exec(url.pathname);
+      if (entryMatch) {
+        const [, id, entryId, action] = entryMatch;
+        if (action === 'history' && method === 'GET') {
+          json(response, 200, store.account.entryHistory(id, entryId));
+        } else if (action === 'not-performed' && method === 'POST') {
+          const body = await parseBody(request);
+          const result = recorded(() => accountRows(id), () => store.account.notPerformed(id, entryId, body));
+          json(response, 201, { ...result, account: store.account.get(id, { includeAllocations: true }) });
+        } else if (!action && method === 'PATCH') {
+          const body = await parseBody(request);
+          const entry = recorded(() => accountRows(id), () => store.account.update(id, entryId, body));
+          json(response, 200, { entry, account: store.account.get(id, { includeAllocations: true }) });
+        } else throw new HttpError(405, 'Metodo non supportato.');
+        return;
+      }
+
+      const adjustmentsMatch = accountAdjustmentsPath.exec(url.pathname);
+      if (adjustmentsMatch) {
+        if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+        const [, id] = adjustmentsMatch;
+        const body = await parseBody(request);
+        const created = recorded(() => accountRows(id), () => store.account.addAdjustments(id, body));
+        json(response, 201, { entries: created, account: store.account.get(id, { includeAllocations: true }) });
         return;
       }
 

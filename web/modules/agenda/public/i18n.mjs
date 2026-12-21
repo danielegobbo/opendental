@@ -134,6 +134,8 @@ const dynamicErrors = [
     (language, [field, maximum]) => translate(language, '{0}: valore non valido (massimo {1} caratteri).', translate(language, field), maximum)],
   [/^Il pagamento è nel periodo contabile chiuso fino al (\d{4}-\d{2}-\d{2}): l’imputazione non si può modificare\.$/,
     (language, [date]) => translate(language, 'Il pagamento è nel periodo contabile chiuso fino al {0}: l’imputazione non si può modificare.', date)],
+  [/^Il periodo contabile è chiuso fino al (\d{4}-\d{2}-\d{2}): il movimento non si può modificare\.$/,
+    (language, [date]) => translate(language, 'Il periodo contabile è chiuso fino al {0}: il movimento non si può modificare.', date)],
   [/^Il periodo contabile è chiuso fino al (\d{4}-\d{2}-\d{2}): registra il movimento con una data successiva\.$/,
     (language, [date]) => translate(language, 'Il periodo contabile è chiuso fino al {0}: registra il movimento con una data successiva.', date)],
   [/^Il tuo gruppo può registrare e correggere movimenti fino a (\d+) giorni fa\.$/,
