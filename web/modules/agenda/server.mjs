@@ -2088,6 +2088,13 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           if (url.searchParams.get('include') === 'catalog') {
             result.catalog = store.account.listProcedures({ pricing: { patientId: id } });
             result.feeSchedule = store.account.feeSchedules.applies(id, null);
+            // Scelte per operatore, prognosi e diagnosi delle voci; le voci disattivate servono a mostrare i nomi già usati.
+            const definitions = category => store.studio.definitions.list(category, { includeInactive: true })
+              .map(({ id, name, active }) => ({ id, name, active: Boolean(active) }));
+            result.lineOptions = {
+              providers: store.availability.providers().map(({ id, name, active }) => ({ id, name, active: active !== 0 && active !== false })),
+              prognoses: definitions('prognosis'), diagnoses: definitions('diagnosis'),
+            };
             if (permissions.includes('patients:read')) result.patientFields = filledFields(store, id, 'treatment');
             if (permissions.includes('agenda:write') && permissions.includes('workflow:write')) {
               result.bookablePlanIds = store.workflow.bookablePlanIds(id, result.plans);
@@ -2108,6 +2115,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const outcome = recorded(() => store.treatment.list(id), () => {
             if (body?.action === 'revise') return store.treatment.revise(id, body, actor);
             if (body?.action === 'decline') return store.treatment.decline(id, body, actor);
+            if (body?.action === 'discount') return store.treatment.discount(id, body, actor);
+            if (body?.action === 'update-fees') return store.treatment.updateFees(id, body, actor);
+            if (body?.action === 'edit-line') return store.treatment.editLine(id, body, actor);
             if (body?.action !== undefined && body?.action !== 'accept') throw new TypeError('Azione sul piano di cura non valida.');
             return store.treatment.accept(id, body, actor);
           });

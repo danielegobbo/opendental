@@ -1,10 +1,29 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { demoProcedure } from '../account/catalog.mjs';
+import { definitionCategories } from '../studio/definitions.mjs';
 
 const priorities = new Set(['low', 'normal', 'high']);
 const acceptanceChannels = new Set(['in_person', 'phone', 'written']);
 const fdi = /^(?:[1-4][1-8]|[5-8][1-5])$/;
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+const isoDate = /^\d{4}-\d{2}-\d{2}$/;
+
+function validDate(value) {
+  return typeof value === 'string' && isoDate.test(value) && new Date(value + 'T00:00:00Z').toISOString().startsWith(value);
+}
+
+// Prezzo netto dall'onorario di listino e dallo sconto in punti base: almeno un centesimo.
+export function discounted(feeCents, discountBps) {
+  return Math.max(1, feeCents - Math.round(feeCents * discountBps / 10000));
+}
+
+function readDiscount(value, index) {
+  const bps = value ?? 0;
+  if (!Number.isSafeInteger(bps) || bps < 0 || bps > 9999) {
+    throw new TypeError(`Voce ${index + 1}: lo sconto va da 0 a 99,99%.`);
+  }
+  return bps;
+}
 
 function readSignature(value, channel) {
   if (value === undefined) return null;
@@ -39,7 +58,7 @@ function readTitle(value) {
   return title;
 }
 
-function readLine(line, index, findProcedure, template, context) {
+function readLine(line, index, findProcedure, template, context, checks = {}) {
   if (!line || typeof line !== 'object' || Array.isArray(line)) {
     throw new TypeError(`Voce ${index + 1}: dati non validi.`);
   }
@@ -69,7 +88,23 @@ function readLine(line, index, findProcedure, template, context) {
     throw new TypeError(`Voce ${index + 1}: scegli una fase da 1 a 9.`);
   }
   const details = { code, tooth, ...(surfaces && { surfaces }), priority, quantity, ...(phase !== null && { phase }) };
-  return template ? details : { ...details, label: procedure.label, unitCents, totalCents: quantity * unitCents };
+  if (template) return details;
+  // Dettagli clinici della voce (come Prov, Prognosis, Dx e DateTP del desktop), tutti facoltativi.
+  const providerId = line.providerId ?? null;
+  if (providerId !== null && !checks.provider?.(providerId)) throw new TypeError(`Voce ${index + 1}: scegli un operatore attivo.`);
+  const prognosis = line.prognosis ?? null;
+  if (prognosis !== null && !checks.definition?.('prognosis', prognosis)) throw new TypeError(`Voce ${index + 1}: scegli una prognosi valida.`);
+  const diagnosis = line.diagnosis ?? null;
+  if (diagnosis !== null && !checks.definition?.('diagnosis', diagnosis)) throw new TypeError(`Voce ${index + 1}: scegli una diagnosi valida.`);
+  const date = line.date ?? null;
+  if (date !== null && !validDate(date)) throw new TypeError(`Voce ${index + 1}: inserisci una data valida.`);
+  // Il prezzo indicato è l'onorario; lo sconto ne ricava il prezzo unitario netto.
+  const discountBps = readDiscount(line.discountBps, index);
+  const net = discountBps ? discounted(unitCents, discountBps) : unitCents;
+  return { ...details, label: procedure.label, unitCents: net, totalCents: quantity * net,
+    ...(discountBps && { feeCents: unitCents, discountBps, discountCents: quantity * (unitCents - net) }),
+    ...(providerId !== null && { providerId }), ...(prognosis !== null && { prognosis }),
+    ...(diagnosis !== null && { diagnosis }), ...(date !== null && { date }) };
 }
 
 // onLinesSaved(patientId, planId) collega, nella stessa transazione, le prestazioni da eseguire della Cartella alle voci salvate.
@@ -125,6 +160,11 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
     if (!lineColumns.includes('label')) db.exec('ALTER TABLE treatment_plan_lines ADD COLUMN label TEXT');
     if (!lineColumns.includes('surfaces')) db.exec("ALTER TABLE treatment_plan_lines ADD COLUMN surfaces TEXT NOT NULL DEFAULT ''");
     if (!lineColumns.includes('phase')) db.exec('ALTER TABLE treatment_plan_lines ADD COLUMN phase INTEGER CHECK (phase BETWEEN 1 AND 9)');
+    for (const [name, definition] of [
+      ['provider_id', 'TEXT'], ['prognosis', 'TEXT'], ['diagnosis', 'TEXT'], ['planned_date', 'TEXT'],
+      ['fee_cents', 'INTEGER CHECK (fee_cents BETWEEN 1 AND 100000000)'],
+      ['discount_bps', 'INTEGER NOT NULL DEFAULT 0 CHECK (discount_bps BETWEEN 0 AND 9999)'],
+    ]) if (!lineColumns.includes(name)) db.exec(`ALTER TABLE treatment_plan_lines ADD COLUMN ${name} ${definition}`);
     const planColumns = db.prepare('PRAGMA table_info(treatment_plans)').all().map(column => column.name);
     // Il rifiuto lascia lo stato SQL "proposed" (vincolo storico) e si riconosce da declined_at.
     if (!planColumns.includes('declined_at')) db.exec('ALTER TABLE treatment_plans ADD COLUMN declined_at TEXT');
@@ -146,7 +186,8 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
       plan.alternative_for AS alternativeFor,
       EXISTS (SELECT 1 FROM treatment_plan_signatures s WHERE s.plan_id = plan.id) AS hasSignature,
       plan.created_at AS createdAt, plan.accepted_at AS acceptedAt, plan.declined_at AS declinedAt, plan.decline_reason AS declineReason, plan.declined_by AS declinedBy,
-      line.position, line.code, line.label, line.tooth, line.priority, line.quantity, line.unit_cents AS unitCents, line.phase, line.surfaces
+      line.position, line.code, line.label, line.tooth, line.priority, line.quantity, line.unit_cents AS unitCents, line.phase, line.surfaces,
+      line.provider_id AS providerId, line.prognosis, line.diagnosis, line.planned_date AS date, line.fee_cents AS feeCents, line.discount_bps AS discountBps
     FROM treatment_plans AS plan
     JOIN treatment_plan_lines AS line ON line.plan_id = plan.id
     WHERE plan.patient_id = ?
@@ -157,8 +198,9 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
     VALUES (?, ?, ?, 'proposed', 1, ?, ?)
   `);
   const insertLine = db.prepare(`
-    INSERT INTO treatment_plan_lines (plan_id, position, code, label, tooth, priority, quantity, unit_cents, phase, surfaces)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO treatment_plan_lines (plan_id, position, code, label, tooth, priority, quantity, unit_cents, phase, surfaces,
+      provider_id, prognosis, diagnosis, planned_date, fee_cents, discount_bps)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const exists = db.prepare('SELECT 1 FROM treatment_plans WHERE patient_id = ? AND id = ?');
   const planGroup = db.prepare(`
@@ -225,7 +267,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
   function list(patientId) {
     const plans = new Map();
     const done = completedFor(patientId);
-    for (const { position, code, label, tooth, surfaces, priority, quantity, unitCents, phase, declinedAt, declineReason, declinedBy, acceptedBy, acceptanceChannel, alternativeFor, hasSignature, ...row } of readRows.all(patientId)) {
+    for (const { position, code, label, tooth, surfaces, priority, quantity, unitCents, phase, providerId, prognosis, diagnosis, date, feeCents, discountBps, declinedAt, declineReason, declinedBy, acceptedBy, acceptanceChannel, alternativeFor, hasSignature, ...row } of readRows.all(patientId)) {
       if (!plans.has(row.id)) {
         plans.set(row.id, {
           ...row, ...(declinedAt !== null && { status: 'declined', declinedAt, declineReason, ...(declinedBy !== null && { declinedBy }) }),
@@ -237,8 +279,12 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
       const totalCents = quantity * unitCents;
       const completed = done.has(row.id + ':' + position);
       plan.lines.push({ code, ...(label !== null && { label }), tooth, ...(surfaces && { surfaces }), priority, quantity, unitCents, totalCents,
-        ...(phase !== null && { phase }), ...(completed && { completed }) });
+        ...(phase !== null && { phase }), ...(completed && { completed }),
+        ...(discountBps > 0 && { feeCents, discountBps, discountCents: quantity * (feeCents - unitCents) }),
+        ...(providerId !== null && { providerId }), ...(prognosis !== null && { prognosis }),
+        ...(diagnosis !== null && { diagnosis }), ...(date !== null && { date }) });
       plan.totalCents += totalCents;
+      if (discountBps > 0) plan.discountCents = (plan.discountCents ?? 0) + quantity * (feeCents - unitCents);
       if (completed) plan.completedCents = (plan.completedCents ?? 0) + totalCents;
     }
     return [...plans.values()];
@@ -249,15 +295,118 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
     if (!Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > 30) {
       throw new TypeError('Aggiungi da 1 a 30 prestazioni al piano.');
     }
-    const lines = Array.from(body.lines, (line, index) => readLine(line, index, findProcedure, template, template ? undefined : { patientId }));
+    const lines = Array.from(body.lines, (line, index) => readLine(line, index, findProcedure, template, template ? undefined : { patientId }, checks));
     if (template) return { title, lines };
     const totalCents = lines.reduce((total, line) => total + line.totalCents, 0);
     return { title, lines, totalCents };
   }
 
   function saveLines(planId, lines) {
-    lines.forEach(({ code, label, tooth, surfaces = '', priority, quantity, unitCents, phase = null }, index) => {
-      insertLine.run(planId, index, code, label, tooth, priority, quantity, unitCents, phase, surfaces);
+    lines.forEach(({ code, label, tooth, surfaces = '', priority, quantity, unitCents, phase = null, providerId = null, prognosis = null,
+      diagnosis = null, date = null, feeCents = null, discountBps = 0 }, index) => {
+      insertLine.run(planId, index, code, label ?? null, tooth, priority, quantity, unitCents, phase, surfaces,
+        providerId, prognosis, diagnosis, date, feeCents, discountBps);
+    });
+  }
+
+  // Operatori e definizioni attivi; senza le tabelle dello studio valgono le voci predefinite.
+  let providerQuery;
+  let definitionQuery;
+  const checks = {
+    provider(id) {
+      if (typeof id !== 'string' || id.length > 64) return false;
+      providerQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agenda_providers'").get()
+        ? db.prepare('SELECT active FROM agenda_providers WHERE id = ?') : false;
+      const row = providerQuery ? providerQuery.get(id) : undefined;
+      return Boolean(row) && row.active !== 0;
+    },
+    definition(category, id) {
+      if (typeof id !== 'string' || id.length > 64) return false;
+      definitionQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_definitions'").get()
+        ? db.prepare('SELECT 1 FROM studio_definitions WHERE category = ? AND id = ? AND active = 1') : false;
+      if (definitionQuery) return Boolean(definitionQuery.get(category, id));
+      return definitionCategories[category].seed.some(([seedId]) => seedId === id);
+    },
+  };
+
+  // Rilegge una voce salvata come proposta: l'onorario torna prezzo indicato, lo sconto resta; descrizione e prezzo
+  // concordati non dipendono dal listino attuale.
+  function reread(line, index, changes = {}, priced = { label: line.label, priceCents: line.feeCents ?? line.unitCents }) {
+    const { feeCents, discountCents, totalCents, label, completed, ...rest } = line;
+    const input = { ...rest, unitCents: feeCents ?? line.unitCents, ...changes };
+    return { ...readLine(input, index, () => priced, false, undefined, checks), label: label ?? null };
+  }
+
+  const updateLine = db.prepare(`
+    UPDATE treatment_plan_lines SET tooth = ?, surfaces = ?, priority = ?, quantity = ?, unit_cents = ?, phase = ?,
+      provider_id = ?, prognosis = ?, diagnosis = ?, planned_date = ?, fee_cents = ?, discount_bps = ?
+    WHERE plan_id = ? AND position = ?
+  `);
+  const reviseAny = db.prepare(`
+    UPDATE treatment_plans SET revision = revision + 1
+    WHERE patient_id = ? AND id = ? AND revision = ? AND declined_at IS NULL
+  `);
+
+  // Cambia le voci non eseguite di un piano proposto o accettato, archiviando la revisione precedente.
+  function changeLines(patientId, body, actor, change) {
+    const { planId, version } = readReference(body);
+    return write(() => {
+      const previous = list(patientId).find(plan => plan.id === planId);
+      if (!previous) return 'missing';
+      if (previous.status === 'declined' || previous.version !== version) return 'stale';
+      const lines = change(previous);
+      if (reviseAny.run(patientId, planId, version).changes !== 1) return 'stale';
+      archiveRevision.run(planId, version, new Date().toISOString(), actor, JSON.stringify({
+        title: previous.title, lines: previous.lines, totalCents: previous.totalCents,
+      }));
+      // Aggiornamento in place: le prestazioni eseguite restano collegate alla stessa posizione.
+      lines.forEach(({ tooth, surfaces = '', priority, quantity, unitCents, phase = null, providerId = null, prognosis = null,
+        diagnosis = null, date = null, feeCents = null, discountBps = 0 }, position) => {
+        updateLine.run(tooth, surfaces, priority, quantity, unitCents, phase, providerId, prognosis, diagnosis, date, feeCents, discountBps,
+          planId, position);
+      });
+      onLinesSaved(patientId, planId);
+      return 'revised';
+    });
+  }
+
+  function readPositions(value, previous) {
+    if (!Array.isArray(value) || !value.length || value.length > 30 || new Set(value).size !== value.length
+      || value.some(position => !Number.isInteger(position) || position < 0 || position >= previous.lines.length)) {
+      throw new TypeError('Scegli le voci del piano.');
+    }
+    if (value.some(position => previous.lines[position].completed)) throw new TypeError('Le voci eseguite non si modificano.');
+    return new Set(value);
+  }
+
+  // Sconto percentuale (in punti base) sulle voci scelte; 0 lo rimuove.
+  function discount(patientId, body, actor = 'Demo locale') {
+    const bps = body?.discountBps;
+    if (!Number.isSafeInteger(bps) || bps < 0 || bps > 9999) throw new TypeError('Lo sconto va da 0 a 99,99%.');
+    return changeLines(patientId, body, actor, previous => {
+      const positions = readPositions(body.positions, previous);
+      return previous.lines.map((line, index) => positions.has(index) ? reread(line, index, { discountBps: bps }) : line);
+    });
+  }
+
+  // Aggiorna onorari: ricalcola dal listino in vigore le voci non eseguite, conservando gli sconti.
+  function updateFees(patientId, body, actor = 'Demo locale') {
+    return changeLines(patientId, body, actor, previous => previous.lines.map((line, index) => {
+      const priced = !line.completed && findProcedure(line.code, { patientId });
+      return priced ? reread(line, index, { unitCents: priced.priceCents }, priced) : line;
+    }));
+  }
+
+  // Modifica di una singola voce non eseguita, anche nel piano accettato; la prestazione non cambia.
+  const editable = ['tooth', 'surfaces', 'priority', 'quantity', 'unitCents', 'phase', 'providerId', 'prognosis', 'diagnosis', 'date', 'discountBps'];
+  function editLine(patientId, body, actor = 'Demo locale') {
+    const fields = body?.line;
+    if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).some(key => !editable.includes(key))) {
+      throw new TypeError('Dati della voce non validi.');
+    }
+    return changeLines(patientId, body, actor, previous => {
+      const [position] = readPositions([body.position], previous);
+      return previous.lines.map((line, index) => index === position ? reread(line, index, fields) : line);
     });
   }
 
@@ -390,5 +539,5 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
     },
   };
 
-  return { list, create, revise, history, signature, accept, decline, templates };
+  return { list, create, revise, discount, updateFees, editLine, history, signature, accept, decline, templates };
 }
