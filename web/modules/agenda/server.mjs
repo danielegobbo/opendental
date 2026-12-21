@@ -55,6 +55,7 @@ import { readDefinition, ReportBuilderError, reportRowLimit } from '../reports/b
 import { TreatmentWorkflowError } from './treatment-workflow.mjs';
 import { actorContext } from './history.mjs';
 import { FeeScheduleError } from '../account/fee-schedules.mjs';
+import { FinancialNoteError } from '../account/family.mjs';
 import { odontogramOverlay } from '../clinical/odontogram.mjs';
 import { ProgramLinkError, parseAllowedSchemes, programLinkKinds, programLinkLocations, programLinkPlaceholders } from '../interop/program-links.mjs';
 import { Hl7Error, hl7States } from '../interop/hl7-interface.mjs';
@@ -135,6 +136,7 @@ const staticFiles = new Map([
   ['/account-operations.mjs', ['account-operations.mjs', 'text/javascript; charset=utf-8']],
   ['/account-entry-tools.mjs', ['account-entry-tools.mjs', 'text/javascript; charset=utf-8']],
   ['/account-ledger.mjs', ['account-ledger.mjs', 'text/javascript; charset=utf-8']],
+  ['/account-family.mjs', ['account-family.mjs', 'text/javascript; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
   ['/documents.mjs', ['documents.mjs', 'text/javascript; charset=utf-8']],
   ['/captures.mjs', ['captures.mjs', 'text/javascript; charset=utf-8']],
@@ -244,6 +246,7 @@ const accountReversePath = new RegExp('^/api/patients/(' + uuid + ')/account/ent
 const accountStatementPath = new RegExp('^/api/patients/(' + uuid + ')/account/statement$');
 const accountEntryPath = new RegExp('^/api/patients/(' + uuid + ')/account/entries/(' + uuid + ')(?:/(not-performed|history))?$');
 const accountAdjustmentsPath = new RegExp('^/api/patients/(' + uuid + ')/account/adjustments$');
+const accountFamilyPath = new RegExp('^/api/patients/(' + uuid + ')/account/(transfers|financial-note|communications|super-family)$');
 const householdPaymentPath = new RegExp('^/api/patients/(' + uuid + ')/account/household-payments(?:/(' + uuid + ')/reverse)?$');
 const fatturaPaPath = new RegExp('^/api/patients/(' + uuid + ')/account/invoices/(' + uuid + ')/fatturapa[.]xml$');
 const invoicesPath = new RegExp('^/api/patients/(' + uuid + ')/account/invoices(?:/(' + uuid + '))?$');
@@ -1713,6 +1716,33 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const body = await parseBody(request);
           const entry = recorded(() => accountRows(id), () => store.account.update(id, entryId, body));
           json(response, 200, { entry, account: store.account.get(id, { includeAllocations: true, includeSummary: true }) });
+        } else throw new HttpError(405, 'Metodo non supportato.');
+        return;
+      }
+
+      const familyMatch = accountFamilyPath.exec(url.pathname);
+      if (familyMatch) {
+        const [, id, resource] = familyMatch;
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        const family = store.account.family;
+        if (resource === 'transfers' && method === 'POST') {
+          const body = await parseBody(request);
+          const target = typeof body?.toPatientId === 'string' ? body.toPatientId : null;
+          const result = recorded(() => [...accountRows(id), ...(target ? accountRows(target) : [])], () => store.account.transfer(id, body));
+          json(response, 201, { ...result, account: store.account.get(id, { includeAllocations: true, includeSummary: true }) });
+        } else if (resource === 'financial-note' && method === 'GET') {
+          json(response, 200, family.getNote(id));
+        } else if (resource === 'financial-note' && method === 'PUT') {
+          const body = await parseBody(request);
+          const before = family.getNote(id);
+          const saved = family.saveNote(id, body);
+          response.auditChanges = fieldChanges({ note: before.note, urgentNote: before.urgentNote }, { note: saved.note, urgentNote: saved.urgentNote });
+          json(response, 200, saved);
+        } else if (resource === 'communications' && method === 'GET') {
+          json(response, 200, family.communications(id, { household: url.searchParams.get('household') === '1',
+            automated: url.searchParams.get('automated') === '1' }));
+        } else if (resource === 'super-family' && method === 'GET') {
+          json(response, 200, { superFamily: family.superFamily(id) });
         } else throw new HttpError(405, 'Metodo non supportato.');
         return;
       }
@@ -3841,7 +3871,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (error instanceof HttpError || error instanceof AuthHttpError || error instanceof AccountPriceChangedError
         || error instanceof ProcedureCatalogError || error instanceof TreatmentWorkflowError
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
-        || error instanceof AccountEntryError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
+        || error instanceof AccountEntryError || error instanceof FinancialNoteError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
         || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
