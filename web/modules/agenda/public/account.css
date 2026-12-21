@@ -138,6 +138,8 @@
 .account-plan table { width: 100%; margin: .3rem 0; }
 .account-plan tr[data-status="overdue"] td { color: #9b2c2c; font-weight: 600; }
 .account-plan tr[data-status="paid"] td { color: #1f7a4d; }
+.account-plan tr[data-status="waiting"] td { color: #5b6573; font-style: italic; }
+.account-plan h4 { margin: 0 0 .2rem; font-size: .95rem; }
 
 .account-invoiceable { list-style: none; padding: 0; margin: .4rem 0; display: grid; gap: .25rem; }
 .account-invoices { list-style: none; padding: 0; margin: .6rem 0 0; display: grid; gap: .35rem; }

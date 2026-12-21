@@ -206,9 +206,24 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       <section class="account-ledger" aria-labelledby="account-plans-title">
         <h3 id="account-plans-title">Piani di rateizzazione</h3>
         <form id="account-plan-form" class="account-form-grid">
+          <label for="account-plan-scope">Tipo di piano<select id="account-plan-scope">
+            <option value="patient">Importo fisso</option>
+            <option value="procedures">Prestazioni del piano di cura</option>
+            <option value="household">Saldo del nucleo</option>
+          </select></label>
+          <label for="account-plan-treatment" hidden>Piano di cura<select id="account-plan-treatment"></select></label>
           <label for="account-plan-total">Importo (EUR)<input id="account-plan-total" inputmode="decimal" maxlength="18" required></label>
+          <label for="account-plan-down">Anticipo (EUR)<input id="account-plan-down" inputmode="decimal" maxlength="18" placeholder="0,00"></label>
           <label for="account-plan-count">Rate<input id="account-plan-count" type="number" min="2" max="60" value="6" required></label>
+          <label for="account-plan-frequency">Frequenza<select id="account-plan-frequency">
+            <option value="monthly">Mensile</option>
+            <option value="biweekly">Ogni due settimane</option>
+            <option value="weekly">Settimanale</option>
+            <option value="quarterly">Trimestrale</option>
+          </select></label>
           <label for="account-plan-first">Prima scadenza<input id="account-plan-first" type="date" required></label>
+          <label for="account-plan-apr">Interesse annuo (%)<input id="account-plan-apr" inputmode="decimal" maxlength="5" placeholder="0"></label>
+          <label for="account-plan-guarantor">Garante<select id="account-plan-guarantor"></select></label>
           <label for="account-plan-note">Nota<input id="account-plan-note" maxlength="300"></label>
           <button type="submit">Crea piano</button>
         </form>
@@ -633,26 +648,85 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
   }
 
   const planFeedback = find('account-plan-feedback');
-  const planStatus = { paid: t('Pagata'), partial: t('Parziale'), overdue: t('Scaduta'), due: t('Da pagare') };
+  const planStatus = { paid: t('Pagata'), partial: t('Parziale'), overdue: t('Scaduta'), due: t('Da pagare'),
+    waiting: t('In attesa delle prestazioni') };
+  const planFrequency = { monthly: t('mensile'), biweekly: t('ogni due settimane'), weekly: t('settimanale'), quarterly: t('trimestrale') };
+  let planOptions = { guarantors: [], treatmentPlans: [], household: false };
+  const planScope = find('account-plan-scope');
+  const planTreatment = find('account-plan-treatment');
+  const planTotal = find('account-plan-total');
+  // Piano collegato alle prestazioni: l'importo è il valore del piano di cura scelto.
+  function syncPlanScope() {
+    const procedures = planScope.value === 'procedures';
+    planTreatment.closest('label').hidden = !procedures;
+    planTotal.readOnly = procedures;
+    if (procedures) {
+      const chosen = planOptions.treatmentPlans.find(plan => plan.id === planTreatment.value);
+      planTotal.value = chosen ? priceInputValue(chosen.totalCents) : '';
+    }
+  }
+  planScope.addEventListener('change', syncPlanScope);
+  planTreatment.addEventListener('change', syncPlanScope);
+  function personName(person) { return person.firstName + ' ' + person.lastName; }
+  function renderPlanOptions(options, plans) {
+    planOptions = options;
+    const ownActive = plans.some(plan => plan.status === 'active' && plan.role === 'patient' && plan.scope !== 'household');
+    const householdActive = plans.some(plan => plan.status === 'active' && plan.scope === 'household');
+    for (const option of planScope.options) {
+      option.disabled = option.value === 'household' ? !options.household || householdActive
+        : ownActive || (option.value === 'procedures' && !options.treatmentPlans.length);
+    }
+    if (planScope.selectedOptions[0]?.disabled) planScope.value = [...planScope.options].find(option => !option.disabled)?.value ?? 'patient';
+    const previous = planTreatment.value;
+    planTreatment.replaceChildren(...options.treatmentPlans.map(plan => new Option(plan.title + ' · ' + formatAmount(plan.totalCents)
+      + ' · ' + t('eseguito {0}', formatAmount(plan.doneCents)), plan.id)));
+    if ([...planTreatment.options].some(option => option.value === previous)) planTreatment.value = previous;
+    const guarantor = find('account-plan-guarantor');
+    const chosen = guarantor.value;
+    guarantor.replaceChildren(...options.guarantors.map(person => new Option(personName(person), person.id)));
+    guarantor.value = [...guarantor.options].some(option => option.value === chosen) ? chosen : selectedPatient?.id ?? '';
+    syncPlanScope();
+    return ownActive && (householdActive || !options.household);
+  }
   function showPlanMessage(message = '', error = false) {
     planFeedback.textContent = message;
     planFeedback.classList.toggle('error', error);
     planFeedback.hidden = !message;
   }
-  function renderPlans(plans) {
-    find('account-plan-form').hidden = !can('account:payment-plan') || plans.some(plan => plan.status === 'active');
+  function planHeading(plan) {
+    if (plan.scope === 'household') return t('Piano del nucleo');
+    if (plan.role === 'guarantor') return t('Garante del piano di {0}', plan.patientName);
+    return plan.scope === 'procedures' ? t('Piano sulle prestazioni') : t('Piano del paziente');
+  }
+  function renderPlans(plans, options) {
+    const blocked = renderPlanOptions(options, plans);
+    find('account-plan-form').hidden = !can('account:payment-plan') || blocked;
     find('account-plans').replaceChildren(...plans.map(plan => {
       const box = document.createElement('div');
       box.className = 'account-plan';
-      box.append(cell('p', t('{0} in {1} rate · pagato {2} · residuo {3}', formatAmount(plan.totalCents), plan.installments,
-        formatAmount(plan.paidCents), formatAmount(plan.remainingCents)) + (plan.status === 'closed' ? ' · ' + t('Chiuso') : '')
-        + (plan.note ? ' · ' + plan.note : ''), 'account-meta'));
+      box.dataset.scope = plan.scope;
+      box.append(cell('h4', planHeading(plan)));
+      const terms = [t('{0} in {1} rate', formatAmount(plan.totalCents), plan.installments), planFrequency[plan.frequency]];
+      if (plan.downPaymentCents) terms.push(t('anticipo {0}', formatAmount(plan.downPaymentCents)));
+      if (plan.aprBasisPoints) terms.push(t('interesse {0}% annuo ({1})', (plan.aprBasisPoints / 100).toLocaleString(document.documentElement.lang || 'it'),
+        formatAmount(plan.interestCents)));
+      if (plan.guarantorName && plan.role !== 'guarantor') terms.push(t('garante {0}', plan.guarantorName));
+      terms.push(t('pagato {0} · residuo {1}', formatAmount(plan.paidCents), formatAmount(plan.remainingCents)));
+      if (plan.status === 'closed') terms.push(t('Chiuso'));
+      if (plan.note) terms.push(plan.note);
+      box.append(cell('p', terms.join(' · '), 'account-meta'));
+      if (plan.lines) {
+        const done = plan.lines.filter(line => line.done).length;
+        box.append(cell('p', t('Prestazioni eseguite {0} di {1} · maturato {2}', done, plan.lines.length, formatAmount(plan.earnedCents)),
+          'account-meta account-plan-earned'));
+      }
       const table = document.createElement('table');
       for (const item of plan.schedule) {
         const row = document.createElement('tr');
         row.dataset.status = item.status;
-        row.append(cell('td', String(item.number)), cell('td', day.format(new Date(item.dueDate + 'T00:00:00Z'))),
-          cell('td', formatAmount(item.amountCents), 'account-entry-amount'), cell('td', formatAmount(item.paidCents), 'account-entry-amount'),
+        const amount = formatAmount(item.amountCents) + (item.interestCents ? ' (' + t('interessi {0}', formatAmount(item.interestCents)) + ')' : '');
+        row.append(cell('td', item.number === 0 ? t('Anticipo') : String(item.number)), cell('td', day.format(new Date(item.dueDate + 'T00:00:00Z'))),
+          cell('td', amount, 'account-entry-amount'), cell('td', formatAmount(item.paidCents), 'account-entry-amount'),
           cell('td', planStatus[item.status]));
         table.append(row);
       }
@@ -670,9 +744,9 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     const patient = selectedPatient;
     if (!patient) return;
     try {
-      const { plans } = await request(path(patient) + '/payment-plans' + suffix, options);
+      const { plans, options: choices } = await request(path(patient) + '/payment-plans' + suffix, options);
       if (patient !== selectedPatient) return;
-      renderPlans(plans);
+      renderPlans(plans, choices);
       showPlanMessage(message ?? '');
     } catch (error) {
       showPlanMessage(error.message, true);
@@ -680,13 +754,26 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
   }
   find('account-plan-form').addEventListener('submit', event => {
     event.preventDefault();
-    const totalCents = parseAmount(find('account-plan-total').value);
-    if (totalCents === null) {
+    const scope = planScope.value;
+    const totalCents = parseAmount(planTotal.value);
+    const downText = find('account-plan-down').value.trim();
+    const downPaymentCents = downText ? parseAmount(downText) : 0;
+    if ((scope !== 'procedures' && totalCents === null) || downPaymentCents === null) {
       showPlanMessage(t('Inserisci un importo positivo con al massimo due decimali, ad esempio 25,50.'), true);
       return;
     }
-    planRequest('', { method: 'POST', body: { totalCents, installments: Number(find('account-plan-count').value),
-      firstDue: find('account-plan-first').value, note: find('account-plan-note').value } }, t('Piano di rateizzazione creato.'));
+    const aprText = find('account-plan-apr').value.trim().replace(',', '.');
+    const apr = aprText ? Number(aprText) : 0;
+    if (!/^\d{0,2}(?:\.\d{1,2})?$/.test(aprText) || !(apr >= 0 && apr <= 50)) {
+      showPlanMessage(t('Inserisci un interesse annuo tra 0 e 50%.'), true);
+      return;
+    }
+    const body = { scope, installments: Number(find('account-plan-count').value), firstDue: find('account-plan-first').value,
+      frequency: find('account-plan-frequency').value, downPaymentCents, aprBasisPoints: Math.round(apr * 100),
+      guarantorId: find('account-plan-guarantor').value || undefined, note: find('account-plan-note').value };
+    if (scope === 'procedures') body.treatmentPlanId = planTreatment.value;
+    else body.totalCents = totalCents;
+    planRequest('', { method: 'POST', body }, t('Piano di rateizzazione creato.'));
   });
 
   const invoiceFeedback = find('account-invoice-feedback');

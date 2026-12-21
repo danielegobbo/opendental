@@ -1838,7 +1838,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           if (error instanceof PaymentPlanError) throw new HttpError(error.status, error.message);
           throw error;
         }
-        json(response, method === 'POST' ? 201 : 200, { plans: store.account.paymentPlans.list(id) });
+        json(response, method === 'POST' ? 201 : 200, { plans: store.account.paymentPlans.list(id),
+          options: store.account.paymentPlans.options(id) });
         return;
       }
 
