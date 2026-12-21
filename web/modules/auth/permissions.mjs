@@ -112,7 +112,7 @@ const resourceRules = [
   [new RegExp('^/api/tables/patient-(?:fields|required-fields)(?:/' + id + ')?$'), 'tables'],
   [new RegExp(patient + '/treatment$'), 'treatment'],
   [new RegExp('^/api/treatment/templates(?:/' + id + ')?$'), 'treatment'],
-  [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|invoices(?:/' + id + '(?:/fatturapa[.]xml)?)?|adjustments|transfers|financial-note|communications|super-family|entries/' + id + '(?:/(?:reverse|not-performed|history))?))?$'), 'account'],
+  [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|invoices(?:/' + id + '(?:/fatturapa[.]xml)?)?|adjustments|transfers|financial-note|communications|super-family|quick-charges|repeating-charges(?:/(?:post|' + id + '))?|payments|prepayments|walkout|statement-email|entries/' + id + '(?:/(?:reverse|not-performed|history))?))?$'), 'account'],
   [new RegExp(patient + '/account/household-payments(?:/' + id + '/reverse)?$'), 'account'],
   [new RegExp(patient + '/documents(?:/' + id + '|/consents|/mounts(?:/' + id + ')?)?$'), 'documents'],
   [new RegExp(patient + '/letters$'), 'documents'],
@@ -137,7 +137,7 @@ const resourceRules = [
   [new RegExp('^/api/tables/(?:document|prescription)-templates(?:/' + id + ')?$'), 'tables'],
   [/^\/api\/tables\/prescription-drugs(?:[.]csv|\/import\/(?:preview|apply)|\/[A-Za-z0-9-]{1,64})?$/, 'tables'],
   [/^\/api\/account\/definitions$/, 'account'],
-  [/^\/api\/account\/(?:statements|daily-close)$/, 'account'],
+  [/^\/api\/account\/(?:statements|daily-close|repeating-charges\/post)$/, 'account'],
   [/^\/api\/tables\/(?:agenda-views|agenda-preferences|operatories|providers|message-templates|communications|api-tokens|appointment-types|appointment-fields|appointment-rules|studio|studio-profile|carriers(?:\/[^/]+)?|referrers|discount-plans|patient-summary|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
   [agendaAvailabilityPath, 'tables'],
   // Interoperabilità: collegamenti a programmi terzi e interfaccia HL7 v2.
@@ -204,6 +204,8 @@ const functionRules = [
   ['POST', new RegExp(patient + '/account/adjustments$'), body => ['account:adjust', ...onDate(body.date)]],
   // Trasferimento di incassi tra pazienti del nucleo: è una coppia di rettifiche.
   ['POST', new RegExp(patient + '/account/transfers$'), body => ['account:adjust', ...onDate(body.date)]],
+  ['POST', new RegExp(patient + '/account/(?:quick-charges|payments)$'), body => onDate(body.date)],
+  ['POST', new RegExp(patient + '/account/statement-email$'), 'messages:send'],
   ['POST', new RegExp('^/api/patients/(' + id + ')/account/entries/(' + id + ')/not-performed$'), (body, [, patientId, entryId], facts) =>
     ['account:adjust', 'account:void-entry', ...onDate(facts.accountEntry(patientId, entryId)?.date), ...onDate(body.date)]],
   ['PATCH', new RegExp('^/api/patients/(' + id + ')/account/entries/(' + id + ')$'), (body, [, patientId, entryId], facts) =>

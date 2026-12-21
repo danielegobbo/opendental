@@ -6,6 +6,7 @@ import { fieldsLine } from './patient-fields.mjs';
 import { mountEntryTools, isChargeAdjustment, isOpenDebit } from './account-entry-tools.mjs';
 import { mountLedger } from './account-ledger.mjs';
 import { mountAccountFamily } from './account-family.mjs';
+import { mountAccountTools } from './account-tools.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -159,6 +160,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
         <p id="account-household-feedback" class="feedback" role="status" hidden></p>
       </details>
       <div id="account-family"></div>
+      <div id="account-tools"></div>
       <section id="account-pending-section" class="account-ledger" aria-labelledby="account-pending-title" hidden>
         <h3 id="account-pending-title">Prestazioni da addebitare</h3>
         <ul id="account-pending" class="account-pending"></ul>
@@ -179,8 +181,16 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
         <form id="account-statement" class="account-form-grid">
           <label for="account-statement-from">Dal<input id="account-statement-from" type="date" required></label>
           <label for="account-statement-to">Al<input id="account-statement-to" type="date" required></label>
+          <label for="account-statement-note">Nota sull’estratto<input id="account-statement-note" maxlength="500"></label>
+          <label class="planning-consent"><input id="account-statement-unpaid" type="checkbox"> Solo addebiti non pagati</label>
           <button type="submit">Stampa estratto conto</button>
+          <button type="button" id="account-statement-email">Invia per e-mail</button>
         </form>
+        <details id="account-statement-limited">
+          <summary>Estratto limitato alle righe scelte</summary>
+          <ul id="account-statement-rows" class="account-invoiceable" role="list"></ul>
+          <button type="button" id="account-statement-limited-print">Stampa le righe scelte</button>
+        </details>
         <p id="account-statement-feedback" class="feedback" role="status" hidden></p>
       </section>
       <section class="account-ledger" aria-labelledby="account-invoices-title">
@@ -311,6 +321,16 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     },
   });
   const entryLabel = entry => entry.procedureCode ? t(entry.label) : entry.label;
+  const accountTools = mountAccountTools({
+    container: find('account-tools'), request, path: patient => path(patient), patient: () => selectedPatient, formatAmount, parseAmount,
+    printWindow: title => printWindow(title), dateLabel: value => dateLabel(value),
+    methodOptions: () => [...find('account-method').options].filter(option => option.value).map(option => [option.value, option.textContent]),
+    procedureOptions: () => [...procedures].map(([value, { label, priceCents }]) => [value.slice('procedure:'.length), t(label) + ' · ' + formatAmount(priceCents)]),
+    onAccount(account, message) {
+      render(account);
+      updateFeedback(message);
+    },
+  });
   const entryTools = mountEntryTools({
     container: find('account-entry-tools'), request, path: patient => path(patient), patient: () => selectedPatient, names,
     formatAmount, parseAmount, entryLabel,
@@ -570,6 +590,8 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       new Option(entryLabel(entry) + ' · ' + t('residuo {0}', formatAmount(residual(entry))), entry.id)));
     if ([...relatedInput.options].some(option => option.value === previousRelated)) relatedInput.value = previousRelated;
     entryTools.render(account.entries, residual);
+    accountTools.render(account, residual, entryLabel);
+    renderStatementRows(account.entries);
     find('account-balance-value').textContent = formatAmount(account.balanceCents);
     find('account-plan-total').value = account.balanceCents > 0 ? priceInputValue(account.balanceCents) : '';
     if (!find('account-plan-first').value) find('account-plan-first').value = studioToday();
@@ -999,16 +1021,64 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     if (!patient) return;
     const from = find('account-statement-from').value;
     const to = find('account-statement-to').value;
+    await printStatementRequest(patient, new URLSearchParams({ from, to,
+      ...(find('account-statement-unpaid').checked && { unpaid: '1' }) }));
+  });
+  find('account-statement-limited-print').addEventListener('click', () => {
+    const patient = selectedPatient;
+    const chosen = [...find('account-statement-rows').querySelectorAll('input:checked')].map(box => box.value);
+    if (!patient) return;
+    if (!chosen.length) {
+      showStatementMessage(t('Scegli almeno una riga.'), true);
+      return;
+    }
+    void printStatementRequest(patient, new URLSearchParams({ entries: chosen.join(',') }));
+  });
+  find('account-statement-email').addEventListener('click', async () => {
+    const patient = selectedPatient;
+    if (!patient || !statementForm.reportValidity()) return;
+    try {
+      const { address } = await request(path(patient) + '/statement-email', { method: 'POST', body: {
+        from: find('account-statement-from').value, to: find('account-statement-to').value,
+        unpaidOnly: find('account-statement-unpaid').checked, note: find('account-statement-note').value } });
+      if (patient === selectedPatient) showStatementMessage(t('Estratto conto inviato a {0}.', address));
+    } catch (error) {
+      if (patient === selectedPatient) showStatementMessage(error.message, true);
+    }
+  });
+  function showStatementMessage(message, error = false) {
+    statementFeedback.textContent = message;
+    statementFeedback.classList.toggle('error', error);
+    statementFeedback.hidden = !message;
+  }
+  function renderStatementRows(entries) {
+    find('account-statement-rows').replaceChildren(...[...entries].reverse().map(entry => {
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.value = entry.id;
+      const label = document.createElement('label');
+      label.append(box, ' ' + dateLabel(entry.date) + ' · ' + entryLabel(entry) + ' · '
+        + formatAmount(entry.kind === 'payment' ? -entry.amountCents : entry.amountCents));
+      const item = document.createElement('li');
+      item.append(label);
+      return item;
+    }));
+  }
+  async function printStatementRequest(patient, params) {
     statementFeedback.hidden = true;
     const page = printWindow(t('Estratto conto'));
     if (!page) return;
     try {
-      const statement = await request(path(patient) + '/statement?' + new URLSearchParams({ from, to }));
+      const statement = await request(path(patient) + '/statement?' + params);
       if (patient !== selectedPatient) {
         page.view.close();
         return;
       }
-      printStatement(page, page.add('section'), patient.firstName + ' ' + patient.lastName, statement);
+      const name = patient.firstName + ' ' + patient.lastName;
+      if (statement.mode) printLimitedStatement(page, name, statement);
+      else printStatement(page, page.add('section'), name, statement);
+      const note = find('account-statement-note').value.trim();
+      if (note) page.add('p', note);
       page.view.print();
     } catch (error) {
       page.view.close();
@@ -1016,9 +1086,8 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       statementFeedback.textContent = error.message;
       statementFeedback.classList.add('error');
       statementFeedback.hidden = false;
-      return;
     }
-  });
+  }
 
   // Intestazione al garante del nucleo (se diverso dal paziente), con l'indirizzo registrato in anagrafica.
   function printRecipient(page, section, recipient) {
@@ -1027,6 +1096,34 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     page.add('p', recipient.role === 'guarantor' ? t('Destinatario: {0} (garante del nucleo)', name) : t('Destinatario: {0}', name), section);
     const address = [recipient.address, [recipient.postalCode, recipient.city].filter(Boolean).join(' '), recipient.country].filter(Boolean).join(', ');
     if (address) page.add('p', address, section);
+  }
+
+  // Estratto limitato alle righe scelte o dei soli addebiti con residuo.
+  function printLimitedStatement(page, name, statement) {
+    const unpaid = statement.mode === 'unpaid';
+    page.add('h1', unpaid ? t('Addebiti non pagati') : t('Estratto conto limitato'));
+    page.add('p', t('Paziente: {0}', name));
+    if (unpaid) page.add('p', t('Periodo: {0}', dateLabel(statement.from) + ' – ' + dateLabel(statement.to)));
+    const table = page.add('table');
+    table.style.borderCollapse = 'collapse';
+    table.style.width = '100%';
+    const row = (cells, tag = 'td') => {
+      const tr = page.add('tr', undefined, table);
+      cells.forEach((text, index) => {
+        const td = page.add(tag, text, tr);
+        td.style.borderBottom = '1px solid #ccc';
+        td.style.padding = '.3rem';
+        if (index >= 2) td.style.textAlign = 'right';
+      });
+    };
+    row([t('Data'), t('Descrizione'), t('Importo'), t('Residuo')], 'th');
+    for (const entry of statement.entries) {
+      row([dateLabel(entry.date), entry.label, formatAmount(entry.kind === 'payment' ? -entry.amountCents : entry.amountCents),
+        formatAmount(entry.openCents)]);
+    }
+    page.add('p', unpaid ? t('Totale da pagare: {0}', formatAmount(statement.totalCents))
+      : t('Totale delle righe: {0}', formatAmount(statement.totalCents)));
+    page.add('p', t('Documento dimostrativo con dati fittizi, senza valore fiscale.'));
   }
 
   function printStatement(page, section, name, statement) {
@@ -1126,6 +1223,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     ledger.reset();
     entryTools.reset();
     familyTools.reset();
+    accountTools.reset();
     resetForm();
     updateFeedback();
     showChargeFeedback();
@@ -1157,6 +1255,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       renderPending(account.pendingCharges ?? []);
       render(account);
       void familyTools.load();
+      accountTools.load();
       content.hidden = false;
       state.hidden = true;
       fields.disabled = false;

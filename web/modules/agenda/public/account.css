@@ -177,3 +177,8 @@
 .account-notes-form label { display: grid; gap: .2rem; }
 .account-communications { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .4rem; font-size: .9rem; }
 .account-communications .account-entry-note { display: block; }
+.account-quick-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+.account-split-debits, .account-prepayment-list, .account-repeating-list { list-style: none; padding: 0; display: grid; gap: .4rem; }
+.account-split-debits input { width: 8rem; }
+.account-walkout { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin: .6rem 0; }
+.account-walkout label { display: grid; gap: .3rem; font-size: .85rem; font-weight: 650; }

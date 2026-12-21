@@ -648,7 +648,7 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
     return false;
   }
 
-  return { handlePublic, handleStaff, requireSender };
+  return { handlePublic, handleStaff, requireSender, patientAddress };
 }
 
 // Canali usabili dalla regola: le e-mail richiedono anche il mittente nei dati dello studio.

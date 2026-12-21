@@ -15,6 +15,11 @@ export const definitionCategories = {
     seed: [['courtesy', 'Sconto di cortesia'], ['write-off', 'Stralcio del credito'], ['correction', 'Correzione'],
       ['surcharge', 'Maggiorazione', '', { direction: 'charge' }]],
   },
+  // Prestazioni rapide (Quick Procs): un pulsante del conto che addebita insieme uno o più codici del listino.
+  'quick-charge': {
+    label: 'Prestazioni rapide', quickOptions: true,
+    seed: [['visit', 'Visita', '', { codes: ['DEMO-VISITA'] }], ['hygiene', 'Igiene', '', { codes: ['DEMO-IGIENE'] }]],
+  },
   'procedure-category': {
     label: 'Categorie delle prestazioni', byName: true, maxName: 60, color: true,
     seed: [['diagnostic', 'Diagnostica', '#2f6f9f'], ['prevention', 'Prevenzione', '#267758'], ['restorative', 'Conservativa', '#7a5a1f'],
@@ -216,7 +221,22 @@ export function attachDefinitions(db, transaction) {
     }
     return direction === 'charge' ? JSON.stringify({ direction }) : '';
   }
+  // Codici del listino della prestazione rapida: da 1 a 10, senza ripetizioni, presenti nel listino quando c'è.
+  function readQuickOptions(body, existing) {
+    const codes = body.codes ?? (existing?.options ? JSON.parse(existing.options).codes : undefined);
+    if (!Array.isArray(codes) || codes.length < 1 || codes.length > 10 || new Set(codes).size !== codes.length
+      || codes.some(code => typeof code !== 'string' || !/^[A-Za-z0-9._-]{1,32}$/.test(code))) {
+      throw new TypeError('Indica da 1 a 10 codici del listino, senza ripetizioni.');
+    }
+    if (tableExists.get('account_procedure_prices')) {
+      const known = db.prepare('SELECT 1 FROM account_procedure_prices WHERE code = ?');
+      const missing = codes.find(code => !known.get(code));
+      if (missing) throw new DefinitionError(400, `Il codice ${missing} non è nel listino.`);
+    }
+    return JSON.stringify({ codes });
+  }
   function readOptions(category, body, existing) {
+    if (definitionCategories[category].quickOptions) return readQuickOptions(body, existing);
     if (definitionCategories[category].adjustmentOptions) return readAdjustmentOptions(category, body, existing);
     if (!definitionCategories[category].blockOptions) return '';
     const previous = existing?.options ? JSON.parse(existing.options) : { noSchedule: false, allowedTypes: [] };
@@ -245,8 +265,8 @@ export function attachDefinitions(db, transaction) {
   const definitions = {
     categories: () => Object.keys(definitionCategories),
     // Descrizione delle categorie per l'interfaccia delle Tabelle.
-    meta: () => Object.entries(definitionCategories).map(([id, { label, locked = [], color = false, blockOptions = false, adjustmentOptions = false, fixed = false }]) =>
-      ({ id, label, locked, color, blockOptions, adjustmentOptions, fixed })),
+    meta: () => Object.entries(definitionCategories).map(([id, { label, locked = [], color = false, blockOptions = false, adjustmentOptions = false,
+      quickOptions = false, fixed = false }]) => ({ id, label, locked, color, blockOptions, adjustmentOptions, quickOptions, fixed })),
     list(category, { includeInactive = false } = {}) {
       return read.all(requireCategory(category), Number(includeInactive)).map(publicRow);
     },
