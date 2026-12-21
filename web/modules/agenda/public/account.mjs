@@ -7,6 +7,7 @@ import { mountEntryTools, isChargeAdjustment, isOpenDebit } from './account-entr
 import { mountLedger } from './account-ledger.mjs';
 import { mountAccountFamily } from './account-family.mjs';
 import { mountAccountTools } from './account-tools.mjs';
+import { mountAccountOrtho } from './account-ortho.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -161,6 +162,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       </details>
       <div id="account-family"></div>
       <div id="account-tools"></div>
+      <div id="account-ortho-cases"></div>
       <section id="account-pending-section" class="account-ledger" aria-labelledby="account-pending-title" hidden>
         <h3 id="account-pending-title">Prestazioni da addebitare</h3>
         <ul id="account-pending" class="account-pending"></ul>
@@ -321,6 +323,14 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     },
   });
   const entryLabel = entry => entry.procedureCode ? t(entry.label) : entry.label;
+  const orthoCases = mountAccountOrtho({
+    container: find('account-ortho-cases'), request, path: patient => path(patient), patient: () => selectedPatient,
+    formatAmount, parseAmount, dateLabel: value => dateLabel(value),
+    onAccount(account, message) {
+      render(account);
+      updateFeedback(message);
+    },
+  });
   const accountTools = mountAccountTools({
     container: find('account-tools'), request, path: patient => path(patient), patient: () => selectedPatient, formatAmount, parseAmount,
     printWindow: title => printWindow(title), dateLabel: value => dateLabel(value),
@@ -1224,6 +1234,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     entryTools.reset();
     familyTools.reset();
     accountTools.reset();
+    orthoCases.reset();
     resetForm();
     updateFeedback();
     showChargeFeedback();
@@ -1256,6 +1267,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       render(account);
       void familyTools.load();
       accountTools.load();
+      void orthoCases.load();
       content.hidden = false;
       state.hidden = true;
       fields.disabled = false;

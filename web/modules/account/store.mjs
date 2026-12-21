@@ -14,6 +14,7 @@ import { actorContext } from '../agenda/history.mjs';
 import { attachAccountSummary } from './summary.mjs';
 import { attachAccountFamily } from './family.mjs';
 import { attachAccountTools } from './tools.mjs';
+import { attachOrthoCases } from './ortho-cases.mjs';
 
 const maxBalance = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -838,8 +839,9 @@ export function attachAccountStore(db) {
   const summary = attachAccountSummary(db, { today: clock.today });
   const family = attachAccountFamily(db, { write });
   const tools = attachAccountTools(db, { write, add, allocations, requireDate, lockDate, today: clock.today });
+  const orthoCases = attachOrthoCases(db, { write, add, requireDate, today: clock.today });
   return {
-    get, add, addAdjustments, notPerformed, update, entryHistory, reverse, transfer, family, tools, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
+    get, add, addAdjustments, notPerformed, update, entryHistory, reverse, transfer, family, tools, orthoCases, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
     procedureHistory, restoreProcedureRevision,
     allocations, paymentPlans, invoices, dailyClose, statementBatches, householdPayments,
     feeSchedules,
