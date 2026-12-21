@@ -134,6 +134,7 @@ const staticFiles = new Map([
   ['/account.mjs', ['account.mjs', 'text/javascript; charset=utf-8']],
   ['/account-operations.mjs', ['account-operations.mjs', 'text/javascript; charset=utf-8']],
   ['/account-entry-tools.mjs', ['account-entry-tools.mjs', 'text/javascript; charset=utf-8']],
+  ['/account-ledger.mjs', ['account-ledger.mjs', 'text/javascript; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
   ['/documents.mjs', ['documents.mjs', 'text/javascript; charset=utf-8']],
   ['/captures.mjs', ['captures.mjs', 'text/javascript; charset=utf-8']],
@@ -1693,7 +1694,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           throw new HttpError(400, 'Identificativo della prestazione non valido.');
         }
         recorded(() => accountRows(patientId), () => store.workflow.charge(patientId, id));
-        const account = store.account.get(patientId, { includeAllocations: url.searchParams.get('include') === 'allocations' });
+        const account = store.account.get(patientId, { includeAllocations: (url.searchParams.get('include') ?? '').split(',').includes('allocations'),
+          includeSummary: (url.searchParams.get('include') ?? '').split(',').includes('summary') });
         json(response, 200, { ...account, pendingCharges: store.workflow.pendingCharges(patientId) });
         return;
       }
@@ -1706,11 +1708,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         } else if (action === 'not-performed' && method === 'POST') {
           const body = await parseBody(request);
           const result = recorded(() => accountRows(id), () => store.account.notPerformed(id, entryId, body));
-          json(response, 201, { ...result, account: store.account.get(id, { includeAllocations: true }) });
+          json(response, 201, { ...result, account: store.account.get(id, { includeAllocations: true, includeSummary: true }) });
         } else if (!action && method === 'PATCH') {
           const body = await parseBody(request);
           const entry = recorded(() => accountRows(id), () => store.account.update(id, entryId, body));
-          json(response, 200, { entry, account: store.account.get(id, { includeAllocations: true }) });
+          json(response, 200, { entry, account: store.account.get(id, { includeAllocations: true, includeSummary: true }) });
         } else throw new HttpError(405, 'Metodo non supportato.');
         return;
       }
@@ -1721,7 +1723,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const [, id] = adjustmentsMatch;
         const body = await parseBody(request);
         const created = recorded(() => accountRows(id), () => store.account.addAdjustments(id, body));
-        json(response, 201, { entries: created, account: store.account.get(id, { includeAllocations: true }) });
+        json(response, 201, { entries: created, account: store.account.get(id, { includeAllocations: true, includeSummary: true }) });
         return;
       }
 
@@ -1731,7 +1733,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const [, id, entryId] = reverseMatch;
         const body = await parseBody(request);
         const entry = recorded(() => accountRows(id), () => store.account.reverse(id, entryId, body));
-        json(response, 201, { entry, account: store.account.get(id, { includeAllocations: true }) });
+        json(response, 201, { entry, account: store.account.get(id, { includeAllocations: true, includeSummary: true }) });
         return;
       }
 
@@ -1886,7 +1888,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const body = await parseBody(request);
         recorded(() => store.account.allocations.list(id).map(row => ({ ...row, id: row.paymentId + ':' + row.debitId })),
           () => store.account.allocations.apply(id, body));
-        json(response, 200, store.account.get(id, { includeAllocations: true }));
+        json(response, 200, store.account.get(id, { includeAllocations: true, includeSummary: true }));
         return;
       }
 
@@ -1914,7 +1916,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             throw new HttpError(405, 'Metodo non supportato.');
           }
           const include = (url.searchParams.get('include') ?? '').split(',');
-          const account = store.account.get(id, { includeAllocations: include.includes('allocations') });
+          const account = store.account.get(id, { includeAllocations: include.includes('allocations'), includeSummary: include.includes('summary') });
           if (method === 'GET' && include.includes('procedures')) {
             account.procedures = store.account.listProcedures({ pricing: { patientId: id } });
             account.feeSchedule = store.account.feeSchedules.applies(id, null);
