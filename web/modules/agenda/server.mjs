@@ -2078,6 +2078,13 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             return;
           }
           const result = { plans: store.treatment.list(id) };
+          // Stime per voce alla data indicata, per chi può consultare le Assicurazioni.
+          const estimateDate = url.searchParams.get('estimates');
+          if (estimateDate !== null && permissions.includes('insurance:read')) {
+            result.estimates = applyInput(() => Object.fromEntries(result.plans.map(plan => [plan.id, store.insurance.planLineEstimates(id, {
+              date: estimateDate, lines: plan.lines.map(line => ({ code: line.code, quantity: line.quantity, amountCents: line.totalCents })),
+            })])));
+          }
           if (url.searchParams.get('include') === 'catalog') {
             result.catalog = store.account.listProcedures({ pricing: { patientId: id } });
             result.feeSchedule = store.account.feeSchedules.applies(id, null);

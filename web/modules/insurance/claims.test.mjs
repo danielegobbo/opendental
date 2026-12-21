@@ -99,6 +99,33 @@ test('coordinates primary and secondary coverages valid at the estimate date', t
   assert.throws(() => insurance.estimateCoordinated(patient, { date: '2019-01-01', lines: [{ code: 'X', amountCents: 1 }] }), /Nessuna copertura/);
 });
 
+test('estimates each treatment plan line for primary, secondary and patient', t => {
+  const { insurance, patient } = open(t);
+  const primary = insurance.add(patient, { insurer: 'Primaria', coverageBps: 8000, validFrom: '2026-01-01', deductibleCents: 1000 });
+  insurance.add(patient, { insurer: 'Secondaria', coverageBps: 5000, validFrom: '2026-01-01', ordinal: 2 });
+  const lines = [{ code: 'DEMO-RESTAURO', amountCents: 11000 }, { code: 'DEMO-VISITA', quantity: 2, amountCents: 5000 }];
+  const result = insurance.planLineEstimates(patient, { date: '2026-06-01', lines });
+  // La franchigia della primaria assorbe 10 € del restauro; la secondaria copre metà del residuo.
+  assert.deepEqual(result.lines.map(({ primaryCents, secondaryCents, patientCents }) => [primaryCents, secondaryCents, patientCents]),
+    [[8000, 1500, 1500], [4000, 500, 500]]);
+  assert.deepEqual(result.totals, { feeCents: 16000, primaryCents: 12000, secondaryCents: 2000, patientCents: 2000 });
+  assert.deepEqual(result.coverages.map(({ coverageId, ordinal, insuranceCents, deductibleRemainingCents }) =>
+    [coverageId === primary.id, ordinal, insuranceCents, deductibleRemainingCents]), [[true, 1, 12000, 1000], [false, 2, 2000, 0]]);
+  assert.equal('annualRemainingCents' in result.coverages[0], false);
+
+  // Con il massimale annuo la quota della primaria si esaurisce sulle prime voci.
+  insurance.edit(patient, primary.id, { ...primary, annualMaxCents: 9000, version: 1 });
+  const capped = insurance.planLineEstimates(patient, { date: '2026-06-01', lines });
+  assert.deepEqual(capped.lines.map(line => line.primaryCents), [8000, 1000]);
+  assert.equal(capped.coverages[0].annualRemainingCents, 9000);
+  assert.equal(capped.totals.patientCents, capped.totals.feeCents - capped.totals.primaryCents - capped.totals.secondaryCents);
+  // Fuori dal periodo di copertura le voci restano interamente a carico del paziente.
+  const before = insurance.planLineEstimates(patient, { date: '2025-06-01', lines });
+  assert.deepEqual(before.coverages, []);
+  assert.equal(before.totals.patientCents, 16000);
+  assert.throws(() => insurance.planLineEstimates(patient, { date: 'ieri', lines }), TypeError);
+});
+
 test('runs the claim lifecycle, consumes the annual maximum and posts the payment to the account', t => {
   const { insurance, account, patient, other, charge } = open(t);
   const coverage = insurance.add(patient, { insurer: 'Demo', coverageBps: 8000, validFrom: '2026-01-01', annualMaxCents: 5000 });
