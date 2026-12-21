@@ -56,6 +56,7 @@ import { TreatmentWorkflowError } from './treatment-workflow.mjs';
 import { actorContext } from './history.mjs';
 import { FeeScheduleError } from '../account/fee-schedules.mjs';
 import { FinancialNoteError } from '../account/family.mjs';
+import { AccountToolError } from '../account/tools.mjs';
 import { odontogramOverlay } from '../clinical/odontogram.mjs';
 import { ProgramLinkError, parseAllowedSchemes, programLinkKinds, programLinkLocations, programLinkPlaceholders } from '../interop/program-links.mjs';
 import { Hl7Error, hl7States } from '../interop/hl7-interface.mjs';
@@ -136,6 +137,7 @@ const staticFiles = new Map([
   ['/account-operations.mjs', ['account-operations.mjs', 'text/javascript; charset=utf-8']],
   ['/account-entry-tools.mjs', ['account-entry-tools.mjs', 'text/javascript; charset=utf-8']],
   ['/account-ledger.mjs', ['account-ledger.mjs', 'text/javascript; charset=utf-8']],
+  ['/account-tools.mjs', ['account-tools.mjs', 'text/javascript; charset=utf-8']],
   ['/account-family.mjs', ['account-family.mjs', 'text/javascript; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
   ['/documents.mjs', ['documents.mjs', 'text/javascript; charset=utf-8']],
@@ -246,6 +248,7 @@ const accountReversePath = new RegExp('^/api/patients/(' + uuid + ')/account/ent
 const accountStatementPath = new RegExp('^/api/patients/(' + uuid + ')/account/statement$');
 const accountEntryPath = new RegExp('^/api/patients/(' + uuid + ')/account/entries/(' + uuid + ')(?:/(not-performed|history))?$');
 const accountAdjustmentsPath = new RegExp('^/api/patients/(' + uuid + ')/account/adjustments$');
+const accountToolsPath = new RegExp('^/api/patients/(' + uuid + ')/account/(quick-charges|repeating-charges|payments|prepayments|walkout|statement-email)(?:/(' + uuid + '|post))?$');
 const accountFamilyPath = new RegExp('^/api/patients/(' + uuid + ')/account/(transfers|financial-note|communications|super-family)$');
 const householdPaymentPath = new RegExp('^/api/patients/(' + uuid + ')/account/household-payments(?:/(' + uuid + ')/reverse)?$');
 const fatturaPaPath = new RegExp('^/api/patients/(' + uuid + ')/account/invoices/(' + uuid + ')/fatturapa[.]xml$');
@@ -1720,6 +1723,77 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
+      if (url.pathname === '/api/account/repeating-charges/post') {
+        if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+        const posted = store.account.tools.postRepeating();
+        json(response, 201, { posted });
+        return;
+      }
+
+      const toolsMatch = accountToolsPath.exec(url.pathname);
+      if (toolsMatch) {
+        const [, id, resource, sub] = toolsMatch;
+        const patient = store.patients.get(id);
+        if (!patient) throw new HttpError(404, 'Paziente non trovato.');
+        const tools = store.account.tools;
+        const fullAccount = () => store.account.get(id, { includeAllocations: true, includeSummary: true });
+        const write = async (operation, status = 201) => {
+          const body = await parseBody(request);
+          const result = recorded(() => accountRows(id), () => operation(body));
+          json(response, status, { result, account: fullAccount() });
+        };
+        if (resource === 'quick-charges' && !sub && method === 'GET') {
+          json(response, 200, { quickCharges: tools.quickCharges() });
+        } else if (resource === 'quick-charges' && !sub && method === 'POST') {
+          await write(body => tools.quickCharge(id, body, (code, context) => store.account.findActiveProcedure(code, context)));
+        } else if (resource === 'repeating-charges' && !sub && method === 'GET') {
+          json(response, 200, { charges: tools.listRepeating(id) });
+        } else if (resource === 'repeating-charges' && !sub && method === 'POST') {
+          const body = await parseBody(request);
+          tools.createRepeating(id, body);
+          json(response, 201, { charges: tools.listRepeating(id) });
+        } else if (resource === 'repeating-charges' && sub === 'post' && method === 'POST') {
+          await write(() => tools.postRepeating(id));
+        } else if (resource === 'repeating-charges' && sub && sub !== 'post' && method === 'PATCH') {
+          const body = await parseBody(request);
+          const outcome = tools.stopRepeating(id, sub, body);
+          if (outcome === 'missing') throw new HttpError(404, 'Addebito ricorrente non trovato.');
+          if (outcome === 'stale') throw new HttpError(409, 'L’addebito ricorrente è cambiato. Aggiorna e riprova.');
+          json(response, 200, { charges: tools.listRepeating(id) });
+        } else if (resource === 'payments' && !sub && method === 'POST') {
+          await write(body => tools.splitPayment(id, body));
+        } else if (resource === 'prepayments' && !sub && method === 'GET') {
+          json(response, 200, tools.prepayments(id));
+        } else if (resource === 'prepayments' && !sub && method === 'POST') {
+          await write(body => tools.applyPrepayments(id, body ?? {}), 200);
+        } else if (resource === 'walkout' && !sub && method === 'GET') {
+          const date = url.searchParams.get('date') ?? studioToday(store.studio.settings.get().timeZone);
+          json(response, 200, { ...applyInput(() => tools.walkout(id, date, store.account.get(id))),
+            patient: { firstName: patient.firstName, lastName: patient.lastName } });
+        } else if (resource === 'statement-email' && !sub && method === 'POST') {
+          const body = await parseBody(request);
+          const statement = applyInput(() => body?.unpaidOnly
+            ? store.account.tools.limitedStatement(store.account.get(id), { from: body?.from, to: body?.to, unpaidOnly: true })
+            : store.account.statement(id, { from: body?.from, to: body?.to }));
+          const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 500) : '';
+          communications.requireSender('email');
+          const address = communications.patientAddress(store.patientRegistry.get(id), 'email');
+          const euro = cents => (Number(cents) / 100).toFixed(2).replace('.', ',') + ' €';
+          const lines = [(body.unpaidOnly ? 'Addebiti non pagati' : 'Estratto conto') + ` dal ${statement.from} al ${statement.to}`,
+            `${patient.firstName} ${patient.lastName}`, ''];
+          if (!body.unpaidOnly) lines.push('Saldo iniziale: ' + euro(statement.openingCents));
+          for (const entry of statement.entries) {
+            lines.push(`${entry.date} · ${entry.label} · ${entry.kind === 'debit' ? '' : '-'}${euro(body.unpaidOnly ? entry.openCents : entry.amountCents)}`);
+          }
+          lines.push('', body.unpaidOnly ? 'Totale da pagare: ' + euro(statement.totalCents) : 'Saldo finale: ' + euro(statement.closingCents));
+          if (note) lines.push('', note);
+          store.messages.send(id, { kind: 'reply', channel: 'email', address, subject: 'Estratto conto', text: lines.join('\n') },
+            user?.name ?? 'Demo locale');
+          json(response, 201, { sent: true, address });
+        } else throw new HttpError(405, 'Metodo non supportato.');
+        return;
+      }
+
       const familyMatch = accountFamilyPath.exec(url.pathname);
       if (familyMatch) {
         const [, id, resource] = familyMatch;
@@ -1905,9 +1979,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
         const [, id] = statementMatch;
         if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
-        const statement = applyInput(() => store.account.statement(id, {
-          from: url.searchParams.get('from'), to: url.searchParams.get('to'),
-        }));
+        const selected = url.searchParams.get('entries');
+        const unpaidOnly = url.searchParams.get('unpaid') === '1';
+        const statement = applyInput(() => selected || unpaidOnly
+          ? store.account.tools.limitedStatement(store.account.get(id), { from: url.searchParams.get('from'), to: url.searchParams.get('to'),
+            entryIds: selected ? selected.split(',') : undefined, unpaidOnly })
+          : store.account.statement(id, { from: url.searchParams.get('from'), to: url.searchParams.get('to') }));
         // Estratto intestato al garante del nucleo in vigore alla data finale.
         json(response, 200, { ...statement, recipient: store.statementRecipient(id, statement.to) });
         return;
@@ -3872,7 +3949,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (error instanceof HttpError || error instanceof AuthHttpError || error instanceof AccountPriceChangedError
         || error instanceof ProcedureCatalogError || error instanceof TreatmentWorkflowError
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
-        || error instanceof AccountEntryError || error instanceof FinancialNoteError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
+        || error instanceof AccountEntryError || error instanceof FinancialNoteError || error instanceof AccountToolError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
         || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });

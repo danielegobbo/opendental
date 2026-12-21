@@ -13,6 +13,7 @@ import { attachFeeSchedules } from './fee-schedules.mjs';
 import { actorContext } from '../agenda/history.mjs';
 import { attachAccountSummary } from './summary.mjs';
 import { attachAccountFamily } from './family.mjs';
+import { attachAccountTools } from './tools.mjs';
 
 const maxBalance = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -150,6 +151,8 @@ export function attachAccountStore(db) {
       ['version', 'INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)'],
       // Trasferimento di incassi tra pazienti del nucleo: due rettifiche collegate dallo stesso identificativo.
       ['transfer_id', 'TEXT'],
+      // Acconto (Prepayment): pagamento anticipato tenuto da parte finché non si applica alle prestazioni.
+      ['prepayment', 'INTEGER CHECK (prepayment = 1)'],
     ]) {
       if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE account_entries ADD COLUMN ${name} ${definition}`);
     }
@@ -220,7 +223,7 @@ export function attachAccountStore(db) {
   });
   const entryColumns = `id, kind, amount_cents AS amountCents, date, label, created_at AS createdAt,
       procedure_code AS procedureCode, subtype, method, adjustment_type AS adjustmentType, receipt_number AS receiptNumber, reverses_id AS reversesId, note,
-      provider_id AS providerId, related_entry_id AS relatedEntryId, transfer_id AS transferId, version,
+      provider_id AS providerId, related_entry_id AS relatedEntryId, transfer_id AS transferId, prepayment, version,
       (SELECT r.id FROM account_entries r WHERE r.reverses_id = account_entries.id) AS reversedBy,
       (SELECT s.payment_id FROM account_household_payment_shares s WHERE s.entry_id = account_entries.id) AS householdPaymentId`;
   const read = db.prepare(`
@@ -411,6 +414,9 @@ export function attachAccountStore(db) {
     }
     const relatedEntryId = body.relatedEntryId ?? null;
     if (relatedEntryId !== null && !subtype) throw new TypeError('Solo rettifiche e rimborsi si collegano a un addebito.');
+    if (body.prepayment !== undefined && (typeof body.prepayment !== 'boolean' || (body.prepayment && body.kind !== 'payment'))) {
+      throw new TypeError('Solo un pagamento può essere un acconto.');
+    }
 
     const providerId = body.providerId ?? null;
     if (providerId !== null && typeof providerId !== 'string') throw new TypeError('Scegli un operatore valido.');
@@ -432,9 +438,14 @@ export function attachAccountStore(db) {
       const entry = extras(record(patientId, { kind, amountCents, date, label: description, procedureCode }),
         { subtype, method, note, adjustmentType, providerId, relatedEntryId });
       if (related && kind === 'payment') allocations.allocateInOrder(patientId, entry.id, [related.id]);
+      if (body.prepayment) {
+        setPrepayment.run(entry.id);
+        entry.prepayment = 1;
+      }
       return entry;
     });
   }
+  const setPrepayment = db.prepare('UPDATE account_entries SET prepayment = 1 WHERE id = ?');
 
   // Rettifiche multiple (Add Multiple): una rettifica per ogni addebito scelto, con lo stesso tipo, data e motivazione.
   function addAdjustments(patientId, body) {
@@ -826,8 +837,9 @@ export function attachAccountStore(db) {
   const statementBatches = attachStatementBatches(db, { write, requireDate, statement, AccountEntryError });
   const summary = attachAccountSummary(db, { today: clock.today });
   const family = attachAccountFamily(db, { write });
+  const tools = attachAccountTools(db, { write, add, allocations, requireDate, lockDate, today: clock.today });
   return {
-    get, add, addAdjustments, notPerformed, update, entryHistory, reverse, transfer, family, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
+    get, add, addAdjustments, notPerformed, update, entryHistory, reverse, transfer, family, tools, statement, listProcedures, createProcedure, adjustPrices, importProcedures,
     procedureHistory, restoreProcedureRevision,
     allocations, paymentPlans, invoices, dailyClose, statementBatches, householdPayments,
     feeSchedules,
