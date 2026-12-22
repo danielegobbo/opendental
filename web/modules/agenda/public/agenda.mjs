@@ -1575,7 +1575,7 @@ const modules = {
   agenda: { button: document.querySelector('#agenda-module'), section: document.querySelector('#agenda-section') },
   clinical: { button: document.querySelector('#clinical-module'), section: document.querySelector('#clinical-section'),
     mount: options => mountClinical({ ...options, canWrite: allowed.has('clinical:write'), onBillingChange: () => stalePatientModules.add('account'),
-      canSaveImage: allowed.has('documents:write'), onDocumentsChange: () => stalePatientModules.add('documents'),
+      canSaveImage: allowed.has('documents:write') && allowed.has('documents:create'), onDocumentsChange: () => stalePatientModules.add('documents'),
       onCommunication: () => stalePatientModules.add('recalls'), links: clinicalLinks }) },
   treatment: {
     button: document.querySelector('#treatment-module'), section: document.querySelector('#treatment-section'),
@@ -1587,6 +1587,7 @@ const modules = {
   documents: {
     button: document.querySelector('#documents-module'), section: document.querySelector('#documents-section'),
     mount: options => mountDocuments({ ...options, canEdit: allowed.has('documents:write'), canLink: allowed.has('agenda:read'),
+      onTasks: allowed.has('tasks:read') ? scope => tasks.open(scope) : undefined,
       onImagesChange: () => modules.clinical.panel?.refreshSummary() }),
   },
   recalls: {

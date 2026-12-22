@@ -12,7 +12,8 @@ export const permissionCatalog = [
     ['void-procedure', 'Annullare una prestazione eseguita'], ['prescribe', 'Emettere e annullare prescrizioni']]],
   ['treatment', 'Piani di cura', [['read', 'Consultare'], ['write', 'Modificare'], ['accept', 'Accettare e rifiutare piani']]],
   ['workflow', 'Prestazioni della visita', [['read', 'Consultare'], ['write', 'Modificare'], ['complete', 'Completare la visita']]],
-  ['documents', 'Documenti', [['read', 'Consultare'], ['write', 'Modificare'], ['archive', 'Archiviare e ripristinare allegati'],
+  ['documents', 'Documenti', [['read', 'Consultare'], ['write', 'Modificare'], ['create', 'Acquisire e inserire allegati'],
+    ['export', 'Scaricare, copiare ed esportare allegati'], ['archive', 'Archiviare e ripristinare allegati'],
     ['sign', 'Raccogliere consensi firmati']]],
   ['account', 'Contabilità', [['read', 'Consultare'], ['write', 'Modificare'], ['adjust', 'Registrare rettifiche e rimborsi'],
     ['void-payment', 'Annullare un pagamento'], ['void-entry', 'Stornare altri movimenti'],
@@ -114,7 +115,7 @@ const resourceRules = [
   [new RegExp('^/api/treatment/templates(?:/' + id + ')?$'), 'treatment'],
   [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|invoices(?:/' + id + '(?:/fatturapa[.]xml)?)?|adjustments|transfers|financial-note|communications|super-family|quick-charges|repeating-charges(?:/(?:post|' + id + '))?|payments|prepayments|walkout|statement-email|ortho-cases(?:/' + id + '(?:/charges)?)?|entries/' + id + '(?:/(?:reverse|not-performed|history))?))?$'), 'account'],
   [new RegExp(patient + '/account/household-payments(?:/' + id + '/reverse)?$'), 'account'],
-  [new RegExp(patient + '/documents(?:/' + id + '|/consents|/mounts(?:/' + id + ')?)?$'), 'documents'],
+  [new RegExp(patient + '/documents(?:/' + id + '(?:/(?:move|signature|history))?|/consents|/forms|/mounts(?:/' + id + '(?:/move)?)?)?$'), 'documents'],
   [new RegExp(patient + '/letters$'), 'documents'],
   // Immagini ricevute dai dispositivi e non ancora abbinate a un paziente.
   [new RegExp('^/api/documents/captures(?:/scan|/' + id + ')?$'), 'documents'],
@@ -134,6 +135,7 @@ const resourceRules = [
   [/^\/api\/tables\/definitions(?:\/[a-z-]+)?$/, 'tables'],
   [/^\/api\/tables\/fee-schedules(?:\/(?:studio|[0-9a-f-]{36})(?:[.]csv|\/prices|\/(?:adjust|import)\/(?:preview|apply))?)?$/, 'tables'],
   [/^\/api\/definitions$/, 'definitions'],
+  [new RegExp('^/api/tables/document-forms(?:/' + id + ')?$'), 'tables'],
   [new RegExp('^/api/tables/(?:document|prescription)-templates(?:/' + id + ')?$'), 'tables'],
   [/^\/api\/tables\/prescription-drugs(?:[.]csv|\/import\/(?:preview|apply)|\/[A-Za-z0-9-]{1,64})?$/, 'tables'],
   [/^\/api\/account\/definitions$/, 'account'],
@@ -197,6 +199,12 @@ const functionRules = [
   ['POST', new RegExp('^/api/agenda/' + id + '/treatment/complete$'), 'workflow:complete'],
   ['PATCH', new RegExp(patient + '/documents/' + id + '$'), body => Object.hasOwn(body, 'archived') ? ['documents:archive'] : []],
   ['DELETE', new RegExp(patient + '/documents/mounts/' + id + '$'), 'documents:archive'],
+  // Nuovi allegati, da qualunque parte arrivino; i consensi hanno già il permesso di firma.
+  ['POST', new RegExp(patient + '/(?:documents(?:/forms|/mounts/' + id + ')?|letters)$'), 'documents:create'],
+  ['PATCH', new RegExp('^/api/documents/captures/' + id + '$'), body => body.action === 'assign' ? ['documents:create'] : []],
+  // Lo spostamento toglie l'allegato da una scheda e lo inserisce in un'altra.
+  ...['documents:archive', 'documents:create'].map(permission => ['POST', new RegExp(patient + '/documents/(?:mounts/)?' + id + '/move$'), permission]),
+  ['PATCH', new RegExp(patient + '/documents/' + id + '/signature$'), body => body.signature === undefined ? [] : ['documents:sign']],
   ['POST', new RegExp(patient + '/documents/consents$'), body => body.action === 'preview' ? [] : ['documents:sign']],
   ['POST', new RegExp(patient + '/account$'), body => [
     ...['adjustment', 'refund'].includes(body.kind) ? ['account:adjust'] : [], ...onDate(body.date)]],

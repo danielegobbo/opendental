@@ -143,7 +143,7 @@ export function attachMounts(db, { documents, defaultScale = () => ({}), provide
     if (!Array.isArray(slots) || slots.length !== cells) throw new TypeError('Indica un’immagine o nessuna per ogni casella del montaggio.');
     const present = new Set([...before.slots, ...before.unmounted]);
     const accepted = entry => typeof entry === 'string' && (present.has(entry) || Boolean(image.get(patientId, entry)));
-    if (!slots.every(slot => slot === null || accepted(slot))) throw new TypeError('Ogni casella accetta solo un’immagine PNG o JPEG attiva del paziente.');
+    if (!slots.every(slot => slot === null || accepted(slot))) throw new TypeError('Ogni casella accetta solo un’immagine attiva del paziente.');
     const placements = readPlacements(body.placements ?? (cells === before.placements.length ? before.placements : slots.map(() => null)), cells);
     const unmounted = body.unmounted ?? before.unmounted.filter(entry => !slots.includes(entry));
     if (!Array.isArray(unmounted) || unmounted.length > maxUnmounted || new Set(unmounted).size !== unmounted.length
@@ -204,7 +204,8 @@ export function attachMounts(db, { documents, defaultScale = () => ({}), provide
       if (unmounted.length + files.length - order.length > maxUnmounted) throw new TypeError('Il montaggio ha troppe immagini non montate.');
       const cells = imageItems(before.design);
       const added = documents.addBatch(patientId, files.map(file => ({ ...file, folder: file.folder ?? before.folder })));
-      for (const [position, { id: documentId }] of added.entries()) {
+      // Un TIFF senza anteprima non si può montare: resta tra i documenti.
+      for (const [position, { id: documentId }] of added.filter(item => item.category === 'image').entries()) {
         const index = order[position];
         if (index === undefined) {
           unmounted.push(documentId);

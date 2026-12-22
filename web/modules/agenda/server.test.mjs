@@ -313,7 +313,9 @@ test('uploads, previews and downloads patient attachments without crossing patie
   const attachedPdf = await request(first, { method: 'POST', body: pdf });
   assert.equal(attachedPdf.status, 201);
   const document = attachedPdf.data.documents.find(item => item.name === pdf.name);
-  assert.equal((await request(first + '/' + document.id + '?preview=1')).status, 415);
+  const shownPdf = await request(first + '/' + document.id + '?preview=1');
+  assert.match(shownPdf.headers.get('content-disposition'), /^inline;/);
+  assert.match(shownPdf.headers.get('content-security-policy'), /frame-ancestors 'self'/);
   assert.match((await request(first + '/' + document.id)).headers.get('content-disposition'), /^attachment;/);
   assert.equal((await request(first, { method: 'POST', body: { ...body, contentBase64: 'ZGVtbw==' } })).status, 400);
 });

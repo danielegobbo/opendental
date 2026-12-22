@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { maxFileBytes, mimeTypeOf } from './store.mjs';
+import { maxFileBytes, scannedType } from './store.mjs';
 
 // Cartella di acquisizione dello scanner: i file regolari e stabili entrano nella coda da abbinare, poi passano nella
 // sottocartella «importati» (o si eliminano, se richiesto). Nulla viene spostato prima dell'importazione riuscita.
@@ -76,8 +76,8 @@ export function createScannerFolder({ directory, after = 'move', onFile, settleM
     };
     if (info.isSymbolicLink() || info.nlink > 1) return reject('I collegamenti non vengono seguiti: copia il file nella cartella.');
     if (!info.isFile()) return reject('Non è un file regolare.');
-    if (!mimeTypeOf(name)) return reject('Formato non ammesso: usa PDF, PNG, JPEG o DICOM.');
-    if (info.size > maxFileBytes) return reject('L’allegato supera la dimensione massima di 5 MiB.');
+    if (!scannedType(name)) return reject('Formato non ammesso: usa PDF, PNG, JPEG, WebP, TIFF o DICOM.');
+    if (info.size > maxFileBytes) return reject('L’allegato supera la dimensione massima di 20 MiB.');
     const seen = observed.get(name);
     if (!info.size || seen?.signature !== signature) {
       observed.set(name, { signature, since: now() });

@@ -248,7 +248,7 @@ function grayRows(pixels, width, height, { sampleBytes, stored, signed, inverted
   return rows;
 }
 
-function encodePng(width, height, colorType, rows) {
+export function encodePng(width, height, colorType, rows) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width);
   header.writeUInt32BE(height, 4);

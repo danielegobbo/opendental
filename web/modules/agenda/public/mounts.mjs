@@ -4,13 +4,14 @@ import { printSheet } from './agenda-print.mjs';
 import { paintDrawings } from './image-drawing.mjs';
 import { composeMount, viewedImage } from './image-view.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { can } from './access.mjs';
+import { acceptImages, batchLimits } from './document-files.mjs';
 import { cellName, openMountEditor } from './mount-editor.mjs';
 import { fillText, imageItems, isText } from './mount-layouts.mjs';
 import { today } from './studio-zone.mjs';
 
 const dates = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const showDate = value => value ? dates.format(new Date(value + 'T00:00:00Z')) : '';
-const maxBatch = { files: 10, bytes: 10 * 1024 * 1024 };
 const round = value => Math.round(value * 10_000) / 10_000;
 
 function element(tag, text, className) {
@@ -35,7 +36,7 @@ export const mountTexts = mount => mount.design.items.map(item => isText(item)
  * endpoint() dà l'indirizzo dei documenti del paziente scelto e session() cambia con il paziente.
  * readFile prepara un file per l'invio; onEnlarge e onImage aprono il montaggio o una sua immagine nel visualizzatore.
  */
-export function mountMounts({ section, request, canEdit, canDelete, endpoint, session, readFile, onEnlarge, onImage, onDocuments }) {
+export function mountMounts({ section, request, canEdit, canDelete, endpoint, session, readFile, onEnlarge, onImage, onDocuments, onMove }) {
   section.innerHTML = translateMarkup(`
     <summary>Montaggi radiografici</summary>
     <p class="muted">Raccogli le immagini in uno schema (status completo, bitewing, endorali o griglia) e visualizzale insieme.</p>
@@ -193,7 +194,7 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
       while (prepared.length) {
         const group = [prepared.shift()];
         let bytes = group[0].size;
-        while (prepared.length && group.length < maxBatch.files && bytes + prepared[0].size <= maxBatch.bytes) {
+        while (prepared.length && group.length < batchLimits.files && bytes + prepared[0].size <= batchLimits.bytes) {
           bytes += prepared[0].size;
           group.push(prepared.shift());
         }
@@ -226,21 +227,22 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
 
   function renderActions() {
     const { mount } = open;
-    const nodes = [button(t('Ingrandisci, disegna e misura'), () => onEnlarge(open, pictures())), button(t('Stampa montaggio'), () => run(printMount)),
-      button(t('Esporta PNG'), () => run(exportMount))];
+    const nodes = [button(t('Ingrandisci, disegna e misura'), () => onEnlarge(open, pictures())), button(t('Stampa montaggio'), () => run(printMount))];
+    if (can('documents:export')) nodes.push(button(t('Esporta PNG'), () => run(exportMount)));
     if (canEdit) {
       const file = element('input');
       file.type = 'file';
       file.multiple = true;
-      file.accept = '.png,.jpg,.jpeg,.dcm,.dicom,image/png,image/jpeg,application/dicom';
+      file.accept = acceptImages;
       const label = element('label', t('Acquisisci nelle caselle') + ' ', 'documents-check');
       label.append(file);
       file.addEventListener('change', () => place(file.files, selected ?? 0));
       const saveButton = button(t('Salva montaggio'), () => run(() => save(), t('Montaggio salvato.')));
       saveButton.className = 'primary';
-      nodes.push(button(t('Informazioni'), editInfo), button(t('Disposizione e colori'), editLayout), label, saveButton);
+      nodes.push(button(t('Informazioni'), editInfo), button(t('Disposizione e colori'), editLayout), ...can('documents:create') ? [label] : [], saveButton);
     }
     if (canEdit && canDelete) {
+      if (can('documents:create')) nodes.push(button(t('Sposta montaggio'), () => { if (mayLeave()) onMove(mount); }));
       nodes.push(button(t('Elimina montaggio'), () => {
         if (!window.confirm(t('Eliminare il montaggio «{0}» con i suoi disegni? Le immagini restano tra i documenti.', mount.title))) return;
         run(() => call('/' + mount.id + '?version=' + mount.version, { method: 'DELETE' }, null), t('Montaggio eliminato.'));

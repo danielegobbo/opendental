@@ -9,13 +9,13 @@ const pdfBytes = Buffer.from('%PDF-1.7\n%%EOF\n');
 const pdf = { name: 'Scheda fittizia.pdf', category: 'document', mimeType: 'application/pdf', contentBase64: pdfBytes.toString('base64') };
 const mib = 1024 ** 2;
 
-function openDocuments(t) {
+function openDocuments(t, options) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const patients = attachPatientStore(db);
   const first = patients.create({ firstName: 'Ana', lastName: 'Demo' }).id;
   const second = patients.create({ firstName: 'Bia', lastName: 'Demo' }).id;
-  return { documents: attachDocumentStore(db), db, first, second };
+  return { documents: attachDocumentStore(db, options), db, first, second };
 }
 
 test('returns only metadata in list and add and scopes bytes by patient', t => {
@@ -63,19 +63,19 @@ test('rejects mismatched type and signature, unsafe filenames and noncanonical B
 });
 
 test('enforces decoded size and per-patient file count and storage limits', t => {
-  const { documents, first, second } = openDocuments(t);
+  const { documents, first, second } = openDocuments(t, { limits: { documents: 50, bytes: 60 * mib } });
   for (let index = 0; index < 50; index++) documents.add(first, pdf);
-  assert.throws(() => documents.add(first, pdf), /50 allegati/);
+  assert.throws(() => documents.add(first, pdf), /limite per paziente/);
   assert.equal(documents.list(first).length, 50);
 
-  const maxBytes = Buffer.alloc(5 * mib);
+  const maxBytes = Buffer.alloc(20 * mib);
   pdfBytes.copy(maxBytes);
   const atLimit = { ...pdf, contentBase64: maxBytes.toString('base64') };
   const aboveLimit = { ...pdf, contentBase64: Buffer.concat([maxBytes, Buffer.alloc(1)]).toString('base64') };
-  assert.throws(() => documents.add(second, aboveLimit), /5 MiB/);
-  for (let index = 0; index < 5; index++) documents.add(second, atLimit);
-  assert.throws(() => documents.add(second, pdf), /25 MiB/);
-  assert.deepEqual(documents.list(second).map(row => row.sizeBytes), Array(5).fill(5 * mib));
+  assert.throws(() => documents.add(second, aboveLimit), /20 MiB/);
+  for (let index = 0; index < 3; index++) documents.add(second, atLimit);
+  assert.throws(() => documents.add(second, pdf), /limite per paziente/);
+  assert.deepEqual(documents.list(second).map(row => row.sizeBytes), Array(3).fill(20 * mib));
 });
 
 const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -152,15 +152,15 @@ test('acquires mixed files together and preserves the acquisition metadata throu
 });
 
 test('rolls back the full acquisition after storage errors and rejects invalid batches and quota overflow', t => {
-  const { documents, db, first, second } = openDocuments(t);
+  const { documents, db, first, second } = openDocuments(t, { limits: { documents: 50, bytes: 60 * mib } });
   db.exec(`CREATE TRIGGER reject_test_file BEFORE INSERT ON patient_documents
     WHEN NEW.name = 'Secondo documento.pdf'
     BEGIN SELECT RAISE(ABORT, 'errore sintetico'); END`);
   assert.throws(() => documents.addBatch(first, [pdf, { ...pdf, name: 'Secondo documento.pdf' }]), /errore sintetico/);
-  const atLimit = Buffer.alloc(5 * mib);
+  const atLimit = Buffer.alloc(20 * mib);
   pdfBytes.copy(atLimit);
   const large = { ...pdf, contentBase64: atLimit.toString('base64') };
-  assert.throws(() => documents.addBatch(first, [large, large, pdf]), /10 MiB/);
+  assert.throws(() => documents.addBatch(first, [large, large, pdf]), /40 MiB/);
   for (const files of [[], [pdf, { ...pdf, teeth: ['11', '11'] }], [pdf, { ...pdf, teeth: ['86'] }],
     [pdf, { ...pdf, acquiredOn: '2023-02-29' }], [pdf, { ...pdf, acquiredOn: '9999-12-31' }], Array(11).fill(pdf)]) {
     assert.throws(() => documents.addBatch(first, files), TypeError);
@@ -168,7 +168,7 @@ test('rolls back the full acquisition after storage errors and rejects invalid b
   assert.deepEqual(documents.list(first), []);
   assert.equal(documents.addBatch(first, [large, large]).length, 2);
   for (let count = 0; count < 49; count++) documents.add(second, pdf);
-  assert.throws(() => documents.addBatch(second, [pdf, pdf]), /50 allegati/);
+  assert.throws(() => documents.addBatch(second, [pdf, pdf]), /limite per paziente/);
   assert.equal(documents.list(second).length, 49);
 });
 

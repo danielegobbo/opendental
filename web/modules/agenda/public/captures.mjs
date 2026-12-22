@@ -1,4 +1,5 @@
 import { definitionOptions } from './definitions.mjs';
+import { can } from './access.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { today as studioToday } from './studio-zone.mjs';
 
@@ -294,13 +295,13 @@ export function mountCaptureQueue({ request, container, canEdit, current, onAssi
       info.append(element('p', t('Scartata il {0} da {1}: {2}', receivedAt.format(new Date(capture.resolvedAt)), capture.resolvedBy ?? '—', capture.note), 'muted'));
     }
     const download = element('a', t('Scarica originale'), 'documents-download');
-    if (capture.state !== 'assigned') {
+    if (capture.state !== 'assigned' && can('documents:export')) {
       download.href = '/api/documents/captures/' + capture.id;
       download.setAttribute('aria-label', t('Scarica {0}', capture.name));
       info.append(download);
     }
     item.append(info);
-    if (canEdit && capture.state === 'pending') pendingControls(capture, item);
+    if (canEdit && can('documents:create') && capture.state === 'pending') pendingControls(capture, item);
     if (canEdit && capture.state === 'discarded') {
       const restore = element('button', t('Rimetti in coda'));
       restore.type = 'button';

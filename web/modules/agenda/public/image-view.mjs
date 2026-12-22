@@ -47,8 +47,8 @@ export function viewFilter({ brightness, contrast, invert }) {
 // Dimensioni vere di un'immagine o di un montaggio composto su canvas.
 export const sourceSize = source => ({ naturalWidth: source.naturalWidth ?? source.width, naturalHeight: source.naturalHeight ?? source.height });
 
-function drawView(canvas, image, view, largest) {
-  const { naturalWidth, naturalHeight } = image;
+export function drawView(canvas, image, view, largest) {
+  const { naturalWidth, naturalHeight } = sourceSize(image);
   const bounds = viewBounds(view, naturalWidth, naturalHeight);
   const scale = Math.min(1, largest / Math.max(bounds.width, bounds.height));
   canvas.width = Math.max(1, Math.round(bounds.width * scale));
@@ -93,7 +93,7 @@ export function viewedImage(source, alternative, view = neutralView, { largest =
 }
 
 // Luminosità, contrasto e negativo scritti nei pixel: il filtro del canvas non esiste in tutti i browser.
-function applyLevels(canvas, { brightness, contrast, invert }) {
+export function applyLevels(canvas, { brightness, contrast, invert }) {
   if (brightness === 100 && contrast === 100 && !invert) return;
   const pen = canvas.getContext('2d');
   const image = pen.getImageData(0, 0, canvas.width, canvas.height);
