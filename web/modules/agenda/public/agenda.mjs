@@ -1546,7 +1546,8 @@ const visitTreatment = mountAppointmentTreatment({
 const modules = {
   agenda: { button: document.querySelector('#agenda-module'), section: document.querySelector('#agenda-section') },
   clinical: { button: document.querySelector('#clinical-module'), section: document.querySelector('#clinical-section'),
-    mount: options => mountClinical({ ...options, canWrite: allowed.has('clinical:write'), onBillingChange: () => stalePatientModules.add('account') }) },
+    mount: options => mountClinical({ ...options, canWrite: allowed.has('clinical:write'), onBillingChange: () => stalePatientModules.add('account'),
+      canSaveImage: allowed.has('documents:write'), onDocumentsChange: () => stalePatientModules.add('documents') }) },
   treatment: {
     button: document.querySelector('#treatment-module'), section: document.querySelector('#treatment-section'),
     mount: options => mountTreatment({ ...options, onBook: allowed.has('agenda:write') && allowed.has('workflow:write')

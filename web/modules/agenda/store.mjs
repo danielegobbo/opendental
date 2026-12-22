@@ -20,6 +20,7 @@ import { attachMounts } from '../documents/mounts.mjs';
 import { attachPerioStore } from '../clinical/perio.mjs';
 import { attachPrescriptionStore } from '../clinical/prescriptions.mjs';
 import { attachChartViews } from '../clinical/chart-views.mjs';
+import { attachToothChart } from '../clinical/tooth-chart.mjs';
 import { attachTimeline } from '../clinical/timeline.mjs';
 import { attachAccountStore } from '../account/store.mjs';
 import { attachTreatmentStore } from '../treatment/store.mjs';
@@ -99,6 +100,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const studio = attachStudio(db, { defaultTimeZone });
   const account = attachAccountStore(db);
   const clinical = attachClinicalStore(db, account.findActiveProcedure);
+  const toothChart = attachToothChart(db, { write });
   const perio = attachPerioStore(db);
   const problems = attachProblemStore(db);
   const medications = attachMedicationStore(db);
@@ -745,5 +747,5 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     confirmations, appointmentHistory, documents, captures, recalls, insurance, appointmentInsurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
     waitlist, reminders, arrivals, checkin, savedViews, communicationSettings, outbox, messages, onlineBooking, asapOffers, findOpenings, findWaitlistMatches,
-    chartViews, timeline, list, agendaList, listByPatient, planned, recallBooking, recallGrid, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
+    chartViews, timeline, toothChart, list, agendaList, listByPatient, planned, recallBooking, recallGrid, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }
