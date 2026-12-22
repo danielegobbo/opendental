@@ -13,6 +13,7 @@ Il comando esegue `node --test --test-isolation=none e2e/*.test.mjs`. Per usare 
 | File | Flusso verificato |
 |---|---|
 | `billing.test.mjs` | Piano accettato e appuntamento, completamento della visita dall’agenda, addebito, fattura, download dell’XML FatturaPA e prestazione sull’odontogramma |
+| `account-billing.test.mjs` | Estratti conto dei nuclei: sollecito, filtri ed esclusioni, revisione, invio per e-mail e stampa, ristampa, impostazioni; crediti per nominativo con tipo di fatturazione e apertura del conto |
 | `insurance-recalls.test.mjs` | Copertura, pratica, invio, pagamento e incasso in Contabilità; richiamo dall’interfaccia, anteprima della campagna, invio simulato ed esclusione al secondo passaggio |
 | `visits.test.mjs` | Visita completata senza piano con prestazione dal listino, annullamento motivato di una prestazione della Cartella, una sola prestazione da addebitare, riprogrammazione della visita disdetta da **Da riprogrammare** |
 | `studio.test.mjs` | Accesso locale con ruoli amministratore e reception, tipo di appuntamento e poltrona da **Tabelle**, fuso e orari di apertura dello studio, prenotazione con tipo e tempo dell’assistente alle 10:00 ora di Roma, scheda colorata e ore di chiusura in griglia |

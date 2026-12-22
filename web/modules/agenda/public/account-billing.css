@@ -1,0 +1,23 @@
+/* Estratti conto dei nuclei, solleciti e crediti per nominativo. */
+.billing-tools { display: grid; gap: .75rem; min-width: 0; }
+.billing-tools [hidden] { display: none !important; }
+.billing-tools .account-form-grid { grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
+.billing-tools h3 { margin-top: 1.4rem; }
+.billing-tools label.billing-check { display: flex; align-items: center; gap: .45rem; font-weight: 500; }
+.billing-tools .billing-wide { grid-column: 1 / -1; }
+.billing-tools textarea { width: 100%; padding: .55rem .75rem; border: 1px solid var(--border); border-radius: .55rem; font: inherit; }
+.billing-tools input[type="checkbox"] { width: auto; min-height: auto; }
+.billing-tools fieldset { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin: 0; padding: .6rem .8rem; border: 1px solid var(--border); border-radius: .55rem; }
+.billing-tools .account-operation-actions { margin-top: .8rem; }
+.billing-tools td small { display: block; color: var(--muted, #55635c); }
+.billing-tools td.billing-actions { white-space: nowrap; text-align: right; }
+.billing-tools td.billing-actions button { min-height: 2rem; padding: .15rem .55rem; font-size: .85rem; }
+.billing-tools details details { margin-top: 1rem; }
+.billing-editor { width: min(56rem, calc(100% - 2rem)); }
+.billing-editor .billing-preview { max-height: 18rem; overflow: auto; margin-top: 1rem; padding: .8rem; border: 1px solid var(--border); border-radius: .55rem; }
+.billing-editor .billing-preview p { margin: .2rem 0; }
+.billing-tools .feedback:empty { display: none; }
+.billing-tools td.billing-actions button + button { margin-inline-start: .35rem; }
+.billing-tools table :is(th, td) { padding: .5rem .55rem; }
+.billing-tools thead th { text-align: start; }
+.billing-tools [data-status] { margin-top: .8rem; }

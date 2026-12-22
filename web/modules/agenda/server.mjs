@@ -13,6 +13,8 @@ import { createTaskRoutes } from '../tasks/routes.mjs';
 import { IntercomError } from '../intercom/store.mjs';
 import { createTimeclockRoutes } from '../timeclock/routes.mjs';
 import { TimeclockError } from '../timeclock/store.mjs';
+import { BillingError } from '../billing/store.mjs';
+import { createBillingRoutes } from '../billing/routes.mjs';
 import { PlannedVisitError, plannedFields } from './planned-visits.mjs';
 import { PatientNoteError } from './patient-notes.mjs';
 import { OrthoChartError } from '../clinical/ortho-chart.mjs';
@@ -156,6 +158,8 @@ const staticFiles = new Map([
   ['/procedure-tables.mjs', ['procedure-tables.mjs', 'text/javascript; charset=utf-8']],
   ['/procedure-tables.css', ['procedure-tables.css', 'text/css; charset=utf-8']],
   ['/account.mjs', ['account.mjs', 'text/javascript; charset=utf-8']],
+  ['/account-billing.mjs', ['account-billing.mjs', 'text/javascript; charset=utf-8']],
+  ['/account-billing.css', ['account-billing.css', 'text/css; charset=utf-8']],
   ['/account-operations.mjs', ['account-operations.mjs', 'text/javascript; charset=utf-8']],
   ['/account-entry-tools.mjs', ['account-entry-tools.mjs', 'text/javascript; charset=utf-8']],
   ['/account-ledger.mjs', ['account-ledger.mjs', 'text/javascript; charset=utf-8']],
@@ -810,6 +814,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
     json, parseBody, readBody, audit, rateLimits });
   const accessRoutes = createAccessRoutes({ store, auth, mode, json, parseBody });
   const taskRoutes = createTaskRoutes({ store, mode, json, parseBody });
+  const billingRoutes = createBillingRoutes({ store, json, parseBody, communications, translate });
   const timeclockRoutes = createTimeclockRoutes({ store, mode, json, parseBody });
   // Dati dell'archivio che servono a decidere un permesso (regole in auth/permissions.mjs).
   const facts = {
@@ -4090,6 +4095,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       }
 
       if (await taskRoutes({ request, response, url, user, permissions, today: studioToday(timeZone) })) return;
+      if (await billingRoutes({ request, response, url, user, permissions, today: studioToday(timeZone) })) return;
       if (await timeclockRoutes({ request, response, url, user, permissions, today: studioToday(timeZone), timeZone, translate: label => translate(language, label) })) return;
 
       // Produzione del giorno: programmata, eseguita e obiettivo per operatore (permesso Report).
@@ -4372,7 +4378,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof FinancialNoteError || error instanceof AccountToolError || error instanceof OrthoCaseError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
-        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
+        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof BillingError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);

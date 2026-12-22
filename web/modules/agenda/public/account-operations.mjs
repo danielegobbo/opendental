@@ -1,14 +1,16 @@
 import { today } from './studio-zone.mjs';
 import { t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
+import { mountBilling } from './account-billing.mjs';
 
 const statementsPath = '/api/account/statements';
 const closePath = '/api/account/daily-close';
 
-export function mountAccountOperations(container, { request, formatAmount, parseAmount, dateLabel, methodName, printBatch, canWrite }) {
+export function mountAccountOperations(container, { request, formatAmount, parseAmount, dateLabel, methodName, printBatch, printBilling, canWrite, onPatient }) {
   container.innerHTML = translateMarkup(`
+    <div id="account-billing-tools" class="billing-tools"></div>
     <details class="account-ledger" id="account-batches">
-      <summary>Estratti conto in serie</summary>
+      <summary>Estratti conto in serie per paziente</summary>
       <form class="account-form-grid">
         <label>Dal <input name="from" type="date" required></label>
         <label>Al <input name="to" type="date" required></label>
@@ -34,6 +36,8 @@ export function mountAccountOperations(container, { request, formatAmount, parse
       <p class="feedback" role="status"></p>
     </details>
   `);
+
+  mountBilling(container.querySelector('#account-billing-tools'), { request, formatAmount, parseAmount, dateLabel, printBilling, canWrite, onPatient });
 
   const statements = container.querySelector('#account-batches');
   const filter = statements.querySelector('form');

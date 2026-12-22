@@ -156,6 +156,7 @@ const resourceRules = [
   [new RegExp('^/api/tables/(?:document|prescription)-templates(?:/' + id + ')?$'), 'tables'],
   [/^\/api\/tables\/prescription-drugs(?:[.]csv|\/import\/(?:preview|apply)|\/[A-Za-z0-9-]{1,64})?$/, 'tables'],
   [/^\/api\/account\/definitions$/, 'account'],
+  [new RegExp('^/api/account/billing(?:/(?:preview|generate|send|settings|collections|prepare|billing-type|(?:dunning|statements)(?:/' + id + ')?))?$'), 'account'],
   [/^\/api\/account\/(?:statements|daily-close|repeating-charges\/post)$/, 'account'],
   [/^\/api\/tables\/(?:agenda-views|agenda-preferences|operatories|providers|message-templates|communications|api-tokens|appointment-types|appointment-fields|appointment-rules|image-settings|mount-layouts|imaging-devices|studio|studio-profile|carriers(?:\/[^/]+)?|referrers|discount-plans|patient-summary|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
   [agendaAvailabilityPath, 'tables'],

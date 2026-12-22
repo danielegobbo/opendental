@@ -248,7 +248,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
 
   const find = id => container.querySelector('#' + id);
   mountAccountOperations(find('account-operations'), {
-    request, canWrite, formatAmount, parseAmount, dateLabel, printBatch,
+    request, canWrite, formatAmount, parseAmount, dateLabel, printBatch, printBilling, onPatient,
     methodName: method => methods[method] ?? (method || t('Non indicato')),
   });
   const patientName = find('account-patient');
@@ -981,6 +981,44 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     }
   }
 
+  // Estratti dei nuclei: la finestra si apre subito, poi si riempie con gli estratti appena inviati o conservati.
+  async function printBilling(load, onError) {
+    const page = printWindow(t('Estratti conto'));
+    if (!page) return onError(new Error(t('Consenti l’apertura della finestra di stampa.')));
+    try {
+      const contents = await load();
+      if (!contents.length) return page.view.close();
+      contents.forEach((content, index) => {
+        const section = page.add('section');
+        if (index > 0) section.style.breakBefore = 'page';
+        renderBillingStatement(page, section, content);
+      });
+      page.view.print();
+    } catch (error) {
+      page.view.close();
+      onError(error);
+    }
+  }
+  function renderBillingStatement(page, section, content) {
+    page.add('h1', t('Estratto conto'), section);
+    printRecipient(page, section, { ...content.payer, role: content.members.length > 1 ? 'guarantor' : 'self' });
+    page.add('p', t('Periodo: {0}', dateLabel(content.from) + ' – ' + dateLabel(content.to)), section);
+    if (content.messageBold) page.add('p', content.messageBold, section).style.fontWeight = '700';
+    for (const { patient, statement } of content.members) {
+      page.add('h2', patient.firstName + ' ' + patient.lastName, section).style.fontSize = '1.1rem';
+      statementTable(page, section, statement);
+    }
+    const totals = [[t('Saldo totale'), content.closingCents], ...content.insuranceCents ? [[t('Stima dell’assicurazione'), content.insuranceCents], [t('Importo dovuto'), content.dueCents]] : []];
+    page.add('p', totals.map(([label, cents]) => label + ': ' + formatAmount(cents)).join(' · '), section).style.fontWeight = '700';
+    const { aging } = content;
+    if (content.closingCents > 0) {
+      page.add('p', t('Anzianità: 0–30 giorni {0} · 31–60 giorni {1} · 61–90 giorni {2} · oltre 90 giorni {3}', formatAmount(aging.days0to30),
+        formatAmount(aging.days31to60), formatAmount(aging.days61to90), formatAmount(aging.days90plus)), section);
+    }
+    for (const text of [content.message, content.note]) if (text) page.add('p', text, section).style.whiteSpace = 'pre-line';
+    page.add('p', t('Documento dimostrativo con dati fittizi, senza valore fiscale.'), section);
+  }
+
   householdForm.addEventListener('submit', async event => {
     event.preventDefault();
     const patient = selectedPatient;
@@ -1142,6 +1180,11 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     printRecipient(page, section, statement.recipient);
     page.add('p', t('Paziente: {0}', name), section);
     page.add('p', t('Periodo: {0}', range), section);
+    statementTable(page, section, statement);
+    page.add('p', t('Documento dimostrativo con dati fittizi, senza valore fiscale.'), section);
+  }
+
+  function statementTable(page, section, statement) {
     const table = page.add('table', undefined, section);
     table.style.borderCollapse = 'collapse';
     table.style.width = '100%';
@@ -1163,7 +1206,6 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     }
     page.add('p', t('Addebiti {0} · Accrediti {1} · Saldo finale {2}', formatAmount(statement.chargesCents),
       formatAmount(statement.creditsCents), formatAmount(statement.closingCents)), section);
-    page.add('p', t('Documento dimostrativo con dati fittizi, senza valore fiscale.'), section);
   }
 
   function showChargeFeedback(message = '', error = false) {
