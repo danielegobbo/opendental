@@ -6,7 +6,7 @@ const pattern = new RegExp(`^/api/(?:tasks(?:/(?:(options)|(lists)(?:/(${uuid})(
 const maxFileBody = 14 * 1024 * 1024 + 4096;
 
 // Attività, elenchi, messaggi interni e avvisi. Permesso, origine e audit sono già controllati dal server.
-export function createTaskRoutes({ store, mode, json, parseBody }) {
+export function createTaskRoutes({ store, mode, json, parseBody, backups }) {
   const fail = (status, message) => { throw new TaskError(status, message); };
 
   // Persone a cui assegnare un'attività o scrivere: account attivi con il permesso, più chi è collegato.
@@ -41,6 +41,7 @@ export function createTaskRoutes({ store, mode, json, parseBody }) {
         ...(permissions.includes('timeclock:use') && { clock: store.timeclock.status(me.sub).state }),
         ...(permissions.includes('intercom:read') && { messages: store.intercom.waiting(me.sub, (param('stations') ?? '').split(',').filter(Boolean).slice(0, 60)),
           lastConfirmation: store.intercom.lastConfirmation(me.sub) }),
+        ...(backups && permissions.includes('backup:create') && { backupOverdue: await backups.overdue() }),
       });
       return true;
     }

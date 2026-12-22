@@ -71,6 +71,8 @@ import { attachSavedViews } from './saved-views.mjs';
 import { attachCommunicationSettings } from '../communications/settings.mjs';
 import { attachOutbox } from '../communications/outbox.mjs';
 import { attachPatientMessages } from '../communications/messages.mjs';
+import { attachMailbox } from '../communications/mailbox.mjs';
+import { attachBackupRuns } from '../maintenance/copies.mjs';
 import { attachOnlineBooking } from '../communications/booking.mjs';
 import { attachAsapOffers } from '../communications/asap-offers.mjs';
 import { attachStudio, weekdayIndex } from '../studio/store.mjs';
@@ -723,6 +725,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     },
     revokeConsent: (patientId, channel) => patientRegistry.revokeConsentWithin(patientId, channel, { name: 'Messaggio del paziente (STOP)' }),
   });
+  const mailbox = attachMailbox(db, write, { studio, documents });
+  const backupRuns = attachBackupRuns(db, write);
   const onlineBooking = attachOnlineBooking(db, write, { book: candidate => saveWithin(candidate) });
   const asapOffers = attachAsapOffers(db, write, {
     findWaitlistMatches, saveWithin, getAppointment: id => { const row = byId.get(id); return row ? publicRecord(row) : null; },
@@ -773,6 +777,6 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     }),
     confirmations, appointmentHistory, documents, documentForms, documentMoves, captures, acquisitions, imagingDevices, documentPreferences, recalls, insurance, appointmentInsurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
-    waitlist, reminders, arrivals, checkin, savedViews, communicationSettings, outbox, messages, onlineBooking, asapOffers, findOpenings, findWaitlistMatches,
+    waitlist, reminders, arrivals, checkin, savedViews, communicationSettings, outbox, messages, mailbox, backupRuns, onlineBooking, asapOffers, findOpenings, findWaitlistMatches,
     chartViews, timeline, toothChart, careNotes, examSheets, list, agendaList, listByPatient, planned, recallBooking, recallGrid, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="./communications.css">
   <link rel="stylesheet" href="./timeclock.css">
   <link rel="stylesheet" href="./inventory.css">
+  <link rel="stylesheet" href="./mail.css">
   <script type="module" src="./agenda.mjs"></script>
 </head>
 <body>
@@ -48,6 +49,7 @@
       <button id="account-module" type="button" aria-pressed="false" aria-controls="account-section">Contabilità</button>
       <button id="documents-module" type="button" aria-pressed="false" aria-controls="documents-section">Documenti e immagini</button>
       <button id="recalls-module" type="button" aria-pressed="false" aria-controls="recalls-section">Richiami e comunicazioni</button>
+      <button id="messages-module" type="button" aria-pressed="false" aria-controls="messages-section">Posta</button>
       <button id="insurance-module" type="button" aria-pressed="false" aria-controls="insurance-section">Assicurazioni</button>
       <button id="reports-module" type="button" aria-pressed="false" aria-controls="reports-section">Report operativi</button>
       <button id="inventory-module" type="button" aria-pressed="false" aria-controls="inventory-section">Magazzino</button>
@@ -334,6 +336,7 @@
     <section id="recalls-section" hidden aria-label="Richiami e comunicazioni"></section>
     <section id="insurance-section" hidden aria-label="Assicurazioni"></section>
     <section id="reports-section" hidden aria-label="Report operativi"></section>
+    <section id="messages-section" class="schedule" hidden aria-labelledby="mail-title"></section>
     <section id="inventory-section" class="schedule" hidden aria-labelledby="inventory-title"></section>
     <section id="exchange-section" hidden aria-label="Scambio dati"></section>
     <section id="tables-section" class="schedule" hidden aria-labelledby="tables-title"></section>

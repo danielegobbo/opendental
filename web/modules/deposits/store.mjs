@@ -101,6 +101,12 @@ export function attachDeposits(db, write) {
   const emails = db.prepare('SELECT address, sent_at AS sentAt, actor FROM deposit_slip_emails WHERE deposit_id = ? ORDER BY sent_at DESC');
   const insertEmail = db.prepare('INSERT INTO deposit_slip_emails VALUES (?, ?, ?, ?)');
 
+  // Data di blocco contabile: le distinte del periodo chiuso non si aggiungono, non cambiano e non si eliminano.
+  function requireOpen(date) {
+    const locked = clock.lockDate();
+    if (locked && date <= locked) fail(409, `Il periodo contabile è chiuso fino al ${locked}: la distinta non si può registrare o modificare.`);
+  }
+
   const presentItem = ({ createdAt: _createdAt, reversed, ...item }) => ({ ...item, ...(reversed === 1 && { reversed: true }) });
   function get(id) {
     const slip = byId.get(id) ?? fail(404, 'Distinta di versamento non trovata.');
@@ -156,6 +162,7 @@ export function attachDeposits(db, write) {
     },
     create(body, actor) {
       const { date, bankAccount, batch, note } = details(body);
+      requireOpen(date);
       return write(() => {
         const id = randomUUID();
         insertSlip.run(id, nextNumber.get().number, date, bankAccount, batch, note, new Date().toISOString(), actor);
@@ -167,6 +174,8 @@ export function attachDeposits(db, write) {
       return write(() => {
         const current = requireCurrent(id, body?.version);
         const { date, bankAccount, batch, note } = details(body, current);
+        requireOpen(current.date);
+        requireOpen(date);
         updateSlip.run(date, bankAccount, batch, note, id, body.version);
         if (body.items !== undefined) setItems(id, body.items);
         return get(id);
@@ -176,6 +185,7 @@ export function attachDeposits(db, write) {
     remove(id, version) {
       return write(() => {
         const current = requireCurrent(id, version);
+        requireOpen(current.date);
         deleteSlip.run(id);
         return { ...current };
       });

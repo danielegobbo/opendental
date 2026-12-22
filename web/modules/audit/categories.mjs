@@ -36,6 +36,7 @@ const entries = [
   ['programs', 'Programmi esterni', 'Avvio dei collegamenti a programmi di terzi con i dati del paziente.', ['programs:*']],
   ['setup-view', 'Consultazione tabelle', 'Lettura delle Tabelle di configurazione e delle definizioni.', ['tables:read', 'definitions:read']],
   ['setup-edit', 'Modifica tabelle', 'Modifica di listini, definizioni, operatori, modelli, farmaci e impostazioni dello studio.', ['tables:*', 'definitions:*']],
+  ['backup', 'Copie di sicurezza', 'Creazione, controllo, scaricamento, eliminazione e ripristino delle copie dell’archivio.', ['backup:*']],
   ['security-view', 'Consultazione audit', 'Lettura, riepilogo, verifica ed esportazione del registro degli accessi.', ['audit:*']],
   ['other', 'Altre operazioni', 'Richieste a percorsi sconosciuti e operazioni senza una categoria propria.', []],
 ];

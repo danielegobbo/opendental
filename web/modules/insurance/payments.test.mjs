@@ -163,3 +163,14 @@ test('serves carrier payments and claim batches with their own permissions', asy
   assert.equal(outcome.data.failed.length, 1);
   assert.equal((await call('/api/reports?type=unclaimed-procedures&from=' + ago(9) + '&to=' + today)).status, 200);
 });
+
+test('keeps the carrier payments of a locked accounting period unchanged', t => {
+  const { store, insurance } = start(t);
+  const values = { carrierName: 'Fondo Demo', amountCents: 10_000, receivedOn: ago(5) };
+  const payment = insurance.payments.create(values, 'Prova');
+  store.studio.settings.save({ ...store.studio.settings.get(), lockDate: ago(5) }, { today });
+  assert.throws(() => insurance.payments.create(values, 'Prova'), { status: 409 });
+  assert.throws(() => insurance.payments.update(payment.id, { note: 'Altra', version: payment.version }), { status: 409 });
+  assert.throws(() => insurance.payments.remove(payment.id, payment.version), { status: 409 });
+  assert.equal(insurance.payments.create({ ...values, receivedOn: ago(4) }, 'Prova').receivedOn, ago(4));
+});

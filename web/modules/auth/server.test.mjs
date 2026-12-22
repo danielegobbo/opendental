@@ -268,7 +268,8 @@ test('queues an authorized SMS, retries through a fake gateway and accepts patie
   const newToken = sent.at(-1).key;
   assert.notEqual(newToken, intermediateToken);
   assert.equal((await request('/confirm-appointment', { method: 'POST', body: { token: newToken } })).status, 200);
-  const day = new Date((now + 150) * 60_000).toISOString().slice(0, 10);
+  // Giorno dello studio, non UTC: in tarda serata sono diversi.
+  const day = localDate(now + 150, 'Europe/Rome');
   const dashboard = await request('/api/agenda/confirmations?from=' + day + '&to=' + day + '&sms=confirmed', { role: 'reception' });
   assert.equal(dashboard.data.appointments[0].id, appointment.id);
 });
