@@ -160,7 +160,8 @@ test('negotiates presentation contexts, answers C-ECHO and releases the associat
   const scu = device(await listener(context));
   const accepted = await scu.open({ contexts: [
     { id: 1, abstract: verificationClass, transfer: [implicit] }, { id: 3, abstract: intraoral, transfer: ['1.2.840.10008.1.2.4.50', implicit, explicit] },
-    { id: 5, abstract: intraoral, transfer: ['1.2.840.10008.1.2.4.50'] }, { id: 7, abstract: '1.2.840.10008.5.1.4.1.1.2', transfer: [implicit] },
+    { id: 5, abstract: intraoral, transfer: ['1.2.840.10008.1.2.4.90'] }, { id: 7, abstract: '1.2.840.10008.5.1.4.1.1.2', transfer: [implicit] },
+    { id: 9, abstract: intraoral, transfer: ['1.2.840.10008.1.2.4.70'] },
   ] });
   assert.equal(accepted.type, 2);
   assert.equal(accepted.body.toString('latin1', 4, 36), 'OPENDENTALWEB   SENSORE         ');
@@ -170,7 +171,7 @@ test('negotiates presentation contexts, answers C-ECHO and releases the associat
     if (accepted.body[offset] === 0x21) results.push([accepted.body[offset + 4], accepted.body[offset + 6], accepted.body.toString('latin1', offset + 12, end)]);
     offset = end;
   }
-  assert.deepEqual(results, [[1, 0, implicit], [3, 0, explicit], [5, 4, implicit], [7, 3, implicit]]);
+  assert.deepEqual(results, [[1, 0, implicit], [3, 0, explicit], [5, 4, implicit], [7, 3, implicit], [9, 0, '1.2.840.10008.1.2.4.70']]);
   scu.command(1, [[2, verificationClass], [0x100, 0x30], [0x110, 9], [0x800, 0x101]]);
   const echo = await scu.response();
   assert.deepEqual([echo.context, echo.field, echo.status, echo.sopClass], [1, 0x8030, 0, verificationClass]);

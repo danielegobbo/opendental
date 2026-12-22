@@ -4,6 +4,7 @@ import { mountCamera, mountCaptureQueue } from './captures.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
 import { zonedFormat } from './studio-zone.mjs';
+import { createViewport, flipView, neutralView, sameView, turnView, viewBounds, viewedImage } from './image-view.mjs';
 
 const maxBytes = 5 * 1024 * 1024;
 const maxBatchBytes = 2 * maxBytes;
@@ -70,7 +71,7 @@ function feedback(node, message = '', error = false) {
   node.hidden = !message;
 }
 
-export function mountDocuments({ request, container, canEdit, canLink }) {
+export function mountDocuments({ request, container, canEdit, canLink, onImagesChange }) {
   container.classList.add('documents-panel');
   container.setAttribute('aria-labelledby', 'documents-title');
   container.innerHTML = translateMarkup(`
@@ -185,15 +186,37 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
       <h2 id="documents-preview-title">Anteprima</h2>
       <p class="muted" id="documents-preview-name"></p>
       <div class="documents-viewer-tools" role="group" aria-label="Strumenti immagine">
+        <button type="button" data-tool="zoom-out" aria-label="Riduci">−</button>
+        <label>Zoom <input type="range" data-tool="zoom" min="25" max="800" step="5" value="100"></label>
+        <output data-zoom-value>100%</output>
+        <button type="button" data-tool="zoom-in" aria-label="Ingrandisci">+</button>
+        <button type="button" data-tool="fit">Adatta alla finestra</button>
         <button type="button" data-tool="rotate-left" aria-label="Ruota a sinistra">⟲</button>
         <button type="button" data-tool="rotate-right" aria-label="Ruota a destra">⟳</button>
-        <button type="button" data-tool="zoom-out" aria-label="Riduci">−</button>
-        <button type="button" data-tool="zoom-in" aria-label="Ingrandisci">+</button>
+        <button type="button" data-tool="rotate-half" aria-label="Ruota di 180 gradi">180°</button>
+        <button type="button" data-tool="flip">Ribalta</button>
+        <button type="button" data-tool="crop" data-single aria-pressed="false">Ritaglia</button>
+        <button type="button" data-tool="uncrop" data-single>Togli ritaglio</button>
         <label>Luminosità <input type="range" data-tool="brightness" min="50" max="200" value="100"></label>
         <label>Contrasto <input type="range" data-tool="contrast" min="50" max="200" value="100"></label>
         <label class="documents-check"><input type="checkbox" data-tool="invert"> Negativo</label>
-        <button type="button" data-tool="reset">Ripristina vista</button>
+        <button type="button" data-tool="reset">Torna all’originale</button>
+        <button type="button" data-tool="save" data-single class="primary" disabled>Salva regolazioni</button>
       </div>
+      <details id="documents-size" data-single>
+        <summary>Dimensione e rotazione</summary>
+        <p class="muted" id="documents-size-original"></p>
+        <form id="documents-size-form" class="documents-controls">
+          <label>Gradi di rotazione <input name="rotation" type="number" min="0" max="359" required></label>
+          <label class="documents-check"><input name="flipped" type="checkbox"> Ribaltata in orizzontale</label>
+          <label>Ritaglio da sinistra (pixel) <input name="x" type="number" min="0" required></label>
+          <label>Ritaglio dall’alto (pixel) <input name="y" type="number" min="0" required></label>
+          <label>Larghezza (pixel) <input name="width" type="number" min="1" required></label>
+          <label>Altezza (pixel) <input name="height" type="number" min="1" required></label>
+          <button type="submit">Applica</button>
+        </form>
+      </details>
+      <p id="documents-view-state" class="feedback" role="status" hidden></p>
       <div id="documents-preview-content" class="documents-preview-content"></div>
       <section id="documents-annotations" aria-labelledby="documents-annotations-title" hidden>
         <h3 id="documents-annotations-title">Annotazioni immagine</h3>
@@ -207,7 +230,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
         </div>
         <p id="documents-annotation-hint" class="muted" hidden>Seleziona un punto sull’immagine. Per una linea seleziona due punti. Puoi usare le frecce e Invio sull’immagine.</p>
         <p id="documents-annotation-state" class="feedback" role="status" hidden></p>
-        <button type="button" id="documents-annotations-reload" hidden>Ricarica annotazioni</button>
+        <button type="button" id="documents-annotations-reload" hidden>Ricarica immagine</button>
         <ol id="documents-annotation-list"></ol>
       </section>
       <div class="dialog-actions">
@@ -251,6 +274,8 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   const dialog = $('#documents-preview');
   const previewName = $('#documents-preview-name');
   const previewContent = $('#documents-preview-content');
+  const viewState = $('#documents-view-state');
+  const sizeForm = $('#documents-size-form');
   const closePreview = $('#documents-preview-close');
   const filters = $('#documents-filters');
   const editForm = editor.querySelector('form');
@@ -301,7 +326,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   const letterTemplate = $('#documents-letter-template');
   const signature = $('#documents-signature');
   const signatureClear = $('#documents-signature-clear');
-  let view = { rotation: 0, zoom: 1, brightness: 100, contrast: 100, invert: false };
+  let viewports = [];
   let signed = false;
   let preparedConsent = null;
   let preparedLetter = null;
@@ -339,7 +364,10 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
       const { x, y, endX, endY, kind, text } = annotation;
       if (kind === 'line') context.overlay.append(svgElement('line', { x1: x * 1000, y1: y * 1000, x2: endX * 1000, y2: endY * 1000 }));
       context.overlay.append(svgElement('circle', { cx: x * 1000, cy: y * 1000, r: 12 }));
-      const number = svgElement('text', { x: Math.min(966, x * 1000 + 14), y: Math.max(32, y * 1000 - 14) });
+      // In un'immagine ribaltata il numero resta leggibile, dal lato opposto del punto.
+      const { flipped } = context.viewport.view;
+      const [left, top] = [flipped ? Math.max(34, x * 1000 - 14) : Math.min(966, x * 1000 + 14), Math.max(32, y * 1000 - 14)];
+      const number = svgElement('text', { x: 0, y: 0, transform: `translate(${left} ${top})` + (flipped ? ' scale(-1 1)' : '') });
       number.textContent = String(index + 1);
       context.overlay.append(number);
       const item = element('li', text ?? t(annotationLabels[kind]));
@@ -401,14 +429,47 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     try {
       const data = await request(context.url);
       if (annotationView !== context || !dialog.open) return;
-      Object.assign(context, { version: data.version, entries: data.annotations, conflict: false, dirty: false, firstPoint: null });
-      context.attachment.version = data.version;
+      const touched = context.version === null && viewDirty(context);
+      Object.assign(context, { version: data.version, entries: data.annotations, conflict: false, dirty: false, firstPoint: null, saved: data.view });
+      Object.assign(context.attachment, { version: data.version, view: data.view });
+      // Alla prima lettura restano le regolazioni già toccate; una ricarica le sostituisce.
+      if (!touched) context.viewport.view = data.view;
       feedback(annotationState);
     } catch (error) {
       if (annotationView === context && dialog.open) feedback(annotationState, error.message, true);
     } finally {
       context.busy = false;
-      if (annotationView === context && dialog.open) renderAnnotations(context);
+      if (annotationView === context && dialog.open) {
+        renderAnnotations(context);
+        showTools();
+      }
+    }
+  }
+
+  async function saveView() {
+    const context = annotationView;
+    if (!context || !canEdit || context.busy || context.version === null) return;
+    const chosen = context.viewport.view;
+    context.busy = true;
+    renderAnnotations(context);
+    showTools();
+    try {
+      const { version, view } = await request(context.url, { method: 'PATCH', body: { version: context.version, view: chosen } });
+      Object.assign(context, { version, saved: view });
+      Object.assign(context.attachment, { version, view });
+      refreshMountImage(context.attachment.id, view);
+      onImagesChange?.();
+      if (annotationView === context && dialog.open) feedback(viewState, t('Regolazioni salvate.'));
+    } catch (error) {
+      if (annotationView !== context || !dialog.open) return;
+      context.conflict = error.status === 409;
+      feedback(viewState, error.message, true);
+    } finally {
+      context.busy = false;
+      if (annotationView === context && dialog.open) {
+        renderAnnotations(context);
+        showTools();
+      }
     }
   }
 
@@ -418,7 +479,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     context.busy = true;
     renderAnnotations(context);
     try {
-      const { version, annotations } = await request(context.url, {
+      const { version, annotations } = await request(context.annotationsUrl, {
         method: 'PATCH', body: { version: context.version, annotations: context.entries },
       });
       if (annotationView !== context || !dialog.open) return;
@@ -439,12 +500,13 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     previewName.textContent = attachment.name;
     const image = element('img');
     image.alt = t('Anteprima di ') + attachment.name;
-    const stage = element('div', undefined, 'documents-image-stage');
-    stage.hidden = true;
     const overlay = svgElement('svg', { viewBox: '0 0 1000 1000', preserveAspectRatio: 'none',
       class: 'documents-image-overlay', role: 'button', 'aria-label': t('Posiziona annotazione'), tabindex: '-1' });
-    stage.append(image, overlay);
-    const context = { attachment, url: url + '?include=annotations', overlay, version: null, entries: [],
+    const saved = attachment.view ?? neutralView;
+    const viewport = createViewport({ image, layers: [overlay], label: t('Immagine: rotella o + e − per lo zoom, trascina o usa le frecce per spostarti'), view: saved,
+      onChange: () => { if (annotationView === context) changed(context); } });
+    viewport.host.hidden = true;
+    const context = { attachment, url: url + '?include=view', annotationsUrl: url + '?include=annotations', overlay, viewport, saved, drawnFlipped: saved.flipped, version: null, entries: [],
       busy: false, conflict: false, dirty: false, ready: false, firstPoint: null, keyboardPoint: { x: .5, y: .5 } };
     annotationView = context;
     annotationKind.value = '';
@@ -454,10 +516,13 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     const status = element('p', t('Caricamento anteprima…'), 'muted');
     status.setAttribute('role', 'status');
     image.addEventListener('load', () => {
-      stage.hidden = false;
+      viewport.host.hidden = false;
       status.hidden = true;
       context.ready = true;
-      if (annotationView === context) renderAnnotations(context);
+      if (annotationView === context) {
+        renderAnnotations(context);
+        showTools();
+      }
     }, { once: true });
     image.addEventListener('error', () => {
       status.textContent = t('Anteprima non disponibile.');
@@ -481,8 +546,8 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
         renderAnnotations(context);
       }
     });
-    previewContent.replaceChildren(status, stage);
-    resetView();
+    previewContent.replaceChildren(status, viewport.host);
+    openViewer([viewport]);
     image.src = url + '?preview=1';
     dialog.showModal();
     loadAnnotations(context);
@@ -502,35 +567,90 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     annotationsPanel.hidden = true;
     previewName.textContent = chosen.map(item => item.name).join(' ↔ ');
     const grid = element('div', undefined, 'documents-compare-grid');
+    const shown = [];
     for (const item of chosen) {
       const figure = element('figure');
       const image = element('img');
       image.alt = t('Anteprima di ') + item.name;
+      const viewport = createViewport({ image, label: t('Anteprima di ') + item.name, view: item.view, onChange: () => { if (viewports.length > 1) showTools(); } });
+      shown.push(viewport);
       image.src = endpoint() + '/' + encodeURIComponent(item.id) + '?preview=1';
-      figure.append(image, element('figcaption', item.name + ' · ' + dates.format(new Date(item.createdAt))));
+      figure.append(viewport.host, element('figcaption', item.name + ' · ' + dates.format(new Date(item.createdAt))));
       grid.append(figure);
     }
     previewContent.replaceChildren(grid);
-    resetView();
+    openViewer(shown);
     dialog.showModal();
   });
 
-  function applyView() {
-    // Gli strumenti agiscono su tutte le immagini mostrate, anche nel confronto affiancato.
-    for (const image of previewContent.querySelectorAll('img')) {
-      const surface = image.closest('.documents-image-stage') ?? image;
-      surface.style.transform = `rotate(${view.rotation}deg) scale(${view.zoom})`;
-      image.style.filter = `brightness(${view.brightness}%) contrast(${view.contrast}%)` + (view.invert ? ' invert(1)' : '');
-    }
+  // Gli strumenti agiscono su tutte le immagini mostrate, anche nel confronto affiancato; si salva solo l'immagine singola.
+  function openViewer(shown) {
+    viewports = shown;
+    for (const node of dialog.querySelectorAll('[data-single]')) node.hidden = shown.length !== 1;
+    $('#documents-size').open = false;
+    feedback(viewState);
+    showTools();
   }
 
-  function resetView() {
-    view = { rotation: 0, zoom: 1, brightness: 100, contrast: 100, invert: false };
-    viewerTools.querySelector('[data-tool="brightness"]').value = 100;
-    viewerTools.querySelector('[data-tool="contrast"]').value = 100;
-    viewerTools.querySelector('[data-tool="invert"]').checked = false;
-    applyView();
+  const viewDirty = context => Boolean(context) && !sameView(context.viewport.view, context.saved);
+
+  function changed(context) {
+    // I numeri delle annotazioni si ridisegnano solo se cambia il verso dell'immagine.
+    const { flipped } = context.viewport.view;
+    if (flipped !== context.drawnFlipped) {
+      context.drawnFlipped = flipped;
+      renderAnnotations(context);
+    }
+    showTools();
   }
+
+  function showTools() {
+    const [first] = viewports;
+    if (!first) return;
+    const tool = name => viewerTools.querySelector('[data-tool="' + name + '"]');
+    const { view, zoom } = first;
+    const percent = Math.round(zoom * 100);
+    tool('zoom').value = percent;
+    viewerTools.querySelector('[data-zoom-value]').textContent = percent + '%';
+    tool('brightness').value = view.brightness;
+    tool('contrast').value = view.contrast;
+    tool('invert').checked = view.invert;
+    tool('crop').setAttribute('aria-pressed', String(first.cropping));
+    tool('uncrop').disabled = !view.crop;
+    tool('save').hidden = viewports.length !== 1 || !canEdit;
+    tool('save').disabled = !annotationView?.ready || annotationView.busy || annotationView.conflict || annotationView.version === null || !viewDirty(annotationView);
+    const { naturalWidth, naturalHeight } = first.host.querySelector('img');
+    if (viewports.length > 1 || !naturalWidth) return;
+    const bounds = viewBounds(view, naturalWidth, naturalHeight);
+    $('#documents-size-original').textContent = t('Immagine originale: {0} × {1} pixel', naturalWidth, naturalHeight);
+    const fields = sizeForm.elements;
+    fields.rotation.value = view.rotation;
+    fields.flipped.checked = view.flipped;
+    for (const name of ['x', 'y', 'width', 'height']) fields[name].value = Math.round(bounds[name]);
+  }
+
+  sizeForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const [viewport] = viewports;
+    const { naturalWidth, naturalHeight } = viewport.host.querySelector('img');
+    const fields = sizeForm.elements;
+    const next = { ...viewport.view, rotation: fields.rotation.valueAsNumber, flipped: fields.flipped.checked };
+    const [x, y, width, height] = ['x', 'y', 'width', 'height'].map(name => fields[name].valueAsNumber);
+    const before = viewBounds(viewport.view, naturalWidth, naturalHeight);
+    const cropChanged = ['x', 'y', 'width', 'height'].some(name => fields[name].valueAsNumber !== Math.round(before[name]));
+    // Il ritaglio dipende dall'inquadratura: con un'altra rotazione va scelto di nuovo.
+    if (next.rotation !== viewport.view.rotation || next.flipped !== viewport.view.flipped) {
+      if (next.crop || cropChanged) return feedback(viewState, t('Togli il ritaglio prima di cambiare rotazione o verso, poi ritaglia di nuovo.'), true);
+    } else if (cropChanged) {
+      const { box } = before;
+      if (x + width > Math.round(box.width) || y + height > Math.round(box.height)) return feedback(viewState, t('Il ritaglio deve restare dentro l’immagine.'), true);
+      const full = !x && !y && width === Math.round(box.width) && height === Math.round(box.height);
+      next.crop = full ? null : { x: x / box.width, y: y / box.height, width: Math.min(width / box.width, 1 - x / box.width),
+        height: Math.min(height / box.height, 1 - y / box.height) };
+    }
+    feedback(viewState);
+    viewport.view = next;
+  });
 
   function paint() {
     const filter = name => filters.querySelector('[name="' + name + '"]').value;
@@ -830,6 +950,13 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   const mountFeedback = $('#documents-mount-feedback');
   const mountView = $('#documents-mount-view');
   let mountImages = [];
+  let drawSlots = null;
+  function refreshMountImage(id, view) {
+    const image = mountImages.find(item => item.id === id);
+    if (!image) return;
+    image.view = view;
+    drawSlots?.();
+  }
   let mountState = { mounts: [], layouts: [] };
   let openMount = null;
   function renderMountList() {
@@ -853,6 +980,8 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
     mountView.hidden = !mount;
     if (!mount) return;
     const slots = [...mount.slots];
+    const refreshers = [];
+    drawSlots = () => refreshers.forEach(refresh => refresh());
     const grid = element('div', undefined, 'documents-mount-grid');
     let index = 0;
     for (const row of mount.rows) {
@@ -860,24 +989,23 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
       for (const label of row) {
         const position = index++;
         const cell = element('figure', undefined, 'documents-mount-cell');
-        const picture = element('img');
-        picture.alt = t('Casella {0}', t(label));
+        const picture = element('div', undefined, 'documents-mount-picture');
         const caption = element('figcaption', t(label));
         const refresh = () => {
-          // La casella vuota mantiene lo spazio dell'immagine, così le righe restano allineate.
-          picture.style.visibility = slots[position] ? 'visible' : 'hidden';
-          if (slots[position]) picture.src = endpoint() + '/' + encodeURIComponent(slots[position]) + '?preview=1';
-          else picture.removeAttribute('src');
+          const id = slots[position];
+          picture.replaceChildren(...(id ? [viewedImage(endpoint() + '/' + encodeURIComponent(id) + '?preview=1', t('Casella {0}', t(label)),
+            mountImages.find(image => image.id === id)?.view)] : []));
         };
         cell.append(picture, caption);
         if (canEdit) {
           const choose = element('select');
           choose.setAttribute('aria-label', t('Immagine della casella {0}', t(label)));
-          choose.append(new Option(t('Vuota'), ''), ...mountImages.map(image => new Option(image.name, image.id)));
+          choose.append(new Option(t('Vuota'), ''), ...mountImages.filter(image => !image.archivedAt).map(image => new Option(image.name, image.id)));
           choose.value = slots[position] ?? '';
           choose.addEventListener('change', () => { slots[position] = choose.value || null; refresh(); });
           cell.append(choose);
         }
+        refreshers.push(refresh);
         refresh();
         line.append(cell);
       }
@@ -897,7 +1025,7 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   async function mountCall({ suffix = '', method, body } = {}, message = '', reopen = null) {
     try {
       const [{ documents }, state] = await Promise.all([
-        request(endpoint()),
+        request(endpoint() + '?include=edit&archived=1'),
         request(endpoint() + '/mounts' + suffix, method ? { method, body } : undefined),
       ]);
       mountImages = documents.filter(item => item.category === 'image');
@@ -921,19 +1049,22 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   });
 
   retry.addEventListener('click', () => select(selected, { force: true }));
-  const mayDiscardAnnotations = () => !annotationView?.dirty || window.confirm(t('Scartare le modifiche alle annotazioni?'));
+  const mayDiscardAnnotations = () => (!annotationView?.dirty && !viewDirty(annotationView)) || window.confirm(t('Scartare le modifiche non salvate dell’immagine?'));
   closePreview.addEventListener('click', () => { if (mayDiscardAnnotations()) dialog.close(); });
   dialog.addEventListener('cancel', event => { if (!mayDiscardAnnotations()) event.preventDefault(); });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
     annotationView = null;
+    viewports = [];
     annotationsPanel.hidden = true;
     previewContent.replaceChildren();
     previewName.textContent = '';
   });
   annotationSave.addEventListener('click', saveAnnotations);
   annotationReload.addEventListener('click', () => {
-    if (annotationView && mayDiscardAnnotations()) loadAnnotations(annotationView);
+    if (!annotationView || !mayDiscardAnnotations()) return;
+    feedback(viewState);
+    loadAnnotations(annotationView);
   });
   annotationKind.addEventListener('change', () => {
     if (!annotationView) return;
@@ -1001,18 +1132,28 @@ export function mountDocuments({ request, container, canEdit, canLink }) {
   viewerTools.addEventListener('click', event => {
     const tool = event.target.closest('button')?.dataset.tool;
     if (!tool) return;
-    if (tool === 'reset') return resetView();
-    if (tool === 'rotate-left') view.rotation = (view.rotation + 270) % 360;
-    if (tool === 'rotate-right') view.rotation = (view.rotation + 90) % 360;
-    if (tool === 'zoom-in') view.zoom = Math.min(4, view.zoom * 1.25);
-    if (tool === 'zoom-out') view.zoom = Math.max(0.25, view.zoom / 1.25);
-    applyView();
+    if (tool === 'save') return saveView();
+    feedback(viewState);
+    const { zoom } = viewports[0];
+    const change = {
+      reset: () => neutralView, flip: flipView, uncrop: view => ({ ...view, crop: null }),
+      'rotate-left': view => turnView(view, 3), 'rotate-right': view => turnView(view, 1), 'rotate-half': view => turnView(view, 2),
+    }[tool];
+    for (const viewport of viewports) {
+      if (change) viewport.view = change(viewport.view);
+      else if (tool === 'fit') viewport.fit();
+      else if (tool === 'zoom-in' || tool === 'zoom-out') viewport.setZoom(zoom * (tool === 'zoom-in' ? 1.25 : 0.8));
+      else if (tool === 'crop') viewport.setCropping(!viewport.cropping);
+    }
+    if (tool === 'crop' && viewports[0].cropping) feedback(viewState, t('Trascina sull’immagine per scegliere la parte da tenere. Esc per annullare.'));
+    showTools();
   });
   viewerTools.addEventListener('input', event => {
     const tool = event.target.dataset.tool;
-    if (tool === 'brightness' || tool === 'contrast') view[tool] = Number(event.target.value);
-    if (tool === 'invert') view.invert = event.target.checked;
-    applyView();
+    for (const viewport of viewports) {
+      if (tool === 'zoom') viewport.setZoom(event.target.valueAsNumber / 100);
+      else viewport.view = { ...viewport.view, [tool]: tool === 'invert' ? event.target.checked : event.target.valueAsNumber };
+    }
   });
 
   const pen = signature.getContext('2d');

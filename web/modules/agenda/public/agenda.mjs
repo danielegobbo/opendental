@@ -1586,7 +1586,8 @@ const modules = {
     mount: options => mountAccount({ ...options, canWrite: allowed.has('account:write') }) },
   documents: {
     button: document.querySelector('#documents-module'), section: document.querySelector('#documents-section'),
-    mount: options => mountDocuments({ ...options, canEdit: allowed.has('documents:write'), canLink: allowed.has('agenda:read') }),
+    mount: options => mountDocuments({ ...options, canEdit: allowed.has('documents:write'), canLink: allowed.has('agenda:read'),
+      onImagesChange: () => modules.clinical.panel?.refreshSummary() }),
   },
   recalls: {
     button: document.querySelector('#recalls-module'), section: document.querySelector('#recalls-section'),

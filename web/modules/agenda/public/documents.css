@@ -122,8 +122,19 @@ dialog.documents-preview { width: min(52rem, calc(100% - 1.5rem)); }
 .documents-viewer-tools { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin: .5rem 0; font-size: .85rem; }
 .documents-viewer-tools label { display: flex; align-items: center; gap: .3rem; }
 .documents-preview-content { overflow: auto; }
-.documents-preview-content img { transition: transform .15s ease, filter .15s ease; transform-origin: center; }
-.documents-image-stage { position: relative; width: max-content; max-width: 100%; min-width: 0; transition: transform .15s ease; }
+
+/* Riquadro dell'immagine: la cornice è la parte ritagliata, il piano è l'immagine intera ruotata al suo interno. */
+.image-viewport { position: relative; width: 100%; height: min(60vh, 34rem); overflow: hidden; background: #101412; border-radius: .4rem; touch-action: none; }
+.image-viewport[hidden] { display: none; }
+.image-viewport.can-pan { cursor: grab; }
+.image-viewport.is-cropping { cursor: crosshair; }
+.image-viewport-frame { position: absolute; overflow: hidden; }
+.image-viewport-selection { position: absolute; border: 2px dashed #fff3a0; background: rgb(255 243 160 / .15); pointer-events: none; }
+.documents-image-stage { position: absolute; }
+.documents-image-stage img { width: 100% !important; height: 100% !important; min-height: 0 !important; max-width: none !important; max-height: none !important; user-select: none; pointer-events: none; }
+#documents-size { margin: .3rem 0; font-size: .86rem; }
+.documents-viewer-tools button[aria-pressed="true"] { background: #267758; color: #fff; }
+.documents-viewer-tools output { min-width: 3.2rem; }
 .documents-image-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .documents-image-overlay.is-placing { pointer-events: auto; cursor: crosshair; }
 .documents-image-overlay line, .documents-image-overlay circle { fill: #fff3a0; stroke: #2b3c23; stroke-width: 2; vector-effect: non-scaling-stroke; }
@@ -148,8 +159,8 @@ dialog.documents-preview { width: min(52rem, calc(100% - 1.5rem)); }
 .documents-mount-grid { display: grid; gap: 0.5rem; margin: 0.75rem 0; padding: 0.5rem; background: #111; border-radius: 6px; }
 .documents-mount-row { display: flex; gap: 0.5rem; justify-content: center; flex-wrap: wrap; }
 .documents-mount-cell { margin: 0; width: 8.5rem; display: grid; gap: 0.25rem; color: #eee; font-size: 0.8rem; text-align: center; }
-.documents-mount-cell img { width: 100%; height: 6.5rem; object-fit: contain; background: #000; border: 1px solid #444; }
-.documents-mount-cell:has(img[style*="hidden"]) { background: linear-gradient(#222, #222) top / 100% 6.5rem no-repeat; }
+.documents-mount-picture { height: 6.5rem; background: #222; }
+.documents-mount-picture :is(img, canvas) { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; border: 1px solid #444; }
 .documents-mount-cell select { max-width: 100%; color: #111; background: #fff; }
 .documents-mount-cell { align-content: start; }
 
