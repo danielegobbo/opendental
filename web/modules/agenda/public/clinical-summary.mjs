@@ -3,6 +3,7 @@ import { can } from './access.mjs';
 import { definitionLabel } from './definitions.mjs';
 import { mountPatientFields } from './patient-fields.mjs';
 import { today } from './studio-zone.mjs';
+import { viewedImage } from './image-view.mjs';
 
 const dayFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
@@ -103,7 +104,7 @@ export function mountClinicalSummary({ request, container, canWrite, links = {},
     </dialog>
     <dialog class="clinical-image-large" aria-labelledby="clinical-image-title">
       <h2 id="clinical-image-title"></h2>
-      <img alt="">
+      <div data-picture></div>
       <div class="dialog-actions"><button type="button" data-close>Chiudi</button></div>
     </dialog>`);
 
@@ -232,16 +233,10 @@ export function mountClinicalSummary({ request, container, canWrite, links = {},
       const source = path() + '/documents/' + encodeURIComponent(image.id) + '?preview=1';
       const open = action(undefined, t('Ingrandisci {0}', image.name), () => {
         find('#clinical-image-title').textContent = image.name;
-        const picture = large.querySelector('img');
-        picture.src = source;
-        picture.alt = image.description || image.name;
+        large.querySelector('[data-picture]').replaceChildren(viewedImage(source, image.description || image.name, image.view, { largest: 2400 }));
         large.showModal();
       });
-      const thumbnail = create('img');
-      thumbnail.loading = 'lazy';
-      thumbnail.src = source;
-      thumbnail.alt = '';
-      open.append(thumbnail, create('span', [day(image.date), definitionLabel('document-folder', image.folder, t('Altro'))].join(' · ')));
+      open.append(viewedImage(source, '', image.view, { largest: 240 }), create('span', [day(image.date), definitionLabel('document-folder', image.folder, t('Altro'))].join(' · ')));
       item.append(open);
       return item;
     });
@@ -348,7 +343,7 @@ export function mountClinicalSummary({ request, container, canWrite, links = {},
       base = null;
       folder.replaceChildren();
       for (const dialog of [communication, large]) if (dialog.open) dialog.close();
-      large.querySelector('img').removeAttribute('src');
+      large.querySelector('[data-picture]').replaceChildren();
       say(feedback);
       say(careFeedback);
       await refresh();

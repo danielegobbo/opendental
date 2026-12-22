@@ -1,5 +1,5 @@
 import { createServer } from 'node:net';
-import { explicitLittleEndian, implicitLittleEndian } from './dicom.mjs';
+import { implicitLittleEndian, transferSyntaxes } from './dicom.mjs';
 import { maxFileBytes } from './store.mjs';
 
 // Servizio DICOM in rete (PS3.7 e PS3.8): C-ECHO e C-STORE come SCP, Implicit e Explicit VR Little Endian.
@@ -87,7 +87,7 @@ function parseAssociateRequest(body) {
 // Esito per contesto: 0 accettato, 3 classe SOP non supportata, 4 nessuna sintassi di trasferimento supportata.
 function negotiate({ id, abstract, transfer }) {
   if (abstract !== verificationClass && !storageClasses.has(abstract)) return { id, abstract, result: 3, syntax: implicitLittleEndian };
-  const syntax = [explicitLittleEndian, implicitLittleEndian].find(value => transfer.includes(value));
+  const syntax = transferSyntaxes.find(value => transfer.includes(value));
   return { id, abstract, result: syntax ? 0 : 4, syntax: syntax ?? implicitLittleEndian };
 }
 

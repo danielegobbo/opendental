@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { studioClock } from '../studio/clock.mjs';
 import { dicomIdentity } from './dicom.mjs';
-import { checkContent, mimeTypeOf } from './store.mjs';
+import { checkContent, mimeTypeOf, previewType } from './store.mjs';
 
 // Immagini e documenti ricevuti dai dispositivi (DICOM in rete, cartella dello scanner). Un'immagine DICOM con numero scheda,
 // nome e data di nascita coerenti entra subito nei documenti del paziente; tutto il resto attende in «Immagini da abbinare».
@@ -209,13 +209,14 @@ export function attachCaptures(db, write, { documents, registry }) {
   return {
     receive, assign, discard, restore,
     get: id => byId.get(id) ?? null,
-    // Contenuto originale o anteprima PNG; non più disponibile qui dopo l'abbinamento (è nei documenti del paziente).
+    // Contenuto originale o anteprima PNG o JPEG; non più disponibile qui dopo l'abbinamento (è nei documenti del paziente).
     content(id, { preview = false } = {}) {
       const row = contentOf.get(id);
       if (!row) return null;
-      const png = preview && row.preview;
-      const content = Buffer.from(png || row.content);
-      return { content, metadata: { name: png ? row.name.replace(/\.[^.]+$/, '.png') : row.name, mimeType: png ? 'image/png' : row.mimeType } };
+      const shown = preview && row.preview;
+      const content = Buffer.from(shown || row.content);
+      const { mimeType, extension } = shown ? previewType(content) : row;
+      return { content, metadata: { name: shown ? row.name.replace(/\.[^.]+$/, extension) : row.name, mimeType } };
     },
     list: (state = 'pending') => listRows.all(state).map(row => ({ ...row, ...(state === 'pending' && { suggestion: suggestion(row) }) })),
     counts: () => Object.fromEntries(countRows.all().map(row => [row.state, row.total])),

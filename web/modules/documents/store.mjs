@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { attachDocumentTemplates, fillDocumentFields } from './templates.mjs';
 import { letterTemplates } from './letters.mjs';
 import { dicomPreview } from './dicom.mjs';
+import { attachImageViews, readImageView } from './image-views.mjs';
 
 const bytesPerMiB = 1024 ** 2;
 export const maxFileBytes = 5 * bytesPerMiB;
@@ -123,6 +124,9 @@ export function checkContent(mimeType, content) {
   return { category: format.category, preview };
 }
 
+// Formato dell'anteprima di un file DICOM: PNG, oppure JPEG se il fotogramma è già in quel formato.
+export const previewType = content => content[0] === 0xff ? { mimeType: 'image/jpeg', extension: '.jpg' } : { mimeType: 'image/png', extension: '.png' };
+
 // Formato dall'estensione del nome, per i file che arrivano senza tipo dichiarato.
 export function mimeTypeOf(name) {
   return [...formats].find(([, format]) => format.extension.test(name))?.[0] ?? null;
@@ -219,6 +223,7 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     db.exec('ROLLBACK');
     throw error;
   }
+  const views = attachImageViews(db);
   if (withAppointments) db.exec(`
     CREATE TABLE IF NOT EXISTS patient_document_appointments (
       document_id TEXT PRIMARY KEY NOT NULL REFERENCES patient_documents(id) ON DELETE CASCADE,
@@ -243,7 +248,8 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     ORDER BY created_at DESC, rowid DESC
   `);
   const editableByPatient = db.prepare(`SELECT ${columns}, version ${appointmentColumn},
-      folder, description, archived_at AS archivedAt, acquired_on AS acquiredOn, teeth
+      folder, description, archived_at AS archivedAt, acquired_on AS acquiredOn, teeth,
+      (SELECT data FROM patient_document_views WHERE document_id = patient_documents.id) AS view
     FROM patient_documents WHERE patient_id = ? AND (archived_at IS NULL OR ?)
     ORDER BY created_at DESC, rowid DESC`);
   const editable = db.prepare(`SELECT name, version, ${displayMime} AS mimeType, folder, description, archived_at AS archivedAt,
@@ -266,6 +272,8 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     FROM patient_documents WHERE patient_id = ? AND id = ?
   `);
   const annotationsFor = db.prepare(`SELECT version, category, annotations FROM patient_documents WHERE patient_id = ? AND id = ?`);
+  const touchImage = db.prepare(`UPDATE patient_documents SET version = version + 1
+    WHERE patient_id = ? AND id = ? AND version = ? AND category = 'image' RETURNING version`);
   const updateAnnotations = db.prepare(`UPDATE patient_documents SET annotations = ?, version = version + 1
     WHERE patient_id = ? AND id = ? AND version = ? AND category = 'image' RETURNING version`);
   // Quota sui documenti attivi: archiviare libera spazio, perché i documenti non si eliminano.
@@ -282,9 +290,9 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
 
   function list(patientId, { editable = false, includeArchived = false } = {}) {
     if (!editable) return byPatient.all(patientId).map(row => ({ ...row }));
-    return editableByPatient.all(patientId, includeArchived ? 1 : 0).map(({ archivedAt, acquiredOn, teeth, ...row }) =>
+    return editableByPatient.all(patientId, includeArchived ? 1 : 0).map(({ archivedAt, acquiredOn, teeth, view, ...row }) =>
       ({ ...row, ...(archivedAt !== null && { archivedAt }), ...(acquiredOn && { acquiredOn }),
-        ...(teeth !== '[]' && { teeth: JSON.parse(teeth) }) }));
+        ...(teeth !== '[]' && { teeth: JSON.parse(teeth) }), ...(view !== null && { view: JSON.parse(view) }) }));
   }
 
   function add(patientId, body) {
@@ -338,9 +346,11 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     return entries.map(({ name, category, mimeType, content, preview, folder, description, acquiredOn, teeth }) => {
       const metadata = { id: randomUUID(), name, category, mimeType, sizeBytes: content.length, createdAt };
       const stored = preview ?? content;
-      insert.run(metadata.id, patientId, name, category, preview ? 'image/png' : mimeType, stored.length, createdAt, stored, folder, description,
+      insert.run(metadata.id, patientId, name, category, preview ? previewType(preview).mimeType : mimeType, stored.length, createdAt, stored, folder, description,
         acquiredOn, JSON.stringify(teeth));
       if (preview) insertDicom.run(metadata.id, content);
+      // I file DICOM portano già la finestra del dispositivo: i valori dello studio valgono per le altre radiografie.
+      else if (category === 'image' && folder === 'radiografie') views.applyDefaults(metadata.id);
       return metadata;
     });
   }
@@ -350,8 +360,9 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     if (!row) return null;
     const { content, original, ...metadata } = row;
     if (original && preview) {
-      return { metadata: { ...metadata, mimeType: 'image/png', sizeBytes: content.length,
-        name: metadata.name.replace(/\.(?:dcm|dicom)$/i, '.png') }, content };
+      const { mimeType, extension } = previewType(content);
+      return { metadata: { ...metadata, mimeType, sizeBytes: content.length,
+        name: metadata.name.replace(/\.(?:dcm|dicom)$/i, extension) }, content };
     }
     return { metadata, content: original ?? content };
   }
@@ -367,6 +378,28 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     const entries = readAnnotations(annotations);
     const updated = updateAnnotations.get(JSON.stringify(entries), patientId, documentId, version);
     if (updated) return { status: 'ok', version: updated.version, annotations: entries };
+    const current = getAnnotations(patientId, documentId);
+    return current.status === 'ok' ? { status: 'stale' } : current;
+  }
+
+  // Regolazioni salvate, con le annotazioni della stessa versione.
+  function getView(patientId, documentId) {
+    const current = getAnnotations(patientId, documentId);
+    return current.status === 'ok' ? { ...current, view: views.get(documentId) } : current;
+  }
+
+  function adjust(patientId, documentId, { version, view }) {
+    const value = readImageView(view);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const updated = touchImage.get(patientId, documentId, version);
+      if (updated) views.set(documentId, value);
+      db.exec('COMMIT');
+      if (updated) return { status: 'ok', version: updated.version, view: value };
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
     const current = getAnnotations(patientId, documentId);
     return current.status === 'ok' ? { status: 'stale' } : current;
   }
@@ -462,5 +495,5 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
   }
 
   const previewConsent = (body, patientName, plan) => prepareConsent(body, { patientName, date: new Date().toISOString().slice(0, 10), plan });
-  return { list, add, addBatch, addWithin, isFolder, get, edit, getAnnotations, annotate, templates, configuredLetters, settings, previewConsent, sign, consents };
+  return { list, add, addBatch, addWithin, isFolder, get, edit, getAnnotations, annotate, getView, adjust, imageDefaults: views.defaults, templates, configuredLetters, settings, previewConsent, sign, consents };
 }

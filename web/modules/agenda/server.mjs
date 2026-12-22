@@ -151,6 +151,8 @@ const staticFiles = new Map([
   ['/account-family.mjs', ['account-family.mjs', 'text/javascript; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
   ['/documents.mjs', ['documents.mjs', 'text/javascript; charset=utf-8']],
+  ['/image-view.mjs', ['image-view.mjs', 'text/javascript; charset=utf-8']],
+  ['/image-settings-table.mjs', ['image-settings-table.mjs', 'text/javascript; charset=utf-8']],
   ['/captures.mjs', ['captures.mjs', 'text/javascript; charset=utf-8']],
   ['/documents.css', ['documents.css', 'text/css; charset=utf-8']],
   ['/recalls.mjs', ['recalls.mjs', 'text/javascript; charset=utf-8']],
@@ -726,7 +728,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       // Le firme dei consensi sono immagini, ma non sono cliniche.
       summary.images = store.documents.list(id, { editable: true })
         .filter(item => ['image/png', 'image/jpeg'].includes(item.mimeType) && item.folder !== 'consensi')
-        .map(item => ({ id: item.id, name: item.name, folder: item.folder, description: item.description, date: item.acquiredOn ?? item.createdAt.slice(0, 10) }))
+        .map(item => ({ id: item.id, name: item.name, folder: item.folder, description: item.description, ...(item.view && { view: item.view }), date: item.acquiredOn ?? item.createdAt.slice(0, 10) }))
         .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);
     }
     return summary;
@@ -1203,14 +1205,14 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         });
         return;
       }
-      const studioTable = /^\/api\/tables\/(agenda-views|agenda-preferences|operatories|providers|appointment-types|appointment-fields|appointment-rules|studio|studio-profile)$/.exec(url.pathname);
+      const studioTable = /^\/api\/tables\/(agenda-views|agenda-preferences|operatories|providers|appointment-types|appointment-fields|appointment-rules|image-settings|studio|studio-profile)$/.exec(url.pathname);
       if (studioTable) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
         const [, table] = studioTable;
         if (method === 'PUT') {
           const body = await parseBody(request);
           const tableReader = { studio: () => store.studio.settings.get(), 'studio-profile': () => store.studio.profile.get(),
-            'agenda-preferences': store.studio.agendaPreferences.get }[table];
+            'agenda-preferences': store.studio.agendaPreferences.get, 'image-settings': store.documents.imageDefaults.get }[table];
           const before = tableReader?.();
           if (table === 'operatories') {
             recorded(() => store.studio.operatories.list({ includeInactive: true }), () => store.studio.operatories.save(body));
@@ -1232,6 +1234,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             recorded(() => store.studio.agendaViews.list({ includeInactive: true }), () => store.studio.agendaViews.save(body));
           }
           else if (table === 'agenda-preferences') applyInput(() => store.studio.agendaPreferences.save(body));
+          else if (table === 'image-settings') applyInput(() => store.documents.imageDefaults.save(body));
           else if (table === 'studio-profile') applyInput(() => store.studio.profile.save(body));
           else applyInput(() => store.studio.settings.save(body, { today: studioToday(timeZone) }));
           if (tableReader) response.auditChanges = fieldChanges(before, tableReader());
@@ -1246,6 +1249,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         else if (table === 'appointment-rules') json(response, 200, { appointmentRules: store.appointmentRules.list() });
         else if (table === 'agenda-views') json(response, 200, { studioViews: store.studio.agendaViews.list({ includeInactive: true }) });
         else if (table === 'agenda-preferences') json(response, 200, { preferences: store.studio.agendaPreferences.get() });
+        else if (table === 'image-settings') json(response, 200, { settings: store.documents.imageDefaults.get() });
         else if (table === 'studio-profile') json(response, 200, { profile: store.studio.profile.get() });
         else json(response, 200, { settings: store.studio.settings.get(), ...conflictCount });
         return;
@@ -2419,22 +2423,25 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const documentRows = () => store.documents.list(patientId, { editable: true, includeArchived: true });
         if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
         if (documentId) {
-          if (url.searchParams.get('include') === 'annotations') {
+          const part = url.searchParams.get('include');
+          if (part === 'annotations' || part === 'view') {
+            const [readPart, writePart] = part === 'view' ? [store.documents.getView, store.documents.adjust]
+              : [store.documents.getAnnotations, store.documents.annotate];
             let result;
             if (method === 'GET') {
-              result = store.documents.getAnnotations(patientId, documentId);
+              result = readPart(patientId, documentId);
             } else if (method === 'PATCH') {
               const body = await parseBody(request, 32_768);
               if (!Number.isSafeInteger(body.version) || body.version < 1) throw new HttpError(400, 'Versione dell’allegato non valida.');
-              result = recorded(() => [{ id: documentId, annotations: store.documents.getAnnotations(patientId, documentId).annotations }],
-                () => store.documents.annotate(patientId, documentId, body));
+              result = recorded(() => [{ id: documentId, [part]: readPart(patientId, documentId)[part] }],
+                () => writePart(patientId, documentId, body));
             } else {
               throw new HttpError(405, 'Metodo non supportato.');
             }
             const { status, ...payload } = result;
             if (status === 'missing') throw new HttpError(404, 'Allegato non trovato.');
-            if (status === 'unsupported') throw new HttpError(415, 'Le annotazioni sono disponibili per PNG e JPEG.');
-            if (status === 'stale') throw new HttpError(409, 'L’immagine è cambiata. Ricarica le annotazioni prima di salvare.');
+            if (status === 'unsupported') throw new HttpError(415, 'Annotazioni e regolazioni sono disponibili solo per le immagini.');
+            if (status === 'stale') throw new HttpError(409, 'L’immagine è cambiata. Ricaricala prima di salvare.');
             json(response, 200, payload);
             return;
           }
