@@ -235,7 +235,7 @@ test('stores objects over the network: automatic match, pending queue, duplicate
   assert.equal(await status(Buffer.from('corrotto!!')), dimseStatus.cannotUnderstand);
   assert.equal(await status(dataSet(), { sopClass: '1.2.840.10008.5.1.4.1.1.7' }), dimseStatus.classNotSupported);
   assert.equal(await status(dataSet(), { instance: 'non-uid' }), dimseStatus.invalidInstance);
-  assert.equal(await status(Buffer.alloc(5 * 1024 * 1024 + 2)), dimseStatus.outOfResources);
+  assert.equal(await status(Buffer.alloc(20 * 1024 * 1024 + 2)), dimseStatus.outOfResources);
   assert.equal(await status(matching), 0, 'l’associazione resta utilizzabile dopo gli errori');
   assert.equal(store.captures.list().length, 1);
 
@@ -293,7 +293,7 @@ test('keeps an image in the queue when the matched patient has no room left', co
   const store = createAgendaStore();
   context.after(() => store.close());
   const ada = patientOf(store);
-  for (let index = 0; index < 50; index++) {
+  for (let index = 0; index < 500; index++) {
     store.documents.add(ada.id, { name: index + '.png', category: 'image', mimeType: 'image/png', contentBase64: png.toString('base64') });
   }
   const content = Buffer.concat([Buffer.alloc(128), Buffer.from('DICM'), Buffer.from([2, 0, 0x10, 0]), Buffer.from('UI'), u16(20),

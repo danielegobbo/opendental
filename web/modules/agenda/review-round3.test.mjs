@@ -98,12 +98,12 @@ test('archived documents free the per-patient quota and restoring respects it', 
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const patient = attachPatientStore(db).create({ firstName: 'Ana', lastName: 'Demo' }).id;
-  const documents = attachDocumentStore(db);
+  const documents = attachDocumentStore(db, { limits: { documents: 50, bytes: 1024 ** 2 } });
   const pdf = { name: 'Scheda.pdf', category: 'document', mimeType: 'application/pdf', contentBase64: Buffer.from('%PDF-1.7\n%%EOF\n').toString('base64') };
   const first = documents.add(patient, pdf);
   for (let index = 1; index < 50; index++) documents.add(patient, pdf);
-  assert.throws(() => documents.add(patient, pdf), /50 allegati/);
+  assert.throws(() => documents.add(patient, pdf), /limite per paziente/);
   assert.equal(documents.edit(patient, first.id, { version: 1, archived: true }), 'updated');
   documents.add(patient, pdf);
-  assert.throws(() => documents.edit(patient, first.id, { version: 2, archived: false }), /50 allegati/);
+  assert.throws(() => documents.edit(patient, first.id, { version: 2, archived: false }), /limite per paziente/);
 });

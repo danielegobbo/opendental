@@ -51,7 +51,11 @@ export function attachTasks(db, write) {
     CREATE INDEX IF NOT EXISTS tasks_appointment ON tasks (appointment_id) WHERE appointment_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS tasks_patient ON tasks (patient_id) WHERE patient_id IS NOT NULL;
   `));
-  const fields = `t.id, t.title, t.description, t.due_date AS dueDate, t.patient_id AS patientId, t.appointment_id AS appointmentId,
+  if (!db.prepare('PRAGMA table_info(tasks)').all().some(column => column.name === 'document_id')) {
+    write(() => db.exec('ALTER TABLE tasks ADD COLUMN document_id TEXT REFERENCES patient_documents(id) ON DELETE SET NULL'));
+  }
+  write(() => db.exec('CREATE INDEX IF NOT EXISTS tasks_document ON tasks (document_id) WHERE document_id IS NOT NULL'));
+  const fields = `t.id, t.title, t.description, t.due_date AS dueDate, t.patient_id AS patientId, t.appointment_id AS appointmentId, t.document_id AS documentId,
     t.status, t.created_by AS createdBy, t.created_at AS createdAt, t.done_by AS doneBy, t.done_at AS doneAt, t.version,
     CASE WHEN p.id IS NULL THEN NULL ELSE p.first_name || ' ' || p.last_name END AS patientName,
     a.start_minute AS appointmentStart`;
@@ -59,22 +63,23 @@ export function attachTasks(db, write) {
   const byId = db.prepare(`SELECT ${fields} ${from} WHERE t.id = ?`);
   const listRows = db.prepare(`SELECT ${fields} ${from}
     WHERE ($status IS NULL OR t.status = $status) AND ($patient IS NULL OR t.patient_id = $patient)
-      AND ($appointment IS NULL OR t.appointment_id = $appointment)
+      AND ($appointment IS NULL OR t.appointment_id = $appointment) AND ($document IS NULL OR t.document_id = $document)
     ORDER BY t.status = 'done', t.due_date IS NULL, t.due_date, t.created_at DESC LIMIT 200`);
   const counts = db.prepare("SELECT COUNT(*) AS open, COALESCE(SUM(due_date IS NOT NULL AND due_date <= ?), 0) AS due FROM tasks WHERE status = 'open'");
   const appointmentPatient = db.prepare('SELECT patient_id AS patientId FROM appointments WHERE id = ?');
+  const documentPatient = db.prepare('SELECT patient_id AS patientId FROM patient_documents WHERE id = ?');
   const patientExists = db.prepare('SELECT 1 FROM patients WHERE id = ?');
-  const insert = db.prepare(`INSERT INTO tasks (id, title, description, due_date, patient_id, appointment_id, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  const insert = db.prepare(`INSERT INTO tasks (id, title, description, due_date, patient_id, appointment_id, document_id, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const update = db.prepare(`UPDATE tasks SET title = ?, description = ?, due_date = ?, status = ?, done_by = ?, done_at = ?,
     version = version + 1 WHERE id = ? AND version = ?`);
   const publicTask = row => row && { ...row };
 
   return {
     get: id => publicTask(byId.get(id)),
-    list({ status = 'open', patientId = null, appointmentId = null } = {}) {
+    list({ status = 'open', patientId = null, appointmentId = null, documentId = null } = {}) {
       if (status !== null && !['open', 'done'].includes(status)) throw new TaskError(400, 'Stato dell’attività non valido.');
-      return listRows.all({ $status: status, $patient: patientId, $appointment: appointmentId }).map(publicTask);
+      return listRows.all({ $status: status, $patient: patientId, $appointment: appointmentId, $document: documentId }).map(publicTask);
     },
     counts: today => ({ ...counts.get(today) }),
     create(body, actor) {
@@ -83,18 +88,24 @@ export function attachTasks(db, write) {
       const description = text(body.description, 'Descrizione', 1000, { multiline: true });
       const due = dueDate(body.dueDate);
       return write(() => {
-        let { patientId = null, appointmentId = null } = body;
+        let { patientId = null, appointmentId = null, documentId = null } = body;
         if (appointmentId !== null) {
           const visit = typeof appointmentId === 'string' ? appointmentPatient.get(appointmentId) : undefined;
           if (!visit) throw new TaskError(404, 'Appuntamento non trovato.');
           if (patientId !== null && patientId !== visit.patientId) throw new TaskError(400, 'L’appuntamento è di un altro paziente.');
           patientId = visit.patientId;
         }
+        if (documentId !== null) {
+          const document = typeof documentId === 'string' ? documentPatient.get(documentId) : undefined;
+          if (!document) throw new TaskError(404, 'Allegato non trovato.');
+          if (patientId !== null && patientId !== document.patientId) throw new TaskError(400, 'L’allegato è di un altro paziente.');
+          patientId = document.patientId;
+        }
         if (patientId !== null && (typeof patientId !== 'string' || !patientExists.get(patientId))) {
           throw new TaskError(404, 'Paziente non trovato.');
         }
         const id = randomUUID();
-        insert.run(id, title, description, due, patientId, appointmentId, actor, new Date().toISOString());
+        insert.run(id, title, description, due, patientId, appointmentId, documentId, actor, new Date().toISOString());
         return publicTask(byId.get(id));
       });
     },

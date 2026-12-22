@@ -144,7 +144,32 @@ export function attachAuditStore(db) {
     return { params: { before, actor, operation, operations, targetId, from, to }, outcome };
   }
 
+  // Storico di un documento: modifiche riuscite con il suo riferimento, anche nella scheda da cui è stato spostato.
+  const recordEvents = db.prepare(`SELECT ${columns} FROM access_audit WHERE target_id = $targetId AND status < 400 AND operation LIKE 'documents:%'
+    AND detail IS NOT NULL AND (instr(detail, $record) > 0 OR instr(detail, '"' || substr($record, 1, 8) || '.') > 0) ORDER BY sequence`);
+  function forRecord(targetId, record) {
+    const events = new Map();
+    // L'acquisizione ha come riferimento il documento appena creato, le altre modifiche il paziente.
+    const pending = [targetId, record];
+    for (const patient of pending) {
+      for (const row of recordEvents.all({ $targetId: patient, $record: record })) {
+        const { changes, ...event } = publicEvent(row);
+        const prefix = record.slice(0, 8) + '.';
+        const own = changes.record?.includes(record) || changes.immagini ? Object.entries(changes).filter(([field]) => field !== 'record' && field !== 'immagini')
+          : Object.entries(changes).filter(([field]) => field.startsWith(prefix)).map(([field, values]) => [field.slice(prefix.length), values]);
+        const kind = !changes.record || changes.record.includes(record) || changes.immagini ? Object.fromEntries(own).createdAt?.[0] === null ? 'created' : 'changed' : null;
+        const from = changes.paziente?.[0];
+        if (from && !pending.includes(from)) pending.push(from);
+        // Lo spostamento è registrato in entrambe le schede: basta una volta.
+        const key = changes.paziente ? 'move:' + changes.paziente.join() + event.occurredAt.slice(0, 19) : event.sequence;
+        if (own.length && kind) events.set(key, { sequence: event.sequence, occurredAt: event.occurredAt, actor: event.actor, kind, changes: Object.fromEntries(own) });
+      }
+    }
+    return [...events.values()].sort((a, b) => b.sequence - a.sequence).slice(0, 200);
+  }
+
   return {
+    forRecord,
     add({ actor = null, operation, targetId = null, status, changes = null }) {
       const detail = auditDetail(changes);
       db.exec('SAVEPOINT audit_add');

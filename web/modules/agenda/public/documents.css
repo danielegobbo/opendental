@@ -200,7 +200,8 @@ dialog.mount-editor { margin-top: 2vh; max-height: 96vh; overflow-y: auto; }
 @media print {
   .print-root[data-kind="mount"] { page: mount-sheet; }
   .print-root[data-kind="mount-wide"] { page: mount-sheet-wide; }
-  .print-root[data-kind^="mount"] canvas { display: block; max-width: 100%; max-height: 235mm; margin-top: 3mm; print-color-adjust: exact; }
+  /* Con una pagina con nome Chrome manda a capo pagina i canvas di tipo block. */
+  .print-root[data-kind^="mount"] canvas { display: inline-block; max-width: 100%; max-height: 235mm; margin-top: 3mm; print-color-adjust: exact; }
   .print-root[data-kind="mount-wide"] canvas { max-height: 160mm; }
 }
 
@@ -216,3 +217,22 @@ dialog.mount-editor { margin-top: 2vh; max-height: 96vh; overflow-y: auto; }
 .documents-capture-preview { width: 7rem; height: auto; border-radius: .3rem; background: #111; }
 .documents-capture-form { flex: 1 1 100%; }
 .documents-capture-form input[name="reason"] { min-width: 12rem; }
+
+/* Finestre degli allegati, trascinamento e stampa. */
+.documents-more { position: relative; }
+.documents-more summary { cursor: pointer; padding: .3rem .5rem; }
+.documents-more[open] { flex-basis: 100%; }
+.is-dropping { outline: 3px dashed #37a67c; outline-offset: 4px; }
+dialog.document-details { width: min(44rem, 94vw); }
+dialog.document-details.is-wide { width: min(70rem, 96vw); }
+.document-pdf { display: block; width: 100%; height: 72vh; border: 1px solid #dce5ee; }
+.document-details textarea { width: 100%; }
+.document-details img.documents-signature { cursor: default; }
+.document-history { max-height: 60vh; overflow: auto; padding-left: 1.4rem; }
+.document-history p { margin: .15rem 0; overflow-wrap: anywhere; }
+@page document-sheet { size: A4 portrait; margin: 10mm; }
+@media print {
+  .print-root[data-kind="documents"] { page: document-sheet; }
+  .print-root[data-kind="documents"] section + section { break-before: page; }
+  .print-root[data-kind="documents"] canvas { display: inline-block; max-width: 100%; max-height: 225mm; margin-top: 3mm; print-color-adjust: exact; }
+}

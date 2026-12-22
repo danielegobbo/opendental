@@ -5,6 +5,7 @@ import { request as httpRequest } from 'node:http';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -406,4 +407,27 @@ test('recovers an account from the file only on explicit request', async context
   assert.equal(recovered.mustChangePassword, true);
   assert.equal(reopened.audit.latest()[0].operation, 'users:recover');
   await assert.rejects(run(process.execPath, [script, 'nessuno'], { env }));
+});
+
+test('gives studio groups the separate document permissions once', async context => {
+  const directory = await mkdtemp(join(tmpdir(), 'odw-groups-'));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'agenda.sqlite');
+  createAgendaStore(path).close();
+  const edit = sql => {
+    const db = new DatabaseSync(path);
+    db.exec(sql);
+    db.close();
+  };
+  const reopened = () => {
+    const store = createAgendaStore(path);
+    const groups = Object.fromEntries(store.access.groups.list().map(group => [group.id, group.permissions]));
+    store.close();
+    return groups;
+  };
+  edit(`DELETE FROM auth_settings WHERE key = 'documents-permissions';
+    INSERT INTO auth_groups (id, name, granted) VALUES ('g1', 'Assistenti', '["documents:read","documents:write"]'), ('g2', 'Altri', '["patients:read"]')`);
+  assert.deepEqual([reopened().g1, reopened().g2], [['documents:read', 'documents:write', 'documents:create', 'documents:export'], ['patients:read']]);
+  edit(`UPDATE auth_groups SET granted = '["documents:read"]' WHERE id = 'g1'`);
+  assert.deepEqual(reopened().g1, ['documents:read'], 'una revoca successiva resta');
 });

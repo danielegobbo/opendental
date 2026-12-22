@@ -72,8 +72,8 @@ export function insertPoint(entry, position, { width, height }) {
   return { entry: withPoints(entry, points.toSpliced(best, 0, position)), index: best };
 }
 
-/** Disegna le voci salvate su un canvas già in pixel dell'originale: serve per stampa ed esportazione. */
-export function paintDrawings(pen, entries, { width, height }) {
+/** Disegna le voci salvate su un canvas già in pixel dell'originale; i testi restano dritti se l'immagine è ruotata o ribaltata. */
+export function paintDrawings(pen, entries, { width, height }, { rotation = 0, flipped = false } = {}) {
   const unit = Math.max(1, Math.max(width, height) / 1000);
   Object.assign(pen, { lineCap: 'round', lineJoin: 'round', textAlign: 'left', textBaseline: 'alphabetic' });
   entries.forEach((entry, index) => {
@@ -81,25 +81,30 @@ export function paintDrawings(pen, entries, { width, height }) {
     const [[x, y]] = points;
     pen.strokeStyle = pen.fillStyle = entry.color ?? defaultColor;
     pen.lineWidth = 2 * unit;
-    const write = (text, left, top, size, background) => {
+    const write = (text, x, y, size, background) => {
+      pen.save();
+      pen.translate(x, y);
+      if (flipped) pen.scale(-1, 1);
+      pen.rotate(-rotation * Math.PI / 180);
       pen.font = size + 'px system-ui, sans-serif';
       if (background) {
         pen.fillStyle = background;
-        pen.fillRect(left - size * .15, top, pen.measureText(text).width + size * .3, size * 1.25);
+        pen.fillRect(-size * .15, 0, pen.measureText(text).width + size * .3, size * 1.25);
       } else {
         pen.strokeStyle = '#1c2723';
         pen.lineWidth = size * .12;
-        pen.strokeText(text, left, top + size * .95);
+        pen.strokeText(text, 0, size * .95);
       }
       pen.fillStyle = entry.color ?? defaultColor;
-      pen.fillText(text, left, top + size * .95);
+      pen.fillText(text, 0, size * .95);
+      pen.restore();
     };
     if (entry.kind === 'text') return write(entry.text, x, y, (entry.size ?? defaultSize) * height, entry.background);
     pen.beginPath();
     if (entry.kind === 'point') {
       pen.arc(x, y, 5 * unit, 0, Math.PI * 2);
       pen.fill();
-      return write(String(index + 1), x + 8 * unit, y - 22 * unit, 16 * unit);
+      return write(String(index + 1), x + (flipped ? -8 : 8) * unit, y - 22 * unit, 16 * unit);
     }
     pen.moveTo(x, y);
     for (const point of points.slice(1)) pen.lineTo(...point);
@@ -645,6 +650,7 @@ export function mountDrawing({ panel, canEdit, onSave, onReload }) {
     drag = null;
   }
   return {
+    get shown() { return visible.checked ? context?.entries ?? [] : []; },
     overlay, render, feedback,
     open(next) {
       context = next;

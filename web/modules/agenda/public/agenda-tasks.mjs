@@ -11,6 +11,7 @@ export function taskLabel(task, today = studioToday()) {
     task.patientName,
     Number.isSafeInteger(task.appointmentStart)
       && t('Visita del {0}', zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(task.appointmentStart * 60_000)),
+    task.documentId && t('Allegato collegato'),
     due && (task.status === 'open' && task.dueDate < today ? t('Scaduta il {0}', due) : t('Scadenza {0}', due)),
     task.status === 'done' ? t('Fatta da {0}', task.doneBy) : t('Creata da {0}', task.createdBy),
   ].filter(Boolean).join(' · ');
@@ -48,6 +49,8 @@ export function mountAgendaTasks({ container, request, can, onCounts = () => {},
   const list = container.querySelector('ul');
   let scope = null;
   let generation = 0;
+
+  const link = () => scope?.appointmentId ? { appointmentId: scope.appointmentId } : scope?.documentId ? { documentId: scope.documentId } : {};
 
   function message(text = '', error = false) {
     feedback.hidden = !text;
@@ -96,7 +99,7 @@ export function mountAgendaTasks({ container, request, can, onCounts = () => {},
 
   async function load() {
     const token = ++generation;
-    const query = new URLSearchParams({ status: status.value, ...(scope?.appointmentId && { appointmentId: scope.appointmentId }) });
+    const query = new URLSearchParams({ status: status.value, ...link() });
     try {
       const data = await request('/api/tasks?' + query);
       if (token !== generation) return;
@@ -124,7 +127,7 @@ export function mountAgendaTasks({ container, request, can, onCounts = () => {},
     try {
       await request('/api/tasks', { method: 'POST', body: {
         title: form.elements.title.value, description: form.elements.description.value, dueDate: form.elements.dueDate.value || null,
-        ...(scope?.appointmentId && { appointmentId: scope.appointmentId }),
+        ...link(),
       } });
       form.reset();
       form.elements.dueDate.value = studioToday();
@@ -138,11 +141,11 @@ export function mountAgendaTasks({ container, request, can, onCounts = () => {},
   status.addEventListener('change', load);
   container.querySelector('[data-close]').addEventListener('click', () => dialog.close());
 
-  // scope: null per tutte le attività; { appointmentId, patientName, title } per quelle di una visita.
+  // scope: null per tutte le attività; { appointmentId, patientName, title } per quelle di una visita, { documentId, … } per quelle di un allegato.
   function open(nextScope = null, { create = false } = {}) {
     scope = nextScope;
     container.querySelector('h2').textContent = scope ? t('Attività di {0}', scope.patientName) : t('Elenco attività');
-    container.querySelector('[data-scope]').textContent = scope ? t('Collegate all’appuntamento selezionato.') : '';
+    container.querySelector('[data-scope]').textContent = scope?.documentId ? t('Collegate all’allegato {0}.', scope.title) : scope ? t('Collegate all’appuntamento selezionato.') : '';
     form.hidden = !can('tasks:write');
     form.reset();
     form.elements.dueDate.value = studioToday();

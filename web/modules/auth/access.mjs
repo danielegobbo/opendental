@@ -77,6 +77,14 @@ export function attachAccess(db, write, { sessions } = {}) {
     // arriva anche ai gruppi già modificati.
     const seed = db.prepare('INSERT INTO auth_groups (id, name) VALUES (?, ?) ON CONFLICT DO NOTHING');
     for (const [id, { name }] of defaultGroups) seed.run(id, name);
+    // Acquisizione ed esportazione dei documenti sono diventate permessi propri: una sola volta, i gruppi dello studio
+    // che già modificavano o consultavano i documenti li ricevono, così nessuno perde quello che poteva fare.
+    if (db.prepare("INSERT INTO auth_settings (key, value) VALUES ('documents-permissions', '1') ON CONFLICT DO NOTHING").run().changes) {
+      const grant = db.prepare(`UPDATE auth_groups SET granted = json_insert(granted, '$[#]', $added)
+        WHERE EXISTS (SELECT 1 FROM json_each(granted) WHERE value = $held) AND NOT EXISTS (SELECT 1 FROM json_each(granted) WHERE value = $added)`);
+      grant.run({ $added: 'documents:create', $held: 'documents:write' });
+      grant.run({ $added: 'documents:export', $held: 'documents:read' });
+    }
   });
 
   const groupRows = db.prepare('SELECT id, name, granted, revoked, limits, version FROM auth_groups ORDER BY rowid');

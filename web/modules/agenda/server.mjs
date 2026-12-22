@@ -16,6 +16,7 @@ import { DefinitionError } from '../studio/definitions.mjs';
 import { renderTemplate, templatePlaceholders, TemplateError } from '../recalls/templates.mjs';
 import { auditDrawings } from '../documents/annotations.mjs';
 import { MountError } from '../documents/mounts.mjs';
+import { maxUploadBytes } from '../documents/store.mjs';
 import { CaptureError } from '../documents/captures.mjs';
 import { createCaptureRoutes } from '../documents/capture-routes.mjs';
 import { captureDevicesFromEnv, startCaptureDevices } from '../documents/devices.mjs';
@@ -151,6 +152,10 @@ const staticFiles = new Map([
   ['/account-tools.mjs', ['account-tools.mjs', 'text/javascript; charset=utf-8']],
   ['/account-family.mjs', ['account-family.mjs', 'text/javascript; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
+  ['/document-forms-table.mjs', ['document-forms-table.mjs', 'text/javascript; charset=utf-8']],
+  ['/document-files.mjs', ['document-files.mjs', 'text/javascript; charset=utf-8']],
+  ['/document-output.mjs', ['document-output.mjs', 'text/javascript; charset=utf-8']],
+  ['/document-details.mjs', ['document-details.mjs', 'text/javascript; charset=utf-8']],
   ['/documents.mjs', ['documents.mjs', 'text/javascript; charset=utf-8']],
   ['/mount-layouts.mjs', ['mount-layouts.mjs', 'text/javascript; charset=utf-8']],
   ['/mount-editor.mjs', ['mount-editor.mjs', 'text/javascript; charset=utf-8']],
@@ -219,6 +224,9 @@ const patientDiscountPath = new RegExp('^/api/patients/(' + uuid + ')/discount-p
 const patientDeletionPath = new RegExp('^/api/patients/(' + uuid + ')/deletion$');
 const patientModulePath = new RegExp('^/api/patients/(' + uuid + ')/(treatment|account)$');
 const documentsPath = new RegExp('^/api/patients/(' + uuid + ')/documents(?:/(' + uuid + '))?$');
+const documentPartPath = new RegExp('^/api/patients/(' + uuid + ')/documents/(mounts/)?(' + uuid + ')/(move|signature|history)$');
+const documentFormsPath = new RegExp('^/api/patients/(' + uuid + ')/documents/forms$');
+const studioFormsPath = new RegExp('^/api/tables/document-forms(?:/(' + uuid + '))?$');
 const consentsPath = new RegExp('^/api/patients/(' + uuid + ')/documents/consents$');
 const treatmentTemplatesPath = new RegExp('^/api/treatment/templates(?:/(' + uuid + '))?$');
 const configurableTemplatesPath = new RegExp('^/api/tables/(document|prescription)-templates(?:/(' + uuid + '))?$');
@@ -227,7 +235,13 @@ const documentExtensions = new Map([
   ['application/pdf', '.pdf'],
   ['image/png', '.png'],
   ['image/jpeg', '.jpg'],
+  ['image/webp', '.webp'],
+  ['image/tiff', '.tif'],
   ['application/dicom', '.dcm'],
+  ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.docx'],
+  ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.xlsx'],
+  ['application/msword', '.doc'],
+  ['application/vnd.ms-excel', '.xls'],
 ]);
 const recallPath = new RegExp('^/api/patients/(' + uuid + ')/(?:recalls(?:/(' + uuid + '))?|(communications))$');
 const insurancePath = new RegExp('^/api/patients/(' + uuid + ')/insurance(?:/(estimate|coordinated-estimate|' + uuid + '))?$');
@@ -641,6 +655,8 @@ function writeDocument(response, document, preview) {
   const original = encodeURIComponent(metadata.name.toWellFormed()).replace(/[!'()*]/g, character =>
     '%' + character.charCodeAt(0).toString(16).toUpperCase());
   const disposition = preview ? 'inline' : 'attachment';
+  // Il PDF si apre in un riquadro della pagina: solo questa risposta può stare in una cornice, e solo della stessa origine.
+  if (preview && metadata.mimeType === 'application/pdf') response.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'self'");
   response.writeHead(200, {
     'Content-Type': metadata.mimeType,
     'Content-Length': content.length,
@@ -790,7 +806,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
-    response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     const { method, headers } = request;
     let language = requestLocale(headers.cookie, headers['accept-language']);
     response.setHeader('Vary', 'Accept-Language, Cookie');
@@ -994,7 +1010,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       }
       if (await accessRoutes.handle({ request, response, url, user })) return;
       if (await communications.handleStaff({ request, response, url, origin, language, user, permissions, hasAccounts: Boolean(auth), changesOf: fieldChanges })) return;
-      if (await captures.handleStaff({ request, response, url, user, changesOf: fieldChanges })) return;
+      if (await captures.handleStaff({ request, response, url, user, permissions, changesOf: fieldChanges })) return;
       if (/^\/api\/audit(?:\.csv|\/summary|\/verify)?$/.test(url.pathname) && method === 'GET' && auth) {
         const params = url.searchParams;
         if (url.pathname === '/api/audit/verify') {
@@ -1144,6 +1160,23 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           throw new HttpError(405, 'Metodo non supportato.');
         }
         json(response, 200, { templates: store.messageTemplates.list({ includeInactive: true }), placeholders: templatePlaceholders });
+        return;
+      }
+      const studioFormsMatch = studioFormsPath.exec(url.pathname);
+      if (studioFormsMatch) {
+        if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
+        const [, id] = studioFormsMatch;
+        const forms = store.documentForms;
+        if (method === 'POST' && !id) {
+          const body = await parseBody(request, maxUploadBytes);
+          response.auditTarget = recorded(() => forms.list(), () => forms.create(body));
+        } else if (method === 'PATCH' && id) {
+          const body = await parseBody(request);
+          recorded(() => forms.list(), () => forms.update(id, body));
+        } else if (method === 'DELETE' && id) {
+          recorded(() => forms.list(), () => forms.remove(id, Number(url.searchParams.get('version') ?? NaN)));
+        } else if (method !== 'GET' || id) throw new HttpError(405, 'Metodo non supportato.');
+        json(response, method === 'POST' ? 201 : 200, { forms: forms.list() });
         return;
       }
       const configurableTemplatesMatch = configurableTemplatesPath.exec(url.pathname);
@@ -2426,7 +2459,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const body = await parseBody(request, 65_536);
           recorded(auditMounts, () => store.mounts.update(patientId, mountId, body));
         } else if (mountId && method === 'POST') {
-          const body = await parseBody(request, 14 * 1024 * 1024);
+          const body = await parseBody(request, maxUploadBytes);
           recorded(auditMounts, () => store.mounts.place(patientId, mountId, body));
           status = 201;
         } else if (mountId && method === 'DELETE') {
@@ -2439,6 +2472,65 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           throw new HttpError(405, 'Metodo non supportato.');
         }
         json(response, status, { mounts: store.mounts.list(patientId), layouts: store.mounts.layouts.list(), providers: store.mounts.providers() });
+        return;
+      }
+      // Moduli standard dello studio: elenco e copia nella scheda.
+      const formsMatch = documentFormsPath.exec(url.pathname);
+      if (formsMatch) {
+        const [, patientId] = formsMatch;
+        if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
+        if (method === 'POST') {
+          const { formId } = await parseBody(request);
+          recorded(() => store.documents.list(patientId, { editable: true, includeArchived: true }), () => store.documentForms.insert(patientId, formId));
+        } else if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        json(response, method === 'POST' ? 201 : 200, { forms: store.documentForms.list({ activeOnly: true })
+          .map(({ id, name, folder, sizeBytes }) => ({ id, name, folder, sizeBytes })) });
+        return;
+      }
+      // Nota e firma, storico e spostamento di un documento; lo spostamento vale anche per un montaggio.
+      const documentPartMatch = documentPartPath.exec(url.pathname);
+      if (documentPartMatch) {
+        const [, patientId, mount, documentId, part] = documentPartMatch;
+        if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
+        if (part === 'move') {
+          if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+          const body = await parseBody(request);
+          const moved = applyInput(() => store.documentMoves[mount ? 'mount' : 'document'](patientId, documentId, body));
+          // Lo spostamento compare nel registro di entrambe le schede.
+          response.auditChanges = { record: [documentId, documentId], paziente: [patientId, moved.to], nome: [moved.name, moved.name],
+            ...(mount && { immagini: [null, moved.ids.join(' ')] }) };
+          audit({ actor: authenticated ? user?.sub ?? null : 'demo', operation: 'documents:write', targetId: moved.to, status: 200, changes: response.auditChanges });
+          json(response, 200, { patientId: moved.to });
+          return;
+        }
+        if (mount) throw new HttpError(404, 'Risorsa non trovata.');
+        if (part === 'history') {
+          if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+          if (!store.documents.getSignature(patientId, documentId)) throw new HttpError(404, 'Allegato non trovato.');
+          const names = rows => Object.fromEntries(rows.map(row => [row.id, row.name]));
+          json(response, 200, { events: store.audit.forRecord(patientId, documentId), names: { providerId: names(store.availability.providers()) } });
+          return;
+        }
+        if (method === 'GET' && url.searchParams.get('image') === '1') {
+          const image = store.documents.signatureImage(patientId, documentId);
+          if (!image) throw new HttpError(404, 'Firma non trovata.');
+          response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': image.length });
+          response.end(image);
+          return;
+        }
+        const signatureRows = () => {
+          const { note, signature } = store.documents.getSignature(patientId, documentId) ?? {};
+          return [{ id: documentId, note, firmatario: signature?.signer, dataFirma: signature?.signedAt }];
+        };
+        if (method === 'PATCH') {
+          const body = await parseBody(request, 1024 * 1024);
+          if (!Number.isSafeInteger(body.version) || body.version < 1) throw new HttpError(400, 'Versione dell’allegato non valida.');
+          const result = recorded(signatureRows, () => store.documents.setSignature(patientId, documentId, body, user?.name ?? 'Demo locale'));
+          if (result === 'stale') throw new HttpError(409, 'L’allegato è cambiato. Aggiorna l’elenco e riprova.');
+        } else if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        const current = store.documents.getSignature(patientId, documentId);
+        if (!current) throw new HttpError(404, 'Allegato non trovato.');
+        json(response, 200, current);
         return;
       }
       const documentsMatch = documentsPath.exec(url.pathname);
@@ -2488,14 +2580,15 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const preview = url.searchParams.get('preview') === '1';
           const document = store.documents.get(patientId, documentId, { preview });
           if (!document) throw new HttpError(404, 'Allegato non trovato.');
-          if (preview && document.metadata.category !== 'image') {
-            throw new HttpError(415, 'L’anteprima è disponibile per PNG e JPEG.');
+          if (preview && document.metadata.category !== 'image' && document.metadata.mimeType !== 'application/pdf') {
+            throw new HttpError(415, 'Questo file si può solo scaricare.');
           }
+          if (!preview && !permissions.includes('documents:export')) throw new HttpError(403, 'Permesso insufficiente.');
           writeDocument(response, document, preview);
           return;
         }
         if (method === 'POST') {
-          const body = await parseBody(request, 14 * 1024 * 1024);
+          const body = await parseBody(request, maxUploadBytes);
           recorded(documentRows, () => Object.hasOwn(body, 'files')
             ? store.documents.addBatch(patientId, body.files)
             : store.documents.add(patientId, body));
@@ -2506,6 +2599,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           documents: store.documents.list(patientId, {
             editable: url.searchParams.get('include') === 'edit', includeArchived: url.searchParams.get('archived') === '1',
           }),
+          ...(url.searchParams.get('include') === 'edit' && { providers: store.mounts.providers() }),
         });
         return;
       }
@@ -3986,7 +4080,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const status = url.searchParams.get('status') ?? 'open';
         const filter = name => url.searchParams.get(name) || null;
         json(response, 200, {
-          tasks: store.tasks.list({ status: status === 'all' ? null : status, patientId: filter('patientId'), appointmentId: filter('appointmentId') }),
+          tasks: store.tasks.list({ status: status === 'all' ? null : status, patientId: filter('patientId'), appointmentId: filter('appointmentId'), documentId: filter('documentId') }),
           counts: store.tasks.counts(studioToday(timeZone)),
         });
         return;

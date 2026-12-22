@@ -16,7 +16,9 @@ import { attachAppointmentInsurance } from './appointment-insurance.mjs';
 import { attachRecallStore } from '../recalls/store.mjs';
 import { attachDocumentStore } from '../documents/store.mjs';
 import { attachCaptures } from '../documents/captures.mjs';
+import { attachDocumentForms } from '../documents/forms.mjs';
 import { attachMounts } from '../documents/mounts.mjs';
+import { attachDocumentMoves } from '../documents/moves.mjs';
 import { attachPerioStore } from '../clinical/perio.mjs';
 import { attachPrescriptionStore } from '../clinical/prescriptions.mjs';
 import { attachChartViews } from '../clinical/chart-views.mjs';
@@ -187,11 +189,12 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const timeline = attachTimeline(db, { communications: account.family.communications });
   const availability = attachAvailability(db, write);
   const waitlist = attachWaitlist(db, write);
-  const tasks = attachTasks(db, write);
   const savedViews = attachSavedViews(db, write);
 
   const reports = attachReportStore(db);
-  const documents = attachDocumentStore(db, { withAppointments: true });
+  const documents = attachDocumentStore(db, { withAppointments: true, providers: () => availability.providers() });
+  const documentForms = attachDocumentForms(db, write, { documents });
+  const tasks = attachTasks(db, write);
   const mounts = attachMounts(db, {
     documents, defaultScale: documents.defaultScale, providers: () => availability.providers(), patient: id => patients.get(id), studioName: () => studio.profile.get().name,
   });
@@ -365,6 +368,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     audit: entry => audit.add(entry),
   });
   const captures = attachCaptures(db, write, { documents, registry: patientRegistry });
+  const documentMoves = attachDocumentMoves(db, write, { documents, mounts, registry: patientRegistry });
   // Fonti di invio: i testi già registrati nelle schede diventano Definizioni; rinominare una voce aggiorna le schede.
   studio.definitions.adopt('referral-source', db.prepare("SELECT DISTINCT referral_source AS name FROM patient_registration WHERE referral_source <> ''")
     .all().map(row => row.name));
@@ -750,7 +754,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       clearPatientRequests.run(patientId);
       insertConfirmationRequest.run(appointmentId, new Date().toISOString());
     }),
-    confirmations, appointmentHistory, documents, captures, recalls, insurance, appointmentInsurance, reports, exchange,
+    confirmations, appointmentHistory, documents, documentForms, documentMoves, captures, recalls, insurance, appointmentInsurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
     waitlist, reminders, arrivals, checkin, savedViews, communicationSettings, outbox, messages, onlineBooking, asapOffers, findOpenings, findWaitlistMatches,
     chartViews, timeline, toothChart, careNotes, examSheets, list, agendaList, listByPatient, planned, recallBooking, recallGrid, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };

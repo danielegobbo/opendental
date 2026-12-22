@@ -51,7 +51,7 @@ export function createCaptureRoutes({ store, json, parseBody, writeDocument, aud
   });
 
   // Permessi e audit della chiamata sono già applicati dal server. Restituisce true se la richiesta è stata gestita.
-  async function handleStaff({ request, response, url, user, changesOf }) {
+  async function handleStaff({ request, response, url, user, permissions, changesOf }) {
     const match = capturePath.exec(url.pathname);
     if (!match) return false;
     const [, id] = match;
@@ -68,6 +68,7 @@ export function createCaptureRoutes({ store, json, parseBody, writeDocument, aud
       json(response, 200, view(state));
     } else if (method === 'GET') {
       const preview = url.searchParams.get('preview') === '1';
+      if (!preview && !permissions.includes('documents:export')) fail(403, 'Permesso insufficiente.');
       const file = store.captures.content(id, { preview });
       if (!file) fail(404, 'Acquisizione non trovata.');
       writeDocument(response, file, preview && file.metadata.mimeType.startsWith('image/'));
