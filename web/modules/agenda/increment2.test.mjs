@@ -48,7 +48,7 @@ const startMinute = Date.parse('2027-01-11T09:00:00Z') / 60_000;
 test('seeds every definition category and protects reserved or used entries', async context => {
   const { store, request, ok } = await setup(context);
   const { categories, definitions } = await ok('/api/tables/definitions');
-  assert.deepEqual(categories.map(item => item.id), ['payment-method', 'adjustment-type', 'quick-charge', 'procedure-category', 'document-folder',
+  assert.deepEqual(categories.map(item => item.id), ['payment-method', 'claim-payment-group', 'adjustment-type', 'quick-charge', 'procedure-category', 'document-folder',
     'confirmation-status', 'alert-category', 'block-type', 'clinical-note-type', 'prognosis', 'diagnosis', 'billing-type', 'referral-source',
     'household-position', 'patient-language', 'patient-class', 'task-priority', 'staff-recipient', 'staff-message', 'staff-extra', 'leave-type', 'credit-type', 'studio-site', 'relationship-degree']);
   assert.deepEqual(definitions['confirmation-status'].map(item => item.id), ['pending', 'confirmed', 'no-answer']);

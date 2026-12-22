@@ -1,11 +1,14 @@
-import { today as studioToday } from './studio-zone.mjs';
+import { today as studioToday, zonedFormat } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { priceInputValue } from './account.mjs';
 import { mountInsurancePlans } from './insurance-plans.mjs';
+import { claimNumber, eventLabels, mountWorklist, renderClaim, statusLabels } from './insurance-worklist.mjs';
+import { printWindow } from './list-tools.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
+const formatMoment = value => zonedFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 const formatDate = value => day.format(new Date(value + 'T00:00:00Z'));
 
 function element(tag, text, className) {
@@ -155,36 +158,7 @@ export function mountInsurance({ request, container, onPatient }) {
         <ul id="insurance-claim-list" class="insurance-claim-list" role="list"></ul>
       </section>
     </div>
-    <section class="insurance-card insurance-worklist" aria-labelledby="insurance-worklist-title">
-      <div class="insurance-worklist-head">
-        <h3 id="insurance-worklist-title">Pratiche di tutti i pazienti</h3>
-      </div>
-      <form id="insurance-worklist-filters" class="insurance-remittance">
-        <label>Stato
-          <select name="status"><option value="open">Aperte</option><option value="draft">Bozza</option>
-            <option value="sent">Inviata</option><option value="paid">Pagata</option><option value="denied">Respinta</option>
-            <option value="cancelled">Annullata</option><option value="all">Tutti gli stati</option></select>
-        </label>
-        <label>Sollecito
-          <select name="followup"><option value="any">Tutti</option><option value="due">In scadenza o scaduto</option>
-            <option value="scheduled">Sollecito in programma</option><option value="none">Senza sollecito aperto</option></select>
-        </label>
-        <label>Giorni minimi <input type="number" name="minAgeDays" min="0" max="36500" step="1" value="0" required></label>
-        <button type="submit" id="insurance-worklist-refresh">Aggiorna elenco</button>
-        <a id="insurance-worklist-link">Link ai filtri</a>
-      </form>
-      <p id="insurance-worklist-empty" class="muted" hidden>Nessuna pratica corrisponde ai filtri.</p>
-      <div class="table-wrap"><table>
-        <thead><tr><th scope="col">Paziente</th><th scope="col">Assicurazione</th><th scope="col">Stato</th><th scope="col">Prestazioni del</th>
-          <th scope="col">Giorni</th><th scope="col">Stima</th><th scope="col">Scadenza sollecito</th><th scope="col">Importo ricevuto (EUR)</th></tr></thead>
-        <tbody id="insurance-worklist-rows"></tbody>
-      </table></div>
-      <form id="insurance-remittance" class="insurance-remittance">
-        <label>Data della rimessa <input type="date" name="date" required></label>
-        <button type="submit" class="primary">Registra pagamenti</button>
-      </form>
-      <p id="insurance-worklist-feedback" class="feedback" role="status" hidden></p>
-    </section>`);
+    <div id="insurance-lists"></div>`);
 
   const $ = (selector) => container.querySelector(selector);
   const patientName = $('#insurance-patient');
@@ -402,8 +376,6 @@ export function mountInsurance({ request, container, onPatient }) {
     }
   }
 
-  const statusLabels = { draft: 'Bozza', sent: 'Inviata', paid: 'Pagata', denied: 'Respinta', cancelled: 'Annullata' };
-
   function renderCharges() {
     const coverageId = claimCoverage.value;
     const open = claimData.charges.filter(charge => !charge.claimedBy.includes(coverageId));
@@ -485,7 +457,7 @@ export function mountInsurance({ request, container, onPatient }) {
     row.dataset.claim = claim.id;
     row.tabIndex = -1;
     const head = element('p');
-    head.append(element('strong', claim.insurer), ' · ' + t(statusLabels[claim.status]) + ' · ' + formatDate(claim.serviceDate));
+    head.append(element('strong', claim.insurer), ' · ' + t(statusLabels[claim.status]) + ' · ' + formatDate(claim.serviceDate) + ' · ' + t('n. {0}', claimNumber(claim)));
     const amounts = [
       t('Totale {0}', formatCents(claim.feeCents)),
       t('Stima {0}', formatCents(claim.estimateCents)),
@@ -495,6 +467,7 @@ export function mountInsurance({ request, container, onPatient }) {
     const lines = element('p', claim.lines.map(line => line.label + ' ' + formatCents(line.feeCents)).join(', '), 'muted');
     row.append(head, element('p', amounts, 'muted'), lines);
     if (claim.waiting) row.append(element('p', t('In attesa delle prestazioni in più visite: {0}', claim.waiting.join(', '))));
+    if (claim.missing?.length) row.append(element('p', t('Dati da completare: {0}', claim.missing.map(label => t(label)).join(', ')), 'insurance-missing'));
     const actions = element('div', undefined, 'insurance-claim-actions');
     const button = (text, handler) => {
       const node = element('button', t(text));
@@ -533,6 +506,7 @@ export function mountInsurance({ request, container, onPatient }) {
       reason.placeholder = t('Motivo del rifiuto');
       reason.setAttribute('aria-label', t('Motivo del rifiuto'));
       actions.append(reason);
+      button('Annulla l’invio', () => window.confirm(t('Riportare la pratica in bozza? L’invio resta nello storico.')) && claimAction(claim, 'undo-send'));
       button('Segna come respinta', () => claimAction(claim, 'deny', reason.value.trim() ? { reason: reason.value.trim() } : {}));
     }
     if (claim.denialReason) row.append(element('p', t('Motivo del rifiuto: {0}', claim.denialReason), 'muted'));
@@ -541,43 +515,21 @@ export function mountInsurance({ request, container, onPatient }) {
     button('Stampa modulo', () => printClaim(claim));
     if (actions.children.length) row.append(actions);
     if (claim.status === 'sent' || claim.followups?.length) row.append(claimFollowups(claim));
+    if (claim.history?.length) {
+      const history = element('details', undefined, 'insurance-followups');
+      const events = element('ul', undefined, 'insurance-followup-history');
+      for (const { action, at, actor, note } of claim.history) events.append(element('li', [formatMoment(at), t(eventLabels[action] ?? action), actor, note].filter(Boolean).join(' · ')));
+      history.append(element('summary', t('Storico della pratica')), events);
+      row.append(history);
+    }
     return row;
   }
 
   function printClaim(claim) {
-    const view = window.open('', '_blank', 'width=780,height=720');
-    if (!view) return;
-    const doc = view.document;
-    doc.title = t('Modulo pratica assicurativa');
-    doc.body.style.fontFamily = 'system-ui, sans-serif';
-    doc.body.style.margin = '2rem';
-    const add = (tag, text, parent = doc.body) => {
-      const node = doc.createElement(tag);
-      if (text !== undefined) node.textContent = text;
-      parent.append(node);
-      return node;
-    };
-    add('h1', t('Modulo pratica assicurativa'));
-    add('p', t('Assicurazione: {0}', claim.insurer) + (claim.policy ? ' · ' + t('Polizza: {0}', claim.policy) : ''));
-    add('p', t('Paziente: {0}', selected ? selected.firstName + ' ' + selected.lastName : ''));
-    add('p', t('Stato: {0}', t(statusLabels[claim.status])) + ' · ' + t('Riferimento: {0}', claim.id.slice(0, 8)));
-    const table = add('table');
-    table.style.width = '100%';
-    table.style.borderCollapse = 'collapse';
-    const row = (cells, tag = 'td') => {
-      const tr = add('tr', undefined, table);
-      cells.forEach((text, index) => {
-        const cell = add(tag, text, tr);
-        cell.style.borderBottom = '1px solid #ccc';
-        cell.style.padding = '.3rem';
-        if (index >= 3) cell.style.textAlign = 'right';
-      });
-    };
-    row([t('Data'), t('Codice'), t('Prestazione'), t('Importo'), t('Stima assicurazione')], 'th');
-    for (const line of claim.lines) row([formatDate(line.date), line.code ?? '', line.label, formatCents(line.feeCents), formatCents(line.estimateCents)]);
-    row(['', '', t('Totale'), formatCents(claim.feeCents), formatCents(claim.estimateCents)], 'th');
-    add('p', t('Documento dimostrativo con dati fittizi.'));
-    view.print();
+    const page = printWindow(t('Modulo pratica assicurativa'));
+    if (!page) return;
+    renderClaim(page, page.add('section'), { ...claim, ...(selected && { firstName: selected.firstName, lastName: selected.lastName }) });
+    page.view.print();
   }
 
   function renderClaims() {
@@ -609,103 +561,9 @@ export function mountInsurance({ request, container, onPatient }) {
     if (token === generation) acceptClaims(data);
   }
 
-  const worklistRows = $('#insurance-worklist-rows');
-  const worklistFilters = $('#insurance-worklist-filters');
-  const worklistLink = $('#insurance-worklist-link');
-  const remittance = $('#insurance-remittance');
-  const worklistFeedback = $('#insurance-worklist-feedback');
-  const savedFilters = new URLSearchParams(location.search);
-  const filterNames = { status: 'insuranceStatus', followup: 'insuranceFollowup', minAgeDays: 'insuranceMinAgeDays' };
-  for (const key of ['status', 'followup']) {
-    const control = worklistFilters.elements[key];
-    if ([...control.options].some(option => option.value === savedFilters.get(filterNames[key]))) {
-      control.value = savedFilters.get(filterNames[key]);
-    }
-  }
-  const age = savedFilters.get(filterNames.minAgeDays);
-  if (/^\d{1,5}$/.test(age ?? '') && Number(age) <= 36_500) worklistFilters.elements.minAgeDays.value = age;
-  remittance.elements.date.value = studioToday();
-  let worklistGeneration = 0;
-
-  async function loadWorklist({ preserveAmounts = false } = {}) {
-    if (!worklistFilters.checkValidity()) return;
-    const token = ++worklistGeneration;
-    const filters = new URLSearchParams(new FormData(worklistFilters));
-    const link = new URL('/', location.origin);
-    for (const [name, value] of filters) link.searchParams.set(filterNames[name], value);
-    worklistLink.href = link.pathname + link.search;
-    const values = preserveAmounts ? new Map([...worklistRows.querySelectorAll('input[data-claim]')]
-      .map(input => [input.dataset.claim + ':' + input.dataset.version, input.value])) : new Map();
-    try {
-      const { claims } = await request('/api/insurance/claims?' + filters);
-      if (token !== worklistGeneration) return;
-      worklistRows.replaceChildren(...claims.map(claim => {
-        const row = element('tr');
-        const name = element('button', claim.firstName + ' ' + claim.lastName, 'link-button');
-        name.type = 'button';
-        name.addEventListener('click', () => onPatient?.(claim.patientId));
-        const first = element('td');
-        first.append(name);
-        const paid = element('td');
-        if (claim.status === 'sent') {
-          const input = element('input');
-          input.inputMode = 'decimal';
-          input.maxLength = 12;
-          input.placeholder = '0,00';
-          input.dataset.claim = claim.id;
-          input.dataset.patient = claim.patientId;
-          input.dataset.version = String(claim.version);
-          input.value = values.get(claim.id + ':' + claim.version) ?? '';
-          input.setAttribute('aria-label', t('Importo ricevuto per {0}', claim.firstName + ' ' + claim.lastName));
-          paid.append(input);
-        }
-        row.append(first, element('td', claim.insurer + (claim.ordinal === 2 ? ' · ' + t('secondaria') : '')),
-          element('td', t(statusLabels[claim.status])), element('td', formatDate(claim.serviceDate)),
-          element('td', String(claim.ageDays)), element('td', formatCents(claim.estimateCents)),
-          element('td', claim.followupDueDate ? formatDate(claim.followupDueDate) : '—'), paid);
-        return row;
-      }));
-      $('#insurance-worklist-empty').hidden = claims.length > 0;
-      worklistRows.closest('.table-wrap').hidden = claims.length === 0;
-      remittance.hidden = !claims.some(claim => claim.status === 'sent');
-    } catch (error) {
-      if (token === worklistGeneration) notify(worklistFeedback, error.message, true);
-    }
-  }
-
-  worklistFilters.addEventListener('submit', event => {
-    event.preventDefault();
-    notify(worklistFeedback);
-    loadWorklist();
-  });
-  remittance.addEventListener('submit', async event => {
-    event.preventDefault();
-    const payments = [];
-    for (const input of worklistRows.querySelectorAll('input[data-claim]')) {
-      if (!input.value.trim()) continue;
-      const paidCents = /^0+(?:[,.]0{1,2})?$/.test(input.value.trim()) ? 0 : twoDecimals(input.value);
-      if (paidCents === null) {
-        notify(worklistFeedback, t('Inserisci un importo valido, ad esempio 25,50.'), true);
-        input.focus();
-        return;
-      }
-      payments.push({ claimId: input.dataset.claim, patientId: input.dataset.patient, version: Number(input.dataset.version),
-        paidCents, date: remittance.elements.date.value });
-    }
-    if (!payments.length) {
-      notify(worklistFeedback, t('Indica almeno un importo ricevuto.'), true);
-      return;
-    }
-    try {
-      const { paid, totalCents } = await request('/api/insurance/remittance', { method: 'POST', body: { payments } });
-      notify(worklistFeedback, t('Pagamenti registrati: {0} · {1}', paid, formatCents(totalCents)));
-      await loadWorklist();
-      if (selected) await select(selected, { force: true });
-    } catch (error) {
-      notify(worklistFeedback, error.message, true);
-    }
-  });
-  loadWorklist();
+  const refreshSelected = () => selected && select(selected, { force: true });
+  const worklist = mountWorklist($('#insurance-lists'), { request, onPatient, onChanged: refreshSelected });
+  const loadWorklist = worklist.load;
 
   async function select(patient, { force = false } = {}) {
     if (patient?.id === selected?.id) {

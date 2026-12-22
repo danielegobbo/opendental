@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { coordinate, coverageShare } from './benefits.mjs';
 import { attachInsurancePlans } from './plans.mjs';
 import { attachPreauthorizations } from './preauths.mjs';
+import { attachCarrierPayments } from './payments.mjs';
+import { attachClaimTools } from './claim-tools.mjs';
 
 const claimStatuses = ['draft', 'sent', 'paid', 'denied', 'cancelled'];
 const claimTransitions = new Map([
@@ -10,6 +12,8 @@ const claimTransitions = new Map([
   ['cancel', ['draft', 'cancelled']],
   ['deny', ['sent', 'denied']],
   ['pay', ['sent', 'paid']],
+  // Annullamento dell'invio (Undo del desktop): la pratica torna in bozza e l'invio resta nello storico.
+  ['undo-send', ['sent', 'draft']],
 ]);
 const codePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 
@@ -117,7 +121,7 @@ function benefitFields({ ordinal, annualMaxCents, deductibleCents }, codeRules) 
   };
 }
 
-export function attachInsuranceStore(db, { account, findProcedure, appointmentCoverageIds } = {}) {
+export function attachInsuranceStore(db, { account, findProcedure, appointmentCoverageIds, definitions } = {}) {
   db.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS patient_insurance (
@@ -185,6 +189,7 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
   `);
 
   function write(operation) {
+    if (db.isTransaction) return operation();
     db.exec('BEGIN IMMEDIATE');
     try {
       const result = operation();
@@ -696,7 +701,8 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
     if (dates.length) queries.setService.run(claimId);
   }
 
-  function listClaims(patientId) {
+  // Con `details` anche i dati mancanti delle bozze e lo storico dei passaggi di stato.
+  function listClaims(patientId, { details = false } = {}) {
     return readClaims.all(patientId).map(({ paidCents, paymentEntryId, sentAt, closedAt, policy, denialReason, resubmittedAs, ...claim }) => {
       const followups = readFollowups.all(claim.id);
       const waiting = claim.status === 'draft' ? waitingFor(claim.id) : [];
@@ -711,6 +717,7 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
         ...(paidCents !== null && { paidCents }),
         ...(paymentEntryId !== null && { paymentEntryId }),
         ...(followups.length > 0 && { followups }),
+        ...(details && { history: tools.history(claim.id), ...(claim.status === 'draft' && { missing: tools.missing(claim.id) }) }),
         lines: readClaimLines.all(claim.id).map(({ code, ...line }) => ({ ...line, ...(code !== null && { code }) })),
       };
     });
@@ -769,7 +776,7 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
     return nested ? run() : write(run);
   }
 
-  function changeClaimStatus(patientId, claimId, body) {
+  function changeClaimStatus(patientId, claimId, body, actor = 'Demo locale') {
     requireBody(body);
     requireVersion(body.version);
     if (body.action === 'schedule-followup' || body.action === 'complete-followup') return changeFollowup(patientId, claimId, body);
@@ -785,7 +792,7 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
       requireDate(body.date);
       paidCents = body.paidCents;
     }
-    return write(() => transition_(patientId, claimId, body, from, to, paidCents));
+    return write(() => transition_(patientId, claimId, body, from, to, paidCents, { actor }));
   }
 
   function changeFollowup(patientId, claimId, body) {
@@ -813,7 +820,7 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
   }
 
   // Applica il passaggio di stato nella transazione del chiamante.
-  function transition_(patientId, claimId, body, from, to, paidCents) {
+  function transition_(patientId, claimId, body, from, to, paidCents, { actor = 'Demo locale', method = null } = {}) {
     {
       const claim = readClaim.get(patientId, claimId);
       if (!claim) throw new ClaimError(404, 'Pratica non trovata per questo paziente.');
@@ -832,29 +839,35 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
       if (paidCents) {
         if (!account) throw new Error('Contabilità non disponibile per registrare il pagamento.');
         const label = ('Pagamento assicurazione · ' + claim.insurer).slice(0, 120);
-        paymentEntryId = account.recordInsurancePayment(patientId, { amountCents: paidCents, date: body.date, label }).id;
+        paymentEntryId = account.recordInsurancePayment(patientId, { amountCents: paidCents, date: body.date, label, method }).id;
         // Il pagamento della compagnia copre gli addebiti della pratica, come le prestazioni collegate in Open Dental.
         account.allocations?.allocateInOrder(patientId, paymentEntryId, claimEntries.all(claimId).map(row => row.entryId));
       }
-      const changed = changeClaim.run(to, body.action === 'send' ? now : null, ['send'].includes(body.action) ? null : now,
+      const changed = changeClaim.run(to, body.action === 'send' ? now : null, ['send', 'undo-send'].includes(body.action) ? null : now,
         paidCents, paymentEntryId, patientId, claimId, body.version, from).changes;
       if (!changed) throw new ClaimError(409, 'La pratica è cambiata. Aggiorna l’elenco e riprova.');
       if (body.action === 'deny' && typeof body.reason === 'string' && body.reason.trim()) {
         setDenial.run(body.reason.trim().slice(0, 300), claimId);
       }
-      if (to === 'paid' || to === 'denied') closeFollowup.run(now, null, claimId);
+      if (body.action === 'undo-send') clearSent.run(claimId);
+      if (to !== 'sent') closeFollowup.run(now, null, claimId);
+      tools.record(claimId, body.action, actor, body.action === 'deny' ? body.reason?.trim().slice(0, 300) : '');
       return to;
     }
   }
 
   // Ripresenta una pratica respinta come nuova bozza con gli stessi addebiti; l'originale resta collegata.
+  const tools = attachClaimTools(db, write, { ClaimError, hasTable: name => Boolean(hasTable.get(name)), waitingFor, changeStatus: changeClaimStatus });
+  const payments = attachCarrierPayments(db, write, { ClaimError, definitions, readText: insuranceText, requireDate, today: () => studioClock(db).today(),
+    hasTable: name => Boolean(hasTable.get(name)), payClaim: (...args) => payClaim(...args), reopenClaim: (...args) => reopenClaim(...args) });
+  const clearSent = db.prepare('UPDATE insurance_claims SET sent_at = NULL WHERE id = ?');
   const setDenial = db.prepare('UPDATE insurance_claims SET denial_reason = ? WHERE id = ?');
   const claimSource = db.prepare(`SELECT coverage_id AS coverageId, status, version, resubmitted_as AS resubmittedAs
     FROM insurance_claims WHERE patient_id = ? AND id = ?`);
   const claimEntries = db.prepare('SELECT entry_id AS entryId FROM insurance_claim_lines WHERE claim_id = ? ORDER BY position');
   const setResubmitted = db.prepare('UPDATE insurance_claims SET resubmitted_as = ? WHERE id = ?');
   const markResubmitted = db.prepare('UPDATE insurance_claims SET resubmitted_as = ?, version = version + 1 WHERE id = ? AND version = ?');
-  function resubmitClaim(patientId, claimId, body) {
+  function resubmitClaim(patientId, claimId, body, actor = 'Demo locale') {
     requireBody(body);
     requireVersion(body.version);
     const source = claimSource.get(patientId, claimId);
@@ -868,17 +881,20 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
       }
       const created = createClaim(patientId, { coverageId: source.coverageId, entryIds }, { nested: true });
       setResubmitted.run(created, claimId);
+      tools.record(claimId, 'resubmit', actor);
       return created;
     });
   }
 
   // Elenco di lavoro: filtri applicati prima del limite e ordinamento dalla pratica più vecchia.
   let worklistQuery;
-  function worklist({ status = 'open', followup = 'any', minAgeDays = '0' } = {}) {
+  function worklist({ status = 'open', followup = 'any', minAgeDays = '0', carrier = '', name = '', number = '', sentFrom = '', sentTo = '', checks = false } = {}) {
     const statuses = status === 'all' ? claimStatuses : status === 'open' ? ['draft', 'sent'] : [status];
     if (!statuses.every(item => claimStatuses.includes(item))) throw new TypeError('Stato della pratica non valido.');
     if (!['any', 'due', 'scheduled', 'none'].includes(followup)) throw new TypeError('Filtro dei solleciti non valido.');
     if (!/^\d{1,5}$/.test(String(minAgeDays)) || Number(minAgeDays) > 36_500) throw new TypeError('Indica da 0 a 36500 giorni.');
+    for (const date of [sentFrom, sentTo]) if (date) requireDate(date);
+    const clock = studioClock(db);
     worklistQuery ??= db.prepare(`
       SELECT c.id, c.patient_id AS patientId, p.first_name AS firstName, p.last_name AS lastName, i.insurer, i.ordinal,
         c.status, c.service_date AS serviceDate, c.fee_cents AS feeCents, c.estimate_cents AS estimateCents,
@@ -890,20 +906,28 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
         AND (:followup = 'any' OR (:followup = 'none' AND f.due_date IS NULL)
           OR (:followup = 'due' AND f.due_date <= :today)
           OR (:followup = 'scheduled' AND f.due_date > :today))
+        AND (:carrier = '' OR instr(lower(i.insurer), lower(:carrier)) > 0)
+        AND (:name = '' OR instr(lower(p.last_name || ' ' || p.first_name || ' ' || p.last_name), lower(:name)) > 0)
+        AND (:number = '' OR substr(c.id, 1, length(:number)) = lower(:number))
+        AND (:sentFrom IS NULL OR c.sent_at >= :sentFrom) AND (:sentTo IS NULL OR c.sent_at < :sentTo)
       ORDER BY COALESCE(c.sent_at, c.created_at), c.id LIMIT 500
     `);
     const now = Date.now();
     const oldest = Number(minAgeDays) ? new Date(now - Number(minAgeDays) * 86_400_000).toISOString() : null;
-    const today = studioClock(db).today(now);
-    return worklistQuery.all({ statuses: JSON.stringify(statuses), oldest, today, followup }).map(({ sentAt, followupDueDate, ...row }) => ({
+    const today = clock.today(now);
+    return worklistQuery.all({ statuses: JSON.stringify(statuses), oldest, today, followup,
+      carrier: insuranceText(carrier, 'Compagnia', 120), name: insuranceText(name, 'Nome del paziente', 120).replace(/\s+/g, ' '), number: insuranceText(number, 'Numero della pratica', 36),
+      sentFrom: sentFrom ? new Date(clock.dayRange(sentFrom).start * 60_000).toISOString() : null,
+      sentTo: sentTo ? new Date(clock.dayRange(sentTo).end * 60_000).toISOString() : null }).map(({ sentAt, followupDueDate, ...row }) => ({
       ...row, ...(sentAt !== null && { sentAt }),
       ...(followupDueDate !== null && { followupDueDate }),
       ageDays: Math.floor((now - Date.parse(sentAt ?? row.createdAt)) / 86_400_000),
+      ...(checks && row.status === 'draft' && { missing: tools.missing(row.id) }),
     }));
   }
 
   // Esito dei pagamenti di più pratiche inviate (rimessa): tutto o niente.
-  function remit(body) {
+  function remit(body, actor) {
     requireBody(body);
     const { payments } = body;
     if (!Array.isArray(payments) || payments.length < 1 || payments.length > 200) {
@@ -922,16 +946,33 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
     return write(() => {
       let totalCents = 0;
       for (const payment of payments) {
-        transition_(payment.patientId, payment.claimId, { ...payment, action: 'pay' }, 'sent', 'paid', payment.paidCents);
+        transition_(payment.patientId, payment.claimId, { ...payment, action: 'pay' }, 'sent', 'paid', payment.paidCents, { actor });
         totalCents += payment.paidCents;
       }
       return { paid: payments.length, totalCents };
     });
   }
 
+  // Pagamento di una compagnia: paga la pratica inviata nella transazione del chiamante oppure ne annulla il pagamento.
+  function payClaim(patientId, claimId, body, options) {
+    if (!nonnegativeInteger(body.paidCents)) throw new TypeError('Inserisci l’importo pagato in centesimi interi.');
+    requireDate(body.date);
+    transition_(patientId, claimId, { ...body, action: 'pay' }, 'sent', 'paid', body.paidCents, options);
+  }
+  const paidClaim = lazy(`SELECT status, version, payment_entry_id AS entryId, EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = payment_entry_id) AS reversed
+    FROM insurance_claims WHERE patient_id = ? AND id = ?`);
+  const reopen = db.prepare(`UPDATE insurance_claims SET status = 'sent', paid_cents = NULL, payment_entry_id = NULL, closed_at = NULL, carrier_payment_id = NULL,
+    version = version + 1 WHERE id = ? AND version = ? AND status = 'paid'`);
+  function reopenClaim(patientId, claimId, version, { actor, date }) {
+    const claim = paidClaim.get(patientId, claimId);
+    if (claim?.status !== 'paid' || claim.version !== version) throw new ClaimError(409, 'La pratica è cambiata. Aggiorna l’elenco e riprova.');
+    if (claim.entryId && !claim.reversed) account.reverse(patientId, claim.entryId, { date, note: 'Pagamento della compagnia scollegato dalla pratica' });
+    reopen.run(claimId, version);
+    tools.record(claimId, 'reopen', actor);
+  }
   const preauths = attachPreauthorizations(db, write, { estimateLines: planLineEstimates, ClaimError });
 
-  return { plans, preauths, worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, planLineEstimates, appointmentWarnings, claimable, listClaims, createClaim,
+  return { plans, preauths, payments, tools, worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, planLineEstimates, appointmentWarnings, claimable, listClaims, createClaim,
     changeClaimStatus, claimStatuses, activeCoverages: (patientId, date) => active.all(patientId, date, date),
     recordVerification, verificationHistory: coverageId => readVerifications.all(coverageId) };
 }

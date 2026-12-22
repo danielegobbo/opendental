@@ -2,6 +2,7 @@ import { today } from './studio-zone.mjs';
 import { t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
 import { mountBilling } from './account-billing.mjs';
+import { mountDeposits } from './account-deposits.mjs';
 
 const statementsPath = '/api/account/statements';
 const closePath = '/api/account/daily-close';
@@ -35,9 +36,11 @@ export function mountAccountOperations(container, { request, formatAmount, parse
       <div data-day></div>
       <p class="feedback" role="status"></p>
     </details>
+    <div id="account-deposit-slips"></div>
   `);
 
   mountBilling(container.querySelector('#account-billing-tools'), { request, formatAmount, parseAmount, dateLabel, printBilling, canWrite, onPatient });
+  mountDeposits(container.querySelector('#account-deposit-slips'), { request, formatAmount, dateLabel, methodName });
 
   const statements = container.querySelector('#account-batches');
   const filter = statements.querySelector('form');

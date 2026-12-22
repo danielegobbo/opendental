@@ -16,7 +16,7 @@ function utcDay(date) {
   return timestamp;
 }
 
-function readRange({ from, to }) {
+export function readRange({ from, to }) {
   const first = utcDay(from);
   const last = utcDay(to);
   if (last < first) throw new TypeError('La data finale precede quella iniziale.');

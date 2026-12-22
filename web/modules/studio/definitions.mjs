@@ -9,6 +9,11 @@ export const definitionCategories = {
     label: 'Metodi di pagamento',
     seed: [['cash', 'Contanti'], ['card', 'Carta'], ['transfer', 'Bonifico'], ['check', 'Assegno'], ['other', 'Altro']],
   },
+  // Gruppi dei pagamenti delle compagnie (Claim Payment Pay Groups del desktop).
+  'claim-payment-group': {
+    label: 'Gruppi dei pagamenti delle compagnie',
+    seed: [['default', 'Pagamenti ordinari']],
+  },
   // Tipi di rettifica: direzione a credito (riduce il saldo) o in aumento (lo accresce), come il segno in Open Dental.
   'adjustment-type': {
     label: 'Tipi di rettifica', adjustmentOptions: true,
@@ -135,7 +140,8 @@ const colorPattern = /^#[0-9a-f]{6}$/;
 
 // Tabelle che usano le voci: una voce in uso si disattiva ma non si elimina.
 const usageQueries = {
-  'payment-method': [['account_entries', 'SELECT 1 FROM account_entries WHERE method = $id LIMIT 1']],
+  'payment-method': [['account_entries', 'SELECT 1 FROM account_entries WHERE method = $id LIMIT 1'], ['carrier_payments', 'SELECT 1 FROM carrier_payments WHERE method = $id LIMIT 1']],
+  'claim-payment-group': [['carrier_payments', 'SELECT 1 FROM carrier_payments WHERE group_id = $id LIMIT 1']],
   'adjustment-type': [['account_entries', 'SELECT 1 FROM account_entries WHERE adjustment_type = $id LIMIT 1']],
   'procedure-category': [
     ['account_procedure_prices', 'SELECT 1 FROM account_procedure_prices WHERE category = $name LIMIT 1'],

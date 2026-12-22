@@ -14,6 +14,11 @@
 .billing-tools td.billing-actions button { min-height: 2rem; padding: .15rem .55rem; font-size: .85rem; }
 .billing-tools details details { margin-top: 1rem; }
 .billing-editor { width: min(56rem, calc(100% - 2rem)); }
+/* Distinte di versamento e pagamenti delle compagnie. */
+.ledger-editor { width: min(64rem, calc(100% - 2rem)); }
+.ledger-editor.billing-tools:not([open]) { display: none; }
+.ledger-editor > :is(p, h2) { margin: 0; }
+.ledger-editor [data-balance], .ledger-editor [data-total] { font-weight: 650; font-variant-numeric: tabular-nums; }
 .billing-editor .billing-preview { max-height: 18rem; overflow: auto; margin-top: 1rem; padding: .8rem; border: 1px solid var(--border); border-radius: .55rem; }
 .billing-editor .billing-preview p { margin: .2rem 0; }
 .billing-tools .feedback:empty { display: none; }
