@@ -210,6 +210,10 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS patient_consents_patient ON patient_consents (patient_id, signed_at);
     `);
+    // Consenso generato da un piano di cura: il testo firmato riporta le prestazioni del piano.
+    if (!db.prepare('PRAGMA table_info(patient_consents)').all().some(column => column.name === 'plan_id')) {
+      db.exec('ALTER TABLE patient_consents ADD COLUMN plan_id TEXT');
+    }
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -248,12 +252,12 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
   const update = db.prepare(`UPDATE patient_documents SET name = ?, folder = ?, description = ?, archived_at = ?,
     acquired_on = ?, teeth = ?, version = version + 1 WHERE patient_id = ? AND id = ?`);
   const insertConsent = db.prepare(`
-    INSERT INTO patient_consents (id, patient_id, template, title, text, text_sha256, signer, signed_at, recorded_by, document_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO patient_consents (id, patient_id, template, title, text, text_sha256, signer, signed_at, recorded_by, document_id, plan_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const readConsents = db.prepare(`
     SELECT id, template, title, text, text_sha256 AS textSha256, signer, signed_at AS signedAt, recorded_by AS recordedBy,
-      document_id AS documentId
+      document_id AS documentId, plan_id AS planId
     FROM patient_consents WHERE patient_id = ? ORDER BY signed_at DESC, rowid DESC
   `);
   const byDocument = db.prepare(`
@@ -413,23 +417,26 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
   const templates = () => [...[...consentTemplates].map(([id, { title }]) => ({ id, title })), ...settings.listActive('consent')];
   const configuredLetters = () => [...Object.entries(letterTemplates).map(([id, { title }]) => ({ id, title })), ...settings.listActive('letter')];
 
-  function prepareConsent(body, { patientName, date }) {
+  // plan ({ id, text }) aggiunge al testo le prestazioni del piano di cura da cui nasce il consenso.
+  function prepareConsent(body, { patientName, date, plan }) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TypeError('Inserisci i dati del consenso.');
     const custom = settings.find(body.template, 'consent');
     const template = custom ?? consentTemplates.get(body.template);
     if (!template) throw new TypeError('Scegli un modello di consenso valido.');
     const signer = readSigner(body.signer);
-    const text = fillDocumentFields(custom?.text ?? template.body, { firmatario: signer, paziente: patientName, data: date });
+    const text = fillDocumentFields(custom?.text ?? template.body, { firmatario: signer, paziente: patientName, data: date })
+      + (plan ? '\n\n' + plan.text : '');
     const textSha256 = createHash('sha256').update(text, 'utf8').digest('hex');
     return { title: template.title, text, textSha256, signer, ...(custom && { version: custom.version }) };
   }
 
   // Registra un consenso firmato: la firma PNG diventa un allegato nella cartella «consensi».
-  function sign(patientId, body, { patientName, actor = 'Demo locale' }) {
+  function sign(patientId, body, { patientName, actor = 'Demo locale', plan }) {
     const signedAt = new Date().toISOString();
-    const prepared = prepareConsent(body, { patientName, date: signedAt.slice(0, 10) });
+    const prepared = prepareConsent(body, { patientName, date: signedAt.slice(0, 10), plan });
     const { title, text, textSha256, signer, version } = prepared;
-    if ((version !== undefined || body.textSha256 !== undefined)
+    // Con un piano il testo dipende dalle sue voci: si firma solo il testo mostrato nell'anteprima.
+    if ((version !== undefined || body.textSha256 !== undefined || plan)
       && (version !== body.version || textSha256 !== body.textSha256)) {
       throw new TypeError('Il modello è cambiato. Aggiorna l’anteprima e riprova.');
     }
@@ -439,20 +446,21 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     if (signature.content.length < 100) throw new TypeError('Aggiungi la firma prima di salvare il consenso.');
     const consent = {
       id: randomUUID(), template: body.template, title, text, textSha256, signer, signedAt, recordedBy: actor,
+      ...(plan && { planId: plan.id }),
     };
     const name = (title.slice(0, 120) + ' ' + signedAt.slice(0, 10) + '.png').replace(/[’'<>:"/\\|?*]/g, ' ');
     store(patientId, [{ ...signature, name, description: 'Firma di ' + signer + ' · SHA-256 ' + consent.textSha256.slice(0, 16) }], metadata => {
       consent.documentId = metadata.id;
       insertConsent.run(consent.id, patientId, consent.template, consent.title, text, consent.textSha256, signer, signedAt,
-        actor, metadata.id);
+        actor, metadata.id, plan?.id ?? null);
     });
     return consent;
   }
 
   function consents(patientId) {
-    return readConsents.all(patientId).map(row => ({ ...row }));
+    return readConsents.all(patientId).map(({ planId, ...row }) => ({ ...row, ...(planId !== null && { planId }) }));
   }
 
-  const previewConsent = (body, patientName) => prepareConsent(body, { patientName, date: new Date().toISOString().slice(0, 10) });
+  const previewConsent = (body, patientName, plan) => prepareConsent(body, { patientName, date: new Date().toISOString().slice(0, 10), plan });
   return { list, add, addBatch, addWithin, isFolder, get, edit, getAnnotations, annotate, templates, configuredLetters, settings, previewConsent, sign, consents };
 }

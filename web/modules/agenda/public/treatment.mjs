@@ -7,6 +7,7 @@ import { today as studioToday } from './studio-zone.mjs';
 const procedureLabels = { 'DEMO-VISITA': t('Visita'), 'DEMO-IGIENE': t('Igiene'), 'DEMO-RESTAURO': t('Restauro') };
 const priorityLabels = { low: t('Bassa'), normal: t('Normale'), high: 'Alta' };
 const acceptanceLabels = { in_person: 'Di persona', phone: 'Per telefono', written: 'Conferma scritta' };
+const labStates = { draft: 'Da inviare', sent: 'Inviato al laboratorio', received: 'Ricevuto', completed: 'Consegnato', cancelled: 'Annullato' };
 const currency = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const dates = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const limit = 30;
@@ -154,6 +155,12 @@ export function mountTreatment({ request, container, onBook }) {
         </details>
       </div>
       <p id="treatment-empty">Nessun piano registrato.</p>
+      <section id="treatment-active" class="treatment-active" aria-labelledby="treatment-active-title" hidden>
+        <h3 id="treatment-active-title">Piano attivo</h3>
+        <p class="muted">Prestazioni ancora da eseguire dei piani accettati e della Cartella.</p>
+        <ul id="treatment-active-lines"></ul>
+        <p id="treatment-active-total" class="treatment-amount"></p>
+      </section>
       <div id="treatment-plans"></div>
     </div>
     <dialog id="treatment-confirm" aria-labelledby="treatment-confirm-title">
@@ -183,6 +190,44 @@ export function mountTreatment({ request, container, onBook }) {
         <div class="dialog-actions">
           <button id="treatment-line-cancel" type="button">Chiudi</button>
           <button id="treatment-line-save" class="primary" type="submit">Salva voce</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="treatment-header-dialog" aria-labelledby="treatment-header-title">
+      <form id="treatment-header-form" method="dialog">
+        <h2 id="treatment-header-title">Intestazione del piano</h2>
+        <p id="treatment-header-context" class="muted"></p>
+        <label for="treatment-note">Nota del piano</label>
+        <textarea id="treatment-note" maxlength="2000" rows="4"></textarea>
+        <label for="treatment-presenter">Presentato da</label>
+        <select id="treatment-presenter"></select>
+        <label for="treatment-presented">Data di presentazione</label>
+        <input id="treatment-presented" type="date">
+        <p id="treatment-header-feedback" class="feedback" role="status" hidden></p>
+        <div class="dialog-actions">
+          <button id="treatment-header-cancel" type="button">Chiudi</button>
+          <button class="primary" type="submit">Salva intestazione</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="treatment-consent-dialog" aria-labelledby="treatment-consent-title">
+      <form id="treatment-consent-form" method="dialog">
+        <h2 id="treatment-consent-title">Consenso dal piano</h2>
+        <p id="treatment-consent-context" class="muted"></p>
+        <label for="treatment-consent-template">Modello di consenso</label>
+        <select id="treatment-consent-template" required></select>
+        <label for="treatment-consent-signer">Nome del firmatario</label>
+        <input id="treatment-consent-signer" maxlength="120" required>
+        <button id="treatment-consent-prepare" type="button">Prepara il testo</button>
+        <div id="treatment-consent-signing" hidden>
+          <pre id="treatment-consent-text" class="treatment-consent-text"></pre>
+          <canvas id="treatment-consent-pad" class="treatment-signature" width="600" height="180" aria-label="Riquadro per la firma"></canvas>
+          <button id="treatment-consent-clear" type="button">Cancella firma</button>
+        </div>
+        <p id="treatment-consent-feedback" class="feedback" role="status" hidden></p>
+        <div class="dialog-actions">
+          <button id="treatment-consent-cancel" type="button">Chiudi</button>
+          <button id="treatment-consent-save" class="primary" type="submit" disabled>Salva consenso firmato</button>
         </div>
       </form>
     </dialog>
@@ -251,6 +296,17 @@ export function mountTreatment({ request, container, onBook }) {
   let catalog = new Map();
   let lineOptions = { providers: [], prognoses: [], diagnoses: [] };
   let editedLine = null;
+  let chartPlanned = [];
+  let labCases = [];
+  let headerPlan = null;
+  let consentPlan = null;
+  let preparedConsent = null;
+  let consentInk = false;
+  const headerDialog = $('#treatment-header-dialog');
+  const headerFeedback = $('#treatment-header-feedback');
+  const consentDialog = $('#treatment-consent-dialog');
+  const consentFeedback = $('#treatment-consent-feedback');
+  const consentPad = $('#treatment-consent-pad');
   const lineDialog = $('#treatment-line-dialog');
   const lineFields = $('#treatment-line-fields');
   const lineFeedback = $('#treatment-line-feedback');
@@ -284,6 +340,14 @@ export function mountTreatment({ request, container, onBook }) {
       line.diagnosis ? t('Diagnosi {0}', t(optionName(lineOptions.diagnoses, line.diagnosis)).toLowerCase()) : '',
       line.date ? t('Data {0}', dates.format(new Date(line.date))) : '',
     ].filter(Boolean).join(' · ');
+  }
+
+  function presenterText(plan) {
+    const name = plan.presenterId ? optionName(lineOptions.providers, plan.presenterId) : '';
+    const date = plan.presentedOn ? dates.format(new Date(plan.presentedOn)) : '';
+    if (name && date) return t('Presentato da {0} il {1}', name, date);
+    if (name) return t('Presentato da {0}', name);
+    return date ? t('Presentato il {0}', date) : '';
   }
 
   async function changePlan(plan, body, message, onError = feedback) {
@@ -412,6 +476,9 @@ export function mountTreatment({ request, container, onBook }) {
       identity.append(node('h3', plan.title), node('p', t('Proposta del ') + dates.format(new Date(plan.createdAt)), 'muted'));
       const source = plans.find(item => item.id === plan.alternativeFor);
       if (source) identity.append(node('p', t('Alternativa a {0}', source.title), 'muted'));
+      const presented = presenterText(plan);
+      if (presented) identity.append(node('p', presented, 'muted treatment-presenter'));
+      if (plan.note) identity.append(node('p', plan.note, 'treatment-note'));
       const status = node('p', accepted ? t('Accettato') : declined ? t('Rifiutato') : t('Proposto'), 'treatment-plan-status');
       status.dataset.accepted = String(accepted);
       if (declined) status.dataset.declined = 'true';
@@ -628,6 +695,32 @@ export function mountTreatment({ request, container, onBook }) {
         discountPanel.append(choices, percent, apply);
         footer.append(discountPanel);
       }
+      for (const item of labCases.filter(item => item.planId === plan.id)) {
+        footer.append(node('p', t('Laboratorio: {0} · {1} · {2}', item.lab, item.work, t(labStates[item.status] ?? item.status)), 'muted treatment-lab'));
+      }
+      const command = (label, aria, action) => {
+        const button = node('button', label);
+        button.type = 'button';
+        button.setAttribute('aria-label', aria);
+        button.addEventListener('click', action);
+        footer.append(button);
+        return button;
+      };
+      if (!declined && can('treatment:write')) {
+        command(t('Intestazione'), t('Intestazione di {0}', plan.title), () => openHeader(plan));
+      }
+      if (can('treatment:write')) {
+        command(t('Salva piano'), t('Salva una copia datata di {0}', plan.title),
+          () => changePlan(plan, { action: 'snapshot' }, t('Piano salvato: la copia resta invariata.')));
+      }
+      if (!declined && can('messages:send')) {
+        command(t('Invia per e-mail'), t('Invia {0} per e-mail', plan.title),
+          () => changePlan(plan, { action: 'email' }, t('Preventivo accodato per l’invio per e-mail.')));
+      }
+      if (!declined && can('documents:sign')) {
+        command(t('Consenso'), t('Consenso dal piano {0}', plan.title), () => openConsent(plan));
+      }
+      if (!declined && can('clinical:write')) footer.append(labPanel(plan));
       const print = node('button', t('Stampa preventivo'));
       print.type = 'button';
       print.addEventListener('click', () => printQuote(plan));
@@ -648,11 +741,157 @@ export function mountTreatment({ request, container, onBook }) {
         if (alternatives.length) card.append(compareOptions([plan, ...alternatives]));
       }
       if (plan.version > (accepted || declined ? 2 : 1)) card.append(revisionHistory(plan));
+      if (plan.snapshotCount) card.append(savedPlans(plan));
       if (plan.hasSignature) card.append(viewSignature(plan));
       allPlans.append(card);
     }
+    renderActive(plans);
     setBusy(busy);
     if ((show.estimates || show.remaining) && plans.some(plan => !estimateFor(plan))) loadEstimates();
+  }
+
+  // Piano attivo (Active Treatment Plan): voci non eseguite dei piani accettati e prestazioni da eseguire della Cartella.
+  function renderActive(plans) {
+    const list = $('#treatment-active-lines');
+    const entries = plans.filter(plan => plan.status === 'accepted')
+      .flatMap(plan => plan.lines.filter(line => !line.completed).map(line => ({ plan, line })));
+    list.replaceChildren(...entries.map(({ plan, line }) => {
+      const item = node('li');
+      item.append(node('span', [line.label ? t(line.label) : procedureLabels[line.code] ?? line.code,
+        line.tooth ? t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '',
+        line.phase ? t('Fase {0}', line.phase) : '', plan.title].filter(Boolean).join(' · ')),
+      node('span', currency.format(line.totalCents / 100), 'treatment-amount'));
+      return item;
+    }), ...chartPlanned.map(procedure => node('li', [procedure.label ? t(procedure.label) : procedure.code,
+      procedure.tooth ? t('Dente') + ' ' + procedure.tooth + (procedure.surfaces ? ' ' + procedure.surfaces : '') : '',
+      t('Da Cartella, senza piano')].filter(Boolean).join(' · '), 'muted')));
+    $('#treatment-active').hidden = !list.childElementCount;
+    $('#treatment-active-total').textContent = entries.length
+      ? t('Da eseguire {0}', currency.format(entries.reduce((sum, { line }) => sum + line.totalCents, 0) / 100)) : '';
+  }
+
+  function openHeader(plan) {
+    if (busy) return;
+    headerPlan = plan;
+    $('#treatment-header-context').textContent = plan.title;
+    $('#treatment-note').value = plan.note ?? '';
+    fillChoices($('#treatment-presenter'), lineOptions.providers, plan.presenterId ?? '');
+    $('#treatment-presented').value = plan.presentedOn ?? '';
+    notify(headerFeedback);
+    headerDialog.showModal();
+    $('#treatment-note').focus();
+  }
+
+  // Piani salvati: copie datate e immutabili, ristampabili come presentate.
+  function savedPlans(plan) {
+    const details = node('details');
+    const status = node('p', '', 'muted');
+    status.setAttribute('role', 'status');
+    details.append(node('summary', t('Piani salvati ({0})', plan.snapshotCount)), status);
+    let loading = false;
+    details.addEventListener('toggle', async () => {
+      if (!details.open || loading || details.querySelector('ol')) return;
+      loading = true;
+      status.textContent = t('Caricamento dei piani salvati…');
+      try {
+        const { snapshots } = await request(endpoint() + '?snapshots=' + encodeURIComponent(plan.id));
+        if (!details.isConnected) return;
+        const entries = node('ol');
+        for (const snapshot of snapshots) {
+          const entry = node('li');
+          entry.append(node('span', t('Salvato il {0} da {1} · revisione {2} · {3}', dates.format(new Date(snapshot.savedAt)),
+            snapshot.savedBy, snapshot.revision, currency.format(snapshot.totalCents / 100)) + ' '));
+          const reprint = node('button', t('Stampa'));
+          reprint.type = 'button';
+          reprint.setAttribute('aria-label', t('Stampa il piano salvato il {0}', dates.format(new Date(snapshot.savedAt))));
+          reprint.addEventListener('click', () => printQuote({ ...snapshot, createdAt: plan.createdAt }, { savedAt: snapshot.savedAt }));
+          entry.append(reprint);
+          entries.append(entry);
+        }
+        details.append(entries);
+        status.hidden = true;
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        loading = false;
+      }
+    });
+    return details;
+  }
+
+  // Caso di laboratorio dal piano (LabCase): lavorazione proposta dalle voci non eseguite.
+  function labPanel(plan) {
+    const panel = node('details', undefined, 'treatment-lab-panel');
+    panel.append(node('summary', t('Caso di laboratorio')));
+    const field = (label, input) => {
+      const wrapper = node('label', label);
+      wrapper.append(input);
+      panel.append(wrapper);
+      return input;
+    };
+    const lab = field(t('Laboratorio'), node('input'));
+    lab.maxLength = 100;
+    const work = field(t('Lavorazione'), node('input'));
+    work.maxLength = 300;
+    work.value = plan.lines.filter(line => !line.completed).map(line => (line.label ? t(line.label) : line.code)
+      + (line.tooth ? ' ' + line.tooth : '')).join(', ').slice(0, 300);
+    const due = field(t('Scadenza'), node('input'));
+    due.type = 'date';
+    const save = node('button', t('Crea caso di laboratorio'));
+    save.type = 'button';
+    save.addEventListener('click', async () => {
+      if (busy) return;
+      if (!lab.value.trim() || !work.value.trim()) {
+        notify(feedback, t('Indica laboratorio e lavorazione.'), true);
+        (lab.value.trim() ? work : lab).focus();
+        return;
+      }
+      const token = generation;
+      setBusy(true);
+      notify(feedback);
+      try {
+        const { cases } = await request('/api/patients/' + encodeURIComponent(current.id) + '/clinical/laboratory', { method: 'POST',
+          body: { lab: lab.value, work: work.value, ...(due.value && { dueDate: due.value }), planId: plan.id } });
+        if (token !== generation) return;
+        labCases = cases.filter(item => item.planId);
+        render(visiblePlans);
+        notify(feedback, t('Caso di laboratorio creato.'));
+      } catch (error) {
+        if (token === generation) notify(feedback, error.message, true);
+      } finally {
+        if (token === generation) setBusy(false);
+      }
+    });
+    panel.append(save);
+    return panel;
+  }
+
+  async function openConsent(plan) {
+    if (busy) return;
+    consentPlan = plan;
+    resetConsent();
+    $('#treatment-consent-context').textContent = plan.title + ' · ' + t('revisione {0}', plan.version);
+    $('#treatment-consent-signer').value = subject.textContent;
+    notify(consentFeedback);
+    consentDialog.showModal();
+    const select = $('#treatment-consent-template');
+    if (!select.options.length) {
+      try {
+        const { templates } = await request('/api/patients/' + encodeURIComponent(current.id) + '/documents/consents');
+        select.replaceChildren(...templates.map(template => new Option(t(template.title), template.id)));
+        select.value = templates.some(template => template.id === 'trattamento') ? 'trattamento' : select.value;
+      } catch (error) {
+        notify(consentFeedback, error.message, true);
+      }
+    }
+  }
+
+  function resetConsent() {
+    preparedConsent = null;
+    consentInk = false;
+    $('#treatment-consent-signing').hidden = true;
+    $('#treatment-consent-save').disabled = true;
+    consentPad.getContext('2d').clearRect(0, 0, consentPad.width, consentPad.height);
   }
 
   function estimateFor(plan) {
@@ -908,9 +1147,11 @@ export function mountTreatment({ request, container, onBook }) {
   async function refresh() {
     const token = generation;
     const query = estimatesQuery();
-    const { plans, catalog: procedures, bookablePlanIds = [], feeSchedule, patientFields, estimates: received, lineOptions: options }
-      = await request(endpoint() + '?include=catalog' + (query ? '&' + query : ''));
+    const { plans, catalog: procedures, bookablePlanIds = [], feeSchedule, patientFields, estimates: received, lineOptions: options,
+      chartPlanned: planned = [], labCases: cases = [] } = await request(endpoint() + '?include=catalog' + (query ? '&' + query : ''));
     if (token === generation) {
+      chartPlanned = planned;
+      labCases = cases;
       ++estimateToken;
       keepEstimates(plans, received);
       if (options) lineOptions = options;
@@ -980,6 +1221,11 @@ export function mountTreatment({ request, container, onBook }) {
     const token = ++generation;
     current = patient;
     pendingPlan = null;
+    chartPlanned = [];
+    labCases = [];
+    if (headerDialog.open) headerDialog.close();
+    if (consentDialog.open) consentDialog.close();
+    $('#treatment-consent-template').replaceChildren();
     estimates = new Map();
     estimateFailed = false;
     ++estimateToken;
@@ -1112,7 +1358,7 @@ export function mountTreatment({ request, container, onBook }) {
   }
 
   // Preventivo stampabile, raggruppato per fase con subtotali e spazio per la firma.
-  function printQuote(plan) {
+  function printQuote(plan, { savedAt } = {}) {
     const view = window.open('', '_blank', 'width=780,height=720');
     if (!view) return;
     const doc = view.document;
@@ -1128,7 +1374,11 @@ export function mountTreatment({ request, container, onBook }) {
     add('h1', t('Preventivo') + ' · ' + plan.title);
     add('p', subject.textContent);
     add('p', t('Proposta del ') + dates.format(new Date(plan.createdAt)));
-    const estimate = show.estimates ? estimateFor(plan) : null;
+    if (savedAt) add('p', t('Piano salvato il {0} · revisione {1}', dates.format(new Date(savedAt)), plan.revision));
+    const presented = presenterText(plan);
+    if (presented) add('p', presented);
+    if (plan.note) add('p', plan.note).style.whiteSpace = 'pre-wrap';
+    const estimate = show.estimates && !savedAt ? estimateFor(plan) : null;
     const secondary = estimate?.coverages.some(coverage => coverage.ordinal === 2);
     const phases = phaseGroups(orderLines(plan.lines, sortSelect.value));
     if (estimate) add('p', t('Stime assicurative al {0}', dates.format(new Date(estimate.date))));
@@ -1251,6 +1501,89 @@ export function mountTreatment({ request, container, onBook }) {
         setBusy(false);
         if (!confirm.open) newPlan.focus();
       }
+    }
+  });
+
+  $('#treatment-header-cancel').addEventListener('click', () => headerDialog.close());
+  headerDialog.addEventListener('close', () => { headerPlan = null; });
+  $('#treatment-header-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!headerPlan) return;
+    const saved = await changePlan(headerPlan, { action: 'header', note: $('#treatment-note').value,
+      presenterId: $('#treatment-presenter').value || null, presentedOn: $('#treatment-presented').value || null },
+    t('Intestazione salvata.'), headerFeedback);
+    if (saved) headerDialog.close();
+  });
+
+  // Consenso dal piano: anteprima del testo con le voci, firma disegnata e salvataggio in Documenti.
+  const consentBody = () => ({ template: $('#treatment-consent-template').value, signer: $('#treatment-consent-signer').value,
+    planId: consentPlan.id });
+  for (const input of ['#treatment-consent-template', '#treatment-consent-signer']) $(input).addEventListener('input', resetConsent);
+  $('#treatment-consent-cancel').addEventListener('click', () => consentDialog.close());
+  consentDialog.addEventListener('close', () => { consentPlan = null; resetConsent(); });
+  $('#treatment-consent-clear').addEventListener('click', () => {
+    consentInk = false;
+    consentPad.getContext('2d').clearRect(0, 0, consentPad.width, consentPad.height);
+  });
+  $('#treatment-consent-prepare').addEventListener('click', async () => {
+    if (!consentPlan || !$('#treatment-consent-form').reportValidity()) return;
+    const body = consentBody();
+    resetConsent();
+    try {
+      const result = await request('/api/patients/' + encodeURIComponent(current.id) + '/documents/consents', {
+        method: 'POST', body: { ...body, action: 'preview' } });
+      if (!consentPlan || JSON.stringify(body) !== JSON.stringify(consentBody())) return;
+      preparedConsent = result;
+      $('#treatment-consent-text').textContent = [result.title, '', result.text].join('\n');
+      $('#treatment-consent-signing').hidden = false;
+      $('#treatment-consent-save').disabled = false;
+      notify(consentFeedback);
+    } catch (error) {
+      notify(consentFeedback, error.message, true);
+    }
+  });
+  let consentDrawing = false;
+  const padPoint = event => {
+    const box = consentPad.getBoundingClientRect();
+    return [(event.clientX - box.left) * consentPad.width / box.width, (event.clientY - box.top) * consentPad.height / box.height];
+  };
+  consentPad.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    consentDrawing = true;
+    consentPad.setPointerCapture(event.pointerId);
+    const pen = consentPad.getContext('2d');
+    pen.strokeStyle = '#162d26';
+    pen.lineWidth = 2.5;
+    pen.lineCap = 'round';
+    pen.beginPath();
+    pen.moveTo(...padPoint(event));
+  });
+  consentPad.addEventListener('pointermove', event => {
+    if (!consentDrawing) return;
+    const pen = consentPad.getContext('2d');
+    pen.lineTo(...padPoint(event));
+    pen.stroke();
+    consentInk = true;
+  });
+  for (const type of ['pointerup', 'pointercancel']) consentPad.addEventListener(type, () => { consentDrawing = false; });
+  $('#treatment-consent-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!consentPlan || !preparedConsent) return;
+    if (!consentInk) {
+      notify(consentFeedback, t('Aggiungi la firma prima di salvare il consenso.'), true);
+      return;
+    }
+    const save = $('#treatment-consent-save');
+    save.disabled = true;
+    try {
+      const { version, textSha256 } = preparedConsent;
+      await request('/api/patients/' + encodeURIComponent(current.id) + '/documents/consents', { method: 'POST',
+        body: { ...consentBody(), signatureBase64: consentPad.toDataURL('image/png').split(',')[1], version, textSha256 } });
+      consentDialog.close();
+      notify(feedback, t('Consenso firmato salvato in Documenti.'));
+    } catch (error) {
+      notify(consentFeedback, error.message, true);
+      save.disabled = false;
     }
   });
 

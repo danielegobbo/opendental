@@ -135,3 +135,11 @@
 #treatment-line-dialog { width: min(46rem, 94vw); }
 #treatment-line-dialog .treatment-line { border: 0; padding: 0; }
 #treatment-line-dialog .treatment-line label { display: grid; gap: .25rem; font-size: .83rem; font-weight: 650; }
+.treatment-note { white-space: pre-wrap; margin: .35rem 0 0; font-size: .88rem; }
+.treatment-active { border: 1px solid var(--treatment-border); border-radius: .5rem; padding: .75rem 1rem; margin-bottom: 1rem; }
+.treatment-active ul { list-style: none; padding: 0; margin: .5rem 0; }
+.treatment-active li { display: flex; justify-content: space-between; gap: 1rem; padding: .2rem 0; border-bottom: 1px solid var(--treatment-border); }
+.treatment-lab-panel label { display: grid; gap: .2rem; font-size: .83rem; margin: .35rem 0; }
+.treatment-consent-text { white-space: pre-wrap; max-height: 14rem; overflow: auto; font: inherit; font-size: .85rem; }
+#treatment-header-dialog, #treatment-consent-dialog { width: min(40rem, 94vw); }
+#treatment-header-dialog textarea, #treatment-header-dialog select, #treatment-header-dialog input { width: 100%; }
