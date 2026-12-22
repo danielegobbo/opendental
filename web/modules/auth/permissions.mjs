@@ -138,7 +138,7 @@ const resourceRules = [
   [/^\/api\/tables\/prescription-drugs(?:[.]csv|\/import\/(?:preview|apply)|\/[A-Za-z0-9-]{1,64})?$/, 'tables'],
   [/^\/api\/account\/definitions$/, 'account'],
   [/^\/api\/account\/(?:statements|daily-close|repeating-charges\/post)$/, 'account'],
-  [/^\/api\/tables\/(?:agenda-views|agenda-preferences|operatories|providers|message-templates|communications|api-tokens|appointment-types|appointment-fields|appointment-rules|image-settings|studio|studio-profile|carriers(?:\/[^/]+)?|referrers|discount-plans|patient-summary|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
+  [/^\/api\/tables\/(?:agenda-views|agenda-preferences|operatories|providers|message-templates|communications|api-tokens|appointment-types|appointment-fields|appointment-rules|image-settings|mount-layouts|studio|studio-profile|carriers(?:\/[^/]+)?|referrers|discount-plans|patient-summary|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
   [agendaAvailabilityPath, 'tables'],
   // Interoperabilità: collegamenti a programmi terzi e interfaccia HL7 v2.
   [/^\/api\/program-links$/, 'programs', 'launch'],
@@ -196,6 +196,7 @@ const functionRules = [
     : body.action === 'email' ? ['messages:send'] : ['treatment:accept']],
   ['POST', new RegExp('^/api/agenda/' + id + '/treatment/complete$'), 'workflow:complete'],
   ['PATCH', new RegExp(patient + '/documents/' + id + '$'), body => Object.hasOwn(body, 'archived') ? ['documents:archive'] : []],
+  ['DELETE', new RegExp(patient + '/documents/mounts/' + id + '$'), 'documents:archive'],
   ['POST', new RegExp(patient + '/documents/consents$'), body => body.action === 'preview' ? [] : ['documents:sign']],
   ['POST', new RegExp(patient + '/account$'), body => [
     ...['adjustment', 'refund'].includes(body.kind) ? ['account:adjust'] : [], ...onDate(body.date)]],

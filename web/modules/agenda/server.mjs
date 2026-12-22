@@ -152,6 +152,10 @@ const staticFiles = new Map([
   ['/account-family.mjs', ['account-family.mjs', 'text/javascript; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
   ['/documents.mjs', ['documents.mjs', 'text/javascript; charset=utf-8']],
+  ['/mount-layouts.mjs', ['mount-layouts.mjs', 'text/javascript; charset=utf-8']],
+  ['/mount-editor.mjs', ['mount-editor.mjs', 'text/javascript; charset=utf-8']],
+  ['/mount-layouts-table.mjs', ['mount-layouts-table.mjs', 'text/javascript; charset=utf-8']],
+  ['/mounts.mjs', ['mounts.mjs', 'text/javascript; charset=utf-8']],
   ['/image-drawing.mjs', ['image-drawing.mjs', 'text/javascript; charset=utf-8']],
   ['/image-view.mjs', ['image-view.mjs', 'text/javascript; charset=utf-8']],
   ['/image-settings-table.mjs', ['image-settings-table.mjs', 'text/javascript; charset=utf-8']],
@@ -1208,12 +1212,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         });
         return;
       }
-      const studioTable = /^\/api\/tables\/(agenda-views|agenda-preferences|operatories|providers|appointment-types|appointment-fields|appointment-rules|image-settings|studio|studio-profile)$/.exec(url.pathname);
+      const studioTable = /^\/api\/tables\/(agenda-views|agenda-preferences|operatories|providers|appointment-types|appointment-fields|appointment-rules|image-settings|mount-layouts|studio|studio-profile)$/.exec(url.pathname);
       if (studioTable) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
         const [, table] = studioTable;
         if (method === 'PUT') {
-          const body = await parseBody(request);
+          const body = await parseBody(request, table === 'mount-layouts' ? 65_536 : undefined);
           const tableReader = { studio: () => store.studio.settings.get(), 'studio-profile': () => store.studio.profile.get(),
             'agenda-preferences': store.studio.agendaPreferences.get, 'image-settings': store.documents.imageDefaults.get }[table];
           const before = tableReader?.();
@@ -1237,6 +1241,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             recorded(() => store.studio.agendaViews.list({ includeInactive: true }), () => store.studio.agendaViews.save(body));
           }
           else if (table === 'agenda-preferences') applyInput(() => store.studio.agendaPreferences.save(body));
+          else if (table === 'mount-layouts') recorded(store.mounts.layouts.list, () => store.mounts.layouts.save(body));
           else if (table === 'image-settings') applyInput(() => store.documents.imageDefaults.save(body));
           else if (table === 'studio-profile') applyInput(() => store.studio.profile.save(body));
           else applyInput(() => store.studio.settings.save(body, { today: studioToday(timeZone) }));
@@ -1252,6 +1257,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         else if (table === 'appointment-rules') json(response, 200, { appointmentRules: store.appointmentRules.list() });
         else if (table === 'agenda-views') json(response, 200, { studioViews: store.studio.agendaViews.list({ includeInactive: true }) });
         else if (table === 'agenda-preferences') json(response, 200, { preferences: store.studio.agendaPreferences.get() });
+        else if (table === 'mount-layouts') json(response, 200, { layouts: store.mounts.layouts.list() });
         else if (table === 'image-settings') json(response, 200, { settings: store.documents.imageDefaults.get() });
         else if (table === 'studio-profile') json(response, 200, { profile: store.studio.profile.get() });
         else json(response, 200, { settings: store.studio.settings.get(), ...conflictCount });
@@ -2407,6 +2413,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const [, patientId, mountId] = mountsMatch;
         if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
         let status = 200;
+        // Il nome del paziente, tra i valori delle caselle di testo, non entra nel registro.
+        const auditMounts = () => store.mounts.list(patientId).map(({ fields, ...mount }) => mount);
         if (mountId && url.searchParams.get('include') === 'annotations') {
           const { getAnnotations, annotate } = store.mounts;
           if (!['GET', 'PATCH'].includes(method)) throw new HttpError(405, 'Metodo non supportato.');
@@ -2415,16 +2423,22 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           return json(response, 200, recorded(() => auditDrawings(mountId, getAnnotations(patientId, mountId)), () => annotate(patientId, mountId, body)));
         }
         if (mountId && method === 'PATCH') {
-          const body = await parseBody(request);
-          recorded(() => store.mounts.list(patientId), () => store.mounts.update(patientId, mountId, body));
+          const body = await parseBody(request, 65_536);
+          recorded(auditMounts, () => store.mounts.update(patientId, mountId, body));
+        } else if (mountId && method === 'POST') {
+          const body = await parseBody(request, 14 * 1024 * 1024);
+          recorded(auditMounts, () => store.mounts.place(patientId, mountId, body));
+          status = 201;
+        } else if (mountId && method === 'DELETE') {
+          recorded(auditMounts, () => store.mounts.remove(patientId, mountId, Number(url.searchParams.get('version') ?? NaN)));
         } else if (!mountId && method === 'POST') {
           const body = await parseBody(request);
-          recorded(() => store.mounts.list(patientId), () => store.mounts.create(patientId, body));
+          recorded(auditMounts, () => store.mounts.create(patientId, body));
           status = 201;
         } else if (method !== 'GET' || mountId) {
           throw new HttpError(405, 'Metodo non supportato.');
         }
-        json(response, status, { mounts: store.mounts.list(patientId), layouts: store.mounts.layouts() });
+        json(response, status, { mounts: store.mounts.list(patientId), layouts: store.mounts.layouts.list(), providers: store.mounts.providers() });
         return;
       }
       const documentsMatch = documentsPath.exec(url.pathname);

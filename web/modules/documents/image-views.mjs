@@ -1,5 +1,5 @@
 import { readScale } from './annotations.mjs';
-import { MountError } from './mounts.mjs';
+import { MountError } from './mount-layouts.mjs';
 
 // Regolazioni salvate di un'immagine: come mostrarla, senza toccare il file originale.
 // L'immagine si ribalta, poi si ruota in senso orario; il ritaglio è in frazioni del rettangolo che contiene l'immagine ruotata.

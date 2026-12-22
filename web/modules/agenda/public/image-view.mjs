@@ -106,44 +106,88 @@ function applyLevels(canvas, { brightness, contrast, invert }) {
   pen.putImageData(image, 0, 0);
 }
 
-// Misure fisse: i disegni e la scala di un montaggio sono salvati sulle coordinate di questa composizione.
-const mountCell = { width: 480, height: 360, gap: 12 };
-export const mountSize = rows => ({
-  width: Math.max(...rows.map(row => row.length)) * (mountCell.width + mountCell.gap) + mountCell.gap,
-  height: rows.length * (mountCell.height + mountCell.gap) + mountCell.gap,
-});
+const largestCanvas = { side: 6000, area: 24_000_000 };
 
-/** Compone un montaggio in un'unica immagine; pictures ha per ogni casella { source, view } oppure null. */
-export async function composeMount(rows, pictures) {
-  const canvas = Object.assign(document.createElement('canvas'), mountSize(rows));
-  const loaded = await Promise.all(pictures.map(async picture => {
+/**
+ * Compone un montaggio in un'unica immagine, più grande dello schema quando c'è margine per i dettagli.
+ * pictures ha per ogni casella { source, view, placement } oppure null; texts il testo di ogni voce dello schema.
+ */
+export async function composeMount(design, pictures, texts = []) {
+  const { width, height, items } = design;
+  const factor = Math.min(2, largestCanvas.side / Math.max(width, height), Math.sqrt(largestCanvas.area / (width * height)));
+  const canvas = Object.assign(document.createElement('canvas'), { width: Math.round(width * factor), height: Math.round(height * factor) });
+  const cells = items.filter(item => item.text === undefined);
+  const loaded = await Promise.all(pictures.map(async (picture, index) => {
     if (!picture) return null;
     const image = new Image();
     image.src = picture.source;
     await image.decode();
     const drawn = document.createElement('canvas');
-    drawView(drawn, image, picture.view ?? neutralView, mountCell.width);
-    applyLevels(drawn, picture.view ?? neutralView);
+    const view = picture.view ?? neutralView;
+    drawView(drawn, image, view, Math.min(4096, Math.max(cells[index].width, cells[index].height) * factor * Math.max(1, picture.placement?.zoom ?? 1)));
+    applyLevels(drawn, view);
     return drawn;
   }));
   const pen = canvas.getContext('2d');
-  pen.fillStyle = '#111';
-  pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+  pen.imageSmoothingQuality = 'high';
+  pen.fillStyle = design.background;
+  pen.fillRect(0, 0, width, height);
   let index = 0;
-  for (const [line, row] of rows.entries()) {
-    const start = (canvas.width - row.length * (mountCell.width + mountCell.gap) + mountCell.gap) / 2;
-    for (let column = 0; column < row.length; column++) {
-      const [x, y] = [start + column * (mountCell.width + mountCell.gap), mountCell.gap + line * (mountCell.height + mountCell.gap)];
-      const picture = loaded[index++];
-      pen.fillStyle = picture ? '#000' : '#222';
-      pen.fillRect(x, y, mountCell.width, mountCell.height);
-      if (!picture) continue;
-      const scale = Math.min(mountCell.width / picture.width, mountCell.height / picture.height);
-      const [width, height] = [picture.width * scale, picture.height * scale];
-      pen.drawImage(picture, x + (mountCell.width - width) / 2, y + (mountCell.height - height) / 2, width, height);
+  for (const [order, item] of items.entries()) {
+    pen.save();
+    pen.beginPath();
+    pen.rect(item.x, item.y, item.width, item.height);
+    pen.clip();
+    if (item.text !== undefined) {
+      if (design.textBackground) {
+        pen.fillStyle = design.textBackground;
+        pen.fillRect(item.x, item.y, item.width, item.height);
+      }
+      pen.fillStyle = design.color;
+      pen.font = item.size + 'px system-ui, sans-serif';
+      writeLines(pen, texts[order] ?? item.text, item);
+    } else {
+      const number = index++;
+      const picture = loaded[number];
+      if (picture) {
+        const { zoom, x, y } = pictures[number].placement ?? { zoom: 1, x: 0, y: 0 };
+        const scale = Math.min(item.width / picture.width, item.height / picture.height) * zoom;
+        const [wide, high] = [picture.width * scale, picture.height * scale];
+        pen.drawImage(picture, item.x + (item.width - wide) / 2 + x * item.width, item.y + (item.height - high) / 2 + y * item.height, wide, high);
+      } else {
+        pen.fillStyle = '#808080';
+        pen.font = Math.min(item.width, item.height) / 8 + 'px system-ui, sans-serif';
+        Object.assign(pen, { textAlign: 'center', textBaseline: 'middle' });
+        pen.fillText(String(number + 1), item.x + item.width / 2, item.y + item.height / 2);
+      }
+      pen.strokeStyle = '#646464';
+      pen.lineWidth = 2 / factor;
+      pen.strokeRect(item.x, item.y, item.width, item.height);
     }
+    pen.restore();
   }
   return canvas;
+}
+
+// Testo di una casella: va a capo tra le parole e si ferma al bordo.
+function writeLines(pen, text, { x, y, width, height, size }) {
+  const step = size * 1.25;
+  let top = y + size;
+  for (const paragraph of text.split('\n')) {
+    let line = '';
+    for (const word of paragraph.split(' ')) {
+      const longer = line ? line + ' ' + word : word;
+      if (line && pen.measureText(longer).width > width) {
+        pen.fillText(line, x, top);
+        top += step;
+        line = word;
+      } else line = longer;
+    }
+    pen.fillText(line, x, top);
+    top += step;
+    if (top - size > y + height) return;
+  }
 }
 
 const zoomLimits = [0.25, 8];
@@ -286,6 +330,17 @@ export function createViewport({ image, layers = [], label, view = neutralView, 
     fit() {
       pan = { x: 0, y: 0 };
       setZoom(1);
+    },
+    // Riempie il riquadro con una parte dell'immagine non ruotata, indicata in frazioni.
+    focus({ x, y, width, height }) {
+      const { naturalWidth, naturalHeight } = sourceSize(image);
+      const { clientWidth, clientHeight } = host;
+      const base = Math.min(clientWidth / naturalWidth, clientHeight / naturalHeight);
+      pan = { x: 0, y: 0 };
+      setZoom(Math.min(clientWidth / (width * naturalWidth), clientHeight / (height * naturalHeight)) / base);
+      pan = { x: (.5 - x - width / 2) * naturalWidth * base * zoom, y: (.5 - y - height / 2) * naturalHeight * base * zoom };
+      layout();
+      onChange();
     },
   };
   return api;
