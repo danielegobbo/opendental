@@ -5,17 +5,12 @@ import { mountClinicalRecords } from './clinical-records.mjs';
 import { bindDefinitions, definitionColor, definitionLabel } from './definitions.mjs';
 import { mountNoteTemplates } from './clinical-note-templates.mjs';
 import { mountLaboratory } from './clinical-laboratory.mjs';
+import { odontogramScene, permanentTeeth, primaryTeeth, renderSvg } from './odontogram-chart.mjs';
+import { mountToothTools } from './clinical-tooth-tools.mjs';
 import { mountClinicalLog } from './clinical-log.mjs';
 import { fillDetailChoices, fullyEditable, mountQuickButtons, openProcedureEditor, procedureDetails, readSurfaces, revisionList,
   surfaceButtons } from './clinical-procedures.mjs';
 
-const dentitions = {
-  permanent: [['18', '17', '16', '15', '14', '13', '12', '11'], ['21', '22', '23', '24', '25', '26', '27', '28'],
-    ['48', '47', '46', '45', '44', '43', '42', '41'], ['31', '32', '33', '34', '35', '36', '37', '38']],
-  primary: [['55', '54', '53', '52', '51'], ['61', '62', '63', '64', '65'],
-    ['85', '84', '83', '82', '81'], ['71', '72', '73', '74', '75']],
-};
-const svgNs = 'http://www.w3.org/2000/svg';
 const toothLabels = { unrecorded: t('Non registrato'), present: 'Presente', missing: t('Assente'), observed: t('Da osservare') };
 const procedureLabels = { 'DEMO-VISITA': t('Visita'), 'DEMO-IGIENE': t('Igiene'), 'DEMO-RESTAURO': t('Restauro') };
 const dayFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -114,7 +109,7 @@ function describeProcedure(entry) {
   };
 }
 
-export function mountClinical({ request, container, canWrite = true, onBillingChange }) {
+export function mountClinical({ request, container, canWrite = true, canSaveImage = false, onBillingChange, onDocumentsChange }) {
   container.classList.add('clinical-chart');
   container.setAttribute('aria-labelledby', 'clinical-title');
   container.innerHTML = translateMarkup(`
@@ -134,6 +129,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
           <div class="clinical-dentitions" role="group" aria-label="Tipo di dentizione">
             <button type="button" aria-pressed="true" data-dentition="permanent">Permanente</button>
             <button type="button" aria-pressed="false" data-dentition="primary">Decidua</button>
+            <button type="button" aria-pressed="false" data-dentition="mixed">Mista</button>
           </div>
           <div class="clinical-dentitions" role="group" aria-label="Selezione dei denti">
             <button id="clinical-multi-select" type="button" aria-pressed="false">Selezione multipla</button>
@@ -141,16 +137,15 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
           </div>
         </div>
         <div class="clinical-odontogram-scroll" role="region" aria-label="Arcate dentali" tabindex="0">
-          <div class="clinical-odontogram">
-            <div class="clinical-quadrant-labels" aria-hidden="true"><span>Destra del paziente</span><span>Sinistra del paziente</span></div>
-            <div id="clinical-arch-upper" class="clinical-arch" role="group" aria-label="Arcata superiore"></div>
-            <div id="clinical-arch-lower" class="clinical-arch" role="group" aria-label="Arcata inferiore"></div>
-          </div>
+          <svg id="clinical-odontogram" class="clinical-odontogram" role="group" aria-label="Odontogramma FDI"></svg>
         </div>
+        <div id="clinical-tooth-date" class="clinical-tooth-date"></div>
         <ul class="clinical-legend" aria-label="Legenda odontogramma">
           <li data-status="unrecorded">Non registrato</li><li data-status="present">Presente</li>
           <li data-status="missing">Assente</li><li data-status="observed">Da osservare</li>
-          <li data-mark="treated">Superficie trattata</li><li data-mark="plan">Prestazione pianificata</li>
+          <li data-mark="plan">Da eseguire</li><li data-mark="treated">Eseguita</li>
+          <li data-mark="existing">Esistente</li><li data-mark="existing-other">Eseguita altrove</li>
+          <li data-mark="referred">Riferita</li><li data-mark="condition">Condizione</li>
           <li data-mark="problem">Problema aperto</li>
         </ul>
         <form id="clinical-tooth-form" class="clinical-tooth-form">
@@ -164,6 +159,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
           </div>
           <p class="feedback" role="status" hidden></p>
         </form>
+        <details id="clinical-tooth-tools" class="clinical-tooth-tools"></details>
         <div id="clinical-tooth-history" class="clinical-tooth-history" hidden>
           <h4 id="clinical-tooth-history-title">Storia del dente</h4>
           <ul class="clinical-history" aria-labelledby="clinical-tooth-history-title"></ul>
@@ -348,7 +344,8 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
   let generation = 0;
   let dentition = 'permanent';
   let tooth = null;
-  let toothButtons = [];
+  // Odontogramma a una data passata: sola consultazione, finché non si torna a oggi o la scheda cambia.
+  let past = null;
   // Denti scelti insieme: «tooth» resta l'ultimo toccato, per stato e storia.
   let selection = new Set();
   let multiple = false;
@@ -358,10 +355,10 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
 
   toothStatus.replaceChildren(...Object.entries(toothLabels).map(([value, name]) => new Option(name, value)));
   procedureTooth.append(new Option(t('Nessun dente'), ''));
-  for (const [label, numbers] of [['Permanente', dentitions.permanent], [t('Decidua'), dentitions.primary]]) {
+  for (const [label, numbers] of [['Permanente', permanentTeeth], [t('Decidua'), primaryTeeth]]) {
     const group = create('optgroup');
     group.label = label;
-    group.append(...numbers.flat().sort().map(number => new Option(number, number)));
+    group.append(...[...numbers].sort().map(number => new Option(number, number)));
     procedureTooth.append(group);
   }
 
@@ -417,10 +414,13 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     toothStatus.disabled = !tooth;
     clearSelection.disabled = selection.size === 0;
     edentulous.hidden = !canWrite;
-    edentulous.disabled = !chart || saving;
+    edentulous.disabled = !chart || saving || Boolean(past);
+    if (past) toothForm.querySelector('button[type="submit"]').disabled = true;
     for (const button of quickButtons.querySelectorAll('button')) button.disabled = !canWrite || !chart || saving;
     for (const button of batchBar.querySelectorAll('button')) button.disabled = saving;
     reload.disabled = saving;
+    tools.refresh({ enabled: Boolean(chart) && !saving, hidden: (shownChart()?.layout ?? []).filter(item => item.hidden).map(item => item.tooth),
+      workDates: (chart?.procedures ?? []).filter(entry => !entry.voidedAt).map(entry => entry.date) });
     progressOpen.disabled = !chart || content.hidden || saving;
     templatesButton.disabled = !canWrite || !chart || content.hidden || saving;
   }
@@ -455,67 +455,72 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     }
   }
 
+  const svg = $('#clinical-odontogram');
+  const shownChart = () => past ?? chart;
+
+  function describeTooth({ tooth: number, unerupted }, statuses, overlay) {
+    const marks = overlay.get(number) ?? {};
+    const details = [t('Dente {0}', number), unerupted ? t('non erotto') : t(toothLabels[statuses.get(number) ?? 'unrecorded']).toLowerCase()];
+    if (marks.surfaces) details.push(t('superfici trattate {0}', marks.surfaces));
+    else if (marks.treated) details.push(t('prestazioni registrate: {0}', marks.treated));
+    // Il colore non basta: esistenti ed eseguite altrove si leggono anche nell'etichetta.
+    const works = new Set([marks.whole, ...Object.values(marks.faces ?? {})]);
+    for (const status of ['existing', 'existing-other']) if (works.has(status)) details.push(t(procedureStatusLabels[status]).toLowerCase());
+    if (marks.planned) details.push(t('pianificato: {0}', marks.planned.join(', ')));
+    if (marks.referred) details.push(t('riferito: {0}', marks.referred.join(', ')));
+    if (marks.problems) details.push(t('problemi aperti: {0}', marks.problems.join(', ')));
+    return { label: details.join(', '), selected: selection.has(number) };
+  }
+
+  const sceneInput = () => ({ view: dentition, teeth: shownChart()?.teeth, odontogram: shownChart()?.odontogram, layout: shownChart()?.layout,
+    marks: shownChart()?.marks, sides: [t('Destra del paziente'), t('Sinistra del paziente')] });
+
   function updateTeeth({ syncSelection = true } = {}) {
-    const statuses = new Map((chart?.teeth ?? []).map(mark => [mark.tooth, mark.status]));
-    const overlay = new Map((chart?.odontogram ?? []).map(entry => [entry.tooth, entry]));
-    for (const button of toothButtons) {
-      const number = button.dataset.tooth;
-      const status = statuses.get(number) ?? 'unrecorded';
-      const marks = overlay.get(number) ?? {};
-      button.dataset.status = status;
-      button.querySelectorAll('.tooth-surface').forEach(face =>
-        face.classList.toggle('treated', (marks.surfaces ?? '').includes(face.dataset.surface)));
-      button.classList.toggle('has-plan', Boolean(marks.planned));
-      button.classList.toggle('has-problem', Boolean(marks.problems));
-      button.classList.toggle('has-treatment', Boolean(marks.treated) && !marks.surfaces);
-      const details = [t('Dente {0}', number), t(toothLabels[status]).toLowerCase()];
-      if (marks.surfaces) details.push(t('superfici trattate {0}', marks.surfaces));
-      else if (marks.treated) details.push(t('prestazioni registrate: {0}', marks.treated));
-      if (marks.planned) details.push(t('pianificato: {0}', marks.planned.join(', ')));
-      if (marks.problems) details.push(t('problemi aperti: {0}', marks.problems.join(', ')));
-      button.setAttribute('aria-label', details.join(', '));
-      button.title = details.join(' · ');
-      button.setAttribute('aria-pressed', String(selection.has(number)));
-    }
+    const statuses = new Map((shownChart()?.teeth ?? []).map(mark => [mark.tooth, mark.status]));
+    const overlay = new Map((shownChart()?.odontogram ?? []).map(entry => [entry.tooth, entry]));
+    renderSvg(svg, odontogramScene(sceneInput()), item => describeTooth(item, statuses, overlay));
     selectedLabel.textContent = selection.size > 1 ? t('Denti selezionati: {0}', [...selection].sort().join(', '))
       : tooth ? t('Dente selezionato · ') + tooth : t('Seleziona un dente.');
     log.render();
-    if (syncSelection) toothStatus.value = statuses.get(tooth) ?? 'unrecorded';
+    if (syncSelection) toothStatus.value = new Map((chart?.teeth ?? []).map(mark => [mark.tooth, mark.status])).get(tooth) ?? 'unrecorded';
     updateControls();
   }
 
-  // Facce del dente nell'SVG: vestibolare verso l'esterno dell'arcata, mesiale verso la linea mediana.
-  function toothGraphic(number) {
-    const quadrant = Number(number[0]);
-    const upper = [1, 2, 5, 6].includes(quadrant);
-    const mesialRight = [1, 4, 5, 8].includes(quadrant);
-    const shapes = {
-      top: '2,2 22,2 16,8 8,8', bottom: '2,22 22,22 16,16 8,16',
-      left: '2,2 8,8 8,16 2,22', right: '22,2 16,8 16,16 22,22', center: '8,8 16,8 16,16 8,16',
-    };
-    const faces = { O: 'center', B: upper ? 'top' : 'bottom', L: upper ? 'bottom' : 'top',
-      M: mesialRight ? 'right' : 'left', D: mesialRight ? 'left' : 'right' };
-    const svg = document.createElementNS(svgNs, 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('class', 'clinical-tooth-shape');
-    svg.setAttribute('aria-hidden', 'true');
-    for (const [surface, side] of Object.entries(faces)) {
-      const polygon = document.createElementNS(svgNs, 'polygon');
-      polygon.setAttribute('points', shapes[side]);
-      polygon.setAttribute('class', 'tooth-surface');
-      polygon.dataset.surface = surface;
-      svg.append(polygon);
+  // Un dente si sceglie con il clic o, da tastiera, con Invio o Spazio.
+  svg.addEventListener('click', event => {
+    const number = event.target.closest('[data-tooth]')?.dataset.tooth;
+    if (number && tools.selecting()) selectTooth(number, multiple || event.ctrlKey || event.metaKey);
+  });
+  svg.addEventListener('keydown', event => {
+    const number = event.target.closest('[data-tooth]')?.dataset.tooth;
+    if (!number || !['Enter', ' '].includes(event.key)) return;
+    event.preventDefault();
+    selectTooth(number, multiple || event.ctrlKey || event.metaKey);
+  });
+
+  const tools = mountToothTools({ container: $('#clinical-tooth-tools'), dateContainer: $('#clinical-tooth-date'), svg, canWrite, canSaveImage,
+    state: () => ({ selection, asOf: past?.date ?? null, patientName: subject.textContent, scene: sceneInput() }),
+    send: ({ form, ...change }) => mutate(form, change),
+    async saveImage(body) {
+      await request('/api/patients/' + encodeURIComponent(selectedPatient.id) + '/documents', { method: 'POST', body });
+      onDocumentsChange?.();
+    },
+    onDate: showDate });
+
+  let dateToken = 0;
+  async function showDate(date) {
+    const token = ++dateToken;
+    if (!chart) return;
+    try {
+      const next = date ? await request(path(selectedPatient) + '/odontogram?date=' + date) : null;
+      if (token !== dateToken || !chart) return;
+      past = next;
+      setFeedback(toothForm.querySelector('.feedback'));
+    } catch (error) {
+      if (token !== dateToken) return;
+      setFeedback(toothForm.querySelector('.feedback'), error.message, true);
     }
-    const marker = (tag, attributes) => {
-      const node = document.createElementNS(svgNs, tag);
-      for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
-      svg.append(node);
-    };
-    marker('rect', { x: '0.75', y: '0.75', width: '22.5', height: '22.5', rx: '3', class: 'tooth-plan' });
-    marker('path', { d: 'M3 3 21 21 M21 3 3 21', class: 'tooth-missing' });
-    marker('circle', { cx: '20', cy: '4', r: '3.4', class: 'tooth-problem' });
-    marker('circle', { cx: '4', cy: '20', r: '2.6', class: 'tooth-treated' });
-    return svg;
+    updateTeeth();
   }
 
   async function refreshOdontogram() {
@@ -533,30 +538,11 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
   }
 
   function renderDentition() {
-    toothButtons = [];
     switches.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.dentition === dentition)));
-    const quadrants = dentitions[dentition];
-    for (const [arch, groups] of [
-      [$('#clinical-arch-upper'), quadrants.slice(0, 2)],
-      [$('#clinical-arch-lower'), quadrants.slice(2)],
-    ]) {
-      const sides = groups.map(numbers => {
-        const group = create('div', undefined, 'clinical-quadrant');
-        for (const number of numbers) {
-          const button = create('button', undefined, 'clinical-tooth');
-          button.type = 'button';
-          button.dataset.tooth = number;
-          button.append(toothGraphic(number), create('span', number));
-          button.addEventListener('click', event => selectTooth(number, multiple || event.ctrlKey || event.metaKey));
-          toothButtons.push(button);
-          group.append(button);
-        }
-        return group;
-      });
-      arch.replaceChildren(...sides);
-    }
     updateTeeth();
   }
+
+  const isMixed = view => Boolean(view?.layout?.some(item => item.primary));
 
   function applyProfile(profile) {
     profileBase = profile;
@@ -566,7 +552,15 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
 
   function renderChart(next, { syncTooth = false } = {}) {
     if (!profileDirty()) applyProfile(next.profile);
+    // Una dentizione appena cambiata si vede subito; senza decidui segnati la vista mista torna alla permanente.
+    if (JSON.stringify(next.layout?.filter(item => item.primary)) !== JSON.stringify(chart?.layout?.filter(item => item.primary))) {
+      if (isMixed(next)) dentition = 'mixed';
+      else if (dentition === 'mixed') dentition = 'permanent';
+      switches.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.dentition === dentition)));
+    }
     chart = next;
+    past = null;
+    dateToken += 1;
     // Versioni salvate dell'anamnesi, dalla più recente, con autore e data.
     const revisions = next.profileHistory ?? [];
     const historyBox = $('#clinical-profile-history');
@@ -687,7 +681,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
   }
 
   function editProcedures(entries) {
-    editor = openProcedureEditor({ container, entries, teeth: Object.values(dentitions).flat(2).sort(), providers: chartProviders,
+    editor = openProcedureEditor({ container, entries, teeth: [...permanentTeeth, ...primaryTeeth].sort(), providers: chartProviders,
       save({ form, changes, close }) {
         mutate(form, {
           suffix: '/procedures', method: 'PATCH', body: { action: 'edit', items: versionsOf(entries), changes },
@@ -794,6 +788,9 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     toothHistoryToken++;
     toothHistory.hidden = true;
     dentition = 'permanent';
+    past = null;
+    dateToken += 1;
+    tools.reset();
     content.hidden = true;
     retry.hidden = true;
     reload.hidden = true;
@@ -822,8 +819,8 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
       const chosenProvider = providerSelect.value;
       providerSelect.replaceChildren(new Option(t('Nessun operatore'), ''), ...(providers ?? []).map(item => new Option(item.name, item.id)));
       if ([...providerSelect.options].some(option => option.value === chosenProvider)) providerSelect.value = chosenProvider;
-      renderDentition();
       renderChart(next, { syncTooth: true });
+      renderDentition();
       await records.select(patient);
       if (token !== generation) return;
       state.hidden = true;
@@ -941,7 +938,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
   edentulous.addEventListener('click', () => {
     if (!window.confirm(t('Segnare come assenti tutti i 32 denti permanenti?'))) return;
     mutate(toothForm, {
-      suffix: '/teeth', method: 'PUT', body: { teeth: dentitions.permanent.flat(), status: 'missing' },
+      suffix: '/teeth', method: 'PUT', body: { teeth: permanentTeeth, status: 'missing' },
       message: t('Edentulia registrata: 32 denti assenti.'), syncTooth: true,
     });
   });

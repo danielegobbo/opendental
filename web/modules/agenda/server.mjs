@@ -59,7 +59,7 @@ import { FeeScheduleError } from '../account/fee-schedules.mjs';
 import { FinancialNoteError } from '../account/family.mjs';
 import { AccountToolError } from '../account/tools.mjs';
 import { OrthoCaseError } from '../account/ortho-cases.mjs';
-import { odontogramOverlay } from '../clinical/odontogram.mjs';
+import { odontogramOverlay, plansAt, problemsAt, proceduresAt } from '../clinical/odontogram.mjs';
 import { ProgramLinkError, parseAllowedSchemes, programLinkKinds, programLinkLocations, programLinkPlaceholders } from '../interop/program-links.mjs';
 import { Hl7Error, hl7States } from '../interop/hl7-interface.mjs';
 import { auditCategoryLabel, isAuditCategory } from '../audit/categories.mjs';
@@ -132,6 +132,8 @@ const staticFiles = new Map([
   ['/clinical-laboratory.mjs', ['clinical-laboratory.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-log.mjs', ['clinical-log.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-log-filter.mjs', ['clinical-log-filter.mjs', 'text/javascript; charset=utf-8']],
+  ['/clinical-tooth-tools.mjs', ['clinical-tooth-tools.mjs', 'text/javascript; charset=utf-8']],
+  ['/odontogram-chart.mjs', ['odontogram-chart.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-procedures.mjs', ['clinical-procedures.mjs', 'text/javascript; charset=utf-8']],
   ['/treatment.mjs', ['treatment.mjs', 'text/javascript; charset=utf-8']],
   ['/session-idle.mjs', ['session-idle.mjs', 'text/javascript; charset=utf-8']],
@@ -234,6 +236,7 @@ const orthoColumnsPath = new RegExp('^/api/tables/ortho-columns(?:/(' + uuid + '
 const laboratoryPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/laboratory(?:/(' + uuid + '))?$');
 const clinicalNoteTemplatesPath = new RegExp('^/api/clinical/note-templates(?:/(' + uuid + '))?$');
 const chartViewsPath = new RegExp('^/api/clinical/chart-views(?:/(' + uuid + '))?$');
+const toothChartPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/(layout|odontogram|marks)(?:/(' + uuid + '))?$');
 const timelinePath = new RegExp('^/api/patients/(' + uuid + ')/clinical/timeline$');
 // Registro unico: ogni tipo di voce richiede la lettura del modulo da cui proviene.
 const timelinePermissions = { appointment: 'agenda:read', contact: 'recalls:read', message: 'messages:read', task: 'tasks:read',
@@ -687,7 +690,15 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
     const odontogram = odontogramOverlay({ procedures: chart.procedures.filter(item => !item.voidedAt),
       plans: store.treatment.list(id), problems: store.problems.list(id) });
     if (odontogram.length) chart.odontogram = odontogram;
-    return chart;
+    return { ...chart, ...store.toothChart.get(id) };
+  }
+  // Odontogramma com'era registrato alla fine di un giorno.
+  function odontogramAt(id, date) {
+    const { dayOf } = store.toothChart;
+    const { procedures } = store.clinical.get(id);
+    return { date, teeth: store.toothChart.statusesAt(id, date), ...store.toothChart.get(id, date),
+      odontogram: odontogramOverlay({ procedures: proceduresAt(procedures, date, dayOf),
+        plans: plansAt(store.treatment.list(id), procedures, date, dayOf), problems: problemsAt(store.problems.list(id), date) }) };
   }
   const oidcOrigin = oidc && new URL(publicOrigin);
   if (oidcOrigin && (oidcOrigin.protocol !== 'https:' || publicOrigin !== oidcOrigin.origin)) {
@@ -1552,6 +1563,29 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           id = recorded(chartViews.list, () => chartViews.add(body));
         } else if (viewId || method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
         json(response, method === 'POST' ? 201 : 200, { ...(id && { id }), views: chartViews.list() });
+        return;
+      }
+
+      const toothChartMatch = toothChartPath.exec(url.pathname);
+      if (toothChartMatch) {
+        const [, id, area, markId] = toothChartMatch;
+        const { toothChart } = store;
+        const operation = { 'PUT layout': toothChart.setLayout, 'POST marks': toothChart.addMark,
+          'PATCH marks/': (patientId, body) => toothChart.recolorMark(patientId, markId, body),
+          'DELETE marks/': patientId => toothChart.removeMark(patientId, markId, user) }[method + ' ' + area + (markId ? '/' : '')];
+        const reading = method === 'GET' && area === 'odontogram' && !markId;
+        if (!operation && !reading) throw new HttpError(405, 'Metodo non supportato.');
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        if (reading) {
+          const date = url.searchParams.get('date') ?? '';
+          const time = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(date + 'T00:00:00Z') : NaN;
+          if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== date) throw new HttpError(400, 'Indica una data valida.');
+          json(response, 200, odontogramAt(id, date));
+          return;
+        }
+        const body = method === 'DELETE' ? null : await parseBody(request, 16_384);
+        recorded(() => toothChart.rows(id), () => operation(id, body, user));
+        json(response, method === 'POST' ? 201 : 200, clinicalChart(id));
         return;
       }
 

@@ -43,7 +43,7 @@ export function requireSurfaces(surfaces, tooth) {
 }
 
 // Elenco di denti scelti insieme nell'odontogramma: numeri FDI validi, senza ripetizioni.
-function requireTeeth(teeth) {
+export function requireTeeth(teeth) {
   if (!Array.isArray(teeth) || !teeth.length || teeth.length > maxTeeth || new Set(teeth).size !== teeth.length) {
     throw new TypeError('Seleziona uno o più denti, senza ripetizioni.');
   }

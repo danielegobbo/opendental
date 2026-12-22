@@ -89,8 +89,8 @@ test('visit to invoice: complete a planned visit, charge it, issue the invoice a
   }
 
   await page.locator('#clinical-module').click();
-  await page.locator('button[data-tooth="16"]').waitFor();
-  assert.match(await page.locator('button[data-tooth="16"]').getAttribute('aria-label'), /prestazioni registrate: 1/);
+  await page.locator('[data-tooth="16"]').waitFor();
+  assert.match(await page.locator('[data-tooth="16"]').getAttribute('aria-label'), /prestazioni registrate: 1/);
   assert.deepEqual(errors, []);
 });
 
