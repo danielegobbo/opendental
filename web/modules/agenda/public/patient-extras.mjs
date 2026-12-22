@@ -14,7 +14,7 @@ const blockerLabels = {
   account_invoices: 'Fatture', account_payment_plans: 'Piani di pagamento', clinical_profiles: 'Anamnesi',
   clinical_notes: 'Note cliniche', clinical_procedures: 'Prestazioni', clinical_medications: 'Farmaci in uso',
   clinical_prescriptions: 'Prescrizioni', clinical_problems: 'Problemi clinici', clinical_teeth: 'Stato dei denti',
-  clinical_care_notes: 'Nota di trattamento e premedicazione',
+  clinical_care_notes: 'Nota di trattamento e premedicazione', clinical_exam_sheets: 'Schede di visita',
   clinical_tooth_layouts: 'Dentizione e movimenti dei denti', clinical_chart_marks: 'Disegni sull’odontogramma',
   perio_exams: 'Parodontogrammi', treatment_plans: 'Piani di cura', patient_documents: 'Documenti e immagini',
   patient_consents: 'Consensi firmati', patient_insurance: 'Coperture assicurative', insurance_claims: 'Pratiche assicurative',

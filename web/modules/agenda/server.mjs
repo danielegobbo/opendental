@@ -133,6 +133,7 @@ const staticFiles = new Map([
   ['/clinical-log.mjs', ['clinical-log.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-log-filter.mjs', ['clinical-log-filter.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-summary.mjs', ['clinical-summary.mjs', 'text/javascript; charset=utf-8']],
+  ['/clinical-exam-sheets.mjs', ['clinical-exam-sheets.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-tooth-tools.mjs', ['clinical-tooth-tools.mjs', 'text/javascript; charset=utf-8']],
   ['/odontogram-chart.mjs', ['odontogram-chart.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-procedures.mjs', ['clinical-procedures.mjs', 'text/javascript; charset=utf-8']],
@@ -238,11 +239,14 @@ const laboratoryPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/labora
 const clinicalNoteTemplatesPath = new RegExp('^/api/clinical/note-templates(?:/(' + uuid + '))?$');
 const chartViewsPath = new RegExp('^/api/clinical/chart-views(?:/(' + uuid + '))?$');
 const toothChartPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/(layout|odontogram|marks)(?:/(' + uuid + '))?$');
+const procedureLinksPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/procedure-links$');
+const examTemplatesPath = new RegExp('^/api/clinical/exam-templates(?:/(' + uuid + '))?$');
+const examSheetsPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/exam-sheets(?:/(' + uuid + '))?$');
 const clinicalSummaryPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/summary$');
 const timelinePath = new RegExp('^/api/patients/(' + uuid + ')/clinical/timeline$');
 // Registro unico: ogni tipo di voce richiede la lettura del modulo da cui proviene.
 const timelinePermissions = { appointment: 'agenda:read', contact: 'recalls:read', message: 'messages:read', task: 'tasks:read',
-  laboratory: 'clinical:read', prescription: 'clinical:read' };
+  laboratory: 'clinical:read', prescription: 'clinical:read', sheet: 'clinical:read' };
 const clinicalWrites = new Map([
   ['PATCH:', 'updateProfile'],
   ['POST:notes', 'addNote'],
@@ -1621,6 +1625,46 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const body = method === 'DELETE' ? null : await parseBody(request, 16_384);
         recorded(() => toothChart.rows(id), () => operation(id, body, user));
         json(response, method === 'POST' ? 201 : 200, clinicalChart(id));
+        return;
+      }
+
+      const procedureLinksMatch = procedureLinksPath.exec(url.pathname);
+      if (procedureLinksMatch) {
+        const [, id] = procedureLinksMatch;
+        if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        const body = await parseBody(request, 16_384);
+        recorded(() => chartRows(id), () => store.clinical.changeLinks(id, body, user));
+        json(response, 200, clinicalChart(id));
+        return;
+      }
+
+      const examTemplatesMatch = examTemplatesPath.exec(url.pathname);
+      if (examTemplatesMatch) {
+        const [, templateId] = examTemplatesMatch;
+        const { examSheets } = store;
+        if (templateId ? method !== 'PUT' : !['GET', 'POST'].includes(method)) throw new HttpError(405, 'Metodo non supportato.');
+        let id;
+        if (method !== 'GET') {
+          const body = await parseBody(request, 65_536);
+          id = recorded(examSheets.templates, () => examSheets.saveTemplate(templateId ?? null, body));
+        }
+        json(response, method === 'POST' ? 201 : 200, { ...(id && { id }), templates: examSheets.templates() });
+        return;
+      }
+
+      const examSheetsMatch = examSheetsPath.exec(url.pathname);
+      if (examSheetsMatch) {
+        const [, id, sheetId] = examSheetsMatch;
+        const { examSheets } = store;
+        if (sheetId ? method !== 'PATCH' : !['GET', 'POST'].includes(method)) throw new HttpError(405, 'Metodo non supportato.');
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        let saved;
+        if (method !== 'GET') {
+          const body = await parseBody(request, 262_144);
+          saved = recorded(() => examSheets.list(id).map(({ history: _history, ...sheet }) => sheet), () => sheetId ? examSheets.change(id, sheetId, body, user) : examSheets.add(id, body, user));
+        }
+        json(response, method === 'POST' ? 201 : 200, { ...(saved && { id: saved }), sheets: examSheets.list(id), templates: examSheets.templates() });
         return;
       }
 

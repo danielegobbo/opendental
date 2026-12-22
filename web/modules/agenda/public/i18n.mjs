@@ -121,7 +121,8 @@ const dynamicErrors = [
   [/^Il campo aggiuntivo «(.+)» accetta solo sì o no\.$/,
     (language, [name]) => translate(language, 'Il campo aggiuntivo «{0}» accetta solo sì o no.', name)],
   ...['Segnaposto non riconosciuto: {0}.', 'Parametro di ricerca non supportato: {0}.', 'Modificatore non supportato: {0}.',
-    'Valore del parametro {0} non valido.', 'Connessione HL7 non riuscita: {0}.',
+    'Valore del parametro {0} non valido.', 'Compila i campi obbligatori prima di firmare: {0}.', '{0}: risposta non valida.',
+    'Prestazioni in corso su più visite: {0}. La pratica si invia quando sono concluse.', 'Connessione HL7 non riuscita: {0}.',
     'Lo schema {0}: non è tra quelli ammessi dal server (OPENDENTAL_PROGRAM_LINK_SCHEMES).'].map(message => [
     new RegExp('^' + message.replace(/[.()]/g, '\\$&').replace('{0}', '(.+)') + '$'),
     (language, [value]) => translate(language, message, value),

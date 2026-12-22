@@ -9,8 +9,9 @@ import { odontogramScene, permanentTeeth, primaryTeeth, renderSvg } from './odon
 import { mountToothTools } from './clinical-tooth-tools.mjs';
 import { mountClinicalSummary } from './clinical-summary.mjs';
 import { mountClinicalLog } from './clinical-log.mjs';
-import { fillDetailChoices, fullyEditable, mountQuickButtons, openProcedureEditor, procedureDetails, readSurfaces, revisionList,
-  surfaceButtons } from './clinical-procedures.mjs';
+import { mountExamSheets } from './clinical-exam-sheets.mjs';
+import { fillDetailChoices, fullyEditable, mountQuickButtons, openLabFeeDialog, openProcedureEditor, procedureDetails, procedureLinks, readSurfaces,
+  revisionList, shortProcedure, surfaceButtons } from './clinical-procedures.mjs';
 
 const toothLabels = { unrecorded: t('Non registrato'), present: 'Presente', missing: t('Assente'), observed: t('Da osservare') };
 const procedureLabels = { 'DEMO-VISITA': t('Visita'), 'DEMO-IGIENE': t('Igiene'), 'DEMO-RESTAURO': t('Restauro') };
@@ -60,7 +61,7 @@ function appendHistory(list, entries, describe, actionFor) {
 
 export function clinicalProgressEntries({ notes, procedures }, { from = '', to = '' } = {}) {
   return [
-    ...notes.map(entry => ({ entry, kind: 'note', date: entry.createdAt.slice(0, 10) })),
+    ...notes.map(entry => ({ entry, kind: 'note', date: entry.serviceDate ?? entry.createdAt.slice(0, 10) })),
     ...procedures.map(entry => ({ entry, kind: 'procedure', date: entry.date })),
   ].filter(({ date }) => (!from || date >= from) && (!to || date <= to))
     .sort((a, b) => b.date.localeCompare(a.date) || b.entry.createdAt.localeCompare(a.entry.createdAt));
@@ -70,7 +71,8 @@ function describeNote(entry) {
   return {
     heading: entry.typeId ? definitionLabel('clinical-note-type', entry.typeId) || undefined : undefined,
     color: definitionColor('clinical-note-type', entry.typeId),
-    metadata: timestampFormat.format(new Date(entry.createdAt)) + ' UTC'
+    metadata: (entry.procedures ? t('Nota di gruppo del {0}: {1}', dayFormat.format(new Date(entry.serviceDate + 'T00:00:00Z')),
+      entry.procedures.map(shortProcedure).join(', ')) + ' · ' : '') + timestampFormat.format(new Date(entry.createdAt)) + ' UTC'
       + (entry.author ? ' · ' + t('Autore: {0}', entry.author) : '')
       + (entry.validatedAt ? ' · ' + t('Validata da {0} il {1}', entry.validatedBy,
         timestampFormat.format(new Date(entry.validatedAt)) + ' UTC') : ''),
@@ -100,6 +102,7 @@ function describeProcedure(entry) {
       + (entry.surfaces ? ' ' + entry.surfaces : '')
       + (status !== 'done' ? ' · ' + t(procedureStatusLabels[status] ?? status) : '')
       + procedureDetails(entry).map(text => ' · ' + text).join('')
+      + procedureLinks(entry).map(text => ' · ' + text).join('')
       + (entry.planTitle ? ' · ' + t('Piano: {0}', entry.planTitle) : '')
       + (entry.statusHistory?.length ? ' · ' + entry.statusHistory.map(event => t('{0} → {1} il {2} ({3})', t(procedureStatusLabels[event.fromStatus]),
         t(procedureStatusLabels[event.toStatus]), dayFormat.format(new Date(event.date + 'T00:00:00Z')), event.actor)).join(' · ') : '')
@@ -247,6 +250,9 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
           <button type="button" data-batch="edit">Modifica selezionate</button>
           <button type="button" data-batch="existing">Segna esistenti</button>
           <button type="button" data-batch="existing-other">Segna eseguite altrove</button>
+          <button type="button" data-batch="group-note">Nota di gruppo</button>
+          <button type="button" data-batch="group-visits">Più visite</button>
+          <button type="button" data-batch="lab-fee">Spesa di laboratorio</button>
           <button type="button" data-batch="clear">Deseleziona</button>
         </div>
         <ul id="clinical-procedure-log" class="clinical-history" aria-label="Registro delle prestazioni"></ul>
@@ -260,6 +266,11 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
         <form id="clinical-note-form" class="clinical-fields">
           <label for="clinical-note-type">Tipo di nota</label>
           <select id="clinical-note-type"></select>
+          <div id="clinical-note-group" class="clinical-batch" hidden>
+            <p class="clinical-meta"></p>
+            <label class="clinical-check"><input name="collectNotes" type="checkbox"> Riunisci qui le note delle prestazioni</label>
+            <button type="button">Torna alla nota singola</button>
+          </div>
           <label for="clinical-note">Nota clinica</label>
           <textarea id="clinical-note" rows="3" maxlength="2000" required></textarea>
           <button class="primary" type="submit">Aggiungi nota</button>
@@ -328,11 +339,15 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
     onEdit(id) {
       const entry = chart?.procedures.find(item => item.id === id);
       if (entry && !saving) editProcedures([entry]);
+    }, onSheet: id => examSheets.open(id) });
+  const examBox = create('div');
+  container.append(examBox);
+  const examSheets = mountExamSheets({ request, container: examBox, canWrite, onChange: () => log.reload() });
+  const summary = mountClinicalSummary({ request, container: $('#clinical-summary'), canWrite, links, onExamSheets: () => examSheets.open(),
+    onCommunication() {
+      log.reload();
+      onCommunication?.();
     } });
-  const summary = mountClinicalSummary({ request, container: $('#clinical-summary'), canWrite, links, onCommunication() {
-    log.reload();
-    onCommunication?.();
-  } });
   const progressOpen = $('#clinical-progress-open');
   const progressDialog = $('#clinical-progress');
   const progressReport = progressDialog.querySelector('article');
@@ -588,6 +603,7 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
       }));
       return button;
     });
+    renderNoteGroup();
     log.update(chart);
     renderPlanLines();
     const filtered = filterProcedures(chart.procedures, $('#clinical-procedure-filter').value);
@@ -656,6 +672,14 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
     edit.setAttribute('aria-label', t('Modifica {0}', procedureName(entry)));
     edit.addEventListener('click', () => editProcedures([entry]));
     const controls = [choose, edit];
+    for (const [linked, action, text, message] of [[entry.visitGroup, 'ungroup-visits', 'Togli dalle più visite', 'Prestazione tolta dal gruppo di visite.'],
+      [entry.labFeeOf, 'detach-lab', 'Scollega spesa di laboratorio', 'Spesa di laboratorio scollegata.']]) {
+      if (!linked) continue;
+      const button = create('button', t(text));
+      button.type = 'button';
+      button.addEventListener('click', () => changeLinks(procedureForm, { action, ids: [entry.id] }, t(message)));
+      controls.push(button);
+    }
     if (fullyEditable(entry)) {
       for (const [status, text] of [['existing', 'Segna esistente'], ['existing-other', 'Segna eseguita altrove']]) {
         if (entry.status === status) continue;
@@ -671,7 +695,44 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
   function renderBatch() {
     batchBar.hidden = !canWrite || picked.size === 0;
     batchBar.querySelector('span').textContent = t('{0} selezionate', picked.size);
+    batchBar.querySelector('[data-batch="group-visits"]').hidden = picked.size < 2;
+    batchBar.querySelector('[data-batch="lab-fee"]').hidden = picked.size < 2 || picked.size > 3;
   }
+
+  function changeLinks(form, body, message, accept) {
+    mutate(form, { suffix: '/procedure-links', body, message, onFailure: reloadAfterConflict, accept });
+  }
+
+  // Nota di gruppo: le prestazioni scelte si allegano alla nota in scrittura, con lo stesso tipo, modello e validazione delle altre.
+  const noteGroup = $('#clinical-note-group');
+  let noteProcedures = [];
+  const groupEntries = () => (chart?.procedures ?? []).filter(entry => noteProcedures.includes(entry.id));
+  function renderNoteGroup() {
+    noteProcedures = groupEntries().filter(entry => !entry.voidedAt).map(entry => entry.id);
+    noteGroup.hidden = !noteProcedures.length;
+    noteGroup.querySelector('p').textContent = t('Nota di gruppo per: {0}', groupEntries().map(shortProcedure).join(', '));
+    noteGroup.querySelector('label').hidden = !groupEntries().some(entry => entry.note);
+  }
+  function setNoteGroup(ids) {
+    noteProcedures = ids;
+    noteForm.elements.collectNotes.checked = false;
+    renderNoteGroup();
+  }
+  function startGroupNote(entries) {
+    if (entries.some(entry => entry.status) || new Set(entries.map(entry => entry.date)).size > 1 || new Set(entries.map(entry => entry.providerId ?? '')).size > 1) {
+      setFeedback(procedureForm.querySelector('.feedback'), t('La nota di gruppo riguarda prestazioni eseguite nello stesso giorno dallo stesso operatore.'), true);
+      return;
+    }
+    setFeedback(procedureForm.querySelector('.feedback'));
+    setNoteGroup(entries.map(entry => entry.id));
+    note.focus();
+  }
+  noteGroup.querySelector('button').addEventListener('click', () => setNoteGroup([]));
+  noteForm.elements.collectNotes.addEventListener('change', event => {
+    if (!event.target.checked) return;
+    note.value = [note.value.trimEnd(), ...groupEntries().map(entry => entry.note)].filter(Boolean).join('\n');
+    if (note.value.length > note.maxLength) setFeedback(noteForm.querySelector('.feedback'), t('La bozza supera i 2000 caratteri.'), true);
+  });
 
   const versionsOf = entries => entries.map(entry => ({ id: entry.id, version: entry.version ?? 1 }));
 
@@ -795,6 +856,8 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
     resetSelection();
     syncProcedureTooth();
     picked.clear();
+    setNoteGroup([]);
+    examSheets.select(patient);
     editor?.close();
     toothHistoryToken++;
     toothHistory.hidden = true;
@@ -924,8 +987,15 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
       return;
     }
     mutate(noteForm, {
-      suffix: '/notes', body: { text, ...(noteType.value && { typeId: noteType.value }) }, message: t('Nota aggiunta.'),
-      accept() { if (note.value === text) note.value = ''; },
+      suffix: '/notes', body: { text, ...(noteType.value && { typeId: noteType.value }),
+        ...(noteProcedures.length && { procedures: versionsOf(groupEntries()), collectNotes: noteForm.elements.collectNotes.checked }) },
+      message: noteProcedures.length ? t('Nota di gruppo aggiunta.') : t('Nota aggiunta.'), onFailure: reloadAfterConflict,
+      accept() {
+        if (note.value === text) note.value = '';
+        noteProcedures = [];
+        noteForm.elements.collectNotes.checked = false;
+        picked.clear();
+      },
     });
   });
   for (const button of switches) {
@@ -959,6 +1029,18 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
     if (!action || !chart) return;
     const entries = chart.procedures.filter(entry => picked.has(entry.id));
     if (action === 'edit') editProcedures(entries);
+    else if (action === 'group-note') startGroupNote(entries);
+    else if (action === 'group-visits') {
+      changeLinks(procedureForm, { action, ids: entries.map(entry => entry.id) }, t('Prestazioni riunite in più visite.'), () => picked.clear());
+    } else if (action === 'lab-fee') {
+      editor = openLabFeeDialog({ container, entries, save({ form, parentId, ids, close }) {
+        changeLinks(form, { action: 'attach-lab', parentId, ids }, '', () => {
+          close();
+          picked.clear();
+          setFeedback(procedureForm.querySelector('.feedback'), t('Spesa di laboratorio collegata.'));
+        });
+      } });
+    }
     else if (action === 'clear') {
       picked.clear();
       renderChart(chart);

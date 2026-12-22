@@ -1,4 +1,4 @@
-// Voci del registro della Cartella che vengono da altri moduli: visite, comunicazioni, messaggi, attività, laboratorio e ricette.
+// Voci del registro della Cartella che vengono da altri moduli: visite, comunicazioni, messaggi, attività, laboratorio, ricette e schede di visita.
 // Prestazioni e note sono già nella scheda della Cartella. Le tabelle appartengono ad altri archivi creati dopo la Cartella:
 // le istruzioni si preparano alla prima lettura.
 export function attachTimeline(db, { communications }) {
@@ -23,6 +23,10 @@ export function attachTimeline(db, { communications }) {
     prescription: patientId => rows(`SELECT id, drug AS title, sig, note, prescriber AS person, date, created_at AS createdAt, voided_at AS voidedAt,
       void_reason AS voidReason FROM clinical_prescriptions WHERE patient_id = ?`, patientId)
       .map(row => ({ type: 'prescription', ...compact(row) })),
+    sheet: typed('sheet', `SELECT s.id, s.name AS title, r.date, r.author AS person, s.created_at AS createdAt, s.signed_at AS signedAt,
+      s.voided_at AS voidedAt, s.void_reason AS voidReason FROM clinical_exam_sheets s
+      JOIN clinical_exam_sheet_revisions r ON r.sequence = (SELECT MAX(sequence) FROM clinical_exam_sheet_revisions WHERE sheet_id = s.id)
+      WHERE s.patient_id = ?`),
   };
 
   /** `types` elenca i tipi che il ruolo può leggere; con `household` si aggiungono le comunicazioni dei membri del nucleo. */

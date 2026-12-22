@@ -21,6 +21,7 @@ import { attachPerioStore } from '../clinical/perio.mjs';
 import { attachPrescriptionStore } from '../clinical/prescriptions.mjs';
 import { attachChartViews } from '../clinical/chart-views.mjs';
 import { attachCareNotes } from '../clinical/care-notes.mjs';
+import { attachExamSheets } from '../clinical/exam-sheets.mjs';
 import { attachToothChart } from '../clinical/tooth-chart.mjs';
 import { attachTimeline } from '../clinical/timeline.mjs';
 import { attachAccountStore } from '../account/store.mjs';
@@ -103,6 +104,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const clinical = attachClinicalStore(db, account.findActiveProcedure);
   const toothChart = attachToothChart(db, { write });
   const careNotes = attachCareNotes(db, { write });
+  const examSheets = attachExamSheets(db, { write });
   const perio = attachPerioStore(db);
   const problems = attachProblemStore(db);
   const medications = attachMedicationStore(db);
@@ -749,5 +751,5 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     confirmations, appointmentHistory, documents, captures, recalls, insurance, appointmentInsurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
     waitlist, reminders, arrivals, checkin, savedViews, communicationSettings, outbox, messages, onlineBooking, asapOffers, findOpenings, findWaitlistMatches,
-    chartViews, timeline, toothChart, careNotes, list, agendaList, listByPatient, planned, recallBooking, recallGrid, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
+    chartViews, timeline, toothChart, careNotes, examSheets, list, agendaList, listByPatient, planned, recallBooking, recallGrid, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

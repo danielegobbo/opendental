@@ -667,11 +667,42 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
     }));
   }
 
+  // Prestazioni in più visite non ancora concluse: la pratica attende, come lo stato «In Process» del desktop. All'invio la data
+  // di ogni riga diventa quella dell'ultima prestazione del gruppo (ad esempio la consegna della corona).
+  let groupQueries;
+  function visitGroupQueries() {
+    if (groupQueries === undefined) {
+      const line = `FROM insurance_claim_lines line JOIN clinical_procedures p ON p.voided_at IS NULL AND (p.charge_id = line.entry_id ${
+        hasTable.get('completed_appointment_procedures')
+          ? 'OR p.completed_line_id IN (SELECT id FROM completed_appointment_procedures WHERE charge_id = line.entry_id)' : ''})
+        JOIN clinical_visit_group_items item ON item.procedure_id = p.id
+        JOIN clinical_visit_group_items other ON other.group_id = item.group_id
+        JOIN clinical_procedures q ON q.id = other.procedure_id AND q.voided_at IS NULL WHERE line.claim_id = ?`;
+      groupQueries = hasTable.get('clinical_visit_group_items') ? {
+        waiting: db.prepare(`SELECT DISTINCT line.label ${line} AND q.status = 'planned' ORDER BY line.position`),
+        dates: db.prepare(`SELECT line.entry_id AS entryId, MAX(q.date) AS date ${line} AND q.status = 'done' GROUP BY line.entry_id`),
+        setDate: db.prepare('UPDATE insurance_claim_lines SET date = ? WHERE claim_id = ? AND entry_id = ?'),
+        setService: db.prepare(`UPDATE insurance_claims SET service_date = (SELECT MAX(date) FROM insurance_claim_lines WHERE claim_id = insurance_claims.id)
+          WHERE id = ?`),
+      } : null;
+    }
+    return groupQueries;
+  }
+  const waitingFor = claimId => visitGroupQueries()?.waiting.all(claimId).map(row => row.label) ?? [];
+  function useGroupDates(claimId) {
+    const queries = visitGroupQueries();
+    const dates = queries?.dates.all(claimId) ?? [];
+    for (const { entryId, date } of dates) queries.setDate.run(date, claimId, entryId);
+    if (dates.length) queries.setService.run(claimId);
+  }
+
   function listClaims(patientId) {
     return readClaims.all(patientId).map(({ paidCents, paymentEntryId, sentAt, closedAt, policy, denialReason, resubmittedAs, ...claim }) => {
       const followups = readFollowups.all(claim.id);
+      const waiting = claim.status === 'draft' ? waitingFor(claim.id) : [];
       return {
         ...claim,
+        ...(waiting.length > 0 && { waiting }),
         ...(policy && { policy }),
         ...(denialReason !== null && { denialReason }),
         ...(resubmittedAs !== null && { resubmittedAs }),
@@ -790,6 +821,11 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
       if (claim.status !== from) throw new ClaimError(409, 'Operazione non consentita nello stato attuale della pratica.');
       if (paidCents !== null && paidCents > claim.feeCents) {
         throw new TypeError('L’importo pagato supera il totale della pratica.');
+      }
+      if (body.action === 'send') {
+        const waiting = waitingFor(claimId);
+        if (waiting.length) throw new ClaimError(409, `Prestazioni in corso su più visite: ${waiting.join(', ')}. La pratica si invia quando sono concluse.`);
+        useGroupDates(claimId);
       }
       const now = new Date().toISOString();
       let paymentEntryId = null;

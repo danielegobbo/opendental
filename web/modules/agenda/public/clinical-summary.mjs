@@ -33,11 +33,12 @@ export function ageOn(birthDate, date) {
  * Paziente in Cartella: informazioni, campi aggiuntivi, nota di trattamento, premedicazione, visite pianificate, piani e immagini,
  * con i comandi verso gli altri moduli. Ogni parte compare solo se il server la invia, secondo i permessi.
  */
-export function mountClinicalSummary({ request, container, canWrite, links = {}, onCommunication }) {
+export function mountClinicalSummary({ request, container, canWrite, links = {}, onCommunication, onExamSheets }) {
   container.innerHTML = translateMarkup(`
     <div class="clinical-card-head">
       <h3 id="clinical-summary-title">Paziente</h3>
       <div class="clinical-summary-links" role="group" aria-label="Comandi del paziente">
+        <button type="button" data-link="exam">Schede di visita</button>
         <button type="button" data-link="ortho">Scheda ortodontica</button>
         <button type="button" data-link="consent">Raccogli consenso</button>
         <button type="button" data-link="communication">Nuova comunicazione</button>
@@ -255,7 +256,7 @@ export function mountClinicalSummary({ request, container, canWrite, links = {},
     renderImages();
     for (const button of container.querySelectorAll('[data-link]')) {
       const { link } = button.dataset;
-      button.hidden = link === 'communication' ? !can('recalls:write') : !links.available?.(link);
+      button.hidden = link === 'exam' ? !onExamSheets : link === 'communication' ? !can('recalls:write') : !links.available?.(link);
     }
   }
 
@@ -324,6 +325,7 @@ export function mountClinicalSummary({ request, container, canWrite, links = {},
     const link = event.target.closest('[data-link]')?.dataset.link;
     if (!link || !patient) return;
     say(feedback);
+    if (link === 'exam') return void onExamSheets();
     if (link === 'communication') {
       communicationForm.reset();
       say(communicationForm.querySelector('.feedback'));
