@@ -239,6 +239,12 @@ Il report **Prestazioni senza pratica assicurativa** elenca gli addebiti di pazi
 
 Permessi: `account:deposit` per le distinte, `messages:send` per inviarle; `insurance:collect` e `account:write` per i pagamenti, `account:void-payment` per riaprire una pratica. API: `/api/account/deposits` (`/candidates`, `/{id}`, `/{id}.pdf`, `/{id}/email`), `/api/insurance/payments` (`/candidates`, `/{id}`, `/{id}/attach`, `/{id}/detach`, `/{id}/files`), `/api/insurance/claims/status`, `/print` e `/labels`.
 
+### Dati per il commercialista
+
+La contabilità generale (piano dei conti, partita doppia, bilanci) è tenuta dal commercialista e non fa parte del programma. Per consegnargli i dati usa **Report operativi → Costruttore di report** con **Movimenti contabili**: data, paziente, tipo, descrizione, metodo, ricevuta e importo, filtrati per periodo ed esportati in CSV. Le distinte di versamento si stampano o si inviano in PDF.
+
+La **data di blocco** in **Tabelle → Impostazioni dello studio** chiude il periodo per movimenti, imputazioni, fatture, distinte di versamento e pagamenti delle compagnie.
+
 ## Magazzino
 
 **Magazzino** ha cinque schede. I dati della demo sono fittizi e l’elenco parte vuoto.
@@ -284,6 +290,22 @@ In un montaggio, **Acquisisci nelle caselle** (o i file trascinati dal computer)
 - **DICOM di rete.** Imposta `OPENDENTAL_DICOM_PORT` e `OPENDENTAL_DICOM_CALLING_AES` (titoli AE ammessi, separati da virgola); si aggiungono quelli attivi in **Tabelle › Dispositivi di acquisizione**, e un titolo disattivato lì è rifiutato. `OPENDENTAL_DICOM_HOST` vale `127.0.0.1` per impostazione iniziale e `OPENDENTAL_DICOM_AE_TITLE` vale `OPENDENTALWEB`. L’ascoltatore C-ECHO e C-STORE supporta immagini in scala di grigi o a colori fino a 20 MiB, Implicit/Explicit VR Little Endian, RLE, JPEG baseline e JPEG senza perdita. Dei file con più fotogrammi mostra il primo. JPEG 2000 e JPEG-LS non sono supportati. Configura l’accesso dei dispositivi su una rete clinica isolata. Un riferimento scheda e anagrafica coerenti consentono l’abbinamento automatico, altrimenti l’originale resta in coda.
 - **Scanner.** Imposta `OPENDENTAL_SCANNER_DIR` su una cartella dedicata con permessi di lettura e scrittura per il server. I PDF, PNG, JPEG, WebP, TIFF e DICOM stabili sono acquisiti in SQLite. La modalità iniziale `OPENDENTAL_SCANNER_AFTER=move` sposta gli originali nella sottocartella `importati` dopo la registrazione. La modalità `delete` li elimina dopo la registrazione. I file non validi restano nella cartella con un motivo visibile nella coda.
 
+## Posta
+
+**Posta** (E-mail del desktop) raccoglie i messaggi ricevuti e inviati, con o senza paziente. Sono gli stessi della scheda **Messaggi** del paziente. L’invio e la ricezione passano dal gateway: il programma non legge una casella IMAP o POP.
+
+- **In arrivo** e **Inviati**, 50 messaggi per pagina. Si cerca per testo, indirizzo o numero, date, canale, casella dello studio, paziente selezionato, senza paziente, da leggere e con allegati.
+- Aprire un messaggio lo segna come letto; **Segna da leggere** torna indietro. Le azioni valgono anche per più messaggi insieme, tutte o nessuna: letto, da leggere, abbina, togli abbinamento, nascondi, mostra di nuovo.
+- **Elimina** cancella solo i messaggi senza paziente. Quelli abbinati si nascondono dalla Posta e restano nella scheda del paziente.
+- **Nuovo messaggio**, **Rispondi**, **Rispondi a tutti** e **Inoltra**: destinatari multipli, Cc, Ccn (50 in tutto), mittente, firma, modello e allegati dal computer o dai documenti del paziente. Al massimo 10 file e 10 MiB per messaggio.
+- Un allegato ricevuto si scarica o si salva nei documenti del paziente abbinato, se il formato è ammesso.
+- Il messaggio non parte se il destinatario è il paziente abbinato e ha negato il consenso alle e-mail o è deceduto. Lo stesso vale se l’indirizzo appartiene solo a pazienti in questa condizione. Il controllo si ripete all’invio.
+- Un invio non riuscito si riprova o si annulla dal messaggio. **Coda dei messaggi** in Richiami mostra solo campagne, risposte dalla scheda e prenotazioni.
+
+**Tabelle → Posta: indirizzi, firme e modelli** contiene gli altri indirizzi dello studio, le firme (per tutti gli indirizzi o per uno) e i modelli con `{nome}`, `{cognome}` e `{studio}`. Il servizio collegato al gateway deve accettare ogni indirizzo mittente.
+
+Permessi: `messages:read`, `messages:write`, `messages:send`; allegare un documento del paziente richiede anche `documents:read` e `documents:export`, salvarne uno `documents:create`. API: `/api/mail`, `/api/mail/options`, `/api/mail/{id}`, `/api/mail/{id}/files/{file}` e `/api/tables/mail`. Il registro degli accessi riporta operazione e quantità, senza indirizzi né testo.
+
 ## Richiami e comunicazioni
 
 Apri **Richiami e comunicazioni** per vedere la lista dei richiami aperti fino alla data selezionata, con scaduti evidenziati, ultimo contatto con esito e prossimo appuntamento. Seleziona più richiami per registrare lo stesso contatto su tutti in un’unica operazione: se una voce non è valida non viene salvato nulla. Nel pannello paziente puoi registrare una scadenza con ripetizione facoltativa ogni 3, 4, 6, 12 o 24 mesi, completare, rinviare o annullare un richiamo e registrare un contatto con canale, esito e nota.
@@ -300,7 +322,7 @@ Completare un richiamo ricorrente crea il successivo a partire dalla data di com
 
 Nella scheda del paziente, **Messaggi** mostra la conversazione SMS ed e-mail con il numero di messaggi non letti. La risposta passa dalla coda e rispetta consenso, decesso e archiviazione. Dallo stesso riquadro si crea il link personale di prenotazione online. La lettura e la scrittura richiedono i permessi `messages:read` e `messages:write`, assegnati alla reception. Il link richiede `agenda:write`.
 
-Le risposte arrivano con `POST /webhooks/messages`. La rotta è attiva se `AGENDA_WEBHOOK_SECRET_FILE` indica un file con un segreto di almeno 32 caratteri. Il corpo JSON contiene `id` univoco, `channel` (`sms` o `email`), `from`, `text` e `subject` facoltativo. L’intestazione `X-Webhook-Timestamp` riporta i secondi Unix e `X-Webhook-Signature` il valore `sha256=` seguito dall’HMAC-SHA256 esadecimale di `timestamp.corpo`. Il server rifiuta firme errate o più vecchie di cinque minuti e ignora un `id` già ricevuto.
+Le risposte arrivano con `POST /webhooks/messages`. La rotta è attiva se `AGENDA_WEBHOOK_SECRET_FILE` indica un file con un segreto di almeno 32 caratteri. Il corpo JSON contiene `id` univoco, `channel` (`sms` o `email`), `from`, `text` e `subject` facoltativo. Un’e-mail può avere anche `to` e `cc` (testo o elenco) e `attachments`, un elenco di `{ name, contentBase64 }`: fino a 10 file e 10 MiB. Un allegato oltre i limiti o illeggibile non blocca il messaggio, che lo elenca tra quelli non conservati. L’intestazione `X-Webhook-Timestamp` riporta i secondi Unix e `X-Webhook-Signature` il valore `sha256=` seguito dall’HMAC-SHA256 esadecimale di `timestamp.corpo`. Il server rifiuta firme errate o più vecchie di cinque minuti e ignora un `id` già ricevuto.
 
 Per abbinare un SMS serve il numero internazionale completo in anagrafica. I prefissi `+` e `00` sono equivalenti. Una risposta composta da `C`, `CONFERMO` o `CONFIRMO` conferma il prossimo appuntamento. `STOP` imposta a negato il consenso per quel recapito e canale. Lo studio vede l’effetto nella conversazione.
 
@@ -432,6 +454,21 @@ L’ascolto MLLP facoltativo accetta ADT^A04 e ADT^A08 e risponde `AA`, `AE` o `
 | `OPENDENTAL_HL7_INBOUND_HOST` | Indirizzo di ascolto, predefinito `127.0.0.1` |
 
 MLLP non cifra e non autentica: fuori dal computer locale usa una VPN o un tunnel TLS. L’unione di due schede non produce un messaggio HL7 dedicato (A40).
+
+### Copie di sicurezza dalla pagina
+
+**Tabelle → Copie di sicurezza** crea una copia verificata mentre lo studio lavora e mostra data, dimensione, autore ed esito. Le copie stanno nella cartella `backups` accanto al database. Chi può crearle riceve un avviso se l’ultima manca o ha più di 7 giorni. Il programma non elimina le copie vecchie da solo e non elimina l’unica rimasta.
+
+**Controlla** verifica integrità, riferimenti e tabelle. **Scarica** consegna l’archivio intero, non cifrato: conservalo in un luogo protetto. **Ripristina** controlla la copia e programma la sostituzione, che avviene al riavvio successivo del server; fino ad allora si può annullare. L’archivio sostituito resta accanto come `agenda.sqlite.before-restore-<data>`. Se la copia non è più valida, il server parte con i dati attuali e lo segnala. Dopo un ripristino controlla la coda: i messaggi che nella copia erano in attesa ripartono con la stessa `Idempotency-Key`.
+
+Permessi: `backup:create`, `backup:download` e `backup:restore` (ripristino ed eliminazione), nel gruppo Amministratore e mai nei token. La demo senza accesso non mostra le Tabelle e quindi nemmeno le copie.
+
+| Variabile | Uso |
+|---|---|
+| `OPENDENTAL_BACKUP_DIR` | Cartella delle copie, se diversa da `backups` accanto al database |
+| `OPENDENTAL_BACKUP_WARN_DAYS` | Giorni dopo i quali parte l’avviso, da 1 a 365 (predefinito 7) |
+
+### Copie da riga di comando
 
 Per salvare una copia del database SQLite dimostrativo usa un percorso di destinazione nuovo in una cartella esistente:
 
@@ -622,7 +659,7 @@ La demo locale apre la schermata del promemoria con l’invio disattivato. Ogni 
 | `AGENDA_WEBHOOK_SECRET_FILE` | Segreto per la ricezione delle risposte |
 | `OPENDENTAL_PUBLIC_ORIGIN` | Origine HTTPS pubblica, con OIDC: aggiunge il link di conferma e il link generale di prenotazione |
 
-Il gateway SMS riceve `to` in formato internazionale e `text`; quello e-mail riceve `from`, `to`, `subject` e `text`. Entrambi devono trattare `Idempotency-Key` come identificatore univoco di invio, così un tentativo ripetuto dopo un timeout non genera un doppione. Una risposta 2xx indica che il gateway ha accettato il messaggio. L’orario nel messaggio usa il fuso salvato in **Tabelle → Impostazioni dello studio** (iniziale da `OPENDENTAL_TIMEZONE`, predefinito `Europe/Rome`).
+Il gateway SMS riceve `to` in formato internazionale e `text`; quello e-mail riceve `from`, `to`, `subject` e `text`. I messaggi scritti dalla **Posta** possono aggiungere `fromName`, `cc`, `bcc` (elenchi) e `attachments` (`{ name, mimeType, contentBase64 }`); con più destinatari `to` è un elenco. Con allegati l’attesa della risposta sale da 10 a 60 secondi. Entrambi devono trattare `Idempotency-Key` come identificatore univoco di invio, così un tentativo ripetuto dopo un timeout non genera un doppione. Una risposta 2xx indica che il gateway ha accettato il messaggio. L’orario nel messaggio usa il fuso salvato in **Tabelle → Impostazioni dello studio** (iniziale da `OPENDENTAL_TIMEZONE`, predefinito `Europe/Rome`).
 
 **Tabelle → Promemoria automatici** contiene la regola dello studio: stato, canale (SMS, e-mail o preferito del paziente), ore di anticipo e secondo promemoria facoltativo. Vale per ogni visita futura dei pazienti che in anagrafica hanno dato il consenso esplicito al canale. Senza origine pubblica il messaggio parte senza link.
 

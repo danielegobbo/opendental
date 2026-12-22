@@ -858,7 +858,7 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
 
   // Ripresenta una pratica respinta come nuova bozza con gli stessi addebiti; l'originale resta collegata.
   const tools = attachClaimTools(db, write, { ClaimError, hasTable: name => Boolean(hasTable.get(name)), waitingFor, changeStatus: changeClaimStatus });
-  const payments = attachCarrierPayments(db, write, { ClaimError, definitions, readText: insuranceText, requireDate, today: () => studioClock(db).today(),
+  const payments = attachCarrierPayments(db, write, { ClaimError, definitions, readText: insuranceText, requireDate, today: () => studioClock(db).today(), lockDate: () => studioClock(db).lockDate(),
     hasTable: name => Boolean(hasTable.get(name)), payClaim: (...args) => payClaim(...args), reopenClaim: (...args) => reopenClaim(...args) });
   const clearSent = db.prepare('UPDATE insurance_claims SET sent_at = NULL WHERE id = ?');
   const setDenial = db.prepare('UPDATE insurance_claims SET denial_reason = ? WHERE id = ?');

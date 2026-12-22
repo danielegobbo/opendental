@@ -5,7 +5,7 @@ import { browserStations, messageText, recipientLabel } from './staff-messages.m
 const interval = 10_000;
 
 /** Avvisi a comparsa di messaggi interni e attività nuove, controllati ogni dieci secondi senza rinnovare la sessione. */
-export function mountStaffAlerts({ onCounts, onClock, onOpenTask, onReadTask, onAcknowledge, onReply, onMessagesChange }) {
+export function mountStaffAlerts({ onCounts, onClock, onOpenTask, onReadTask, onAcknowledge, onReply, onMessagesChange, onOpenBackups }) {
   const box = document.createElement('section');
   box.className = 'staff-alerts';
   box.setAttribute('role', 'log');
@@ -17,6 +17,8 @@ export function mountStaffAlerts({ onCounts, onClock, onOpenTask, onReadTask, on
   let running = null;
   let again = false;
   let timer;
+  // Una volta per apertura della pagina: chi rimanda ritrova l'avviso alla prossima.
+  let backupDismissed = false;
 
   // Con una finestra aperta il resto della pagina non risponde: gli avvisi stanno in cima a quella più in alto, senza coprirne i comandi.
   function place() {
@@ -55,9 +57,10 @@ export function mountStaffAlerts({ onCounts, onClock, onOpenTask, onReadTask, on
     ]);
   }
 
-  function paint({ messages = [], freshTasks = [] }) {
+  function paint({ messages = [], freshTasks = [], backupOverdue = false }) {
     place();
-    const state = JSON.stringify([messages, freshTasks]);
+    const overdue = backupOverdue && !backupDismissed;
+    const state = JSON.stringify([messages, freshTasks, overdue]);
     if (state === painted) {
       for (const button of box.querySelectorAll('button')) button.disabled = false;
       return;
@@ -65,7 +68,9 @@ export function mountStaffAlerts({ onCounts, onClock, onOpenTask, onReadTask, on
     painted = state;
     const total = messages.length + freshTasks.length;
     const shown = [...messages.map(messageCard), ...freshTasks.map(taskCard)].slice(0, 5);
-    box.replaceChildren(...shown, ...total > shown.length ? [Object.assign(document.createElement('p'), { textContent: t('Altri avvisi: {0}', total - shown.length) })] : []);
+    if (overdue) shown.push(card(t('Copia di sicurezza da fare'), t('L’ultima copia manca o è vecchia.'), [
+      [t('Apri le copie'), () => { backupDismissed = true; onOpenBackups(); refresh(); }], [t('Più tardi'), () => { backupDismissed = true; refresh(); }]]));
+    box.replaceChildren(...shown, ...total > 5 ? [Object.assign(document.createElement('p'), { textContent: t('Altri avvisi: {0}', total - 5) })] : []);
     document.title = total ? '(' + total + ') ' + title : title;
   }
 

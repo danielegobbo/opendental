@@ -37,7 +37,9 @@ Dopo l’avvio verifica HTTPS, login con MFA, accessi per ruolo e uscita con ute
 
 ## Copia di sicurezza
 
-Dalla radice del clone, per l’istanza locale:
+Dalla pagina: **Tabelle → Copie di sicurezza**. Le copie restano nel volume, in `/data/backups`: scaricane una anche fuori dal server. Dopo **Ripristina** riavvia il servizio con `docker compose -f web/compose.yaml restart web`.
+
+Da riga di comando, dalla radice del clone, per l’istanza locale:
 
 ```powershell
 $backup = 'agenda-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.sqlite'

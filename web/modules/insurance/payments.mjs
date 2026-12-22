@@ -9,7 +9,7 @@ const maxClaims = 200;
 const listLimit = 500;
 const candidateLimit = 200;
 
-export function attachCarrierPayments(db, write, { ClaimError, definitions, readText, requireDate, today, hasTable, payClaim, reopenClaim }) {
+export function attachCarrierPayments(db, write, { ClaimError, definitions, readText, requireDate, today, lockDate, hasTable, payClaim, reopenClaim }) {
   const fail = (status, message) => { throw new ClaimError(status, message); };
   write(() => {
     db.exec(`
@@ -104,6 +104,11 @@ export function attachCarrierPayments(db, write, { ClaimError, definitions, read
     if (!row) fail(404, 'Pagamento della compagnia non trovato.');
     return { ...present(row), claims: claimRows(id).map(({ reversed, ...claim }) => ({ ...claim, reversed: reversed === 1 })), files: fileRows.all(id).map(file => ({ ...file })) };
   }
+  // Data di blocco contabile: vale anche per i pagamenti delle compagnie, non solo per gli incassi che ne derivano.
+  function requireOpen(date) {
+    const locked = lockDate();
+    if (locked && date <= locked) fail(409, `Il periodo contabile è chiuso fino al ${locked}: il pagamento non si può registrare o modificare.`);
+  }
   function requireCurrent(id, version) {
     const current = byId.get(id);
     if (!current) fail(404, 'Pagamento della compagnia non trovato.');
@@ -176,6 +181,7 @@ export function attachCarrierPayments(db, write, { ClaimError, definitions, read
     },
     create(body, actor) {
       const values = header(body);
+      requireOpen(values.receivedOn);
       return write(() => {
         const id = randomUUID();
         insert.run(id, values.carrierName, values.amountCents, values.receivedOn, values.issuedOn, values.method, values.reference, values.bankBranch,
@@ -188,6 +194,8 @@ export function attachCarrierPayments(db, write, { ClaimError, definitions, read
       return write(() => {
         const current = requireCurrent(id, body?.version);
         const values = header(body, current);
+        requireOpen(current.receivedOn);
+        requireOpen(values.receivedOn);
         if (values.amountCents < current.attachedCents) fail(409, 'Le pratiche collegate superano l’importo del pagamento.');
         if (depositOf(id) && (values.amountCents !== current.amountCents || values.receivedOn !== current.receivedOn || values.method !== current.method)) {
           fail(409, 'Il pagamento è in una distinta di versamento: importo, data e tipo non si modificano.');
@@ -227,6 +235,7 @@ export function attachCarrierPayments(db, write, { ClaimError, definitions, read
     remove(id, version) {
       return write(() => {
         const current = requireCurrent(id, version);
+        requireOpen(current.receivedOn);
         if (depositOf(id)) fail(409, 'Il pagamento è in una distinta di versamento: toglilo prima dalla distinta.');
         if (current.claimCount) fail(409, 'Scollega le pratiche prima di eliminare il pagamento.');
         remove.run(id, version);

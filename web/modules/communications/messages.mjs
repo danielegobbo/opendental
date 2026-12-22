@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeAddress } from './address.mjs';
+import { fileWriter, prepareMail } from './mail-files.mjs';
 
 // Conversazione con il paziente: messaggi ricevuti dal gateway (webhook) e risposte dello staff, che partono dalla coda.
 // Le conferme esplicite riguardano il prossimo appuntamento. STOP revoca il consenso al canale.
@@ -21,7 +22,8 @@ export function keywordOf(text) {
 }
 
 export function attachPatientMessages(db, write, { outbox, confirmNext, revokeConsent }) {
-  write(() => db.exec(`
+  write(() => {
+    db.exec(`
     CREATE TABLE IF NOT EXISTS patient_messages (
       id TEXT PRIMARY KEY NOT NULL,
       patient_id TEXT REFERENCES patients(id),
@@ -39,7 +41,11 @@ export function attachPatientMessages(db, write, { outbox, confirmNext, revokeCo
     ) STRICT;
     CREATE INDEX IF NOT EXISTS patient_messages_thread ON patient_messages (patient_id, created_at);
     CREATE INDEX IF NOT EXISTS patient_messages_unread ON patient_messages (direction, read_at);
-  `));
+    `);
+    prepareMail(db);
+  });
+  const saveFiles = fileWriter(db);
+  const setCopies = db.prepare('UPDATE patient_messages SET recipients = ?, cc = ? WHERE id = ?');
   const insert = db.prepare(`INSERT INTO patient_messages (id, patient_id, direction, channel, address, subject, body, provider_id,
     outbound_id, action, actor, created_at, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const byProvider = db.prepare('SELECT id, patient_id AS patientId, action FROM patient_messages WHERE provider_id = ?');
@@ -53,17 +59,18 @@ export function attachPatientMessages(db, write, { outbox, confirmNext, revokeCo
   const byEmail = db.prepare(`SELECT p.id FROM patients p JOIN patient_registration r ON r.patient_id = p.id
     WHERE r.merged_at IS NULL AND lower(trim(r.email)) = ?`);
   const thread = db.prepare(`SELECT * FROM (SELECT m.rowid AS seq, m.id, m.direction, m.channel, m.address, m.subject, m.body, m.action, m.actor,
-      m.created_at AS createdAt, m.read_at AS readAt, o.state AS deliveryState, o.last_error AS deliveryError
-    FROM patient_messages m LEFT JOIN outbound_messages o ON o.id = m.outbound_id
+      m.created_at AS createdAt, m.read_at AS readAt, COALESCE(q.state, o.state) AS deliveryState, COALESCE(q.last_error, o.last_error) AS deliveryError,
+      (SELECT json_group_array(json_object('id', f.id, 'name', f.name, 'sizeBytes', f.size_bytes)) FROM message_files f WHERE f.message_id = m.id) AS files
+    FROM patient_messages m LEFT JOIN outbound_messages o ON o.id = m.outbound_id LEFT JOIN mail_queue q ON q.message_id = m.id
     WHERE m.patient_id = ? ORDER BY m.created_at DESC, m.rowid DESC LIMIT 200) ORDER BY createdAt, seq`);
-  const unreadOf = db.prepare(`SELECT count(*) AS total FROM patient_messages WHERE patient_id = ? AND direction = 'in' AND read_at IS NULL`);
+  const unreadOf = db.prepare(`SELECT count(*) AS total FROM patient_messages WHERE patient_id = ? AND direction = 'in' AND read_at IS NULL AND hidden_at IS NULL`);
   const markRead = db.prepare(`UPDATE patient_messages SET read_at = ? WHERE patient_id = ? AND direction = 'in' AND read_at IS NULL`);
   const unmatchedRows = db.prepare(`SELECT id, channel, address, subject, body, created_at AS createdAt FROM patient_messages
-    WHERE patient_id IS NULL AND read_at IS NULL ORDER BY created_at DESC LIMIT 50`);
+    WHERE patient_id IS NULL AND direction = 'in' AND read_at IS NULL AND hidden_at IS NULL ORDER BY created_at DESC LIMIT 50`);
   const unreadRows = db.prepare(`SELECT m.patient_id AS patientId, p.first_name AS firstName, p.last_name AS lastName,
       count(*) AS total, max(m.created_at) AS lastAt
     FROM patient_messages m JOIN patients p ON p.id = m.patient_id
-    WHERE m.direction = 'in' AND m.read_at IS NULL GROUP BY m.patient_id ORDER BY lastAt DESC LIMIT 100`);
+    WHERE m.direction = 'in' AND m.read_at IS NULL AND m.hidden_at IS NULL GROUP BY m.patient_id ORDER BY lastAt DESC LIMIT 100`);
 
   function matches(channel, from) {
     const address = normalizeAddress(channel, from);
@@ -74,7 +81,7 @@ export function attachPatientMessages(db, write, { outbox, confirmNext, revokeCo
 
   // Messaggio dal gateway, già autenticato. Con più schede sullo stesso recapito (per esempio una famiglia) resta da
   // abbinare a mano; STOP vale comunque per tutte, perché riguarda il recapito.
-  function receive({ providerId, channel, from, subject = '', text }, now = Math.floor(Date.now() / 60_000)) {
+  function receive({ providerId, channel, from, subject = '', text, recipients = '', cc = '', files = [] }, now = Math.floor(Date.now() / 60_000)) {
     return write(() => {
       const existing = byProvider.get(providerId);
       if (existing) return { id: existing.id, patientId: existing.patientId, action: existing.action, duplicate: true };
@@ -89,6 +96,8 @@ export function attachPatientMessages(db, write, { outbox, confirmNext, revokeCo
       }
       const id = randomUUID();
       insert.run(id, patientId, 'in', channel, from, subject, text, providerId, null, action, '', new Date().toISOString(), null);
+      if (recipients || cc) setCopies.run(recipients, cc, id);
+      saveFiles(id, files);
       return { id, patientId, action };
     });
   }
@@ -109,7 +118,7 @@ export function attachPatientMessages(db, write, { outbox, confirmNext, revokeCo
   return {
     receive, send, sendWithin,
     thread: patientId => ({
-      messages: thread.all(patientId).map(({ seq: _seq, ...row }) => row),
+      messages: thread.all(patientId).map(({ seq: _seq, files, ...row }) => ({ ...row, files: JSON.parse(files) })),
       unread: unreadOf.get(patientId).total,
     }),
     markRead: patientId => markRead.run(new Date().toISOString(), patientId).changes,

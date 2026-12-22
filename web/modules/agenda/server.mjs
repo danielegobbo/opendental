@@ -19,6 +19,9 @@ import { DepositError } from '../deposits/store.mjs';
 import { createDepositRoutes } from '../deposits/routes.mjs';
 import { InventoryError } from '../inventory/store.mjs';
 import { createInventoryRoutes } from '../inventory/routes.mjs';
+import { createMailRoutes } from '../communications/mail-routes.mjs';
+import { applyRequestedRestore, BackupError, createBackupService } from '../maintenance/copies.mjs';
+import { createBackupRoutes } from '../maintenance/routes.mjs';
 import { createInsuranceRoutes } from '../insurance/routes.mjs';
 import { PlannedVisitError, plannedFields } from './planned-visits.mjs';
 import { PatientNoteError } from './patient-notes.mjs';
@@ -165,6 +168,11 @@ const staticFiles = new Map([
   ['/account.mjs', ['account.mjs', 'text/javascript; charset=utf-8']],
   ['/account-billing.mjs', ['account-billing.mjs', 'text/javascript; charset=utf-8']],
   ['/account-deposits.mjs', ['account-deposits.mjs', 'text/javascript; charset=utf-8']],
+  ['/mail.mjs', ['mail.mjs', 'text/javascript; charset=utf-8']],
+  ['/mail-compose.mjs', ['mail-compose.mjs', 'text/javascript; charset=utf-8']],
+  ['/mail-settings.mjs', ['mail-settings.mjs', 'text/javascript; charset=utf-8']],
+  ['/mail.css', ['mail.css', 'text/css; charset=utf-8']],
+  ['/backups.mjs', ['backups.mjs', 'text/javascript; charset=utf-8']],
   ['/inventory.mjs', ['inventory.mjs', 'text/javascript; charset=utf-8']],
   ['/inventory-form.mjs', ['inventory-form.mjs', 'text/javascript; charset=utf-8']],
   ['/inventory-orders.mjs', ['inventory-orders.mjs', 'text/javascript; charset=utf-8']],
@@ -744,7 +752,7 @@ export function createHl7Sender({ host, port, timeoutMs = 10_000 }) {
   return message => sendMllp({ host, port, message, timeoutMs });
 }
 
-export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender, gateways = {}, webhookSecret, rateLimits } = {}) {
+export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender, gateways = {}, webhookSecret, rateLimits, backups } = {}) {
   if (localAuth && (oidc || publicOrigin)) throw new TypeError('L’accesso locale richiede l’indirizzo di loopback.');
   if (loopbackPort !== undefined && (!localAuth || !Number.isInteger(loopbackPort) || loopbackPort < 1 || loopbackPort > 65535)) {
     throw new TypeError('La porta pubblicata su loopback richiede account locali e una porta valida.');
@@ -827,10 +835,12 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   const communications = createCommunicationRoutes({ store, gateways, reminderSender, webhookSecret, publicOrigin: oidcOrigin?.origin,
     json, parseBody, readBody, audit, rateLimits });
   const accessRoutes = createAccessRoutes({ store, auth, mode, json, parseBody });
-  const taskRoutes = createTaskRoutes({ store, mode, json, parseBody });
+  const taskRoutes = createTaskRoutes({ store, mode, json, parseBody, backups });
   const billingRoutes = createBillingRoutes({ store, json, parseBody, communications, translate });
   const depositRoutes = createDepositRoutes({ store, json, parseBody, communications, gateways });
   const inventoryRoutes = createInventoryRoutes({ store, json, parseBody, changesOf: fieldChanges });
+  const mailRoutes = createMailRoutes({ store, gateways, json, parseBody, changesOf: fieldChanges });
+  const backupRoutes = createBackupRoutes({ backups, json, parseBody, audit });
   const insuranceRoutes = createInsuranceRoutes({ store, json, parseBody });
   const timeclockRoutes = createTimeclockRoutes({ store, mode, json, parseBody });
   // Dati dell'archivio che servono a decidere un permesso (regole in auth/permissions.mjs).
@@ -4116,6 +4126,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (await billingRoutes({ request, response, url, user, permissions, today: studioToday(timeZone) })) return;
       if (await depositRoutes({ request, response, url, user, translate: label => translate(language, label) })) return;
       if (await inventoryRoutes({ request, response, url, user })) return;
+      if (await mailRoutes({ request, response, url, user })) return;
+      if (await backupRoutes({ request, response, url, user })) return;
       if (await insuranceRoutes({ request, response, url, user, permissions, translateError: message => translateError(language, message) })) return;
       if (await timeclockRoutes({ request, response, url, user, permissions, today: studioToday(timeZone), timeZone, translate: label => translate(language, label) })) return;
 
@@ -4399,7 +4411,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof FinancialNoteError || error instanceof AccountToolError || error instanceof OrthoCaseError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
-        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof BillingError || error instanceof DepositError || error instanceof InventoryError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
+        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof BillingError || error instanceof DepositError || error instanceof InventoryError || error instanceof BackupError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);
@@ -4457,7 +4469,21 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     port: hl7Port('OPENDENTAL_HL7_INBOUND_PORT', process.env.OPENDENTAL_HL7_INBOUND_PORT),
   } : null;
   const captureDevices = captureDevicesFromEnv(process.env);
+  // Copie di sicurezza: cartella e soglia dell'avviso. Un ripristino chiesto dalla pagina si esegue ora, a database chiuso.
+  const backupOptions = filename === ':memory:' ? null : { directory: process.env.OPENDENTAL_BACKUP_DIR || undefined };
+  const restored = backupOptions && await applyRequestedRestore(filename, backupOptions);
   const store = createAgendaStore(filename, { defaultTimeZone: process.env.OPENDENTAL_TIMEZONE || undefined, programLinkSchemes });
+  const backups = backupOptions && createBackupService({ ...backupOptions, database: filename, runs: store.backupRuns,
+    ...(process.env.OPENDENTAL_BACKUP_WARN_DAYS && { warnDays: Number(process.env.OPENDENTAL_BACKUP_WARN_DAYS) }) });
+  if (restored) {
+    store.audit.add({ actor: restored.actor, operation: 'backup:restore', status: restored.error ? 500 : 200,
+      changes: { [restored.error ? 'ripristino non riuscito' : 'ripristino eseguito']: [null, restored.name] } });
+    if (restored.error) {
+      console.error('Ripristino non riuscito, restano i dati attuali: ' + restored.error);
+      store.backupRuns.add({ name: restored.name, actor: restored.actor, createdAt: new Date().toISOString(),
+        error: 'Il ripristino richiesto non è riuscito: l’archivio non è cambiato.' });
+    } else console.log('Copia ripristinata: ' + restored.name + '. Database precedente in ' + restored.previous);
+  }
   store.hl7.configure({ outbound: hl7Outbound, inbound: hl7Inbound });
   if (mode === 'oidc') {
     const secret = process.env.OPENDENTAL_OIDC_CLIENT_SECRET;
@@ -4509,7 +4535,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     timeZone: () => store.studio.settings.get().timeZone,
   });
   const hl7Sender = hl7Outbound ? createHl7Sender(hl7Outbound) : undefined;
-  const server = createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender, gateways, webhookSecret });
+  const server = createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender, gateways, webhookSecret, backups: backups ?? undefined });
   const hl7Timer = hl7Sender && setInterval(() => {
     server.deliverHl7().catch(error => console.error('Coda HL7:', error.code ?? error.name));
   }, 15_000);

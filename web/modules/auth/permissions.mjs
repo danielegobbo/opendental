@@ -32,6 +32,8 @@ export const permissionCatalog = [
   ['inventory', 'Magazzino', [['read', 'Consultare'], ['write', 'Modificare articoli, giacenze e segnalazioni'], ['order', 'Gestire gli ordini'],
     ['suppliers', 'Gestire i fornitori'], ['equipment', 'Gestire le attrezzature'], ['delete-equipment', 'Eliminare le attrezzature']]],
   ['exchange', 'Scambio dati', [['read', 'Consultare'], ['write', 'Importare e reinviare']]],
+  ['backup', 'Copie di sicurezza', [['create', 'Creare e controllare le copie'], ['download', 'Scaricare una copia completa dell’archivio'],
+    ['restore', 'Ripristinare ed eliminare le copie']]],
   ['data', 'Esportazioni', [['export', 'Esportare dati in file']]],
   ['programs', 'Programmi collegati', [['launch', 'Avviare i programmi collegati']]],
   ['tables', 'Tabelle', [['read', 'Consultare'], ['write', 'Modificare'], ['fees', 'Modificare prestazioni e listini'],
@@ -43,7 +45,8 @@ export const allPermissions = permissionCatalog.flatMap(module => module.permiss
 // Permessi con un limite in giorni: i movimenti più vecchi restano bloccati. Senza limite valgono per ogni data.
 export const limitedPermissions = ['account:past'];
 // Amministrazione: riservata alle persone, mai ai token dei sistemi esterni.
-export const reservedPermissions = ['tables:read', 'tables:write', 'tables:fees', 'tables:tokens', 'audit:read', 'users:manage', 'timeclock:manage'];
+export const reservedPermissions = ['tables:read', 'tables:write', 'tables:fees', 'tables:tokens', 'audit:read', 'users:manage', 'timeclock:manage',
+  'backup:create', 'backup:download', 'backup:restore'];
 // Legati alla persona: un gruppo che li contiene si può dare a un token, che però non li riceve.
 export const personalPermissions = ['timeclock:use'];
 
@@ -58,7 +61,7 @@ export const defaultGroups = new Map([
   ['contabilita', { name: 'Contabilità', permissions: ['patients:read', ...modulePermissions('account'), ...modulePermissions('insurance'), ...modulePermissions('intercom'), 'timeclock:use',
     ...modulePermissions('inventory'), 'reports:read', 'data:export'] }],
   // L'unione delle schede sposta dati clinici e contabili: permesso distinto, come in Open Dental.
-  ['amministratore', { name: 'Amministratore', permissions: ['audit:read', ...modulePermissions('tables'), ...modulePermissions('intercom'), ...modulePermissions('timeclock'), ...modulePermissions('inventory'), 'patients:merge', 'patients:delete', 'users:manage', 'data:export'] }],
+  ['amministratore', { name: 'Amministratore', permissions: ['audit:read', ...modulePermissions('tables'), ...modulePermissions('intercom'), ...modulePermissions('timeclock'), ...modulePermissions('inventory'), ...modulePermissions('backup'), 'patients:merge', 'patients:delete', 'users:manage', 'data:export'] }],
   ['esportazione', { name: 'Esportazione', permissions: ['patients:read', 'exchange:read', 'exchange:write', 'data:export'] }],
 ]);
 
@@ -146,6 +149,12 @@ const resourceRules = [
   [new RegExp('^/api/timeclock(?:/(?:punch|day|notes/' + id + '))?$'), 'timeclock', 'use'],
   [new RegExp('^/api/timeclock/(?:card|staff(?:[.]csv)?|settings|rules|(?:events|adjustments|periods)(?:/' + id + ')?)$'), 'timeclock', 'manage'],
   [new RegExp('^/api/inventory/(?:suppliers|supplies|needs|orders|equipment)(?:/' + id + '(?:/items(?:/' + id + ')?)?|/(?:move|suggest|from-supplies|serial))?$'), 'inventory'],
+  [new RegExp('^/api/mail(?:/options|/' + id + '(?:/files/' + id + '(?:/document)?)?)?$'), 'messages'],
+  [new RegExp('^/api/tables/mail(?:/(?:addresses|texts)(?:/' + id + ')?)?$'), 'tables'],
+  // Copie di sicurezza: il file completo si scarica solo con il permesso dedicato.
+  [/^\/api\/maintenance\/backups\/[A-Za-z0-9._-]+\.sqlite$/, 'backup', method => method === 'DELETE' ? 'restore' : 'download'],
+  [/^\/api\/maintenance\/backups\/(?:restore|[A-Za-z0-9._-]+\.sqlite\/restore)$/, 'backup', 'restore'],
+  [/^\/api\/maintenance\/backups(?:\/[A-Za-z0-9._-]+\.sqlite\/check)?$/, 'backup', 'create'],
   // Avvisi della persona collegata: la risposta contiene solo quello che i suoi permessi consentono.
   [/^\/api\/staff-alerts$/, 'definitions', 'read'],
   [/^\/api\/agenda\/production$/, 'reports'],
@@ -212,6 +221,10 @@ const functionRules = [
   // Chiamata: basta la scrittura sull'Agenda; SMS e SMS di conferma richiedono anche l'invio di messaggi.
   ['POST', new RegExp('^/api/agenda/' + id + '/contact$'), body => body.action === 'call' ? [] : ['messages:send']],
   ['PATCH', new RegExp('^/api/communications/outbox/' + id + '$'), body => body.action === 'cancel' ? [] : ['messages:send']],
+  // Posta: scrivere richiede l'invio; un allegato dalla scheda del paziente è un'esportazione di quel documento.
+  ['POST', /^\/api\/mail$/, body => ['messages:send', ...(Array.isArray(body.documentIds) && body.documentIds.length ? ['documents:read', 'documents:export'] : [])]],
+  ['PATCH', new RegExp('^/api/mail/' + id + '$'), body => body.action === 'cancel' ? [] : ['messages:send']],
+  ['POST', new RegExp('^/api/mail/' + id + '/files/' + id + '/document$'), 'documents:create'],
   ['POST', /^\/api\/recalls\/campaign$/, 'recalls:campaign'],
   ['POST', new RegExp(patient + '/clinical/notes/' + id + '/validation$'), 'clinical:sign'],
   ['PATCH', new RegExp(patient + '/clinical/procedures/' + id + '$'), 'clinical:void-procedure'],

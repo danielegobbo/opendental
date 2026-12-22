@@ -22,11 +22,11 @@ function endpointUrl(value, help) {
   return url;
 }
 
-async function post(fetchImpl, url, key, idempotencyKey, payload) {
+async function post(fetchImpl, url, key, idempotencyKey, payload, timeout = 10_000) {
   let response;
   try {
     response = await fetchImpl(url, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
       headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify(payload),
     });
@@ -47,7 +47,8 @@ export function createSmsGateway({ endpoint, key, fetchImpl = fetch } = {}) {
   };
 }
 
-// Gateway e-mail: POST { from, to, subject, text }. Il mittente è l'e-mail dello studio (Tabelle › Dati dello studio),
+// Gateway e-mail: POST { from, to, subject, text }, con fromName, cc, bcc e attachments solo se presenti; `to` è un elenco con più
+// destinatari. Il mittente è l'e-mail dello studio (Tabelle › Dati dello studio),
 // letta a ogni invio: senza mittente l'invio non parte.
 export function createEmailGateway({ endpoint, key, from, fetchImpl = fetch } = {}) {
   if (!endpoint && !key) return undefined;
@@ -57,10 +58,11 @@ export function createEmailGateway({ endpoint, key, from, fetchImpl = fetch } = 
   return {
     channel: 'email',
     sender: () => sender() || '',
-    async send({ to, subject, text, key: idempotencyKey }) {
-      const address = sender();
+    async send({ from: chosen, fromName, to, cc, bcc, subject, text, attachments, key: idempotencyKey }) {
+      const address = chosen || sender();
       if (!address) throw new GatewayError('sender-missing', 'Indica l’e-mail dello studio in Tabelle › Dati dello studio.');
-      await post(fetchImpl, url, key, idempotencyKey, { from: address, to, subject, text });
+      await post(fetchImpl, url, key, idempotencyKey, { from: address, to, subject, text,
+        ...(fromName && { fromName }), ...(cc?.length && { cc }), ...(bcc?.length && { bcc }), ...(attachments?.length && { attachments }) }, attachments?.length ? 60_000 : undefined);
     },
   };
 }

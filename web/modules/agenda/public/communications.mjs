@@ -3,9 +3,9 @@ import { can } from './access.mjs';
 import { zonedFormat } from './studio-zone.mjs';
 
 const channelNames = { sms: 'SMS', email: 'E-mail' };
-const stateLabels = { pending: 'In coda', sending: 'In invio', sent: 'Inviato', failed: 'Non riuscito', cancelled: 'Annullato' };
+export const stateLabels = { pending: 'In coda', sending: 'In invio', sent: 'Inviato', failed: 'Non riuscito', cancelled: 'Annullato' };
 const kindLabels = { recall: 'Campagna richiami', reply: 'Risposta', booking: 'Prenotazione online' };
-const actionLabels = {
+export const actionLabels = {
   confirmed: 'Ha confermato il prossimo appuntamento', 'already-confirmed': 'Appuntamento già confermato',
   'no-appointment': 'Nessun appuntamento da confermare', stop: 'Ha revocato il consenso al canale',
 };
@@ -15,7 +15,7 @@ const errorLabels = {
 };
 const when = value => zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(value);
 
-function errorText(code) {
+export function errorText(code) {
   if (!code) return '';
   const status = /^http:(\d+)$/.exec(code);
   return status ? t('il gateway ha risposto {0}', status[1]) : t(errorLabels[code] ?? 'errore di invio');
@@ -108,6 +108,13 @@ export function mountPatientMessages({ request, canWrite, canBook }) {
         when(Date.parse(message.createdAt)), delivery].filter(Boolean).join(' · '), 'muted'));
       if (message.subject) item.append(node('strong', message.subject));
       item.append(node('p', message.body, 'message-body'));
+      for (const file of message.files ?? []) {
+        const link = node('a', file.name);
+        link.href = '/api/mail/' + message.id + '/files/' + file.id;
+        const line = node('p', t('Allegato:') + ' ');
+        line.append(link);
+        item.append(line);
+      }
       if (message.action) item.append(node('p', t(actionLabels[message.action]), 'message-action'));
       return item;
     }));

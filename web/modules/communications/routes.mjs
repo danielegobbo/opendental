@@ -5,6 +5,7 @@ import { availableChannels } from './gateways.mjs';
 import { createRateLimiter } from './booking.mjs';
 import { CommunicationError } from './settings.mjs';
 import { normalizeAddress } from './address.mjs';
+import { maxMailBody, receivedFiles } from './mail-files.mjs';
 import { historyNotes } from './outbox.mjs';
 
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
@@ -19,6 +20,9 @@ const asapOffersPath = new RegExp('^/api/agenda/asap-offers(?:/(' + uuid + '))?$
 const contactPath = new RegExp('^/api/agenda/(' + uuid + ')/contact$');
 const callOutcomes = ['reached', 'no-response', 'message-left', 'other'];
 const signatureWindowSeconds = 300;
+// Senza allegati un messaggio sta in 32 KiB. I corpi grandi si leggono pochi alla volta, perché la firma si controlla solo dopo.
+const plainWebhookBytes = 32_768;
+const maxLargeWebhooks = 3;
 
 const fail = (status, message, details) => {
   throw new CommunicationError(status, message, details);
@@ -50,9 +54,14 @@ export function signWebhook(secret, timestamp, body) {
   return 'sha256=' + createHmac('sha256', secret).update(timestamp + '.').update(body).digest('hex');
 }
 
-function validSignature(secret, headers, raw) {
+function currentTimestamp(headers) {
   const timestamp = headers['x-webhook-timestamp'] ?? '';
-  if (!/^\d{1,12}$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > signatureWindowSeconds) return false;
+  return /^\d{1,12}$/.test(timestamp) && Math.abs(Date.now() / 1000 - Number(timestamp)) <= signatureWindowSeconds;
+}
+
+function validSignature(secret, headers, raw) {
+  if (!currentTimestamp(headers)) return false;
+  const timestamp = headers['x-webhook-timestamp'];
   const expected = Buffer.from(signWebhook(secret, timestamp, raw));
   const received = Buffer.from(headers['x-webhook-signature'] ?? '');
   return expected.length === received.length && timingSafeEqual(expected, received);
@@ -204,12 +213,32 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
   }
 
   // Messaggio ricevuto dal gateway: { id, channel, from, subject?, text }.
+  // Indirizzi di un'e-mail ricevuta: servono per «Rispondi a tutti», quelli illeggibili si tralasciano.
+  const receivedAddresses = value => (Array.isArray(value) ? value : String(value ?? '').split(/[,;]/)).slice(0, 100)
+    .map(item => normalizeAddress('email', /<([^<>]+)>\s*$/.exec(String(item))?.[1] ?? item)).filter(item => item && item.length <= 254).join(', ');
+  let largeWebhooks = 0;
+  async function readWebhook(request, response) {
+    const large = !(Number(request.headers['content-length']) <= plainWebhookBytes);
+    if (!large) return readBody(request, plainWebhookBytes);
+    if (!currentTimestamp(request.headers) || !request.headers['x-webhook-signature']) fail(401, 'Firma del messaggio non valida.');
+    if (largeWebhooks >= maxLargeWebhooks) {
+      response.setHeader('Retry-After', '30');
+      fail(503, 'Troppi messaggi con allegati insieme. Riprova più tardi.');
+    }
+    largeWebhooks++;
+    try {
+      return await readBody(request, maxMailBody);
+    } finally {
+      largeWebhooks--;
+    }
+  }
+
   async function handleWebhook({ request, response, auditAvailable }) {
     if (!webhookSecret) fail(404, 'Risorsa non trovata.');
     let targetId = null;
     let status = 500;
     try {
-      const raw = await readBody(request, 32_768);
+      const raw = await readWebhook(request, response);
       if (!validSignature(webhookSecret, request.headers, raw)) fail(401, 'Firma del messaggio non valida.');
       let body;
       try {
@@ -224,12 +253,15 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
       // Le e-mail possono avere il mittente nella forma «Nome <indirizzo>».
       const sender = textValue(body.from, 'Mittente', 320, { required: true });
       const from = channel === 'email' ? (/<([^<>]+)>$/.exec(sender)?.[1] ?? sender).trim() : sender;
-      const text = String(body.text ?? '').replace(/[\p{Cc}--[\n\t]]/gv, '').trim().slice(0, 5000);
+      const { files, skipped } = channel === 'email' ? receivedFiles(body.attachments) : { files: [], skipped: [] };
+      const written = String(body.text ?? '').replace(/[\p{Cc}--[\n\t]]/gv, '').trim().slice(0, channel === 'email' ? 20_000 : 5000);
+      const text = [written, skipped.length && 'Allegati non conservati: ' + skipped.join(', ')].filter(Boolean).join('\n\n') || (files.length ? '(senza testo)' : '');
       if (!text) fail(400, 'Messaggio in arrivo non valido.');
       const subject = String(body.subject ?? '').replace(/\p{Cc}/gu, ' ').trim().slice(0, 200);
       // Con il registro sospeso il gateway riprova più tardi: nessuna modifica senza traccia.
       if (!auditAvailable) fail(503, 'Il registro degli accessi non è disponibile: le modifiche sono sospese.');
-      const result = store.messages.receive({ providerId: channel + ':' + id, channel, from, subject, text });
+      const result = store.messages.receive({ providerId: channel + ':' + id, channel, from, subject, text, files,
+        ...(channel === 'email' && { recipients: receivedAddresses(body.to), cc: receivedAddresses(body.cc) }) });
       targetId = result.patientId;
       status = 200;
       json(response, 200, { received: true, matched: Boolean(result.patientId), ...(result.duplicate && { duplicate: true }) });
@@ -663,4 +695,5 @@ export async function runCommunications(store, { reminderSender, gateways = {} }
     await store.reminders.deliver(reminderSender, now);
   }
   await store.outbox.dispatch(gateways, now);
+  await store.mailbox.dispatch(gateways.email, now);
 }

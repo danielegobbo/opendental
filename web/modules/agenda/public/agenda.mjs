@@ -11,6 +11,9 @@ import { mountAgendaTasks } from './agenda-tasks.mjs';
 import { mountStaffAlerts } from './staff-alerts.mjs';
 import { mountStaffMessages } from './staff-messages.mjs';
 import { mountInventory } from './inventory.mjs';
+import { mountMail } from './mail.mjs';
+import { mountMailSettings } from './mail-settings.mjs';
+import { mountBackups } from './backups.mjs';
 import { mountTimeclock, stateLabels } from './timeclock.mjs';
 import { mountOrthoChart } from './ortho-chart.mjs';
 import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
@@ -1614,6 +1617,8 @@ const modules = {
       && allowed.has('agenda:read') && allowed.has('patients:read') ? bookFromRecall : undefined,
       canReadMessages: allowed.has('messages:read'), canWriteMessages: allowed.has('messages:write') }),
   },
+  messages: { button: document.querySelector('#messages-module'), section: document.querySelector('#messages-section'), global: true,
+    mount: options => mountMail({ ...options, selectedPatient: () => selectedPatient }) },
   insurance: { button: document.querySelector('#insurance-module'), section: document.querySelector('#insurance-section'), mount: mountInsurance },
   reports: { button: document.querySelector('#reports-module'), section: document.querySelector('#reports-section'), global: true,
     // Le pratiche in sospeso mostrano pazienti e compagnie: si aprono dalla riga nel modulo Assicurazioni.
@@ -1638,6 +1643,8 @@ const modules = {
       mountProgramLinkTable({ ...options, onChanged: () => programLinks?.refresh() });
       mountPatientTables({ ...options, canWrite: allowed.has('tables:write') });
       if (allowed.has('users:manage')) mountUsers({ request, container: options.container });
+      mountMailSettings({ request, container: options.container });
+      if (allowed.has('backup:create')) mountBackups({ request, container: options.container });
       return panel;
     },
   },
@@ -1841,11 +1848,18 @@ async function startAgenda(session) {
   tasksButton.hidden = !allowed.has('tasks:read');
   messagesButton.hidden = !allowed.has('intercom:read');
   timeclockButton.hidden = !allowed.has('timeclock:use');
-  if (['tasks:read', 'intercom:read', 'timeclock:use'].some(permission => allowed.has(permission))) staffAlerts = mountStaffAlerts({
+  if (['tasks:read', 'intercom:read', 'timeclock:use', 'backup:create'].some(permission => allowed.has(permission))) staffAlerts = mountStaffAlerts({
     onCounts: showTaskCounts, onClock: showClockState, onOpenTask: id => tasks.openTask(id),
     onReadTask: id => request('/api/tasks/' + encodeURIComponent(id) + '/read', { method: 'POST', body: {} }).catch(() => {}).finally(() => staffAlerts.refresh()),
     onAcknowledge: id => staffMessages.acknowledge(id), onReply: allowed.has('intercom:write') ? message => staffMessages.open(message) : undefined,
     onMessagesChange: () => staffMessages.refresh(),
+    onOpenBackups() {
+      if (!allowed.has('tables:read')) return;
+      showModule('tables');
+      const backups = document.querySelector('#backups');
+      backups.open = true;
+      backups.scrollIntoView({ block: 'start' });
+    },
   });
   plannedOpen.hidden = !allowed.has('treatment:read') && !allowed.has('agenda:read');
   const available = [];

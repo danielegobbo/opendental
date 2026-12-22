@@ -1,0 +1,24 @@
+/* Posta: elenco, messaggio aperto e composizione. Tabelle: copie di sicurezza. */
+.mail { padding: .4rem 1.25rem 1.25rem; }
+.mail .timeclock-tabs { margin-bottom: 0; }
+.mail .account-form-grid { align-items: end; }
+.mail td button { min-height: 2rem; padding: .15rem .55rem; text-align: start; overflow-wrap: anywhere; }
+.mail td small { overflow-wrap: anywhere; }
+.mail-unread { background: #eef6f1; }
+.mail-unread td { font-weight: 650; }
+.mail-unread small { font-weight: 400; }
+.mail tr[aria-current] { box-shadow: inset .25rem 0 var(--accent); }
+.mail-reader { display: grid; gap: .6rem; padding: 1rem; border: 1px solid var(--border); border-radius: .7rem; }
+.mail-reader h3 { margin: 0; overflow-wrap: anywhere; }
+.mail-reader dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .2rem .9rem; margin: 0; }
+.mail-reader dt { font-weight: 650; }
+.mail-reader dd { margin: 0; overflow-wrap: anywhere; }
+.mail-reader .message-body { margin: 0; padding-block: .7rem; border-block: 1px solid var(--border); }
+.mail-files { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin: 0; padding: 0; list-style: none; }
+.mail-files button { min-height: 2rem; padding: .15rem .55rem; }
+.mail-compose form { display: grid; gap: .8rem; }
+.mail-linked { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin: 0; }
+.mail-documents { display: grid; gap: .35rem; max-height: 12rem; margin-top: .5rem; overflow: auto; }
+.backup-pending { padding: .7rem .9rem; border: 1px solid #c9a94a; border-radius: .6rem; background: #fff8e2; }
+.billing-tools td.billing-actions a.button { display: inline-flex; min-height: 2rem; margin-inline: .35rem; padding: .15rem .55rem; font-size: .85rem; }
+@media (max-width: 40rem) { .mail .account-form-grid > .billing-check { grid-column: 1 / -1; } }

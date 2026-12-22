@@ -42,6 +42,20 @@ function start(t) {
 }
 const pick = rows => rows.map(({ id, source }) => ({ id, source }));
 
+test('keeps the slips of a locked accounting period unchanged', t => {
+  const { store, deposits, person, pay } = start(t);
+  const ada = person('Ada');
+  const items = [pay(ada, 5_000, 6), pay(ada, 3_000, 6)].map(({ id }) => ({ id, source: 'entry' }));
+  const slip = deposits.create({ date: ago(5), items: items.slice(0, 1) }, 'Prova');
+  store.studio.settings.save({ ...store.studio.settings.get(), lockDate: ago(5) }, { today });
+  assert.throws(() => deposits.create({ date: ago(5), items: items.slice(1) }, 'Prova'), { status: 409 });
+  assert.throws(() => deposits.update(slip.id, { note: 'Altra', version: slip.version }), { status: 409 });
+  assert.throws(() => deposits.remove(slip.id, slip.version), { status: 409 });
+  const later = deposits.create({ date: ago(4), items: items.slice(1) }, 'Prova');
+  assert.throws(() => deposits.update(later.id, { date: ago(5), version: later.version }), { status: 409 });
+  assert.equal(deposits.update(later.id, { note: 'Banca', version: later.version }).note, 'Banca');
+});
+
 test('collects single payments of several days in one slip, each payment only once', t => {
   const { store, deposits, person, pay } = start(t);
   const ada = person('Ada');

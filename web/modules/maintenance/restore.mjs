@@ -6,7 +6,7 @@ import { backupDatabase } from './backup.mjs';
 
 // Ripristino di una copia SQLite a servizio fermo: verifica la copia, conserva il database attuale accanto con un
 // suffisso e sostituisce il file in un solo passaggio. I file -wal e -shm del database attuale vengono messi da parte.
-function verify(file) {
+export function verifyCopy(file) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     const checks = db.prepare('PRAGMA integrity_check').all();
@@ -37,7 +37,7 @@ export async function restoreDatabase(source, target, { now = new Date() } = {})
   const input = resolve(source);
   const output = resolve(target);
   if (input === output) throw new TypeError('La copia e il database di destinazione devono essere file distinti.');
-  const counts = verify(input);
+  const counts = verifyCopy(input);
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
   const staging = output + '.restore-' + stamp;
   const previous = (await exists(output)) ? output + '.before-restore-' + stamp : null;
@@ -61,6 +61,11 @@ export async function restoreDatabase(source, target, { now = new Date() } = {})
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [, , source, target, extra] = process.argv;
   try {
+    // «--check copia»: solo il controllo, con l'esito in JSON per la pagina Copie di sicurezza.
+    if (source === '--check' && target && extra === undefined) {
+      console.log(JSON.stringify(verifyCopy(resolve(target))));
+      process.exit();
+    }
     if (extra !== undefined) throw new TypeError('Indica soltanto la copia da ripristinare e il database di destinazione.');
     const result = await restoreDatabase(source, target);
     console.log(`Ripristino completato: ${result.target} (${result.patients} pazienti, ${result.appointments} appuntamenti).`);

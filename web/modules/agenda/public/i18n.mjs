@@ -92,6 +92,20 @@ export function renderLocalizedPage(markup, language, path) {
 }
 
 const dynamicErrors = [
+  [/^([^:]{1,40}): indirizzo non valido: (.+)$/s,
+    (language, [label, address]) => translate(language, '{0}: indirizzo non valido: {1}', translate(language, label), address)],
+  [/^([^:]{1,40}): al massimo (\d+) allegati\.$/,
+    (language, [label, total]) => translate(language, '{0}: al massimo {1} allegati.', translate(language, label), total)],
+  [/^Allegato non ammesso: (.+)$/,
+    (language, [name]) => translate(language, 'Allegato non ammesso: {0}', name)],
+  [/^(\S+): il paziente ha negato il consenso alle e-mail o risulta deceduto\.$/,
+    (language, [address]) => translate(language, '{0}: il paziente ha negato il consenso alle e-mail o risulta deceduto.', address)],
+  [/^Inserisci al massimo (\d+) destinatari\.$/,
+    (language, [total]) => translate(language, 'Inserisci al massimo {0} destinatari.', total)],
+  [/^Il periodo contabile è chiuso fino al (\d{4}-\d{2}-\d{2}): la distinta non si può registrare o modificare\.$/,
+    (language, [date]) => translate(language, 'Il periodo contabile è chiuso fino al {0}: la distinta non si può registrare o modificare.', date)],
+  [/^Il periodo contabile è chiuso fino al (\d{4}-\d{2}-\d{2}): il pagamento non si può registrare o modificare\.$/,
+    (language, [date]) => translate(language, 'Il periodo contabile è chiuso fino al {0}: il pagamento non si può registrare o modificare.', date)],
   [/^«(.+)»: testo fino a 500 caratteri\.$/,
     (language, [name]) => translate(language, '«{0}»: testo fino a 500 caratteri.', name)],
   [/^«(.+)»: scegli una delle voci dell’elenco\.$/,
