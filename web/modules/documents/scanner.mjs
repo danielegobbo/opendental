@@ -16,7 +16,7 @@ const isPlainDirectory = async path => {
   return Boolean(info?.isDirectory());
 };
 
-// onFile({ name, originKey, content }) importa il file: restituisce un valore vero se è al sicuro nell'archivio, null se
+// onFile({ name, originKey, content, seenAt }) importa il file (seenAt è quando è comparso nella cartella): restituisce un valore vero se è al sicuro nell'archivio, null se
 // l'importazione è sospesa e va ritentata. TypeError: file non ammesso, resta nella cartella con il motivo.
 export function createScannerFolder({ directory, after = 'move', onFile, settleMs = 3000, now = Date.now }) {
   if (!['move', 'delete'].includes(after)) throw new TypeError('OPENDENTAL_SCANNER_AFTER deve valere move o delete.');
@@ -80,7 +80,7 @@ export function createScannerFolder({ directory, after = 'move', onFile, settleM
     if (info.size > maxFileBytes) return reject('L’allegato supera la dimensione massima di 20 MiB.');
     const seen = observed.get(name);
     if (!info.size || seen?.signature !== signature) {
-      observed.set(name, { signature, since: now() });
+      observed.set(name, { signature, since: now(), first: seen?.first ?? now() });
       return;
     }
     if (now() - seen.since < settleMs) return;
@@ -90,7 +90,7 @@ export function createScannerFolder({ directory, after = 'move', onFile, settleM
       return;
     }
     try {
-      if (!await onFile({ name, originKey: name + '|' + info.size + '|' + info.mtimeMs, content })) return;
+      if (!await onFile({ name, originKey: name + '|' + info.size + '|' + info.mtimeMs, content, seenAt: seen.first })) return;
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
       return reject(error.message);
@@ -140,5 +140,42 @@ export function createScannerFolder({ directory, after = 'move', onFile, settleM
     },
     pending: () => running,
     status: () => ({ ...status, rejected: [...rejected].map(([name, { reason }]) => ({ name, reason })).slice(0, 50) }),
+  };
+}
+
+// Cartella principale e sottocartelle dei dispositivi configurati in Tabelle, controllate insieme. folders() elenca le sottocartelle attive.
+export function createScannerGroup({ directory, folders, onFile, ...options }) {
+  const open = new Map();
+  let running;
+  const current = () => ['', ...folders()].map(name => {
+    if (!open.has(name)) {
+      open.set(name, createScannerFolder({ ...options, directory: name ? join(directory, name) : directory,
+        onFile: file => onFile({ ...file, ...(name && { folder: name, originKey: name + '/' + file.originKey }) }) }));
+    }
+    return [name, open.get(name)];
+  });
+  async function run() {
+    for (const [name, folder] of current()) {
+      // La sottocartella si crea alla prima lettura, solo dentro una cartella principale esistente.
+      if (name && await isPlainDirectory(directory)) await mkdir(join(directory, name)).catch(() => {});
+      await folder.scan();
+    }
+  }
+  return {
+    scan() {
+      running ??= run().finally(() => { running = undefined; });
+      return running;
+    },
+    pending: () => running,
+    status() {
+      const all = current().map(([name, folder]) => [name, folder.status()]);
+      const label = (name, text) => name ? name + '/' + text : text;
+      return {
+        waiting: all.reduce((sum, [, item]) => sum + item.waiting, 0),
+        problem: all.find(([, item]) => item.problem)?.[1].problem ?? '',
+        lastScanAt: all[0][1].lastScanAt,
+        rejected: all.flatMap(([name, item]) => item.rejected.map(file => ({ ...file, name: label(name, file.name) }))).slice(0, 50),
+      };
+    },
   };
 }

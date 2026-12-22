@@ -389,7 +389,8 @@ test('reads the device configuration from the environment and stays off by defau
   assert.deepEqual(captureDevicesFromEnv({ OPENDENTAL_DICOM_PORT: '', OPENDENTAL_SCANNER_DIR: '' }), { dicom: null, scanner: null });
   const { dicom } = captureDevicesFromEnv({ OPENDENTAL_DICOM_PORT: '11112', OPENDENTAL_DICOM_CALLING_AES: 'RX1, RX2' });
   assert.deepEqual(dicom, { host: '127.0.0.1', port: 11112, callingAes: ['RX1', 'RX2'], aeTitle: 'OPENDENTALWEB' });
-  assert.throws(() => captureDevicesFromEnv({ OPENDENTAL_DICOM_PORT: '11112' }), /CALLING_AES/);
+  // Senza titoli AE valgono solo i dispositivi di Tabelle.
+  assert.deepEqual(captureDevicesFromEnv({ OPENDENTAL_DICOM_PORT: '11112' }).dicom.callingAes, []);
   assert.throws(() => captureDevicesFromEnv({ OPENDENTAL_DICOM_PORT: '0', OPENDENTAL_DICOM_CALLING_AES: 'RX' }), /porta TCP/);
   assert.throws(() => captureDevicesFromEnv({ OPENDENTAL_DICOM_PORT: '1', OPENDENTAL_DICOM_CALLING_AES: 'TITOLO-TROPPO-LUNGO' }), /16 caratteri/);
   assert.throws(() => captureDevicesFromEnv({ OPENDENTAL_SCANNER_AFTER: 'x' }), /move o delete/);

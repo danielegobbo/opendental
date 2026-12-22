@@ -1879,6 +1879,7 @@ async function startAgenda(session) {
     },
     onSelect(patient) {
       selectedPatient = patient;
+      modules.documents.panel?.patientChanged(patient);
       programLinks?.select(patient);
       auditSelectedPatient.disabled = !patient;
       updateCreateButton();

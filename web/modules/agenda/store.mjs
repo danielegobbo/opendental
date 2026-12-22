@@ -16,6 +16,9 @@ import { attachAppointmentInsurance } from './appointment-insurance.mjs';
 import { attachRecallStore } from '../recalls/store.mjs';
 import { attachDocumentStore } from '../documents/store.mjs';
 import { attachCaptures } from '../documents/captures.mjs';
+import { createAcquisitions } from '../documents/acquisitions.mjs';
+import { attachImagingDevices } from '../documents/imaging-devices.mjs';
+import { attachDocumentPreferences } from '../documents/preferences.mjs';
 import { attachDocumentForms } from '../documents/forms.mjs';
 import { attachMounts } from '../documents/mounts.mjs';
 import { attachDocumentMoves } from '../documents/moves.mjs';
@@ -367,7 +370,10 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     timeZone: () => studio.settings.get().timeZone, studioName: () => studio.profile.get().name,
     audit: entry => audit.add(entry),
   });
-  const captures = attachCaptures(db, write, { documents, registry: patientRegistry });
+  const imagingDevices = attachImagingDevices(db, { isFolder: documents.isFolder });
+  const documentPreferences = attachDocumentPreferences(db);
+  const acquisitions = createAcquisitions({ registry: patientRegistry, mounts, isFolder: documents.isFolder });
+  const captures = attachCaptures(db, write, { documents, registry: patientRegistry, mounts, acquisitions, devices: imagingDevices });
   const documentMoves = attachDocumentMoves(db, write, { documents, mounts, registry: patientRegistry });
   // Fonti di invio: i testi già registrati nelle schede diventano Definizioni; rinominare una voce aggiorna le schede.
   studio.definitions.adopt('referral-source', db.prepare("SELECT DISTINCT referral_source AS name FROM patient_registration WHERE referral_source <> ''")
@@ -754,7 +760,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       clearPatientRequests.run(patientId);
       insertConfirmationRequest.run(appointmentId, new Date().toISOString());
     }),
-    confirmations, appointmentHistory, documents, documentForms, documentMoves, captures, recalls, insurance, appointmentInsurance, reports, exchange,
+    confirmations, appointmentHistory, documents, documentForms, documentMoves, captures, acquisitions, imagingDevices, documentPreferences, recalls, insurance, appointmentInsurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
     waitlist, reminders, arrivals, checkin, savedViews, communicationSettings, outbox, messages, onlineBooking, asapOffers, findOpenings, findWaitlistMatches,
     chartViews, timeline, toothChart, careNotes, examSheets, list, agendaList, listByPatient, planned, recallBooking, recallGrid, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };

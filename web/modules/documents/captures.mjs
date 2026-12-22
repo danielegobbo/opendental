@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { studioClock } from '../studio/clock.mjs';
 import { dicomIdentity } from './dicom.mjs';
+import { MountError } from './mount-layouts.mjs';
 import { checkContent, mimeTypeOf, previewType } from './store.mjs';
 
 // Immagini e documenti ricevuti dai dispositivi (DICOM in rete, cartella dello scanner). Un'immagine DICOM con numero scheda,
@@ -36,7 +37,7 @@ export function samePerson(identity, patient) {
   return named && (!identity.birthDate || !patient.birthDate || identity.birthDate === patient.birthDate);
 }
 
-export function attachCaptures(db, write, { documents, registry }) {
+export function attachCaptures(db, write, { documents, registry, mounts, acquisitions, devices }) {
   write(() => db.exec(`
     CREATE TABLE IF NOT EXISTS capture_queue (
       id TEXT PRIMARY KEY NOT NULL,
@@ -122,44 +123,83 @@ export function attachCaptures(db, write, { documents, registry }) {
   }
 
   const defaultFolder = mimeType => mimeType === 'application/dicom' && documents.isFolder('radiografie') ? 'radiografie' : 'altro';
+  const localTime = () => new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: clock.timeZone() });
   const pastDate = date => date && date <= clock.today() ? date : '';
-  const deviceLabel = row => row.source === 'dicom' ? 'Acquisita da ' + row.origin : 'Acquisita dallo scanner';
+  const kindOf = source => source === 'dicom' ? 'dicom' : 'folder';
+  // La cartella principale dello scanner ha origine «scanner»; le sottocartelle il proprio nome.
+  const sourceOf = row => row.source === 'dicom' || row.origin !== 'scanner' ? row.origin : '';
+  function deviceLabel(row) {
+    const device = devices?.match(kindOf(row.source), sourceOf(row));
+    return row.source === 'dicom' || device ? 'Acquisita da ' + (device?.name ?? row.origin) : 'Acquisita dallo scanner';
+  }
 
-  // Riceve un file già letto dal dispositivo. Restituisce { id, state, patientId, duplicate }.
+  // Riceve un file già letto dal dispositivo. Restituisce { id, state, patientId, duplicate, document, actor }.
+  // Con un'acquisizione in corso entra nella scheda scelta; altrimenti si abbina solo se i dati del dispositivo bastano.
   // TypeError: formato o dimensione non ammessi. CaptureError 507: coda piena.
-  function receive({ source, origin, originKey, name, content }) {
+  function receive({ source, origin, originKey, name, content, seenAt = Date.now() }) {
     const mimeType = source === 'dicom' ? 'application/dicom' : mimeTypeOf(name);
-    const { preview } = checkContent(mimeType, content);
+    const session = acquisitions?.claim({ kind: kindOf(source), source: sourceOf({ source, origin }), seenAt }) ?? null;
+    let checked;
+    try {
+      checked = checkContent(mimeType, content);
+    } catch (error) {
+      if (session && error instanceof TypeError) acquisitions.problem(session, name ?? origin, error.message);
+      throw error;
+    }
+    const { preview } = checked;
     const identity = mimeType === 'application/dicom' ? dicomIdentity(content) : null;
     const sha256 = createHash('sha256').update(content).digest('hex');
     const acquiredOn = pastDate(identity?.acquiredOn);
     const fileName = captureName(name ?? [identity.modality || 'DICOM', acquiredOn || clock.today(), sha256.slice(0, 8)].join(' ') + '.dcm');
-    return write(() => {
+    let outcome = null;
+    const result = write(() => {
       const known = source === 'dicom' ? duplicateDicom.get(sha256) : duplicateScan.get(sha256, originKey);
-      if (known) return { ...known, duplicate: true };
-      if (countPending.get().total >= maxPending) throw new CaptureError(507, 'La coda delle immagini da abbinare è piena.');
-      const id = randomUUID();
-      insert.run(id, source, origin, originKey, fileName, mimeType, content.length, sha256, content, preview,
-        identity?.modality ?? '', acquiredOn, identity?.patientId ?? '', identity?.lastName ?? '',
-        [identity?.firstName, identity?.middleName].filter(Boolean).join(' '), identity?.birthDate ?? '', new Date().toISOString());
+      // Un'immagine rimasta in coda e trasmessa di nuovo durante un'acquisizione può entrare nella scheda.
+      if (known && !(session && known.state === 'pending')) {
+        if (session) outcome = { problem: 'Questa immagine è già stata ricevuta.' };
+        return { ...known, duplicate: true };
+      }
+      if (!known && countPending.get().total >= maxPending) throw new CaptureError(507, 'La coda delle immagini da abbinare è piena.');
+      const id = known?.id ?? randomUUID();
+      if (!known) {
+        insert.run(id, source, origin, originKey, fileName, mimeType, content.length, sha256, content, preview,
+          identity?.modality ?? '', acquiredOn, identity?.patientId ?? '', identity?.lastName ?? '',
+          [identity?.firstName, identity?.middleName].filter(Boolean).join(' '), identity?.birthDate ?? '', new Date().toISOString());
+      }
+      const pending = { id, state: 'pending', patientId: null, ...(known && { duplicate: true }) };
       const patient = identity && referenced(identity.patientId);
-      if (!patient || !samePerson(identity, patient)) return { id, state: 'pending', patientId: null };
+      const matched = patient && samePerson(identity, patient) ? patient : null;
+      let target = matched;
+      if (session) {
+        if (acquisitions.contradicts(session, identity, patient?.id)) outcome = { problem: 'I dati dell’immagine indicano un’altra persona: non è entrata in questa acquisizione.' };
+        else target = usable(registry.get(session.patientId));
+      }
+      if (!target) return pending;
+      const own = session && !outcome;
       db.exec('SAVEPOINT capture_match');
       try {
-        const document = documents.addWithin(patient.id, { name: fileName, mimeType, content, preview, folder: defaultFolder(mimeType), acquiredOn,
-          description: deviceLabel({ source, origin }) });
-        markAssigned.run(patient.id, document.id, new Date().toISOString(), 'Abbinamento automatico', id);
+        const document = documents.addWithin(target.id, { name: fileName, mimeType, content, preview,
+          folder: own ? session.folder : defaultFolder(mimeType), acquiredOn: acquiredOn || (own ? clock.today() : ''),
+          acquiredTime: own && (!acquiredOn || acquiredOn === clock.today()) ? localTime() : '', description: deviceLabel({ source, origin }) });
+        const slot = own && session.mountId ? mounts.receive(target.id, session.mountId, document, session.slot) : null;
+        markAssigned.run(target.id, document.id, new Date().toISOString(), own ? session.actor : 'Abbinamento automatico', id);
         db.exec('RELEASE capture_match');
-        return { id, state: 'assigned', patientId: patient.id };
+        if (own) outcome = { received: { documentId: document.id, name: document.name, category: document.category, slot } };
+        return { id, state: 'assigned', patientId: target.id, document, ...(own && { actor: session.actor, slot, mountId: session.mountId }) };
       } catch (error) {
-        // Limite degli allegati raggiunto: l'immagine ricevuta non si perde e resta in coda.
+        // Limite degli allegati raggiunto o montaggio eliminato: l'immagine ricevuta non si perde e resta in coda.
         db.exec('ROLLBACK TO capture_match');
         db.exec('RELEASE capture_match');
-        if (!(error instanceof TypeError)) throw error;
+        if (!(error instanceof TypeError || error instanceof MountError)) throw error;
         setNote.run(error.message, id);
-        return { id, state: 'pending', patientId: null };
+        if (own) outcome = { problem: error.message };
+        return pending;
       }
     });
+    // L'esito si comunica alla pagina solo dopo la scrittura.
+    if (outcome?.received) acquisitions.received(session, outcome.received);
+    else if (outcome) acquisitions.problem(session, fileName, outcome.problem);
+    return result;
   }
 
   function current(id, version, state) {

@@ -36,7 +36,7 @@ export const mountTexts = mount => mount.design.items.map(item => isText(item)
  * endpoint() dà l'indirizzo dei documenti del paziente scelto e session() cambia con il paziente.
  * readFile prepara un file per l'invio; onEnlarge e onImage aprono il montaggio o una sua immagine nel visualizzatore.
  */
-export function mountMounts({ section, request, canEdit, canDelete, endpoint, session, readFile, onEnlarge, onImage, onDocuments, onMove }) {
+export function mountMounts({ section, request, canEdit, canDelete, endpoint, session, readFile, onEnlarge, onImage, onDocuments, onMove, onAcquire, onChoose, onWindow }) {
   section.innerHTML = translateMarkup(`
     <summary>Montaggi radiografici</summary>
     <p class="muted">Raccogli le immagini in uno schema (status completo, bitewing, endorali o griglia) e visualizzale insieme.</p>
@@ -52,6 +52,7 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
       <p class="muted" data-about></p>
       <p class="documents-note" data-note></p>
       <div class="documents-actions" data-actions></div>
+      <div data-acquisition></div>
       <div class="mount-board"></div>
       <div class="documents-controls" data-cell hidden></div>
       <section class="mount-loose" aria-labelledby="documents-mount-loose">
@@ -78,6 +79,9 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
   let dragged = null;
   let pan = null;
   let busy = false;
+  // Durante un'acquisizione il server riempie le caselle: la pagina lascia scegliere solo la prossima o quella da ripetere.
+  let acquiring = null;
+  const editing = () => canEdit && !acquiring;
 
   const feedback = (message = '', error = false) => {
     status.textContent = message;
@@ -148,7 +152,7 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
       const filled = mount.slots.filter(Boolean).length;
       item.append(element('span', [mount.title, showDate(mount.date), definitionLabel('document-folder', mount.folder), t(mount.layoutName),
         t('{0} immagini su {1}', filled, mount.slots.length)].filter(Boolean).join(' · ')), ' ',
-      button(t('Apri'), () => { if (mayLeave()) { feedback(); start(mount.id); } }, t('Apri montaggio {0}', mount.title)));
+      button(t('Apri'), () => { if (!acquiring && mayLeave()) { feedback(); start(mount.id); } }, t('Apri montaggio {0}', mount.title)));
       return item;
     }));
   }
@@ -229,7 +233,8 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
     const { mount } = open;
     const nodes = [button(t('Ingrandisci, disegna e misura'), () => onEnlarge(open, pictures())), button(t('Stampa montaggio'), () => run(printMount))];
     if (can('documents:export')) nodes.push(button(t('Esporta PNG'), () => run(exportMount)));
-    if (canEdit) {
+    if (onWindow) nodes.push(button(t('In finestra'), () => onWindow(mount)));
+    if (editing()) {
       const file = element('input');
       file.type = 'file';
       file.multiple = true;
@@ -239,9 +244,10 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
       file.addEventListener('change', () => place(file.files, selected ?? 0));
       const saveButton = button(t('Salva montaggio'), () => run(() => save(), t('Montaggio salvato.')));
       saveButton.className = 'primary';
-      nodes.push(button(t('Informazioni'), editInfo), button(t('Disposizione e colori'), editLayout), ...can('documents:create') ? [label] : [], saveButton);
+      nodes.push(button(t('Informazioni'), editInfo), button(t('Disposizione e colori'), editLayout), ...can('documents:create') ? [label] : [],
+        ...onAcquire ? [button(t('Acquisisci da un dispositivo'), acquireHere)] : [], saveButton);
     }
-    if (canEdit && canDelete) {
+    if (editing() && canDelete) {
       if (can('documents:create')) nodes.push(button(t('Sposta montaggio'), () => { if (mayLeave()) onMove(mount); }));
       nodes.push(button(t('Elimina montaggio'), () => {
         if (!window.confirm(t('Eliminare il montaggio «{0}» con i suoi disegni? Le immagini restano tra i documenti.', mount.title))) return;
@@ -275,6 +281,7 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
       cell.setAttribute('role', 'button');
       cell.setAttribute('aria-pressed', String(index === selected));
       cell.classList.toggle('is-selected', index === selected);
+      cell.classList.toggle('is-next', index === acquiring?.next);
       cell.classList.toggle('is-positioning', positioning && index === selected);
       const label = cellName(item, index + 1);
       cell.setAttribute('aria-label', [nameOf(index), label !== String(index + 1) && label, id ? imageOf(id)?.name : t('Vuota')].filter(Boolean).join(' · '));
@@ -284,7 +291,7 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
         picture.draggable = false;
         placeStyle(picture, open.placements[index]);
         cell.append(picture);
-        cell.draggable = canEdit && !(positioning && index === selected);
+        cell.draggable = editing() && !(positioning && index === selected);
       } else cell.append(element('span', String(index + 1) + (label !== String(index + 1) ? ' · ' + label : '')));
       return cell;
     }));
@@ -295,10 +302,11 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
     selected = index === selected ? null : index;
     positioning = false;
     render();
+    if (acquiring) onChoose(index, Boolean(open.slots[index]));
   }
 
   function renderCell() {
-    cellPanel.hidden = selected === null || !canEdit;
+    cellPanel.hidden = selected === null || !editing();
     if (cellPanel.hidden) return;
     const id = open.slots[selected];
     const heading = element('strong', nameOf(selected) + (cells()[selected].teeth.length ? ' · ' + t('Denti FDI {0}', cells()[selected].teeth.join(', ')) : ''));
@@ -348,10 +356,10 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
     loose.querySelector('ul').replaceChildren(...open.unmounted.map((id, index) => {
       const item = element('li');
       const image = imageOf(id);
-      item.draggable = canEdit;
+      item.draggable = editing();
       item.dataset.loose = index;
       item.append(viewedImage(source(id), '', image?.view), element('span', image?.name ?? ''));
-      if (canEdit) {
+      if (editing()) {
         item.append(button(t('Rimetti'), () => {
           const free = selected !== null && !open.slots[selected] ? selected : open.slots.indexOf(null);
           if (free < 0) return feedback(t('Non ci sono caselle libere.'), true);
@@ -376,7 +384,7 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
     const index = Number(cell.dataset.slot);
     const steps = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     if (event.key === 'Enter' || event.key === ' ') choose(index);
-    else if (event.key === 'Delete' && canEdit) empty(index);
+    else if (event.key === 'Delete' && editing()) empty(index);
     else if (positioning && index === selected && Object.hasOwn(steps, event.key)) {
       const { x = 0, y = 0 } = open.placements[index] ?? {};
       adjust({ x: x + steps[event.key][0] * .02, y: y + steps[event.key][1] * .02 });
@@ -413,11 +421,11 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
   });
   view.addEventListener('dragend', () => { dragged = null; });
   view.addEventListener('dragover', event => {
-    if (!canEdit || (!dragged && !event.dataTransfer.types.includes('Files'))) return;
+    if (!editing() || (!dragged && !event.dataTransfer.types.includes('Files'))) return;
     if (event.target.closest('[data-slot], .mount-board, .mount-loose')) event.preventDefault();
   });
   view.addEventListener('drop', event => {
-    if (!canEdit) return;
+    if (!editing()) return;
     const cell = event.target.closest('[data-slot]');
     if (!cell && !event.target.closest('.mount-board, .mount-loose')) return;
     event.preventDefault();
@@ -437,6 +445,11 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
       else if (from.slot !== undefined && unmount) empty(from.slot);
     });
   });
+
+  function acquireHere() {
+    const { mount } = open;
+    onAcquire({ id: mount.id, host: $('[data-acquisition]'), slot: () => selected ?? 0, prepare: async () => open?.mount.id === mount.id && (!open.dirty || await run(() => save())) });
+  }
 
   function editInfo() {
     const { mount } = open;
@@ -536,7 +549,12 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
     setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
   }
 
-  section.addEventListener('toggle', () => { if (section.open && session()) run(() => call('', undefined)); });
+  // Aprendo una riga dell'elenco la sezione si carica qui, non dal proprio evento.
+  let opening = false;
+  section.addEventListener('toggle', () => {
+    if (section.open && session() && !opening) run(() => call('', undefined));
+    opening = false;
+  });
   $('#documents-mount-form').addEventListener('submit', async event => {
     event.preventDefault();
     const title = $('#documents-mount-title');
@@ -545,6 +563,26 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
   });
 
   return {
+    async open(id) {
+      if (acquiring || !mayLeave()) return;
+      opening = !section.open;
+      section.open = true;
+      if (await run(() => call('', undefined, id))) view.scrollIntoView({ block: 'start' });
+    },
+    // Dopo ogni immagine ricevuta restano aperti lo stesso montaggio e la stessa casella.
+    async refresh() {
+      const kept = selected;
+      if (!open || !await run(() => call('', undefined))) return;
+      selected = kept;
+      render();
+    },
+    setAcquisition(active) {
+      const next = active?.mountId && open?.mount.id === active.mountId ? active : null;
+      if (next?.next === acquiring?.next && Boolean(next) === Boolean(acquiring)) return;
+      acquiring = next;
+      if (!next) selected = null;
+      render();
+    },
     // Una vista salvata altrove si vede subito nelle caselle.
     refreshImage(id, imageView) {
       const image = imageOf(id);
@@ -554,6 +592,7 @@ export function mountMounts({ section, request, canEdit, canDelete, endpoint, se
     },
     reset() {
       busy = false;
+      acquiring = null;
       state = { mounts: [], layouts: [], providers: [] };
       images = [];
       start(null);

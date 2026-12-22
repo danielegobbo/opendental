@@ -35,7 +35,7 @@ test('adds files by paste, drop and studio form, then edits, signs, links, print
   await selectPatient(page, 'Ada Allegati');
   await page.locator('#documents-module').click();
   const section = page.locator('#documents-section');
-  const row = name => section.locator('#documents-list > li', { hasText: name });
+  const row = name => section.locator('#documents-list li', { hasText: name });
   await row('Bitewing.png').waitFor();
 
   // File trascinato nella cartella scelta nei filtri e immagine incollata.
@@ -70,7 +70,7 @@ test('adds files by paste, drop and studio form, then edits, signs, links, print
   await editor.getByRole('button', { name: 'Salva' }).click();
   await editor.waitFor({ state: 'hidden' });
   await section.locator('#documents-filters select[name="kind"]').selectOption('radiograph');
-  assert.equal(await section.locator('#documents-list > li').count(), 1);
+  assert.equal(await section.locator('#documents-list li').count(), 1);
   await section.locator('#documents-filters select[name="kind"]').selectOption('');
 
   // PDF nel modulo, senza scaricarlo.

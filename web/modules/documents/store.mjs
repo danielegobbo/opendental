@@ -435,11 +435,11 @@ export function attachDocumentStore(db, { withAppointments = false, providers = 
   }
 
   // Allegato già verificato (coda delle immagini da abbinare), con la transazione di scrittura aperta dal chiamante.
-  function addWithin(patientId, { name, mimeType, content, preview = null, folder = 'altro', description = '', acquiredOn = '', teeth = [] }) {
+  function addWithin(patientId, { name, mimeType, content, preview = null, folder = 'altro', description = '', acquiredOn = '', acquiredTime = '', teeth = [] }) {
     const category = categoryOf(mimeType, preview);
     return storeWithin(patientId, [{
       name: readName(name, formats.get(mimeType)), category, mimeType, content, preview, folder: readFolder(folder, isFolder),
-      description: readDescription(description), acquiredOn: readAcquiredOn(acquiredOn, clock.today()), acquiredTime: '', providerId: null,
+      description: readDescription(description), acquiredOn: readAcquiredOn(acquiredOn, clock.today()), acquiredTime: readTime(acquiredTime), providerId: null,
       kind: defaultKind(mimeType, category, folder), teeth: readTeeth(teeth),
     }])[0];
   }
@@ -518,16 +518,24 @@ export function attachDocumentStore(db, { withAppointments = false, providers = 
 
   function adjust(patientId, documentId, { version, view }) {
     const value = readImageView(view);
-    db.exec('BEGIN IMMEDIATE');
-    try {
+    const work = () => {
       const updated = touchImage.get(patientId, documentId, version);
       if (updated) views.set(documentId, value);
-      db.exec('COMMIT');
-      if (updated) return { status: 'ok', version: updated.version, view: value };
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
+      return updated;
+    };
+    const apply = () => {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const updated = work();
+        db.exec('COMMIT');
+        return updated;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    };
+    const updated = db.isTransaction ? work() : apply();
+    if (updated) return { status: 'ok', version: updated.version, view: value };
     const current = getAnnotations(patientId, documentId);
     return current.status === 'ok' ? { status: 'stale' } : current;
   }

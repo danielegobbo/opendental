@@ -1,5 +1,9 @@
 import { today as studioToday } from './studio-zone.mjs';
-import { bindDefinitions, definitionLabel, definitionOptions } from './definitions.mjs';
+import { bindDefinitions, definitionEntries, definitionLabel, definitionOptions } from './definitions.mjs';
+import { mountAcquisition } from './acquisition.mjs';
+import { createThumbnails } from './document-thumbnails.mjs';
+import { imagesToPdf } from './image-pdf.mjs';
+import { createImageWindows } from './image-windows.mjs';
 import { mountCamera, mountCaptureQueue } from './captures.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
@@ -58,13 +62,14 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
           <input id="documents-file" type="file" accept="${acceptAll}"
             aria-describedby="documents-upload-hint" multiple>
         </label>
-        <p class="muted">Puoi anche trascinare qui i file dal computer: entrano nella cartella scelta nei filtri.</p>
+        <p class="muted">Puoi anche trascinare qui i file dal computer: entrano nella cartella scelta nei filtri, o in quella dell’elenco su cui li lasci.</p>
         <div class="documents-actions">
           <button type="button" id="documents-paste">Incolla dagli Appunti</button>
           <label id="documents-form-choice" class="documents-check" hidden>Modulo dello studio <select id="documents-studio-form"></select></label>
           <button type="button" id="documents-form-insert" hidden>Inserisci modulo</button>
         </div>
         <details id="documents-camera" class="documents-camera"></details>
+        <details id="documents-acquisition" class="documents-camera"><summary>Acquisisci da un dispositivo</summary></details>
         <fieldset id="documents-queue" hidden>
           <legend>Allegati da acquisire</legend>
           <div id="documents-queue-entries"></div>
@@ -77,7 +82,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
         <div id="documents-filters" class="documents-controls">
           <label>Nome file <input name="name" type="search" maxlength="160"></label>
           <label>Formato
-            <select name="category"><option value="">Tutti</option><option value="document">Documenti</option><option value="image">Immagini</option></select>
+            <select name="category"><option value="">Tutti</option><option value="document">Documenti</option><option value="image">Immagini</option><option value="mount">Montaggi</option></select>
           </label>
           <label>Tipo <select name="kind"><option value="">Tutti</option></select></label>
           <label>Cartella
@@ -88,6 +93,11 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
           <label>Al <input name="to" type="date"></label>
           <label class="documents-check"><input name="archived" type="checkbox"> Mostra archiviati</label>
         </div>
+        <div id="documents-list-view" class="documents-actions">
+          <label class="documents-check"><input name="grouped" type="checkbox"> Raggruppa per cartella</label>
+          <label class="documents-check"><input name="thumbnails" type="checkbox"> Miniature</label>
+        </div>
+        <div id="documents-windows" class="documents-actions" role="group" aria-label="Finestre delle immagini" hidden></div>
         <p class="documents-compare-bar">
           <button id="documents-compare" type="button" disabled>Confronta immagini selezionate</button>
           <span class="muted">Seleziona due immagini con “Confronta”.</span>
@@ -95,7 +105,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
         </p>
         <p id="documents-list-state" class="feedback" role="status" hidden></p>
         <p id="documents-empty" class="muted">Nessun allegato caricato.</p>
-        <ul id="documents-list" class="documents-list" hidden></ul>
+        <div id="documents-list" hidden></div>
       </section>
       <details id="documents-mounts" class="documents-consents"></details>
       <section class="documents-consents" aria-labelledby="documents-letters-title">
@@ -251,8 +261,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
       if (patientId !== selected?.id || workspace.hidden) return;
       const token = generation;
       try {
-        const { documents, providers: staff } = await request(listUrl());
-        if (token === generation) render(documents, staff);
+        await reload(token);
       } catch (error) {
         if (token === generation) feedback(uploadFeedback, error.message, true);
       }
@@ -294,6 +303,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
   let saving = false;
   let attachments = [];
   let listed = [];
+  let savedMounts = [];
   const pending = new Map();
   let editing;
   let editSaving = false;
@@ -614,6 +624,83 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     viewport.view = next;
   });
 
+  // Raggruppamento, miniature e cartelle chiuse: ogni utente ritrova l'elenco come l'ha lasciato.
+  const listView = $('#documents-list-view');
+  const thumbnails = createThumbnails({ sourceOf: id => endpoint() + '/' + encodeURIComponent(id) + '?preview=1' });
+  const windows = createImageWindows({ bar: $('#documents-windows') });
+  let preferences = { grouped: true, thumbnails: true, collapsed: [] };
+  let preferencesTimer;
+  function showPreferences() {
+    for (const name of ['grouped', 'thumbnails']) listView.querySelector(`[name="${name}"]`).checked = preferences[name];
+  }
+  const preferencesReady = request('/api/documents/preferences').then(data => { ({ preferences } = data); }).catch(() => {}).finally(showPreferences);
+  function savePreferences(change) {
+    preferences = { ...preferences, ...change };
+    clearTimeout(preferencesTimer);
+    preferencesTimer = setTimeout(() => {
+      request('/api/documents/preferences', { method: 'PUT', body: preferences }).catch(error => feedback(listState, error.message, true));
+    }, 400);
+  }
+  listView.addEventListener('change', event => {
+    savePreferences({ [event.target.name]: event.target.checked });
+    paint();
+  });
+
+  function openWindow(kind, id) {
+    feedback(listState);
+    if (!windows.open(selected.id, kind, id)) feedback(listState, t('Il browser ha bloccato la finestra: consenti le finestre popup per questo sito.'), true);
+  }
+
+  // Righe divise per cartella nell'ordine delle Definizioni; con un filtro attivo le cartelle si aprono tutte senza cambiare la preferenza.
+  function groupRows(rows, forced) {
+    const listOf = nodes => {
+      const node = element('ul', undefined, 'documents-list');
+      node.append(...nodes.map(({ row }) => row));
+      return node;
+    };
+    if (!preferences.grouped) return rows.length ? [listOf(rows)] : [];
+    const folders = Map.groupBy(rows, ({ folder }) => folder);
+    const order = definitionEntries('document-folder').map(entry => entry.id);
+    const position = id => order.includes(id) ? order.indexOf(id) : order.length;
+    return [...folders].sort(([a], [b]) => position(a) - position(b)).map(([folder, nodes]) => {
+      const group = element('details', undefined, 'documents-group');
+      group.dataset.folder = folder;
+      group.open = forced || !preferences.collapsed.includes(folder);
+      const summary = element('summary', definitionLabel('document-folder', folder, t('Altro')) + ' (' + nodes.length + ')');
+      group.append(summary, listOf(nodes));
+      // «toggle» arriverebbe in ritardo e si perderebbe se l'elenco si ridisegna; il clic (anche da tastiera) precede il cambio.
+      if (!forced) summary.addEventListener('click', () => {
+        const others = preferences.collapsed.filter(id => id !== folder);
+        savePreferences({ collapsed: group.open ? [...others, folder] : others });
+      });
+      return group;
+    });
+  }
+
+  const button = (label, title, action) => {
+    const node = element('button', label);
+    node.type = 'button';
+    node.setAttribute('aria-label', title);
+    node.addEventListener('click', action);
+    return node;
+  };
+
+  function mountRow(mount) {
+    const row = element('li', undefined, 'documents-mount-row');
+    const information = element('div', undefined, 'documents-file-info');
+    information.append(element('strong', mount.title), element('p', [t('Montaggio'), t(mount.layoutName), dates.format(new Date(mount.date + 'T00:00:00Z')),
+      t('{0} immagini su {1}', mount.slots.filter(Boolean).length, mount.slots.length), mount.fields.operatore].filter(Boolean).join(' · '), 'muted'));
+    if (mount.note) information.append(element('p', t('Nota: {0}', mount.note), 'documents-note'));
+    const actions = element('div', undefined, 'documents-actions');
+    actions.append(button(t('Apri'), t('Apri {0} nei montaggi', mount.title), () => mounts.open(mount.id)),
+      button(t('In finestra'), t('{0} in una finestra', mount.title), () => openWindow('mount', mount.id)));
+    if (preferences.thumbnails) {
+      row.append(thumbnails.mount(mount, mount.slots.map(id => id && { id, view: attachments.find(item => item.id === id)?.view })));
+    }
+    row.append(information, actions);
+    return row;
+  }
+
   function paint() {
     const filter = name => filters.querySelector('[name="' + name + '"]').value;
     const name = filter('name').trim().normalize('NFC').toLocaleLowerCase(locale);
@@ -630,8 +717,16 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
         && (!from || date >= from) && (!to || date <= to) && (!tooth || attachment.teeth?.includes(tooth));
     });
     updatePrint();
+    const holders = new Map();
+    for (const mount of savedMounts) for (const id of [...mount.slots.filter(Boolean), ...mount.unmounted]) holders.set(id, mount.title);
+    const shownMounts = savedMounts.filter(mount => (!name || mount.title.normalize('NFC').toLocaleLowerCase(locale).includes(name))
+      && (!category || category === 'mount') && (!folder || folder === mount.folder) && !kind && !tooth && (!from || mount.date >= from) && (!to || mount.date <= to));
     const rows = listed.map(attachment => {
       const row = element('li');
+      if (preferences.thumbnails) {
+        const type = fileTypes.get(attachment.mimeType);
+        row.append(attachment.category === 'image' && type?.category === 'image' ? thumbnails.image(attachment) : thumbnails.label(attachment.name.split('.').at(-1).toUpperCase()));
+      }
       const information = element('div', undefined, 'documents-file-info');
       const description = [
         fileTypes.get(attachment.mimeType)?.label, formatSize(attachment.sizeBytes), dates.format(new Date(attachment.createdAt)),
@@ -646,6 +741,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
         attachment.teeth?.length && t('Denti FDI {0}', attachment.teeth.join(', ')),
       ].filter(Boolean).join(' · ');
       if (acquisition) information.append(element('p', acquisition, 'muted'));
+      if (holders.has(attachment.id)) information.append(element('p', t('Nel montaggio {0}', holders.get(attachment.id)), 'muted'));
       if (attachment.description) information.append(element('p', attachment.description, 'documents-note'));
       if (attachment.note) information.append(element('p', t('Nota: {0}', attachment.note), 'documents-note'));
       if (attachment.signature) {
@@ -672,15 +768,8 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
           updateCompare();
         });
         pick.append(box, ' ' + t('Confronta'));
-        actions.append(preview, pick);
+        actions.append(preview, button(t('In finestra'), t('{0} in una finestra', attachment.name), () => openWindow('document', attachment.id)), pick);
       }
-      const button = (label, title, action) => {
-        const node = element('button', label);
-        node.type = 'button';
-        node.setAttribute('aria-label', title);
-        node.addEventListener('click', action);
-        return node;
-      };
       if (attachment.mimeType === 'application/pdf') actions.append(button(t('Apri'), t('Apri {0}', attachment.name), () => details.showPdf(attachment)));
       const download = element('a', t('Scarica'), 'documents-download');
       download.hidden = !can('documents:export');
@@ -714,13 +803,16 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
       more.append(summary, tools);
       actions.append(more);
       row.append(information, actions);
-      return row;
+      return { row, folder: attachment.folder ?? 'altro', createdAt: attachment.createdAt };
     });
-    list.replaceChildren(...rows);
+    // Montaggi e allegati insieme, dal più recente.
+    const all = [...rows, ...shownMounts.map(mount => ({ row: mountRow(mount), folder: mount.folder, createdAt: mount.createdAt }))]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    list.replaceChildren(...groupRows(all, Boolean(name || category || folder || kind || from || to || tooth)));
     updateCompare();
-    list.hidden = rows.length === 0;
-    empty.hidden = rows.length > 0;
-    empty.textContent = t(attachments.length ? 'Nessun allegato corrisponde ai filtri.' : 'Nessun allegato caricato.');
+    list.hidden = all.length === 0;
+    empty.hidden = all.length > 0;
+    empty.textContent = t(attachments.length + savedMounts.length ? 'Nessun allegato corrisponde ai filtri.' : 'Nessun allegato caricato.');
   }
 
   function render(documents, staff) {
@@ -731,6 +823,15 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
 
   function listUrl() {
     return endpoint() + '?include=edit' + (showArchived.checked ? '&archived=1' : '');
+  }
+
+  // Allegati e montaggi del paziente scelto; restituisce false se nel frattempo è cambiato.
+  async function reload(token = generation) {
+    const [{ documents, providers: staff }, { mounts: saved }] = await Promise.all([request(listUrl()), request(endpoint() + '/mounts')]);
+    if (token !== generation) return false;
+    savedMounts = saved;
+    render(documents, staff);
+    return true;
   }
 
   async function toggleArchive(attachment) {
@@ -898,6 +999,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     const token = ++generation;
     camera.stop();
     camera.reset();
+    acquisition.reset();
     selected = patient;
     saving = false;
     editSaving = false;
@@ -905,6 +1007,9 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     details.close();
     attachments = [];
     listed = [];
+    savedMounts = [];
+    thumbnails.reset();
+    windows.close();
     feedback(listState);
     annotationView = null;
     if (dialog.open) dialog.close();
@@ -930,9 +1035,8 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     state.textContent = patient ? t('Caricamento degli allegati…') : t('Seleziona un paziente per consultare i file.');
     if (!patient) return;
     try {
-      const { documents, providers: staff } = await request(listUrl());
-      if (token !== generation) return;
-      render(documents, staff);
+      await preferencesReady;
+      if (token !== generation || !await reload(token)) return;
       await loadConsents(token);
       if (token !== generation) return;
       if (!formChoice.hidden) await loadForms(token);
@@ -952,9 +1056,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     async onChanged(message = '', moved = null) {
       const token = generation;
       if (moved) onImagesChange?.();
-      const { documents, providers: staff } = await request(listUrl());
-      if (token !== generation) return;
-      render(documents, staff);
+      if (!await reload(token)) return;
       if (moved) mounts.reset();
       if (message) feedback(listState, message);
     },
@@ -978,9 +1080,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     formInsert.disabled = true;
     try {
       await request(endpoint() + '/forms', { method: 'POST', body: { formId: studioForms.value } });
-      const { documents, providers: staff } = await request(listUrl());
-      if (token !== generation) return;
-      render(documents, staff);
+      if (!await reload(token)) return;
       feedback(uploadFeedback, t('Modulo inserito nella scheda.'));
     } catch (error) {
       if (token === generation) feedback(uploadFeedback, error.message, true);
@@ -1036,7 +1136,8 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
       const files = [...event.dataTransfer.files];
       if (!files.length || !receiving()) return;
       event.preventDefault();
-      if (stageFiles(files, { folder: chosenFolder() })) form.scrollIntoView({ block: 'nearest' });
+      const folder = event.target.closest('.documents-group')?.dataset.folder ?? chosenFolder();
+      if (stageFiles(files, { folder })) form.scrollIntoView({ block: 'nearest' });
     });
   }
 
@@ -1047,19 +1148,59 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
       return { ...detailsFor(file), contentBase64: await readBase64(file) };
     },
     onEnlarge: showMountDrawing,
+    onAcquire: mayAdd ? target => acquisition.show(target) : undefined,
+    onChoose: (index, filled) => acquisition.choose(index, filled),
+    onWindow: mount => openWindow('mount', mount.id),
     // La voce dell'elenco e quella del montaggio condividono la versione aggiornata.
     onMove: mount => details.showMove({ id: mount.id, name: mount.title, version: mount.version, mount: true }),
     onImage: image => showPreview(attachments.find(item => item.id === image.id) ?? image, endpoint() + '/' + encodeURIComponent(image.id)),
     async onDocuments() {
       const token = generation;
       try {
-        const { documents, providers: staff } = await request(listUrl());
-        if (token === generation) render(documents, staff);
+        await reload(token);
       } catch (error) {
         if (token === generation) feedback(uploadFeedback, error.message, true);
       }
     },
   });
+
+  // Dispositivi: le immagini ricevute entrano nella scheda o nel montaggio aperto.
+  const acquisition = mountAcquisition({
+    container: $('#documents-acquisition'), request, endpoint, session: () => selected && generation,
+    onState: active => mounts.setAcquisition(active),
+    async onReceived() {
+      const token = generation;
+      const mounted = Boolean(acquisition.active?.mountId);
+      if (!await reload(token)) return;
+      if (mounted) await mounts.refresh();
+      onImagesChange?.();
+    },
+    onMerge: mergePages,
+  });
+
+  // Le pagine arrivate una per una diventano un solo PDF; le singole si possono archiviare.
+  async function mergePages(ids) {
+    const token = generation;
+    const pages = [];
+    const items = ids.map(id => attachments.find(item => item.id === id)).filter(item => item?.category === 'image');
+    for (const item of items) {
+      const canvas = composeImage(await loadImage(endpoint() + '/' + encodeURIComponent(item.id) + '?preview=1'), { view: item.view, largest: 2480 });
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+      if (!blob) throw new Error(t('Impossibile preparare il PDF.'));
+      pages.push({ data: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height });
+    }
+    if (token !== generation) return '';
+    const name = t('Scansione {0}', studioToday() + ' ' + nowTime().replace(':', '.')) + '.pdf';
+    const file = new File([imagesToPdf(pages)], name, { type: 'application/pdf' });
+    await request(endpoint(), { method: 'POST', body: { ...detailsFor(file), folder: items[0].folder, acquiredOn: studioToday(), acquiredTime: nowTime(),
+      contentBase64: await readBase64(file) } });
+    if (token !== generation) return '';
+    if (can('documents:archive') && window.confirm(t('PDF di {0} pagine salvato. Archiviare le immagini delle singole pagine?', pages.length))) {
+      for (const { id, version } of items) await request(endpoint() + '/' + encodeURIComponent(id), { method: 'PATCH', body: { version, archived: true } });
+    }
+    await reload(token);
+    return t('Pagine unite in {0}.', name);
+  }
 
   retry.addEventListener('click', () => select(selected, { force: true }));
   const mayDiscardAnnotations = () => (!annotationView?.dirty && !viewDirty(annotationView)) || window.confirm(t('Scartare le modifiche non salvate dell’immagine?'));
@@ -1124,8 +1265,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     if (!selected) return;
     const token = generation;
     try {
-      const { documents, providers: staff } = await request(listUrl());
-      if (token === generation) render(documents, staff);
+      await reload(token);
     } catch (error) {
       if (token === generation) feedback(uploadFeedback, error.message, true);
     }
@@ -1203,8 +1343,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
       resetConsentPreview();
       consentSigner.value = '';
       feedback(consentFeedback, t('Consenso firmato salvato.'));
-      const { documents, providers: staff } = await request(listUrl());
-      if (token === generation) render(documents, staff);
+      await reload(token);
     } catch (error) {
       if (token === generation) feedback(consentFeedback, error.message, true);
     } finally {
@@ -1259,8 +1398,12 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     }
   });
   form.hidden = !mayAdd;
-  // Fotocamera e coda dei dispositivi: la fotocamera si spegne quando il modulo viene nascosto.
-  new MutationObserver(() => { if (container.hidden) camera.stop(); }).observe(container, { attributes: true, attributeFilter: ['hidden'] });
+  // Fotocamera e acquisizione si fermano quando il modulo viene nascosto: nessun file entra in una scheda che non si vede.
+  new MutationObserver(() => {
+    if (!container.hidden) return;
+    camera.stop();
+    if (acquisition.active) acquisition.reset();
+  }).observe(container, { attributes: true, attributeFilter: ['hidden'] });
   editClose.addEventListener('click', () => editor.close());
   editor.addEventListener('cancel', event => { if (editSaving) event.preventDefault(); });
   editForm.addEventListener('submit', async event => {
@@ -1293,5 +1436,13 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     }
   });
 
-  return { select };
+  return {
+    select,
+    // Il paziente può cambiare mentre è aperto un altro modulo: acquisizione e finestre non restano sul precedente.
+    patientChanged(patient) {
+      if (!selected || patient?.id === selected.id) return;
+      acquisition.reset();
+      windows.close();
+    },
+  };
 }

@@ -137,7 +137,7 @@ test('turns, flips, crops and zooms an image and shows the saved view everywhere
 
   // Confronto: ogni immagine con la propria vista salvata.
   for (const name of ['prima.png', 'seconda.png']) {
-    await page.locator('#documents-list > li', { hasText: name }).getByLabel('Confronta').check();
+    await page.locator('#documents-list li', { hasText: name }).getByLabel('Confronta').check();
   }
   await page.locator('#documents-compare').click();
   const frames = dialog.locator('.image-viewport-frame');

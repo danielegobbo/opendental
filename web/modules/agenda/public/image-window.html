@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Immagine | OpenDental Web</title>
+  <link rel="stylesheet" href="/agenda.css">
+  <link rel="stylesheet" href="/documents.css">
+  <script type="module" src="/image-window.mjs"></script>
+</head>
+<body class="image-window">
+  <header>
+    <h1 id="image-window-title">Immagine</h1>
+    <div class="documents-viewer-tools" role="group" aria-label="Strumenti immagine">
+      <button type="button" data-tool="zoom-out" aria-label="Riduci">−</button>
+      <button type="button" data-tool="zoom-in" aria-label="Ingrandisci">+</button>
+      <button type="button" data-tool="fit">Adatta alla finestra</button>
+      <button type="button" data-tool="rotate-left" aria-label="Ruota a sinistra">⟲</button>
+      <button type="button" data-tool="rotate-right" aria-label="Ruota a destra">⟳</button>
+      <button type="button" data-tool="flip">Ribalta</button>
+      <label>Luminosità <input type="range" data-tool="brightness" min="50" max="200" value="100"></label>
+      <label>Contrasto <input type="range" data-tool="contrast" min="50" max="200" value="100"></label>
+      <label class="documents-check"><input type="checkbox" data-tool="invert"> Negativo</label>
+      <label class="documents-check"><input type="checkbox" data-tool="drawings" checked> Mostra disegni</label>
+      <label>Disponi <select id="image-window-place"><option value="">Scegli la posizione</option></select></label>
+      <button type="button" data-tool="screen">Altro schermo</button>
+      <button type="button" data-tool="show-all">Mostra tutte</button>
+      <button type="button" data-tool="close-others">Chiudi le altre</button>
+    </div>
+    <p id="image-window-status" class="feedback" role="status">Caricamento anteprima…</p>
+  </header>
+  <main id="image-window-content"></main>
+</body>
+</html>

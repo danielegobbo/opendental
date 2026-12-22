@@ -115,8 +115,10 @@ const resourceRules = [
   [new RegExp('^/api/treatment/templates(?:/' + id + ')?$'), 'treatment'],
   [new RegExp(patient + '/account(?:/(?:charge-completed|allocations|statement|payment-plans(?:/' + id + ')?|invoices(?:/' + id + '(?:/fatturapa[.]xml)?)?|adjustments|transfers|financial-note|communications|super-family|quick-charges|repeating-charges(?:/(?:post|' + id + '))?|payments|prepayments|walkout|statement-email|ortho-cases(?:/' + id + '(?:/charges)?)?|entries/' + id + '(?:/(?:reverse|not-performed|history))?))?$'), 'account'],
   [new RegExp(patient + '/account/household-payments(?:/' + id + '/reverse)?$'), 'account'],
-  [new RegExp(patient + '/documents(?:/' + id + '(?:/(?:move|signature|history))?|/consents|/forms|/mounts(?:/' + id + '(?:/move)?)?)?$'), 'documents'],
+  [new RegExp(patient + '/documents(?:/' + id + '(?:/(?:move|signature|history))?|/consents|/forms|/acquisition|/mounts(?:/' + id + '(?:/move)?)?)?$'), 'documents'],
   [new RegExp(patient + '/letters$'), 'documents'],
+  // Preferenze dell'elenco: ogni utente che lo consulta salva le proprie.
+  [/^\/api\/documents\/preferences$/, 'documents', 'read'],
   // Immagini ricevute dai dispositivi e non ancora abbinate a un paziente.
   [new RegExp('^/api/documents/captures(?:/scan|/' + id + ')?$'), 'documents'],
   [new RegExp('^/api/recalls(?:/communications|/campaign)?$|' + patient + '/(?:recalls(?:/' + id + ')?|communications)$'), 'recalls'],
@@ -140,7 +142,7 @@ const resourceRules = [
   [/^\/api\/tables\/prescription-drugs(?:[.]csv|\/import\/(?:preview|apply)|\/[A-Za-z0-9-]{1,64})?$/, 'tables'],
   [/^\/api\/account\/definitions$/, 'account'],
   [/^\/api\/account\/(?:statements|daily-close|repeating-charges\/post)$/, 'account'],
-  [/^\/api\/tables\/(?:agenda-views|agenda-preferences|operatories|providers|message-templates|communications|api-tokens|appointment-types|appointment-fields|appointment-rules|image-settings|mount-layouts|studio|studio-profile|carriers(?:\/[^/]+)?|referrers|discount-plans|patient-summary|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
+  [/^\/api\/tables\/(?:agenda-views|agenda-preferences|operatories|providers|message-templates|communications|api-tokens|appointment-types|appointment-fields|appointment-rules|image-settings|mount-layouts|imaging-devices|studio|studio-profile|carriers(?:\/[^/]+)?|referrers|discount-plans|patient-summary|recall-rules(?:\/[^/]+)?|(?:price-tools|procedure-import)\/(?:preview|apply)|procedures[.]csv)$/, 'tables'],
   [agendaAvailabilityPath, 'tables'],
   // Interoperabilità: collegamenti a programmi terzi e interfaccia HL7 v2.
   [/^\/api\/program-links$/, 'programs', 'launch'],
@@ -200,7 +202,7 @@ const functionRules = [
   ['PATCH', new RegExp(patient + '/documents/' + id + '$'), body => Object.hasOwn(body, 'archived') ? ['documents:archive'] : []],
   ['DELETE', new RegExp(patient + '/documents/mounts/' + id + '$'), 'documents:archive'],
   // Nuovi allegati, da qualunque parte arrivino; i consensi hanno già il permesso di firma.
-  ['POST', new RegExp(patient + '/(?:documents(?:/forms|/mounts/' + id + ')?|letters)$'), 'documents:create'],
+  ['POST', new RegExp(patient + '/(?:documents(?:/forms|/acquisition|/mounts/' + id + ')?|letters)$'), 'documents:create'],
   ['PATCH', new RegExp('^/api/documents/captures/' + id + '$'), body => body.action === 'assign' ? ['documents:create'] : []],
   // Lo spostamento toglie l'allegato da una scheda e lo inserisce in un'altra.
   ...['documents:archive', 'documents:create'].map(permission => ['POST', new RegExp(patient + '/documents/(?:mounts/)?' + id + '/move$'), permission]),

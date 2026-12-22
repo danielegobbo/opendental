@@ -236,3 +236,19 @@ dialog.document-details.is-wide { width: min(70rem, 96vw); }
   .print-root[data-kind="documents"] section + section { break-before: page; }
   .print-root[data-kind="documents"] canvas { display: inline-block; max-width: 100%; max-height: 225mm; margin-top: 3mm; print-color-adjust: exact; }
 }
+
+/* Elenco per cartelle, miniature, acquisizione e finestre staccate. */
+.documents-group { margin-top: .5rem; border: 1px solid var(--documents-border); border-radius: .5rem; padding: .35rem .7rem; }
+.documents-group > summary { cursor: pointer; padding: .25rem 0; font-weight: 650; color: var(--documents-ink); }
+.documents-group > .documents-list { margin-top: .25rem; }
+#documents-list .documents-file-info { flex: 1 1 14rem; }
+.documents-thumb { display: grid; flex: 0 0 auto; place-items: center; width: 5.5rem; height: 4.2rem; overflow: hidden; border-radius: .35rem; background: #e6ede8; color: #526760; font-size: .78rem; font-weight: 700; }
+.documents-thumb canvas { max-width: 5.5rem; max-height: 4.2rem; }
+.documents-acquisition { margin: .5rem 0; }
+[data-acquisition] .documents-acquisition { border: 1px solid #37a67c; border-radius: .5rem; padding: .5rem .7rem; }
+.mount-cell.is-next { outline: 3px dashed #ffb020; outline-offset: -3px; }
+.image-window { display: flex; flex-direction: column; height: 100vh; margin: 0; padding: .5rem; box-sizing: border-box; }
+.image-window h1 { font-size: 1rem; letter-spacing: 0; line-height: 1.3; overflow-wrap: anywhere; }
+.image-window main { flex: 1; min-height: 0; width: 100%; max-width: none; margin: 0; padding: 0; }
+.image-window .image-viewport { height: 100%; }
+.image-window [hidden] { display: none !important; }

@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { createDicomListener, readAeTitle } from './dicom-network.mjs';
-import { createScannerFolder } from './scanner.mjs';
+import { createScannerGroup } from './scanner.mjs';
 
 const scanIntervalMs = 5000;
 
@@ -14,7 +14,6 @@ export function captureDevicesFromEnv(env = {}) {
     }
     const callingAes = (env.OPENDENTAL_DICOM_CALLING_AES ?? '').split(',').map(value => value.trim()).filter(Boolean)
       .map(value => readAeTitle(value, 'OPENDENTAL_DICOM_CALLING_AES'));
-    if (!callingAes.length) throw new TypeError('Indica in OPENDENTAL_DICOM_CALLING_AES i titoli AE dei dispositivi ammessi.');
     dicom = { host: env.OPENDENTAL_DICOM_HOST || '127.0.0.1', port, callingAes,
       aeTitle: readAeTitle(env.OPENDENTAL_DICOM_AE_TITLE || 'OPENDENTALWEB', 'OPENDENTAL_DICOM_AE_TITLE') };
   }
@@ -29,7 +28,7 @@ export function startCaptureDevices(captures, { dicom, scanner }, { log = consol
   const onError = error => log.error('Dispositivi di acquisizione:', error.code ?? error.message);
   let listener;
   if (dicom) {
-    listener = createDicomListener({ ...dicom, onStore: captures.receiveDicom, onError,
+    listener = createDicomListener({ ...dicom, allows: captures.allows, onStore: captures.receiveDicom, onError,
       onRefused: ({ callingAe, reason }) => log.error('Associazione DICOM rifiutata:', JSON.stringify(callingAe), 'motivo ' + reason) });
     listener.on('error', onError);
     listener.listen(dicom.port, dicom.host, () => {
@@ -40,7 +39,7 @@ export function startCaptureDevices(captures, { dicom, scanner }, { log = consol
   let folder;
   let timer;
   if (scanner) {
-    folder = createScannerFolder({ ...scanner, onFile: captures.receiveScan });
+    folder = createScannerGroup({ ...scanner, folders: captures.folders, onFile: captures.receiveScan });
     captures.connect({ scanner: folder });
     folder.scan();
     timer = setInterval(() => folder.scan(), scanIntervalMs);

@@ -172,11 +172,13 @@ export function part10File({ sopClass, sopInstance, syntax, callingAe, data }) {
 }
 
 // Ascoltatore: onStore({ callingAe, sopClass, sopInstance, file }) restituisce lo stato DIMSE della risposta C-STORE.
-export function createDicomListener({ aeTitle, callingAes = [], onStore, onRefused = () => {}, onError = () => {},
+export function createDicomListener({ aeTitle, callingAes = [], allows, onStore, onRefused = () => {}, onError = () => {},
   idleTimeoutMs = 60_000, associationTimeoutMs = 10_000, maxConnections = 8 }) {
   const ownTitle = readAeTitle(aeTitle, 'OPENDENTAL_DICOM_AE_TITLE');
   const allowed = new Set(callingAes.map(value => readAeTitle(value, 'OPENDENTAL_DICOM_CALLING_AES')));
-  if (!allowed.size) throw new TypeError('Indica in OPENDENTAL_DICOM_CALLING_AES i titoli AE dei dispositivi ammessi.');
+  // allows aggiunge o toglie dispositivi mentre il servizio è attivo (Tabelle).
+  const admitted = title => allows ? allows(title, allowed.has(title)) : allowed.has(title);
+  if (!allowed.size && !allows) throw new TypeError('Indica in OPENDENTAL_DICOM_CALLING_AES i titoli AE dei dispositivi ammessi.');
   const sockets = new Set();
 
   const server = createServer(socket => {
@@ -212,7 +214,7 @@ export function createDicomListener({ aeTitle, callingAes = [], onStore, onRefus
       if (!(request.version & 1)) return refuse(2, 2);
       if (request.applicationContext !== applicationContext) return refuse(1, 2);
       if (request.called !== ownTitle) return refuse(1, 7);
-      if (!allowed.has(request.calling)) return refuse(1, 3);
+      if (!admitted(request.calling)) return refuse(1, 3);
       const contexts = request.contexts.map(negotiate);
       if (!contexts.length || new Set(contexts.map(({ id }) => id)).size !== contexts.length || contexts.some(({ id }) => id % 2 === 0)) return abort(6);
       association = { calling: request.calling, maxLength: request.maxLength,
