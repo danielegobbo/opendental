@@ -79,11 +79,16 @@ export function attachAccess(db, write, { sessions } = {}) {
     for (const [id, { name }] of defaultGroups) seed.run(id, name);
     // Acquisizione ed esportazione dei documenti sono diventate permessi propri: una sola volta, i gruppi dello studio
     // che già modificavano o consultavano i documenti li ricevono, così nessuno perde quello che poteva fare.
-    if (db.prepare("INSERT INTO auth_settings (key, value) VALUES ('documents-permissions', '1') ON CONFLICT DO NOTHING").run().changes) {
-      const grant = db.prepare(`UPDATE auth_groups SET granted = json_insert(granted, '$[#]', $added)
-        WHERE EXISTS (SELECT 1 FROM json_each(granted) WHERE value = $held) AND NOT EXISTS (SELECT 1 FROM json_each(granted) WHERE value = $added)`);
+    const once = db.prepare("INSERT INTO auth_settings (key, value) VALUES (?, '1') ON CONFLICT DO NOTHING");
+    const grant = db.prepare(`UPDATE auth_groups SET granted = json_insert(granted, '$[#]', $added)
+      WHERE EXISTS (SELECT 1 FROM json_each(granted) WHERE value = $held) AND NOT EXISTS (SELECT 1 FROM json_each(granted) WHERE value = $added)`);
+    if (once.run('documents-permissions').changes) {
       grant.run({ $added: 'documents:create', $held: 'documents:write' });
       grant.run({ $added: 'documents:export', $held: 'documents:read' });
+    }
+    // Stessa regola per i report: chi li leggeva continua a vedere tutti gli operatori e a comporre i propri.
+    if (once.run('reports-permissions').changes) {
+      for (const $added of ['reports:all-providers', 'reports:build']) grant.run({ $added, $held: 'reports:read' });
     }
   });
 

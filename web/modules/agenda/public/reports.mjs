@@ -1,12 +1,39 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { mountReportBuilder } from './report-builder.mjs';
-import { today as studioToday } from './studio-zone.mjs';
+import { openReportPreview } from './report-print.mjs';
+import { addDays, today as studioToday } from './studio-zone.mjs';
 
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const integer = new Intl.NumberFormat(locale);
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const formatDate = value => day.format(new Date(value + 'T00:00:00Z'));
 const dayMs = 86_400_000;
+
+export const periodLabels = {
+  'month-to-date': 'Dal primo del mese a oggi', today: 'Oggi', yesterday: 'Ieri', week: 'Settimana in corso', 'last-week': 'Settimana scorsa',
+  month: 'Mese in corso', 'last-month': 'Mese scorso', year: 'Anno in corso', 'last-year': 'Anno scorso',
+};
+
+/** Giorni del periodo rapido rispetto a oggi: settimana da lunedì, mese e anno interi. */
+export function periodRange(period, today) {
+  const [year, month] = today.split('-').map(Number);
+  const monday = addDays(today, -((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7));
+  const wholeMonth = offset => {
+    const day = (next, date) => new Date(Date.UTC(year, month - 1 + offset + next, date)).toISOString().slice(0, 10);
+    return { from: day(0, 1), to: day(1, 0) };
+  };
+  switch (period) {
+    case 'today': return { from: today, to: today };
+    case 'yesterday': return { from: addDays(today, -1), to: addDays(today, -1) };
+    case 'week': return { from: monday, to: addDays(monday, 6) };
+    case 'last-week': return { from: addDays(monday, -7), to: addDays(monday, -1) };
+    case 'month': return wholeMonth(0);
+    case 'last-month': return wholeMonth(-1);
+    case 'year': return { from: year + '-01-01', to: year + '-12-31' };
+    case 'last-year': return { from: year - 1 + '-01-01', to: year - 1 + '-12-31' };
+    default: return { from: today.slice(0, 8) + '01', to: today };
+  }
+}
 
 export function precedingPeriod({ from, to }) {
   const start = Date.parse(from + 'T00:00:00Z');
@@ -66,7 +93,7 @@ function element(tag, text, className) {
   return node;
 }
 
-export function mountReports({ request, container, outstandingClaims = false, onClaim }) {
+export function mountReports({ request, container, userName = '', onClaim, onPatient }) {
   container.classList.add('reports-panel');
   container.setAttribute('aria-labelledby', 'reports-title');
   container.innerHTML = translateMarkup(`
@@ -75,26 +102,22 @@ export function mountReports({ request, container, outstandingClaims = false, on
         <h2 id="reports-title">Report operativi</h2>
         <p class="muted">Dati aggregati per giorno nel fuso dello studio.</p>
       </div>
-      <a id="reports-download" class="reports-download" download hidden>Scarica CSV</a>
+      <div class="reports-head-actions">
+        <button type="button" id="reports-print" hidden>Stampa</button>
+        <a id="reports-download" class="reports-download" download hidden>Scarica CSV</a>
+      </div>
     </header>
     <div class="reports-workspace">
+      <nav id="reports-favorites" class="reports-favorites" aria-label="Report preferiti" hidden><span class="muted">Preferiti</span></nav>
+      <p id="reports-scope" class="muted" hidden></p>
       <form id="reports-filter" class="reports-filter">
         <label for="reports-type">Report
           <select id="reports-type">
-            <option value="daily">Riepilogo giornaliero</option>
-            <option value="production">Produzione per prestazione</option>
-            <option value="operatories">Poltrone e operatori</option>
-            <option value="aging">Anzianità dei crediti</option>
-            <option value="recalls">Richiami per mese</option>
-            <option value="patients">Nuovi pazienti</option>
-            <option value="claims">Pratiche assicurative</option>
-            <option value="treatment">Accettazione piani di cura</option>
-            <option value="payments">Incassi per metodo</option>
-            <option value="providers">Produzione e incassi per operatore</option>
-            <option value="outstanding-claims">Pratiche assicurative in sospeso</option>
-            <option value="unclaimed-procedures">Prestazioni senza pratica assicurativa</option>
-            <option value="custom">Report personalizzato</option>
           </select>
+        </label>
+        <button type="button" id="reports-favorite" aria-pressed="false">Aggiungi ai preferiti</button>
+        <label id="reports-period-label" for="reports-range">Periodo
+          <select id="reports-range"></select>
         </label>
         <label for="reports-from" id="reports-from-label">Dal
           <input id="reports-from" type="date" min="2000-01-01" max="2099-12-31" required>
@@ -193,7 +216,12 @@ export function mountReports({ request, container, outstandingClaims = false, on
     <div id="reports-builder"></div>`);
 
   const $ = (selector) => container.querySelector(selector);
-  mountReportBuilder({ request, container: $('#reports-builder') });
+  let options = { reports: [], favorites: [], defaults: { report: null, period: 'month-to-date', orientation: 'portrait' }, studio: '', scope: { all: true } };
+  // Ultimo report mostrato, pronto per l'anteprima di stampa.
+  let printable = null;
+  const preview = model => openReportPreview({ studio: options.studio, userName, ...model }, { orientation: options.defaults.orientation });
+  const builder = mountReportBuilder({ request, container: $('#reports-builder'), onPrint: preview, onPatient,
+    favorites: { has: id => options.favorites.some(item => item.id === id), toggle: toggleFavorite }, onSaved: () => loadOptions().catch(() => {}) });
   const form = $('#reports-filter');
   const from = $('#reports-from');
   const to = $('#reports-to');
@@ -216,7 +244,7 @@ export function mountReports({ request, container, outstandingClaims = false, on
   const notes = {
     production: 'Prestazioni registrate in cartella e addebiti in contabilità per codice. Gli addebiti senza codice sono raggruppati.',
     operatories: 'Appuntamenti per poltrona e operatore con data di inizio nel periodo. I minuti contano solo gli appuntamenti non disdetti.',
-    aging: 'Saldo aperto per paziente alla data indicata, per anzianità dell’addebito. Il credito non imputato copre prima gli addebiti più vecchi. I pazienti sono indicati solo con l’inizio dell’identificativo.',
+    aging: 'Saldo aperto per paziente alla data indicata, per anzianità dell’addebito. Il credito non imputato copre prima gli addebiti più vecchi.',
     recalls: 'Richiami con scadenza nel periodo, raggruppati per mese. Il completamento esclude i richiami annullati.',
     patients: 'Anagrafiche create per giorno nel fuso dello studio.',
     claims: 'Pratiche assicurative con data delle prestazioni nel periodo, per stato.',
@@ -236,7 +264,7 @@ export function mountReports({ request, container, outstandingClaims = false, on
   const formatValue = (kind, value) => value === null || value === undefined || value === '' ? '—'
     : kind === 'date' ? formatDate(value) : kind === 'cents' ? formatCents(value) : kind === 'count' ? integer.format(value)
       : kind === 'percent' ? decimal.format(value) + '%' : t(String(value));
-  let currentRange = { from: today.slice(0, 8) + '01', to: today };
+  let currentRange = periodRange('month-to-date', today);
   let comparedReports;
   let generation = 0;
   from.value = currentRange.from;
@@ -272,11 +300,37 @@ export function mountReports({ request, container, outstandingClaims = false, on
     }));
     table.hidden = report.days.length === 0;
     renderChart(report.days);
+    printable = () => dailySheet(report);
+    $('#reports-print').hidden = false;
     empty.hidden = report.days.length > 0;
     currentRange = { from: report.from, to: report.to };
     download.href = '/api/reports.csv?' + new URLSearchParams({ ...currentRange, format: 'spreadsheet', include: 'outstanding' });
     download.hidden = false;
     content.hidden = false;
+  }
+
+  const typeName = () => type.selectedOptions[0]?.textContent ?? '';
+  const periodText = ({ asOf, from, to }) => asOf ? t('Alla data {0}', formatDate(asOf)) : from ? t('Dal ') + formatDate(from) + t(' al ') + formatDate(to) : '';
+  function dailySheet(report) {
+    const line = metrics => columns.map(([field, , format]) => format(metrics[field]));
+    const sections = [{ columns: [{ label: t('Data') }, ...columns.map(([, label]) => ({ label, numeric: true }))],
+      rows: report.days.map(entry => [formatDate(entry.date), ...line(entry)]), totals: [t('Totale'), ...line(report.totals)] }];
+    if (comparedReports) {
+      const [current, previous] = comparedReports;
+      sections.push({ title: t('Confronto dei periodi') + ' · ' + $('#reports-comparison-period').textContent,
+        columns: ['Indicatore', 'Periodo corrente', 'Periodo precedente', 'Differenza'].map((label, index) => ({ label: t(label), numeric: index > 0 })),
+        rows: comparisonRows(current, previous).map(({ label, current: now, prior, delta, format }) => [label, format(now), format(prior), (delta > 0n ? '+' : '') + format(delta)]) });
+    }
+    return { title: typeName(), period: periodText(report), sections };
+  }
+  // Filtri attivi in parole, come compaiono nella pagina.
+  function activeFilters(params) {
+    const chosen = select => select.selectedOptions[0]?.textContent ?? '';
+    return [params.procedure && t('Prestazione: {0}', params.procedure),
+      type.value === 'outstanding-claims' && t('Stato: {0}', chosen($('#reports-claims-status'))),
+      params.insurer && t('Compagnia: {0}', params.insurer),
+      params.provider && t('Operatore: {0}', chosen(type.value === 'outstanding-claims' ? $('#reports-claims-provider') : providerFilter)),
+      !options.scope.all && options.scope.provider && t('Operatore: {0}', options.scope.provider)].filter(Boolean);
   }
 
   function showComparison(report, previous) {
@@ -330,7 +384,9 @@ export function mountReports({ request, container, outstandingClaims = false, on
         : 'Quantità delle prestazioni collegate a visite concluse. Addebiti e incassi sono consultabili nei report complessivi.';
     }
     note = t(note);
+    if (report.type === 'aging' && !report.rows.some(row => row.patientId)) note += ' ' + t('I pazienti sono indicati solo con l’inizio dell’identificativo.');
     const claimsReport = ['outstanding-claims', 'unclaimed-procedures'].includes(report.type);
+    const opener = claimsReport ? onClaim : report.rows.some(row => row.patientId) ? onPatient : undefined;
     if (report.type === 'unclaimed-procedures') {
       note += ' ' + t('Prestazioni: {0}', report.rows.length);
       if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe, anche nel CSV; il totale comprende tutte le prestazioni.', report.rows.length);
@@ -346,7 +402,7 @@ export function mountReports({ request, container, outstandingClaims = false, on
       cell.scope = 'col';
       if (numeric(column.kind)) cell.className = 'numeric';
       return cell;
-    }), ...(claimsReport && onClaim ? [Object.assign(element('th', t('Azioni')), { scope: 'col' })] : []));
+    }), ...(opener ? [Object.assign(element('th', t('Azioni')), { scope: 'col' })] : []));
     $('#reports-analytic-rows').replaceChildren(...report.rows.map(entry => {
       const row = element('tr');
       row.append(...report.columns.map(column => {
@@ -354,11 +410,12 @@ export function mountReports({ request, container, outstandingClaims = false, on
         if (numeric(column.kind)) cell.className = 'numeric';
         return cell;
       }));
-      if (claimsReport && onClaim) {
+      if (opener) {
         const open = element('button', t(report.type === 'outstanding-claims' ? 'Apri pratica' : 'Apri paziente'));
         open.type = 'button';
-        open.setAttribute('aria-label', t(report.type === 'outstanding-claims' ? 'Apri la pratica di {0}' : 'Apri le assicurazioni di {0}', entry.patient));
-        open.addEventListener('click', () => onClaim(entry.patientId, report.type === 'outstanding-claims' ? entry.id : null));
+        open.setAttribute('aria-label', t(report.type === 'outstanding-claims' ? 'Apri la pratica di {0}' : claimsReport ? 'Apri le assicurazioni di {0}' : 'Apri il conto di {0}', entry.patient));
+        open.addEventListener('click', () => claimsReport ? onClaim(entry.patientId, report.type === 'outstanding-claims' ? entry.id : null)
+          : onPatient(entry.patientId, 'account'));
         row.insertCell().append(open);
       }
       return row;
@@ -368,9 +425,14 @@ export function mountReports({ request, container, outstandingClaims = false, on
       const cell = element(label ? 'th' : 'td', label ? t('Totale') : !numeric(column.kind) ? '' : formatValue(column.kind, report.totals[column.key]));
       if (numeric(column.kind)) cell.className = 'numeric';
       return cell;
-    }), ...(claimsReport && onClaim ? [element('td')] : []));
+    }), ...(opener ? [element('td')] : []));
     $('#reports-analytic-note').textContent = note;
     renderBars(report);
+    printable = () => ({ title: option, period: periodText(report), filters: activeFilters(params), notes: [note],
+      sections: [{ columns: report.columns.map(column => ({ label: t(column.label), numeric: numeric(column.kind) })),
+        rows: report.rows.map(entry => report.columns.map(column => formatValue(column.kind, entry[column.key]))),
+        totals: report.columns.map((column, index) => numeric(column.kind) ? formatValue(column.kind, report.totals[column.key]) : index ? '' : t('Totale')) }] });
+    $('#reports-print').hidden = false;
     const emptyResult = $('#reports-analytic-empty');
     const emptyMessage = report.type === 'production' && (params.procedure || params.provider) ? 'Nessuna prestazione corrisponde al filtro.'
       : params.provider ? 'Nessun appuntamento corrisponde al filtro.' : 'Nessun dato nel periodo selezionato.';
@@ -538,22 +600,125 @@ export function mountReports({ request, container, outstandingClaims = false, on
     }
   }
 
-  type.addEventListener('change', () => {
+  // Un report nuovo o una scelta diversa: quello precedente non si stampa né si scarica più.
+  function clearOutput() {
+    printable = null;
+    $('#reports-print').hidden = true;
+    download.hidden = true;
+  }
+  function applyType() {
     const aging = type.value === 'aging';
+    // Senza la produzione di tutti gli operatori la scelta è già fissata dal server.
     $('#reports-compare-label').hidden = type.value !== 'daily';
     $('#reports-custom').hidden = type.value !== 'custom';
     $('#reports-claims').hidden = type.value !== 'outstanding-claims';
     fromLabel.hidden = aging || type.value === 'outstanding-claims';
     to.closest('label').hidden = type.value === 'outstanding-claims';
     $('#reports-procedure-label').hidden = type.value !== 'production';
-    $('#reports-provider-label').hidden = type.value !== 'operatories' && type.value !== 'production';
+    $('#reports-provider-label').hidden = (type.value !== 'operatories' && type.value !== 'production') || !options.scope.all;
+    $('#reports-period-label').hidden = type.value === 'outstanding-claims';
     if (type.value !== 'production' && providerFilter.value === 'untracked') providerFilter.value = '';
     from.required = !aging && type.value !== 'outstanding-claims';
     to.required = type.value !== 'outstanding-claims';
     toText.textContent = t(aging ? 'Alla data' : 'Al');
-    download.hidden = true;
-    load({ from: from.value, to: to.value });
+    clearOutput();
+    renderFavorites();
+  }
+  type.addEventListener('change', () => {
+    applyType();
+    load(asOfToday({ from: from.value, to: to.value }));
   });
+  // Un credito si calcola al massimo a oggi, anche se il periodo scelto finisce dopo.
+  function asOfToday(range) {
+    if (type.value !== 'aging' || range.to <= studioToday()) return range;
+    to.value = studioToday();
+    return { ...range, to: to.value };
+  }
+  const rangeSelect = $('#reports-range');
+  rangeSelect.append(...Object.entries(periodLabels).map(([id, label]) => new Option(t(label), id)), new Option(t('Personalizzato'), 'custom'));
+  function applyPeriod(period) {
+    rangeSelect.value = period;
+    if (period === 'custom') return;
+    const range = periodRange(period, studioToday());
+    from.value = range.from;
+    to.value = range.to;
+  }
+  rangeSelect.addEventListener('change', () => {
+    if (rangeSelect.value === 'custom') return from.focus();
+    applyPeriod(rangeSelect.value);
+    load(asOfToday({ from: from.value, to: to.value }));
+  });
+  for (const input of [from, to]) input.addEventListener('input', () => { rangeSelect.value = 'custom'; });
+
+  function renderFavorites() {
+    const nav = $('#reports-favorites');
+    nav.replaceChildren(nav.firstElementChild, ...options.favorites.map(item => {
+      const open = element('button', item.name || t(item.label));
+      open.type = 'button';
+      open.addEventListener('click', () => {
+        if (item.saved) return builder.open(item.id);
+        type.value = item.id;
+        applyType();
+        load(asOfToday({ from: from.value, to: to.value }));
+      });
+      return open;
+    }));
+    nav.hidden = !options.favorites.length;
+    const star = $('#reports-favorite');
+    const selected = options.favorites.some(item => item.id === type.value);
+    star.hidden = !type.value;
+    star.setAttribute('aria-pressed', String(selected));
+    star.textContent = t(selected ? 'Togli dai preferiti' : 'Aggiungi ai preferiti');
+    builder.favoritesChanged();
+  }
+  async function toggleFavorite(report) {
+    const selected = !options.favorites.some(item => item.id === report);
+    try {
+      options = await request('/api/reports/favorites', { method: 'PUT', body: { report, selected } });
+      renderFavorites();
+    } catch (error) {
+      notify(error.message, true);
+    }
+  }
+  $('#reports-favorite').addEventListener('click', () => toggleFavorite(type.value));
+  $('#reports-print').addEventListener('click', () => printable && preview(printable()));
+
+  // Elenco dei report consentiti, con nomi e ordine dello studio.
+  async function loadOptions() {
+    options = await request('/api/reports/options');
+    const previous = type.value;
+    type.replaceChildren(...options.reports.map(({ id, label, name }) => new Option(name || t(label), id)));
+    if (options.reports.some(({ id }) => id === previous)) type.value = previous;
+    const scope = $('#reports-scope');
+    scope.hidden = options.scope.all;
+    scope.textContent = options.scope.all ? '' : options.scope.provider ? t('Produzione del solo operatore {0}.', options.scope.provider)
+      : t('Il tuo utente non è collegato a un operatore: i report di produzione non sono disponibili.');
+    renderFavorites();
+    return previous !== type.value;
+  }
+  let opened = false;
+  async function open() {
+    try {
+      const changed = await loadOptions();
+      if (!opened) {
+        opened = true;
+        applyPeriod(options.defaults.period);
+        currentRange = { from: from.value, to: to.value };
+        if (options.defaults.report) type.value = options.defaults.report;
+      }
+      if (!type.value) {
+        clearOutput();
+        content.hidden = true;
+        analytic.hidden = true;
+        return notify(t('Nessun report disponibile per il tuo gruppo.'));
+      }
+      if (changed) applyType();
+      currentRange = asOfToday(currentRange);
+      await load(currentRange);
+    } catch (error) {
+      notify(error.message, true);
+    }
+  }
   form.addEventListener('submit', event => {
     event.preventDefault();
     load({ from: from.value, to: to.value });
@@ -569,7 +734,6 @@ export function mountReports({ request, container, outstandingClaims = false, on
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
-  if (!outstandingClaims) for (const name of ['outstanding-claims', 'unclaimed-procedures']) $('#reports-type option[value="' + name + '"]').remove();
   for (const id of ['status', 'insurer', 'provider']) $('#reports-claims-' + id).addEventListener('change', () => load(currentRange));
-  return { select: () => load(currentRange) };
+  return { select: open };
 }

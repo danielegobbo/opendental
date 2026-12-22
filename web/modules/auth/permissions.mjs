@@ -24,7 +24,8 @@ export const permissionCatalog = [
     ['plans', 'Modificare piani e tariffe assicurative']]],
   ['recalls', 'Richiami', [['read', 'Consultare'], ['write', 'Modificare'], ['campaign', 'Inviare campagne di richiamo']]],
   ['messages', 'Messaggi', [['read', 'Consultare'], ['write', 'Modificare'], ['send', 'Inviare messaggi ai pazienti']]],
-  ['reports', 'Report', [['read', 'Consultare']]],
+  ['reports', 'Report', [['read', 'Consultare'], ['all-providers', 'Vedere la produzione di tutti gli operatori'],
+    ['build', 'Comporre, salvare e approvare report']]],
   ['tasks', 'Attività', [['read', 'Consultare'], ['write', 'Creare e chiudere attività'],
     ['manage', 'Eliminare attività e gestire gli elenchi']]],
   ['intercom', 'Messaggi interni', [['read', 'Ricevere e confermare'], ['write', 'Inviare ai colleghi']]],
@@ -59,7 +60,7 @@ export const defaultGroups = new Map([
   ['clinico', { name: 'Clinico', permissions: ['patients:read', 'agenda:read', ...modulePermissions('clinical'), ...modulePermissions('treatment'),
     ...modulePermissions('documents'), ...modulePermissions('workflow'), ...modulePermissions('tasks'), ...modulePermissions('intercom'), 'timeclock:use', 'inventory:read', 'inventory:write', 'programs:launch'] }],
   ['contabilita', { name: 'Contabilità', permissions: ['patients:read', ...modulePermissions('account'), ...modulePermissions('insurance'), ...modulePermissions('intercom'), 'timeclock:use',
-    ...modulePermissions('inventory'), 'reports:read', 'data:export'] }],
+    ...modulePermissions('inventory'), ...modulePermissions('reports'), 'data:export'] }],
   // L'unione delle schede sposta dati clinici e contabili: permesso distinto, come in Open Dental.
   ['amministratore', { name: 'Amministratore', permissions: ['audit:read', ...modulePermissions('tables'), ...modulePermissions('intercom'), ...modulePermissions('timeclock'), ...modulePermissions('inventory'), ...modulePermissions('backup'), 'patients:merge', 'patients:delete', 'users:manage', 'data:export'] }],
   ['esportazione', { name: 'Esportazione', permissions: ['patients:read', 'exchange:read', 'exchange:write', 'data:export'] }],
@@ -138,7 +139,10 @@ const resourceRules = [
   [/^\/api\/insurance\/claims\/(?:print|labels)$/, 'insurance', 'read'],
   [new RegExp('^/api/insurance/(?:claims/status|payments(?:/candidates|/' + id + '(?:/(?:attach|detach|files(?:/' + id + ')?))?)?)$'), 'insurance'],
   [new RegExp(patient + '/insurance(?:/estimate|/coordinated-estimate|/claims(?:/' + id + ')?|/preauths(?:/' + id + ')?|/' + id + ')?$'), 'insurance'],
-  [/^\/api\/reports(?:\.csv)?$/, 'reports'],
+  [/^\/api\/reports(?:\.csv|\/options)?$/, 'reports'],
+  // I preferiti sono della persona: basta la lettura.
+  [/^\/api\/reports\/favorites$/, 'reports', 'read'],
+  [/^\/api\/tables\/reports$/, 'tables'],
   // Segnare come letta e seguire un elenco riguardano solo l'utente: basta la lettura.
   [new RegExp('^/api/tasks/(?:' + id + '/read|lists/' + id + '/subscription)$'), 'tasks', 'read'],
   [new RegExp('^/api/tasks/lists(?:/' + id + ')?$'), 'tasks', 'manage'],
@@ -194,6 +198,11 @@ const exportPaths = /^\/api\/(?:reports[.]csv|timeclock\/staff[.]csv|audit[.]csv
 const functionRules = [
   ['DELETE', new RegExp('^/api/tasks/' + id + '$'), 'tasks:manage'],
   ['GET', exportPaths, 'data:export'],
+  ['POST', /^\/api\/reports\/builder\/run[.]csv$/, 'data:export'],
+  // Un report salvato si esegue con il suo identificativo; una definizione libera richiede il permesso di comporne.
+  ['POST', /^\/api\/reports\/builder\/run(?:[.]csv)?$/, body => Object.hasOwn(body, 'reportId') ? [] : ['reports:build']],
+  ['POST', new RegExp('^/api/reports/builder(?:/' + id + '/duplicate)?$'), 'reports:build'],
+  ...['PUT', 'DELETE'].map(method => [method, new RegExp('^/api/reports/builder/' + id + '$'), 'reports:build']),
   ['PATCH', new RegExp(patient + '/(?:registration-status|duplicates)$'), 'patients:archive'],
   ['POST', /^\/api\/patients\/status-tool$/, body => body.action === 'apply' ? ['patients:archive'] : []],
   ['POST', /^\/api\/agenda$/, 'agenda:create'],
