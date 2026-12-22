@@ -1,0 +1,36 @@
+/* Timbrature: cartellini, presenze del giorno e regole. */
+dialog.timeclock { width: min(74rem, calc(100% - 2rem)); }
+dialog.timeclock-editor { width: min(34rem, calc(100% - 2rem)); }
+:is(.timeclock, .timeclock-editor) [hidden] { display: none !important; }
+.timeclock-editor textarea { font: inherit; width: 100%; padding: .55rem .75rem; border: 1px solid var(--border); border-radius: .55rem; }
+.timeclock-tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin-block: 1rem; padding-bottom: .8rem; border-bottom: 1px solid var(--border); }
+.timeclock-tabs [aria-pressed="true"] { background: #e3f0e8; border-color: var(--accent); }
+.timeclock h3 { margin-top: 1.2rem; font-size: 1.05rem; }
+.timeclock label.task-check { display: flex; align-items: center; gap: .45rem; font-weight: 500; }
+.timeclock-state { font-size: 1.2rem; font-weight: 650; }
+.timeclock-totals { margin-block: .8rem; font-weight: 650; }
+.timeclock-period { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-block: .8rem; }
+:is(.timeclock-period label, .timeclock-filter) { display: grid; gap: .25rem; font-size: .88rem; font-weight: 600; }
+.timeclock-filter { max-width: 20rem; margin-bottom: .8rem; }
+.timecard :is(th, td) { padding: .5rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; font-size: .92rem; }
+.timecard p { margin: 0 0 .3rem; }
+.timecard button { margin-inline-start: .35rem; min-height: 1.9rem; padding: .1rem .5rem; font-size: .82rem; }
+.timecard .is-open td:first-child { border-inline-start: .25rem solid #c0573f; }
+.timeclock a.button { display: inline-flex; align-items: center; padding: .55rem .75rem; border: 1px solid var(--border); border-radius: .55rem; color: inherit; font-weight: 650; text-decoration: none; }
+.timeclock details { margin-top: 1rem; }
+.timeclock summary { cursor: pointer; }
+.timeclock-graph { overflow-x: auto; }
+.timeclock-graph__row { display: grid; grid-template-columns: 14rem minmax(30rem, 1fr); gap: .8rem; align-items: center; padding-block: .4rem; border-bottom: 1px solid var(--border); }
+.timeclock-graph__name { font-weight: 600; font-size: .9rem; }
+.timeclock-graph__name .muted { display: block; font-weight: 400; font-size: .8rem; }
+.timeclock-graph__track { position: relative; height: 1.8rem; }
+.timeclock-graph__track > span { position: absolute; }
+.timeclock-graph__hour { font-size: .78rem; white-space: nowrap; border-inline-start: 1px solid var(--border); padding-inline-start: .2rem; }
+.timeclock-graph__planned { inset-block: 0; background: #cfe5d8; border-radius: .3rem; }
+.timeclock-graph__actual { inset-block: .55rem; background: #17634a; border-radius: .2rem; }
+.timeclock-graph__break { inset-block: .55rem; background: repeating-linear-gradient(45deg, #fff 0 3px, #c98a1b 3px 6px); }
+@media print {
+  .print-root[data-kind="timecards"] section + section { break-before: page; }
+  .print-root[data-kind="timecards"] h1 { font-size: 14pt; letter-spacing: 0; }
+  .print-root[data-kind="timecards"] .table-wrap { overflow: visible; }
+}

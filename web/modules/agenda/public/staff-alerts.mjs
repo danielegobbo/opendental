@@ -5,7 +5,7 @@ import { browserStations, messageText, recipientLabel } from './staff-messages.m
 const interval = 10_000;
 
 /** Avvisi a comparsa di messaggi interni e attività nuove, controllati ogni dieci secondi senza rinnovare la sessione. */
-export function mountStaffAlerts({ onCounts, onOpenTask, onReadTask, onAcknowledge, onReply, onMessagesChange }) {
+export function mountStaffAlerts({ onCounts, onClock, onOpenTask, onReadTask, onAcknowledge, onReply, onMessagesChange }) {
   const box = document.createElement('section');
   box.className = 'staff-alerts';
   box.setAttribute('role', 'log');
@@ -76,6 +76,7 @@ export function mountStaffAlerts({ onCounts, onOpenTask, onReadTask, onAcknowled
     if (!response?.ok) return;
     const data = await response.json();
     if (data.tasks) onCounts(data.tasks);
+    if (data.clock) onClock(data.clock);
     paint(data);
     const state = JSON.stringify([data.messages, data.lastConfirmation]);
     if (messagesState !== null && state !== messagesState) onMessagesChange();

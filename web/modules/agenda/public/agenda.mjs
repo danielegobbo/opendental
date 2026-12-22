@@ -10,6 +10,7 @@ import { mountAgendaCheckin } from './agenda-checkin.mjs';
 import { mountAgendaTasks } from './agenda-tasks.mjs';
 import { mountStaffAlerts } from './staff-alerts.mjs';
 import { mountStaffMessages } from './staff-messages.mjs';
+import { mountTimeclock, stateLabels } from './timeclock.mjs';
 import { mountOrthoChart } from './ortho-chart.mjs';
 import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
 import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
@@ -1486,6 +1487,12 @@ const staffMessages = mountStaffMessages({ container: document.querySelector('#s
   onChanged: () => staffAlerts?.refresh() });
 const messagesButton = document.querySelector('#staff-messages-open');
 messagesButton.addEventListener('click', () => staffMessages.open());
+const timeclockButton = document.querySelector('#timeclock-open');
+const showClockState = state => {
+  timeclockButton.textContent = state === 'home' ? t('Timbrature') : t('Timbrature: {0}', t(stateLabels[state]).toLowerCase());
+};
+const timeclock = mountTimeclock({ container: document.querySelector('#timeclock'), request, can: permission => allowed.has(permission), onState: showClockState });
+timeclockButton.addEventListener('click', () => timeclock.open());
 const contact = mountAgendaContact({
   container: document.querySelector('#agenda-contact'), request, can: permission => allowed.has(permission),
   onSent: () => loadAgenda(lastDate),
@@ -1831,8 +1838,9 @@ async function startAgenda(session) {
   createButton.hidden = !allowed.has('agenda:write') || !allowed.has('agenda:create');
   tasksButton.hidden = !allowed.has('tasks:read');
   messagesButton.hidden = !allowed.has('intercom:read');
-  if (allowed.has('tasks:read') || allowed.has('intercom:read')) staffAlerts = mountStaffAlerts({
-    onCounts: showTaskCounts, onOpenTask: id => tasks.openTask(id),
+  timeclockButton.hidden = !allowed.has('timeclock:use');
+  if (['tasks:read', 'intercom:read', 'timeclock:use'].some(permission => allowed.has(permission))) staffAlerts = mountStaffAlerts({
+    onCounts: showTaskCounts, onClock: showClockState, onOpenTask: id => tasks.openTask(id),
     onReadTask: id => request('/api/tasks/' + encodeURIComponent(id) + '/read', { method: 'POST', body: {} }).catch(() => {}).finally(() => staffAlerts.refresh()),
     onAcknowledge: id => staffMessages.acknowledge(id), onReply: allowed.has('intercom:write') ? message => staffMessages.open(message) : undefined,
     onMessagesChange: () => staffMessages.refresh(),

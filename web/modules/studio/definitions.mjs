@@ -109,6 +109,11 @@ export const definitionCategories = {
     label: 'Dettagli dei messaggi interni',
     seed: [['urgent', 'Urgente'], ['when-free', 'Quando sei libero'], ['five-minutes', 'Tra cinque minuti']],
   },
+  // Assenze del cartellino (Timbrature).
+  'leave-type': {
+    label: 'Tipi di assenza',
+    seed: [['holiday', 'Ferie'], ['permit', 'Permesso'], ['sick', 'Malattia'], ['bank-holiday', 'Festività']],
+  },
   'credit-type': {
     label: 'Tipi di credito',
     seed: [['regular', 'Regolare'], ['prepay', 'Pagamento anticipato'], ['hold', 'In sospeso']],
@@ -159,6 +164,7 @@ const usageQueries = {
   'patient-class': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE patient_class_id = $id LIMIT 1']],
   'task-priority': [['tasks', 'SELECT 1 FROM tasks WHERE priority_id = $id LIMIT 1']],
   'staff-recipient': [['staff_messages', "SELECT 1 FROM staff_messages WHERE to_kind = 'station' AND to_id = $id LIMIT 1"]],
+  'leave-type': [['timeclock_adjustments', 'SELECT 1 FROM timeclock_adjustments WHERE leave_type = $id LIMIT 1']],
   'credit-type': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE credit_type_id = $id LIMIT 1']],
   'studio-site': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE site_id = $id LIMIT 1']],
   'relationship-degree': [['patient_relationships', 'SELECT 1 FROM patient_relationships WHERE degree = $id LIMIT 1']],

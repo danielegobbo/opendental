@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  allPermissions, defaultGroups, limitedPermissions, permissionCatalog, reservedPermissions, withDefinitions,
+  allPermissions, defaultGroups, limitedPermissions, permissionCatalog, personalPermissions, reservedPermissions, withDefinitions,
 } from './permissions.mjs';
 import { AuthHttpError } from './session.mjs';
 
@@ -137,7 +137,7 @@ export function attachAccess(db, write, { sessions } = {}) {
   // Permessi sommati dei gruppi; per i permessi con limite vale il gruppo che concede più giorni.
   function grantsOf(groupIds, { api = false, groups = readGroups() } = {}) {
     const held = groupIds.map(id => groups.get(id)).filter(Boolean);
-    const permissions = [...new Set(held.flatMap(group => group.permissions))].filter(id => !api || !reservedPermissions.includes(id));
+    const permissions = [...new Set(held.flatMap(group => group.permissions))].filter(id => !api || !(reservedPermissions.includes(id) || personalPermissions.includes(id)));
     const limits = {};
     for (const permission of limitedPermissions) {
       const days = held.filter(group => group.permissions.includes(permission)).map(group => group.limits[permission] ?? Infinity);
