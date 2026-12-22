@@ -7,6 +7,7 @@ import { mountNoteTemplates } from './clinical-note-templates.mjs';
 import { mountLaboratory } from './clinical-laboratory.mjs';
 import { odontogramScene, permanentTeeth, primaryTeeth, renderSvg } from './odontogram-chart.mjs';
 import { mountToothTools } from './clinical-tooth-tools.mjs';
+import { mountClinicalSummary } from './clinical-summary.mjs';
 import { mountClinicalLog } from './clinical-log.mjs';
 import { fillDetailChoices, fullyEditable, mountQuickButtons, openProcedureEditor, procedureDetails, readSurfaces, revisionList,
   surfaceButtons } from './clinical-procedures.mjs';
@@ -109,7 +110,7 @@ function describeProcedure(entry) {
   };
 }
 
-export function mountClinical({ request, container, canWrite = true, canSaveImage = false, onBillingChange, onDocumentsChange }) {
+export function mountClinical({ request, container, canWrite = true, canSaveImage = false, links, onBillingChange, onDocumentsChange, onCommunication }) {
   container.classList.add('clinical-chart');
   container.setAttribute('aria-labelledby', 'clinical-title');
   container.innerHTML = translateMarkup(`
@@ -123,6 +124,7 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
     <p id="clinical-state" class="clinical-state" role="status">Seleziona un paziente per aprire la cartella.</p>
     <button id="clinical-retry" class="clinical-retry" type="button" hidden>Riprova</button>
     <div id="clinical-content" class="clinical-content" hidden>
+      <section id="clinical-summary" class="clinical-card clinical-summary" aria-labelledby="clinical-summary-title"></section>
       <section class="clinical-card clinical-teeth" aria-labelledby="clinical-teeth-title">
         <div class="clinical-card-head">
           <h3 id="clinical-teeth-title">Odontogramma FDI</h3>
@@ -327,6 +329,10 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
       const entry = chart?.procedures.find(item => item.id === id);
       if (entry && !saving) editProcedures([entry]);
     } });
+  const summary = mountClinicalSummary({ request, container: $('#clinical-summary'), canWrite, links, onCommunication() {
+    log.reload();
+    onCommunication?.();
+  } });
   const progressOpen = $('#clinical-progress-open');
   const progressDialog = $('#clinical-progress');
   const progressReport = progressDialog.querySelector('article');
@@ -504,6 +510,7 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
     async saveImage(body) {
       await request('/api/patients/' + encodeURIComponent(selectedPatient.id) + '/documents', { method: 'POST', body });
       onDocumentsChange?.();
+      summary.refresh();
     },
     onDate: showDate });
 
@@ -771,7 +778,11 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
   }
 
   async function select(patient, { force = false } = {}) {
-    if (!force && patient?.id === selectedPatient?.id) return;
+    if (!force && patient?.id === selectedPatient?.id) {
+      // Tornando in Cartella: visite pianificate, piani e immagini possono essere cambiati negli altri moduli.
+      if (chart) summary.refresh();
+      return;
+    }
     const token = ++generation;
     selectedPatient = patient;
     chart = null;
@@ -806,6 +817,7 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
     state.textContent = patient ? t('Caricamento cartella…') : t('Seleziona un paziente per aprire la cartella.');
     laboratory.select(patient);
     log.select(patient);
+    summary.select(patient);
     if (!patient) {
       records.select(null);
       return;
@@ -1010,5 +1022,5 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
     if (!procedureDate.reportValidity()) return;
     registerProcedures({ codes: entry.codes }, entry.codes.length);
   }
-  return { select };
+  return { select, refreshSummary: () => summary.refresh() };
 }

@@ -38,7 +38,7 @@ function patientReferences(db) {
   return references;
 }
 
-export function attachPatientMerge(db, { write, registry, clinical, households }) {
+export function attachPatientMerge(db, { write, registry, clinical, households, careNotes }) {
   const references = patientReferences(db);
   const count = new Map(references.map(({ table, column }) => [table + '.' + column,
     db.prepare(`SELECT count(*) AS total FROM ${quoted(table)} WHERE ${quoted(column)} = ?`)]));
@@ -193,6 +193,7 @@ export function attachPatientMerge(db, { write, registry, clinical, households }
           clinical.updateProfile(targetId, { ...merged, version: into.version }, actor);
         }
       }
+      careNotes?.mergeWithin(sourceId, targetId, actor);
       teethMove.run(targetId, sourceId, targetId);
       teethDrop.run(sourceId);
 

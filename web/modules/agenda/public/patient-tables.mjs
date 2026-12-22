@@ -218,7 +218,8 @@ export function mountPatientTables({ request, container, canWrite }) {
 
   // Campi aggiuntivi del paziente: definizioni con tipo, scelte, ordine, luoghi e visibilità.
   const fieldTypes = { text: 'Testo', list: 'Elenco', date: 'Data', bool: 'Sì o no', currency: 'Importo' };
-  const fieldPlaces = { patient: 'Scheda del paziente', appointment: 'Foglio dell’appuntamento', account: 'Contabilità', treatment: 'Piano di cura', ortho: 'Scheda ortodontica' };
+  const fieldPlaces = { patient: 'Scheda del paziente', appointment: 'Foglio dell’appuntamento', account: 'Contabilità', treatment: 'Piano di cura', ortho: 'Scheda ortodontica',
+    clinical: 'Cartella clinica' };
   const extra = section(container, 'patient-field-table', `
     <summary>Campi aggiuntivi del paziente</summary>
     <p class="muted">Dati propri dello studio compilati nella scheda del paziente. Un campo già compilato non si elimina: si nasconde.</p>
@@ -235,6 +236,7 @@ export function mountPatientTables({ request, container, canWrite }) {
         <label><input type="checkbox" name="location" value="account"> Contabilità</label>
         <label><input type="checkbox" name="location" value="treatment"> Piano di cura</label>
         <label><input type="checkbox" name="location" value="ortho"> Scheda ortodontica</label>
+        <label><input type="checkbox" name="location" value="clinical"> Cartella clinica</label>
       </fieldset>
       <label><input name="hidden" type="checkbox"> Nascosto</label>
       <div class="patient-actions"><button type="submit">Salva campo</button> <button type="button" data-new>Nuovo campo</button></div>

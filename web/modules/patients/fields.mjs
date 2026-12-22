@@ -3,9 +3,9 @@ import { PatientError } from './registry.mjs';
 
 // Campi aggiuntivi del paziente (PatFieldDefs e PatFields del desktop) e campi obbligatori con condizioni (RequiredFields).
 export const patientFieldTypes = ['text', 'list', 'date', 'bool', 'currency'];
-// Luoghi in cui compare un campo (FieldDefLink): scheda del paziente, foglio dell'appuntamento, Contabilità, Piano di cura
-// e Scheda ortodontica.
-export const patientFieldLocations = ['patient', 'appointment', 'account', 'treatment', 'ortho'];
+// Luoghi in cui compare un campo (FieldDefLink): scheda del paziente, foglio dell'appuntamento, Contabilità, Piano di cura,
+// Scheda ortodontica e Cartella clinica.
+export const patientFieldLocations = ['patient', 'appointment', 'account', 'treatment', 'ortho', 'clinical'];
 // Campi dell'anagrafica che si possono rendere obbligatori e condizioni ammesse.
 export const requirableFields = ['middleName', 'preferredName', 'title', 'birthDate', 'sex', 'phone', 'phoneHome', 'phoneWork', 'email',
   'address', 'city', 'postalCode', 'province', 'country', 'preferredLanguage', 'reference', 'referralSource', 'firstVisit',
