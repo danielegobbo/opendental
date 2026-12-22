@@ -144,6 +144,7 @@ const dynamicErrors = [
     (language, [days]) => translate(language, 'Il tuo gruppo può registrare e correggere movimenti fino a {0} giorni fa.', days)],
   [/^Voce (\d+): (dati non validi\.|scegli prestazione e priorità valide\.|scegli un dente con numerazione FDI valida\.|superfici non valide, usa le lettere M, O, D, B, L, V, P senza ripetizioni e indica il dente\.|inserisci una quantità e un prezzo unitario validi\.)$/,
     (language, [number, detail]) => translate(language, 'Voce {0}: ' + detail, number)],
+  [/^([^:]+): indica un valore valido\.$/, (language, [field]) => translate(language, '{0}: indica un valore valido.', translate(language, field))],
   [/^([^:]+): (inserisci un testo valido\.|campo obbligatorio\.)$/,
     (language, [field, detail]) => translate(language, '{0}: ' + detail, translate(language, field))],
   [/^([^:]+): (obbligatorio, )?massimo (\d+) caratteri\.$/,

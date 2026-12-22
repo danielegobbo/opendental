@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="./access.css">
   <link rel="stylesheet" href="./procedure-tables.css">
   <link rel="stylesheet" href="./communications.css">
+  <link rel="stylesheet" href="./timeclock.css">
   <script type="module" src="./agenda.mjs"></script>
 </head>
 <body>
@@ -30,6 +31,7 @@
       <div class="app-access topbar-tools">
         <button id="tasks-open" class="access-button" type="button" hidden>Attività</button>
         <button id="staff-messages-open" class="access-button" type="button" hidden>Messaggi interni</button>
+        <button id="timeclock-open" class="access-button" type="button" hidden>Timbrature</button>
       </div>
       <div data-language-picker></div>
       <div id="app-access"></div>
@@ -397,6 +399,7 @@
   <div id="agenda-tasks"></div>
   <div id="task-detail"></div>
   <div id="staff-messages"></div>
+  <div id="timeclock"></div>
   <div id="ortho-chart"></div>
   <div id="tables-availability-editor"></div>
   <dialog id="appointment-dialog" aria-labelledby="form-title">

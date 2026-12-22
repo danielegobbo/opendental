@@ -246,6 +246,7 @@ test('limits corrections of past days and keeps API tokens within the creator pe
   assert.equal(created.status, 201);
   const bearer = { Authorization: 'Bearer ' + created.data.created.token };
   assert.equal((await call('/api/patients', { headers: bearer })).status, 200);
+  assert.equal((await call('/api/timeclock', { headers: bearer })).status, 403, 'a token never punches');
   // Anche se il gruppo del token riceve un permesso di amministrazione, il token non lo usa.
   const reception = (await call('/api/tables/groups', { cookie: admin.cookie })).data.groups.find(item => item.id === 'reception');
   assert.equal((await call('/api/tables/groups/reception', { cookie: admin.cookie, method: 'PATCH',

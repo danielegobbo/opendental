@@ -122,6 +122,25 @@ I pulsanti **Attività** e **Messaggi interni** sono nella testata, in ogni modu
 
 API: `/api/tasks` (filtri `status`, `mine`, `created`, `fresh`, `assigneeId`, `priorityId`, `listId`, `patientId`, `from`, `to`, `q`), `/api/tasks/{id}` con `/notes`, `/files`, `/copy`, `/read`, `/api/tasks/options`, `/api/tasks/lists`, `/api/staff-messages`, `/api/staff-alerts`.
 
+## Timbrature
+
+**Timbrature (GE-B).** Il pulsante **Timbrature** nella testata mostra se la persona è in servizio, in pausa o a pranzo. Ognuno timbra e vede solo le proprie ore; il permesso dedicato consente di vedere e correggere quelle di tutti.
+
+- **Il mio cartellino:** **Entrata**, **Pausa**, **Uscita per pranzo** e **Uscita**, sempre con l’ora del server. Per ogni giorno del periodo mostra timbrature, pause, rettifiche, ore ordinarie, straordinario e totale della settimana. Sulle proprie timbrature si può scrivere una nota, per esempio per segnalare un errore, e si vede lo storico delle correzioni ricevute.
+- **In servizio nel giorno:** turni previsti e, per chi gestisce il personale, presenze timbrate sulla stessa riga, con il numero di persone per ora.
+- **Personale:** stato attuale, ricerca per nome, totali del periodo, uscite mancanti, stampa di tutti i cartellini ed esportazione CSV (serve anche `data:export`). Nel cartellino di una persona si aggiunge, corregge o elimina una timbratura, si aggiungono ferie, permessi, ore ordinarie o straordinario e si impostano codice paga e regola degli straordinari.
+- **Regole e periodi:** ore oltre le quali parte lo straordinario, al giorno e alla settimana, minuti di pausa retribuiti, primo giorno della settimana e periodi di paga, anche in serie. Senza periodi vale il mese.
+
+**Correzioni.** L’ora registrata non cambia mai: la correzione tocca solo l’ora mostrata, chiede un motivo e resta nello storico con autore, valori prima e dopo. Anche una timbratura eliminata resta nello storico. I totali si calcolano a ogni lettura: cambiando le regole cambiano anche i periodi passati.
+
+**Calcolo.** Le pause contano come ore lavorate fino ai minuti retribuiti al giorno; oltre, si tolgono. Con il campo vuoto non si toglie nulla. Il pranzo chiude la timbratura e quindi non conta. Una timbratura appartiene al giorno in cui inizia. Un’uscita dimenticata non aggiunge ore e viene segnalata.
+
+**Permessi.** `timeclock:use` timbra e legge il proprio cartellino (Reception, Clinico, Contabilità, Amministratore); `timeclock:manage` legge e corregge quelli di tutti, regole e periodi (Amministratore). I token API non possono averli. Il registro delle operazioni riporta timbrature e correzioni senza il testo delle note.
+
+Prima dell’uso reale lo studio deve verificare con il consulente del lavoro l’informativa ai dipendenti, la conservazione dei dati e le regole degli straordinari: i totali aiutano a preparare le paghe, non le sostituiscono.
+
+API: `GET /api/timeclock`, `POST /api/timeclock/punch`, `PATCH /api/timeclock/notes/{id}`, `GET /api/timeclock/day`; con `timeclock:manage`: `/staff`, `/staff.csv`, `/card`, `/events`, `/adjustments`, `/rules`, `/settings`, `/periods`.
+
 ## Cartella clinica
 
 Seleziona un paziente e apri **Cartella clinica**. Puoi salvare l’anamnesi e le allergie, aggiungere note, registrare lo stato di un dente e inserire una prestazione eseguita a scopo dimostrativo. L’odontogramma distingue dentizione permanente e decidua con numerazione FDI. La prestazione accetta le superfici `M`, `O`, `D`, `B`, `L`, `V` e `P`, senza ripetizioni e solo con un dente indicato. La scelta delle prestazioni legge le voci attive del catalogo di **Tabelle**.

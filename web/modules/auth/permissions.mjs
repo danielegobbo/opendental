@@ -27,6 +27,7 @@ export const permissionCatalog = [
   ['tasks', 'Attività', [['read', 'Consultare'], ['write', 'Creare e chiudere attività'],
     ['manage', 'Eliminare attività e gestire gli elenchi']]],
   ['intercom', 'Messaggi interni', [['read', 'Ricevere e confermare'], ['write', 'Inviare ai colleghi']]],
+  ['timeclock', 'Timbrature', [['use', 'Timbrare e vedere il proprio cartellino'], ['manage', 'Vedere e correggere i cartellini di tutti']]],
   ['exchange', 'Scambio dati', [['read', 'Consultare'], ['write', 'Importare e reinviare']]],
   ['data', 'Esportazioni', [['export', 'Esportare dati in file']]],
   ['programs', 'Programmi collegati', [['launch', 'Avviare i programmi collegati']]],
@@ -39,20 +40,22 @@ export const allPermissions = permissionCatalog.flatMap(module => module.permiss
 // Permessi con un limite in giorni: i movimenti più vecchi restano bloccati. Senza limite valgono per ogni data.
 export const limitedPermissions = ['account:past'];
 // Amministrazione: riservata alle persone, mai ai token dei sistemi esterni.
-export const reservedPermissions = ['tables:read', 'tables:write', 'tables:fees', 'tables:tokens', 'audit:read', 'users:manage'];
+export const reservedPermissions = ['tables:read', 'tables:write', 'tables:fees', 'tables:tokens', 'audit:read', 'users:manage', 'timeclock:manage'];
+// Legati alla persona: un gruppo che li contiene si può dare a un token, che però non li riceve.
+export const personalPermissions = ['timeclock:use'];
 
 const modulePermissions = (id, excluded = []) => allPermissions.filter(permission => permission.startsWith(id + ':') && !excluded.includes(permission));
 // Gruppi predefiniti: i ruoli delle versioni precedenti, con gli stessi effetti.
 export const defaultGroups = new Map([
   // programs:launch avvia i collegamenti a programmi terzi (imaging, telecamere intraorali) con i dati del paziente.
   ['reception', { name: 'Reception', permissions: [...modulePermissions('patients', ['patients:merge', 'patients:delete']), ...modulePermissions('agenda'),
-    ...modulePermissions('recalls'), ...modulePermissions('messages'), ...modulePermissions('tasks'), ...modulePermissions('intercom'), 'programs:launch'] }],
+    ...modulePermissions('recalls'), ...modulePermissions('messages'), ...modulePermissions('tasks'), ...modulePermissions('intercom'), 'timeclock:use', 'programs:launch'] }],
   ['clinico', { name: 'Clinico', permissions: ['patients:read', 'agenda:read', ...modulePermissions('clinical'), ...modulePermissions('treatment'),
-    ...modulePermissions('documents'), ...modulePermissions('workflow'), ...modulePermissions('tasks'), ...modulePermissions('intercom'), 'programs:launch'] }],
-  ['contabilita', { name: 'Contabilità', permissions: ['patients:read', ...modulePermissions('account'), ...modulePermissions('insurance'), ...modulePermissions('intercom'),
+    ...modulePermissions('documents'), ...modulePermissions('workflow'), ...modulePermissions('tasks'), ...modulePermissions('intercom'), 'timeclock:use', 'programs:launch'] }],
+  ['contabilita', { name: 'Contabilità', permissions: ['patients:read', ...modulePermissions('account'), ...modulePermissions('insurance'), ...modulePermissions('intercom'), 'timeclock:use',
     'reports:read', 'data:export'] }],
   // L'unione delle schede sposta dati clinici e contabili: permesso distinto, come in Open Dental.
-  ['amministratore', { name: 'Amministratore', permissions: ['audit:read', ...modulePermissions('tables'), ...modulePermissions('intercom'), 'patients:merge', 'patients:delete', 'users:manage', 'data:export'] }],
+  ['amministratore', { name: 'Amministratore', permissions: ['audit:read', ...modulePermissions('tables'), ...modulePermissions('intercom'), ...modulePermissions('timeclock'), 'patients:merge', 'patients:delete', 'users:manage', 'data:export'] }],
   ['esportazione', { name: 'Esportazione', permissions: ['patients:read', 'exchange:read', 'exchange:write', 'data:export'] }],
 ]);
 
@@ -133,6 +136,9 @@ const resourceRules = [
   [new RegExp('^/api/tasks(?:/options|/' + id + '(?:/(?:notes|copy|files(?:/' + id + ')?))?)?$'), 'tasks'],
   [/^\/api\/staff-messages(?:\/options)?$/, 'intercom'],
   [new RegExp('^/api/staff-messages/' + id + '$'), 'intercom', 'read'],
+  // Timbrature: con «use» solo le proprie; correzioni, cartellini degli altri, regole e periodi con «manage».
+  [new RegExp('^/api/timeclock(?:/(?:punch|day|notes/' + id + '))?$'), 'timeclock', 'use'],
+  [new RegExp('^/api/timeclock/(?:card|staff(?:[.]csv)?|settings|rules|(?:events|adjustments|periods)(?:/' + id + ')?)$'), 'timeclock', 'manage'],
   // Avvisi della persona collegata: la risposta contiene solo quello che i suoi permessi consentono.
   [/^\/api\/staff-alerts$/, 'definitions', 'read'],
   [/^\/api\/agenda\/production$/, 'reports'],
@@ -166,7 +172,7 @@ const firstId = new RegExp('/(' + id + ')(?:/|$)');
 // `{ permission: 'account:past', date }` chiede il permesso solo per una data passata ed entro i giorni concessi.
 const isDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const onDate = date => isDate(date) ? [{ permission: 'account:past', date }] : [];
-const exportPaths = /^\/api\/(?:reports[.]csv|audit[.]csv|tables\/procedures[.]csv|tables\/fee-schedules\/[^/]+[.]csv|exchange\/(?:agenda[.](?:csv|ics|hl7)|patients[.]csv)|patients\/[^/]+\/exchange[.](?:json|fhir[.]json|hl7))$/;
+const exportPaths = /^\/api\/(?:reports[.]csv|timeclock\/staff[.]csv|audit[.]csv|tables\/procedures[.]csv|tables\/fee-schedules\/[^/]+[.]csv|exchange\/(?:agenda[.](?:csv|ics|hl7)|patients[.]csv)|patients\/[^/]+\/exchange[.](?:json|fhir[.]json|hl7))$/;
 const functionRules = [
   ['DELETE', new RegExp('^/api/tasks/' + id + '$'), 'tasks:manage'],
   ['GET', exportPaths, 'data:export'],

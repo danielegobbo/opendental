@@ -38,6 +38,7 @@ export function createTaskRoutes({ store, mode, json, parseBody }) {
         ...(canTasks && { tasks: { ...store.tasks.counts(today), fresh: fresh.length },
           freshTasks: fresh.slice(0, 20).map(({ id, title, activity, dueDate, repeat, patientName, createdBy, assignee, status, doneBy, noteCount }) =>
             ({ id, title, activity, dueDate, repeat, patientName, createdBy, assignee, status, doneBy, noteCount })) }),
+        ...(permissions.includes('timeclock:use') && { clock: store.timeclock.status(me.sub).state }),
         ...(permissions.includes('intercom:read') && { messages: store.intercom.waiting(me.sub, (param('stations') ?? '').split(',').filter(Boolean).slice(0, 60)),
           lastConfirmation: store.intercom.lastConfirmation(me.sub) }),
       });
