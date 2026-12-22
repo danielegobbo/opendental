@@ -1,6 +1,7 @@
 import { can } from './access.mjs';
 import { bindDefinitions, definitionLabel } from './definitions.mjs';
 import { t, translateMarkup } from './i18n.mjs';
+import { button, element, fullName, selection, table } from './list-tools.mjs';
 import { addDays, today } from './studio-zone.mjs';
 
 const path = '/api/account/billing';
@@ -12,78 +13,6 @@ const agingKeys = ['days0to30', 'days31to60', 'days61to90', 'days90plus'];
 const agingHeadings = ['0–30 giorni', '31–60 giorni', '61–90 giorni', 'Oltre 90 giorni'];
 const ageOptions = '<option value="0">Qualsiasi saldo</option><option value="30">Oltre 30 giorni</option><option value="60">Oltre 60 giorni</option><option value="90">Oltre 90 giorni</option>';
 const checks = ['includeChanged', 'excludeInsurancePending', 'excludeBadAddress', 'excludeInactive', 'includeCredit', 'superFamilies'];
-
-function element(tag, text, className) {
-  const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
-  if (className) node.className = className;
-  return node;
-}
-function button(label, action, accessibleName) {
-  const node = element('button', label);
-  node.type = 'button';
-  if (accessibleName) node.setAttribute('aria-label', accessibleName);
-  node.addEventListener('click', action);
-  return node;
-}
-function table(headings, rows, caption) {
-  const node = element('table');
-  if (caption) node.append(element('caption', caption));
-  const head = node.createTHead().insertRow();
-  for (const heading of headings) {
-    const cell = element('th');
-    cell.scope = 'col';
-    cell.append(heading);
-    head.append(cell);
-  }
-  node.createTBody().append(...rows);
-  const wrap = element('div', undefined, 'table-wrap');
-  wrap.tabIndex = 0;
-  wrap.append(node);
-  return wrap;
-}
-const fullName = person => person.lastName + ' ' + person.firstName;
-
-// Selezione con casella generale: `keys` resta allineata alle righe mostrate.
-function selection(onChange) {
-  const keys = new Set();
-  let boxes = [];
-  let all;
-  const sync = () => {
-    all.checked = boxes.length > 0 && keys.size === boxes.length;
-    all.indeterminate = keys.size > 0 && keys.size < boxes.length;
-    onChange(keys.size);
-  };
-  return {
-    keys,
-    reset(checked = []) {
-      keys.clear();
-      for (const key of checked) keys.add(key);
-      boxes = [];
-      all = Object.assign(document.createElement('input'), { type: 'checkbox' });
-      all.setAttribute('aria-label', t('Seleziona tutti'));
-      all.addEventListener('change', () => {
-        for (const box of boxes) {
-          box.checked = all.checked;
-          if (all.checked) keys.add(box.value); else keys.delete(box.value);
-        }
-        sync();
-      });
-      return all;
-    },
-    box(key, name) {
-      const box = Object.assign(document.createElement('input'), { type: 'checkbox', value: key, checked: keys.has(key) });
-      box.setAttribute('aria-label', name);
-      box.addEventListener('change', () => {
-        if (box.checked) keys.add(key); else keys.delete(key);
-        sync();
-      });
-      boxes.push(box);
-      return box;
-    },
-    sync,
-  };
-}
 
 /** Estratti conto dei nuclei (Billing) e crediti per nominativo (Collections). */
 export function mountBilling(container, { request, formatAmount, parseAmount, dateLabel, printBilling, canWrite, onPatient }) {

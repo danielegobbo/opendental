@@ -141,8 +141,17 @@
 }
 
 .insurance-worklist { margin-top: 1rem; }
+.insurance-missing { color: #8a4b06; }
+.insurance-panel .billing-tools td small.insurance-missing, .insurance-panel .billing-tools .insurance-missing { color: #8a4b06; }
+.insurance-worklist td { vertical-align: top; }
+.insurance-worklist .link-button { min-height: 0; text-align: start; }
+.insurance-worklist td small { overflow-wrap: anywhere; }
+.insurance-worklist > button { justify-self: start; }
+.insurance-worklist .billing-tools input:not([type="checkbox"]) { width: 100%; }
+.insurance-worklist .billing-tools td input:not([type="checkbox"]) { width: 6.5rem; }
 .insurance-worklist-head { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; }
 .insurance-worklist input { width: 7rem; }
+.insurance-worklist input:is([type="date"], [type="search"]) { width: 9.5rem; }
 .insurance-worklist .link-button { background: none; border: 0; padding: 0; color: #1f5f46; text-decoration: underline; cursor: pointer; font: inherit; }
 .insurance-remittance { display: flex; gap: .75rem; align-items: end; flex-wrap: wrap; margin-top: .6rem; }
 .insurance-remittance label { display: grid; gap: .2rem; }

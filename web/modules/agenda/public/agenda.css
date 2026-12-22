@@ -396,6 +396,7 @@ dialog .feedback { margin-top: .8rem; }
 .route-sheet__section ul { margin: 0; padding-inline-start: 1.1rem; }
 .print-label { font-size: 11pt; line-height: 1.25; }
 .print-label p { margin: 0; }
+.print-label + .print-label { break-before: page; }
 .agenda-print-chairs label, .agenda-print-option { display: flex; flex-direction: row; align-items: center; gap: .4rem; margin-bottom: .3rem; }
 .agenda-print-chairs input, .agenda-print-option input { width: auto; margin: 0; }
 .agenda-print-times { display: flex; gap: 1rem; margin-bottom: .6rem; }

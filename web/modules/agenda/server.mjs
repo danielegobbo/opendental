@@ -15,6 +15,9 @@ import { createTimeclockRoutes } from '../timeclock/routes.mjs';
 import { TimeclockError } from '../timeclock/store.mjs';
 import { BillingError } from '../billing/store.mjs';
 import { createBillingRoutes } from '../billing/routes.mjs';
+import { DepositError } from '../deposits/store.mjs';
+import { createDepositRoutes } from '../deposits/routes.mjs';
+import { createInsuranceRoutes } from '../insurance/routes.mjs';
 import { PlannedVisitError, plannedFields } from './planned-visits.mjs';
 import { PatientNoteError } from './patient-notes.mjs';
 import { OrthoChartError } from '../clinical/ortho-chart.mjs';
@@ -159,6 +162,10 @@ const staticFiles = new Map([
   ['/procedure-tables.css', ['procedure-tables.css', 'text/css; charset=utf-8']],
   ['/account.mjs', ['account.mjs', 'text/javascript; charset=utf-8']],
   ['/account-billing.mjs', ['account-billing.mjs', 'text/javascript; charset=utf-8']],
+  ['/account-deposits.mjs', ['account-deposits.mjs', 'text/javascript; charset=utf-8']],
+  ['/insurance-worklist.mjs', ['insurance-worklist.mjs', 'text/javascript; charset=utf-8']],
+  ['/insurance-payments.mjs', ['insurance-payments.mjs', 'text/javascript; charset=utf-8']],
+  ['/list-tools.mjs', ['list-tools.mjs', 'text/javascript; charset=utf-8']],
   ['/account-billing.css', ['account-billing.css', 'text/css; charset=utf-8']],
   ['/account-operations.mjs', ['account-operations.mjs', 'text/javascript; charset=utf-8']],
   ['/account-entry-tools.mjs', ['account-entry-tools.mjs', 'text/javascript; charset=utf-8']],
@@ -815,6 +822,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   const accessRoutes = createAccessRoutes({ store, auth, mode, json, parseBody });
   const taskRoutes = createTaskRoutes({ store, mode, json, parseBody });
   const billingRoutes = createBillingRoutes({ store, json, parseBody, communications, translate });
+  const depositRoutes = createDepositRoutes({ store, json, parseBody, communications, gateways });
+  const insuranceRoutes = createInsuranceRoutes({ store, json, parseBody });
   const timeclockRoutes = createTimeclockRoutes({ store, mode, json, parseBody });
   // Dati dell'archivio che servono a decidere un permesso (regole in auth/permissions.mjs).
   const facts = {
@@ -2761,6 +2770,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           status: url.searchParams.get('status') ?? 'open',
           followup: url.searchParams.get('followup') ?? 'any',
           minAgeDays: url.searchParams.get('minAgeDays') ?? '0',
+          ...Object.fromEntries(['carrier', 'name', 'number', 'sentFrom', 'sentTo'].map(key => [key, url.searchParams.get(key) ?? ''])), checks: true,
         })) });
         return;
       }
@@ -2771,7 +2781,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         try {
           const patientIds = [...new Set((Array.isArray(body?.payments) ? body.payments : [])
             .map(payment => payment?.patientId).filter(id => typeof id === 'string' && recordId.test(id)))];
-          json(response, 201, recorded(() => patientIds.flatMap(id => store.insurance.listClaims(id)), () => store.insurance.remit(body)));
+          json(response, 201, recorded(() => patientIds.flatMap(id => store.insurance.listClaims(id)), () => store.insurance.remit(body, user?.name)));
         } catch (error) {
           if (error instanceof ClaimError) throw new HttpError(error.status, error.message);
           throw error;
@@ -2816,7 +2826,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const body = await parseBody(request);
           try {
             recorded(() => store.insurance.listClaims(patientId), () => claimId
-              ? (body?.action === 'resubmit' ? store.insurance.resubmitClaim(patientId, claimId, body) : store.insurance.changeClaimStatus(patientId, claimId, body))
+              ? (body?.action === 'resubmit' ? store.insurance.resubmitClaim(patientId, claimId, body, user?.name) : store.insurance.changeClaimStatus(patientId, claimId, body, user?.name))
               : store.insurance.createClaim(patientId, body));
           } catch (error) {
             if (error instanceof ClaimError) throw new HttpError(error.status, error.message);
@@ -2824,7 +2834,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           }
         }
         json(response, method === 'POST' ? 201 : 200, {
-          claims: store.insurance.listClaims(patientId),
+          claims: store.insurance.listClaims(patientId, { details: true }),
           ...(permissions.includes('account:read') && { charges: store.insurance.claimable(patientId) }),
         });
         return;
@@ -2968,7 +2978,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const type = url.searchParams.get('type') ?? 'daily';
         if (type !== 'daily') {
           // Le pratiche in sospeso mostrano pazienti e compagnie: servono anche le letture di anagrafica e assicurazioni.
-          if (type === 'outstanding-claims' && !['patients:read', 'insurance:read'].every(name => permissions.includes(name))) {
+          if (['outstanding-claims', 'unclaimed-procedures'].includes(type) && !['patients:read', 'insurance:read'].every(name => permissions.includes(name))) {
             throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
           }
           const report = applyInput(() => store.reports.run(type, type === 'aging'
@@ -4096,6 +4106,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
 
       if (await taskRoutes({ request, response, url, user, permissions, today: studioToday(timeZone) })) return;
       if (await billingRoutes({ request, response, url, user, permissions, today: studioToday(timeZone) })) return;
+      if (await depositRoutes({ request, response, url, user, translate: label => translate(language, label) })) return;
+      if (await insuranceRoutes({ request, response, url, user, permissions, translateError: message => translateError(language, message) })) return;
       if (await timeclockRoutes({ request, response, url, user, permissions, today: studioToday(timeZone), timeZone, translate: label => translate(language, label) })) return;
 
       // Produzione del giorno: programmata, eseguita e obiettivo per operatore (permesso Report).
@@ -4378,7 +4390,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof FinancialNoteError || error instanceof AccountToolError || error instanceof OrthoCaseError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
-        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof BillingError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
+        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof BillingError || error instanceof DepositError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);

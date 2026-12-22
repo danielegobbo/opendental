@@ -92,6 +92,7 @@ export function mountReports({ request, container, outstandingClaims = false, on
             <option value="payments">Incassi per metodo</option>
             <option value="providers">Produzione e incassi per operatore</option>
             <option value="outstanding-claims">Pratiche assicurative in sospeso</option>
+            <option value="unclaimed-procedures">Prestazioni senza pratica assicurativa</option>
             <option value="custom">Report personalizzato</option>
           </select>
         </label>
@@ -223,6 +224,7 @@ export function mountReports({ request, container, outstandingClaims = false, on
     payments: 'Incassi del periodo per metodo di pagamento; i rimborsi riducono il netto, rettifiche e movimenti stornati sono esclusi.',
     providers: 'Produzione: addebiti del periodo attribuiti all’operatore della visita o della prestazione. Incassato: pagamenti del periodo imputati a quegli addebiti; la parte non imputata è indicata a parte.',
     'outstanding-claims': 'Pratiche non ancora pagate né chiuse, per anzianità dall’invio (le bozze dalla creazione) alla data di oggi. Le fasce sommano l’importo atteso dalla compagnia. Apri la pratica dalla riga per registrare esito o sollecito.',
+    'unclaimed-procedures': 'Addebiti del periodo di pazienti con una copertura primaria valida in quella data e nessuna pratica. Apri il paziente dalla riga per creare la pratica in Assicurazioni.',
     custom: 'I totali includono solo i giorni selezionati, anche quando il report raggruppa per settimana o mese.',
   };
   const reportQuery = (params, type, format) => {
@@ -328,8 +330,12 @@ export function mountReports({ request, container, outstandingClaims = false, on
         : 'Quantità delle prestazioni collegate a visite concluse. Addebiti e incassi sono consultabili nei report complessivi.';
     }
     note = t(note);
-    const claimsReport = report.type === 'outstanding-claims';
-    if (claimsReport) {
+    const claimsReport = ['outstanding-claims', 'unclaimed-procedures'].includes(report.type);
+    if (report.type === 'unclaimed-procedures') {
+      note += ' ' + t('Prestazioni: {0}', report.rows.length);
+      if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe, anche nel CSV; il totale comprende tutte le prestazioni.', report.rows.length);
+    }
+    if (report.type === 'outstanding-claims') {
       note += ' ' + t('Pratiche: {0}', report.claims ?? report.rows.length) + ' · ' + report.columns.filter(column => column.key.startsWith('days'))
         .map(column => t(column.label) + ': ' + integer.format(report.counts[column.key])).join(' · ');
       if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe, anche nel CSV; i totali comprendono tutte le pratiche.', report.rows.length);
@@ -349,10 +355,10 @@ export function mountReports({ request, container, outstandingClaims = false, on
         return cell;
       }));
       if (claimsReport && onClaim) {
-        const open = element('button', t('Apri pratica'));
+        const open = element('button', t(report.type === 'outstanding-claims' ? 'Apri pratica' : 'Apri paziente'));
         open.type = 'button';
-        open.setAttribute('aria-label', t('Apri la pratica di {0}', entry.patient));
-        open.addEventListener('click', () => onClaim(entry.patientId, entry.id));
+        open.setAttribute('aria-label', t(report.type === 'outstanding-claims' ? 'Apri la pratica di {0}' : 'Apri le assicurazioni di {0}', entry.patient));
+        open.addEventListener('click', () => onClaim(entry.patientId, report.type === 'outstanding-claims' ? entry.id : null));
         row.insertCell().append(open);
       }
       return row;
@@ -563,7 +569,7 @@ export function mountReports({ request, container, outstandingClaims = false, on
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
-  if (!outstandingClaims) $('#reports-type option[value="outstanding-claims"]').remove();
+  if (!outstandingClaims) for (const name of ['outstanding-claims', 'unclaimed-procedures']) $('#reports-type option[value="' + name + '"]').remove();
   for (const id of ['status', 'insurer', 'provider']) $('#reports-claims-' + id).addEventListener('change', () => load(currentRange));
   return { select: () => load(currentRange) };
 }

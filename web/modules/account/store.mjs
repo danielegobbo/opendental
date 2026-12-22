@@ -849,10 +849,10 @@ export function attachAccountStore(db) {
     findActiveProcedure: (code, context) => typeof code !== 'string' ? undefined
       : context ? feeSchedules.resolve(code, context) : findProcedure.get(code),
     // Called within the insurance claim write transaction.
-    recordInsurancePayment(patientId, { amountCents, date, label }) {
+    recordInsurancePayment(patientId, { amountCents, date, label, method = null }) {
       requireDate(date);
       if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new TypeError('Inserisci un importo positivo in centesimi interi.');
-      return record(patientId, { kind: 'payment', amountCents, date, label });
+      return extras(record(patientId, { kind: 'payment', amountCents, date, label }), { method, issueReceipt: false });
     },
     // Called within the appointment workflow's write transaction.
     recordCompletedCharge(patientId, { code, label, date, quantity, unitCents }) {

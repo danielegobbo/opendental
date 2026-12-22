@@ -215,6 +215,30 @@ In tutti e tre i casi la riga resta nella scheda del paziente, nello storico e n
 
 Dal piano accettato, **Prenota appuntamento** apre il modulo dell’Agenda con il paziente e il piano già selezionati. La prenotazione e il collegamento al piano vengono salvati insieme. Il comando richiede i permessi di prenotazione e di gestione delle prestazioni. Un piano con una visita ancora aperta torna prenotabile dopo la disdetta, oppure dopo il completamento se restano voci da eseguire.
 
+### Distinte di versamento, pagamenti delle compagnie e pratiche (GE-D)
+
+**Distinte di versamento**, in alto nel modulo Contabilità, elenca le distinte del periodo e i versamenti già registrati nella chiusura giornaliera, che restano in sola lettura.
+
+- **Nuova distinta**: si scelgono i singoli incassi, anche di più giorni, con filtri per data, metodo, provenienza e nome. Un incasso sta in una sola distinta. I rimborsi si sottraggono; i movimenti stornati non compaiono.
+- Le pratiche collegate a un pagamento della compagnia si versano con quel pagamento, per l’importo intero. Un incasso di un giorno con un versamento già registrato in chiusura porta un avviso.
+- La distinta ha numero progressivo, data, conto bancario, numero del lotto e nota. Si modifica e si elimina: gli incassi tolti tornano da versare. Uno storno successivo si vede, ma non cambia l’importo versato.
+- Stampa, PDF ed e-mail. L’e-mail parte subito dal gateway configurato, con la distinta nel testo e senza allegato.
+
+**Assicurazioni › Pagamenti delle compagnie** registra un pagamento con importo, date, tipo, riferimento, banca, gruppo e nota, e gli collega le pratiche fino a quadrare.
+
+- Una pratica inviata si paga con l’importo indicato e diventa un incasso del paziente con il metodo del pagamento. Una pratica già pagata dalla scheda si collega soltanto. Tutto in un’operazione, oppure niente.
+- **Scollega** lascia la pratica pagata; **Scollega e riapri** storna l’incasso e la riporta a «Inviata».
+- Fino a 10 documenti della liquidazione da 10 MiB, solo da scaricare. I gruppi sono in **Tabelle › Definizioni**.
+
+**Assicurazioni › Pratiche di tutti i pazienti** filtra anche per compagnia, nome, numero e data di invio. Sulle pratiche scelte: cambio di stato, stampa dei moduli ed etichette delle compagnie (indirizzo in **Tabelle › Compagnie**). **Stampa elenco** usa la selezione oppure tutto l’elenco.
+
+- **Dati da completare**: data di nascita, indirizzo, polizza, compagnia e suo recapito, codice e operatore delle prestazioni, verifica della copertura, visite da concludere. L’invio in blocco ferma le pratiche incomplete, salvo «Anche con dati da completare».
+- **Annulla l’invio** riporta la pratica in bozza e chiude il sollecito aperto. Ogni passaggio resta in **Storico della pratica**.
+
+Il report **Prestazioni senza pratica assicurativa** elenca gli addebiti di pazienti con una copertura primaria valida e nessuna pratica.
+
+Permessi: `account:deposit` per le distinte, `messages:send` per inviarle; `insurance:collect` e `account:write` per i pagamenti, `account:void-payment` per riaprire una pratica. API: `/api/account/deposits` (`/candidates`, `/{id}`, `/{id}.pdf`, `/{id}/email`), `/api/insurance/payments` (`/candidates`, `/{id}`, `/{id}/attach`, `/{id}/detach`, `/{id}/files`), `/api/insurance/claims/status`, `/print` e `/labels`.
+
 ## Documenti e immagini
 
 Seleziona un paziente e apri **Documenti e immagini**. Carica file dimostrativi fino a 20 MiB (PDF, PNG, JPEG, WebP, TIFF, DICOM, Word ed Excel) in una cartella (radiografie, foto, consensi, referti, amministrativi, altro) con tipo, data, ora, operatore, denti e descrizione. Dei TIFF si vede la prima pagina; Word, Excel e i TIFF di varianti rare si possono solo scaricare. I file Word ed Excel con macro sono rifiutati (nei vecchi `.doc` e `.xls` le macro non si riconoscono). I file si scelgono dal computer, si trascinano nel modulo o si incollano dagli Appunti. L’elenco si filtra per cartella, formato, tipo e data, comprende i montaggi ed è diviso per cartella, con miniature. Le cartelle chiuse e le scelte **Raggruppa per cartella** e **Miniature** restano quelle di ciascun utente; un file lasciato su una cartella dell’elenco parte con quella. I documenti si archiviano e si ripristinano; gli archiviati restano esclusi dall’elenco finché non scegli **Mostra archiviati**. Il visualizzatore di immagini offre zoom con cursore e rotella, spostamento con il mouse o le frecce, rotazione di 90° e 180° o in gradi, ribaltamento, ritaglio, luminosità, contrasto e negativo. **Salva regolazioni** conserva la vista accanto al file, che resta invariato: la stessa vista compare in confronto, montaggi e Cartella clinica. **Torna all’originale** la azzera. **Tabelle › Regolazioni predefinite delle radiografie** fissa luminosità, contrasto e negativo dei nuovi file PNG e JPEG nella cartella Radiografie. Selezionando due immagini con **Confronta** si apre il confronto affiancato in ordine di data, ciascuna con la propria vista salvata; gli strumenti agiscono su entrambe e non si salvano. **Lettere da modello** compila con i dati del paziente una lettera di invio a specialista, un certificato di presenza o le istruzioni post-intervento; dopo l’anteprima la lettera si salva come PDF negli allegati.
