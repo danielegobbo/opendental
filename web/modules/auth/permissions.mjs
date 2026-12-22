@@ -120,7 +120,7 @@ const resourceRules = [
   [new RegExp('^/api/documents/captures(?:/scan|/' + id + ')?$'), 'documents'],
   [new RegExp('^/api/recalls(?:/communications|/campaign)?$|' + patient + '/(?:recalls(?:/' + id + ')?|communications)$'), 'recalls'],
   [/^\/api\/insurance\/(?:claims|remittance|carriers|plans|tariffs)$/, 'insurance'],
-  [new RegExp(patient + '/insurance(?:/estimate|/coordinated-estimate|/claims(?:/' + id + ')?|/' + id + ')?$'), 'insurance'],
+  [new RegExp(patient + '/insurance(?:/estimate|/coordinated-estimate|/claims(?:/' + id + ')?|/preauths(?:/' + id + ')?|/' + id + ')?$'), 'insurance'],
   [/^\/api\/reports(?:\.csv)?$/, 'reports'],
   [new RegExp('^/api/tasks(?:/' + id + ')?$'), 'tasks'],
   [/^\/api\/agenda\/production$/, 'reports'],

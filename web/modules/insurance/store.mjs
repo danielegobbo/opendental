@@ -2,6 +2,7 @@ import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
 import { coordinate, coverageShare } from './benefits.mjs';
 import { attachInsurancePlans } from './plans.mjs';
+import { attachPreauthorizations } from './preauths.mjs';
 
 const claimStatuses = ['draft', 'sent', 'paid', 'denied', 'cancelled'];
 const claimTransitions = new Map([
@@ -892,7 +893,9 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
     });
   }
 
-  return { plans, worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, planLineEstimates, appointmentWarnings, claimable, listClaims, createClaim,
+  const preauths = attachPreauthorizations(db, write, { estimateLines: planLineEstimates, ClaimError });
+
+  return { plans, preauths, worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, planLineEstimates, appointmentWarnings, claimable, listClaims, createClaim,
     changeClaimStatus, claimStatuses, activeCoverages: (patientId, date) => active.all(patientId, date, date),
     recordVerification, verificationHistory: coverageId => readVerifications.all(coverageId) };
 }

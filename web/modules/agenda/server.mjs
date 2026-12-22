@@ -217,6 +217,7 @@ const documentExtensions = new Map([
 const recallPath = new RegExp('^/api/patients/(' + uuid + ')/(?:recalls(?:/(' + uuid + '))?|(communications))$');
 const insurancePath = new RegExp('^/api/patients/(' + uuid + ')/insurance(?:/(estimate|coordinated-estimate|' + uuid + '))?$');
 const insuranceClaimsPath = new RegExp('^/api/patients/(' + uuid + ')/insurance/claims(?:/(' + uuid + '))?$');
+const preauthsPath = new RegExp('^/api/patients/(' + uuid + ')/insurance/preauths(?:/(' + uuid + '))?$');
 const exchangePath = new RegExp('^/api/patients/(' + uuid + ')/exchange[.]json$');
 const fhirPath = new RegExp('^/api/patients/(' + uuid + ')/exchange[.](fhir[.]json|hl7)$');
 const patientImportPath = /^\/api\/exchange\/patients\/(preview|import)$/;
@@ -2107,6 +2108,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             if (permissions.includes('agenda:write') && permissions.includes('workflow:write')) {
               result.bookablePlanIds = store.workflow.bookablePlanIds(id, result.plans);
             }
+            if (permissions.includes('insurance:read')) result.preauths = store.insurance.preauths.list(id);
             if (permissions.includes('clinical:read')) {
               // Piano attivo: anche le prestazioni da eseguire della Cartella non collegate a un piano.
               result.chartPlanned = store.clinical.get(id).procedures
@@ -2446,6 +2448,35 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
         return;
       }
+      // Preautorizzazioni delle voci di un piano di cura (PreAuth del desktop).
+      const preauthsMatch = preauthsPath.exec(url.pathname);
+      if (preauthsMatch) {
+        const [, patientId, preauthId] = preauthsMatch;
+        if (preauthId ? method !== 'PATCH' : method !== 'GET' && method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
+        if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
+        if (method !== 'GET') {
+          const body = await parseBody(request);
+          const preauths = store.insurance.preauths;
+          let outcome;
+          try {
+            outcome = recorded(() => preauths.list(patientId), () => {
+              if (preauthId) return preauths.change(patientId, preauthId, body);
+              if (!permissions.includes('treatment:read')) throw new HttpError(403, 'Permesso insufficiente.');
+              const plan = store.treatment.list(patientId).find(item => item.id === body?.planId);
+              return preauths.create(patientId, { plan, positions: body?.positions, coverageId: body?.coverageId,
+                date: body?.date }, user?.name ?? 'Demo locale');
+            });
+          } catch (error) {
+            if (error instanceof ClaimError) throw new HttpError(error.status, error.message);
+            throw error;
+          }
+          if (outcome === 'missing') throw new HttpError(404, 'Preautorizzazione non trovata.');
+          if (outcome === 'stale') throw new HttpError(409, 'La preautorizzazione è cambiata. Aggiorna e riprova.');
+        }
+        json(response, method === 'POST' ? 201 : 200, { preauths: store.insurance.preauths.list(patientId) });
+        return;
+      }
+
       const claimsMatch = insuranceClaimsPath.exec(url.pathname);
       if (claimsMatch) {
         const [, patientId, claimId] = claimsMatch;
