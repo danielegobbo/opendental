@@ -5,6 +5,8 @@ import { mountClinicalRecords } from './clinical-records.mjs';
 import { bindDefinitions, definitionColor, definitionLabel } from './definitions.mjs';
 import { mountNoteTemplates } from './clinical-note-templates.mjs';
 import { mountLaboratory } from './clinical-laboratory.mjs';
+import { fillDetailChoices, fullyEditable, mountQuickButtons, openProcedureEditor, procedureDetails, readSurfaces, revisionList,
+  surfaceButtons } from './clinical-procedures.mjs';
 
 const dentitions = {
   permanent: [['18', '17', '16', '15', '14', '13', '12', '11'], ['21', '22', '23', '24', '25', '26', '27', '28'],
@@ -100,6 +102,7 @@ function describeProcedure(entry) {
     metadata: dayFormat.format(new Date(entry.date + 'T00:00:00Z')) + (entry.tooth ? t(' · Dente ') + entry.tooth : '')
       + (entry.surfaces ? ' ' + entry.surfaces : '')
       + (status !== 'done' ? ' · ' + t(procedureStatusLabels[status] ?? status) : '')
+      + procedureDetails(entry).map(text => ' · ' + text).join('')
       + (entry.planTitle ? ' · ' + t('Piano: {0}', entry.planTitle) : '')
       + (entry.statusHistory?.length ? ' · ' + entry.statusHistory.map(event => t('{0} → {1} il {2} ({3})', t(procedureStatusLabels[event.fromStatus]),
         t(procedureStatusLabels[event.toStatus]), dayFormat.format(new Date(event.date + 'T00:00:00Z')), event.actor)).join(' · ') : '')
@@ -131,6 +134,10 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
             <button type="button" aria-pressed="true" data-dentition="permanent">Permanente</button>
             <button type="button" aria-pressed="false" data-dentition="primary">Decidua</button>
           </div>
+          <div class="clinical-dentitions" role="group" aria-label="Selezione dei denti">
+            <button id="clinical-multi-select" type="button" aria-pressed="false">Selezione multipla</button>
+            <button id="clinical-clear-selection" type="button" disabled>Azzera selezione</button>
+          </div>
         </div>
         <div class="clinical-odontogram-scroll" role="region" aria-label="Arcate dentali" tabindex="0">
           <div class="clinical-odontogram">
@@ -152,6 +159,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
             <select id="clinical-tooth-status" disabled></select>
             <button class="primary" type="submit" disabled>Registra stato</button>
             <button id="clinical-tooth-plan" type="button" disabled>Pianifica prestazione sul dente</button>
+            <button id="clinical-edentulous" type="button" disabled>Segna edentulia</button>
           </div>
           <p class="feedback" role="status" hidden></p>
         </form>
@@ -178,6 +186,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
       </section>
       <section class="clinical-card" aria-labelledby="clinical-procedures-title">
         <h3 id="clinical-procedures-title">Prestazioni eseguite</h3>
+        <div id="clinical-quick" class="clinical-quick" role="group" aria-label="Prestazioni rapide" hidden></div>
         <form id="clinical-procedure-form" class="clinical-fields">
           <label for="clinical-procedure">Prestazione</label>
           <select id="clinical-procedure" required></select>
@@ -207,6 +216,11 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
               <select id="clinical-procedure-provider"><option value="">Nessun operatore</option></select>
             </label>
           </div>
+          <div class="clinical-form-split clinical-form-thirds">
+            <label for="clinical-procedure-diagnosis">Diagnosi<select id="clinical-procedure-diagnosis"></select></label>
+            <label for="clinical-procedure-prognosis">Prognosi<select id="clinical-procedure-prognosis"></select></label>
+            <label for="clinical-procedure-priority">Priorità<select id="clinical-procedure-priority"></select></label>
+          </div>
           <label for="clinical-procedure-note">Nota della prestazione</label>
           <textarea id="clinical-procedure-note" rows="2" maxlength="1000"></textarea>
           <button class="primary" type="submit">Registra prestazione</button>
@@ -228,6 +242,13 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
             <option value="voided">Annullate</option>
           </select>
         </label>
+        <div id="clinical-procedure-batch" class="clinical-batch" role="group" aria-label="Azioni sulle prestazioni selezionate" hidden>
+          <span class="clinical-meta" aria-live="polite"></span>
+          <button type="button" data-batch="edit">Modifica selezionate</button>
+          <button type="button" data-batch="existing">Segna esistenti</button>
+          <button type="button" data-batch="existing-other">Segna eseguite altrove</button>
+          <button type="button" data-batch="clear">Deseleziona</button>
+        </div>
         <ul id="clinical-procedure-log" class="clinical-history" aria-label="Registro delle prestazioni"></ul>
         <p class="clinical-empty">Nessuna prestazione registrata.</p>
       </section>
@@ -289,6 +310,17 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
   const procedureTooth = $('#clinical-procedure-tooth');
   const procedureNote = $('#clinical-procedure-note');
   const procedureSurfaces = $('#clinical-procedure-surfaces');
+  const surfacePicker = surfaceButtons(procedureSurfaces);
+  procedureSurfaces.closest('.clinical-form-split').after(surfacePicker.group);
+  const procedureDetailInputs = { diagnosis: $('#clinical-procedure-diagnosis'), prognosis: $('#clinical-procedure-prognosis'),
+    priority: $('#clinical-procedure-priority') };
+  fillDetailChoices(procedureDetailInputs);
+  const quickButtons = $('#clinical-quick');
+  mountQuickButtons(quickButtons, registerQuick);
+  const multiSelect = $('#clinical-multi-select');
+  const clearSelection = $('#clinical-clear-selection');
+  const edentulous = $('#clinical-edentulous');
+  const batchBar = $('#clinical-procedure-batch');
   const records = mountClinicalRecords({ request, container: $('#clinical-records'), onProblemsChange: refreshOdontogram });
   const laboratory = mountLaboratory({ request, container: $('#clinical-laboratory'), canWrite });
   const progressOpen = $('#clinical-progress-open');
@@ -309,6 +341,12 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
   let dentition = 'permanent';
   let tooth = null;
   let toothButtons = [];
+  // Denti scelti insieme: «tooth» resta l'ultimo toccato, per stato e storia.
+  let selection = new Set();
+  let multiple = false;
+  let picked = new Set();
+  let chartProviders = [];
+  let editor = null;
 
   toothStatus.replaceChildren(...Object.entries(toothLabels).map(([value, name]) => new Option(name, value)));
   procedureTooth.append(new Option(t('Nessun dente'), ''));
@@ -317,6 +355,45 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     group.label = label;
     group.append(...numbers.flat().sort().map(number => new Option(number, number)));
     procedureTooth.append(group);
+  }
+
+  // Con più denti scelti il modulo propone di registrare la prestazione su tutti.
+  function syncProcedureTooth() {
+    const option = [...procedureTooth.options].find(item => item.value === 'selection');
+    if (selection.size < 2) {
+      option?.remove();
+      return;
+    }
+    const text = t('Denti selezionati: {0}', [...selection].sort().join(', '));
+    if (option) option.textContent = text;
+    else {
+      procedureTooth.prepend(new Option(text, 'selection'));
+      procedureTooth.value = 'selection';
+    }
+  }
+
+  function selectTooth(number, extend) {
+    if (extend) {
+      if (selection.has(number)) selection.delete(number);
+      else selection.add(number);
+      tooth = selection.has(number) ? number : [...selection].at(-1) ?? null;
+    } else {
+      selection = new Set([number]);
+      tooth = number;
+    }
+    afterSelection();
+  }
+
+  function resetSelection() {
+    selection = new Set();
+    tooth = null;
+  }
+
+  function afterSelection() {
+    setFeedback(toothForm.querySelector('.feedback'));
+    syncProcedureTooth();
+    updateTeeth();
+    loadToothHistory();
   }
 
   function profileDirty() {
@@ -330,6 +407,11 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     $('#clinical-tooth-plan').disabled = !canWrite || !chart || saving || !tooth;
     procedureForm.querySelector('button[type="submit"]').disabled ||= code.options.length === 0;
     toothStatus.disabled = !tooth;
+    clearSelection.disabled = selection.size === 0;
+    edentulous.hidden = !canWrite;
+    edentulous.disabled = !chart || saving;
+    for (const button of quickButtons.querySelectorAll('button')) button.disabled = !canWrite || !chart || saving;
+    for (const button of batchBar.querySelectorAll('button')) button.disabled = saving;
     reload.disabled = saving;
     progressOpen.disabled = !chart || content.hidden || saving;
     templatesButton.disabled = !canWrite || !chart || content.hidden || saving;
@@ -385,9 +467,10 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
       if (marks.problems) details.push(t('problemi aperti: {0}', marks.problems.join(', ')));
       button.setAttribute('aria-label', details.join(', '));
       button.title = details.join(' · ');
-      button.setAttribute('aria-pressed', String(number === tooth));
+      button.setAttribute('aria-pressed', String(selection.has(number)));
     }
-    selectedLabel.textContent = tooth ? t('Dente selezionato · ') + tooth : t('Seleziona un dente.');
+    selectedLabel.textContent = selection.size > 1 ? t('Denti selezionati: {0}', [...selection].sort().join(', '))
+      : tooth ? t('Dente selezionato · ') + tooth : t('Seleziona un dente.');
     if (syncSelection) toothStatus.value = statuses.get(tooth) ?? 'unrecorded';
     updateControls();
   }
@@ -455,12 +538,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
           button.type = 'button';
           button.dataset.tooth = number;
           button.append(toothGraphic(number), create('span', number));
-          button.addEventListener('click', () => {
-            tooth = number;
-            setFeedback(toothForm.querySelector('.feedback'));
-            updateTeeth();
-            loadToothHistory();
-          });
+          button.addEventListener('click', event => selectTooth(number, multiple || event.ctrlKey || event.metaKey));
           toothButtons.push(button);
           group.append(button);
         }
@@ -502,9 +580,11 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     });
     renderPlanLines();
     const filtered = filterProcedures(chart.procedures, $('#clinical-procedure-filter').value);
+    picked = new Set(chart.procedures.filter(entry => !entry.voidedAt && picked.has(entry.id)).map(entry => entry.id));
+    renderBatch();
     appendHistory($('#clinical-procedure-log'), filtered, describeProcedure, entry => {
       const canVoid = can('clinical:void-procedure') && (entry.pendingCharge || entry.voidable);
-      if (!canWrite || !(canVoid || entry.completable)) return;
+      if (!canWrite || entry.voidedAt) return entry.revisions && revisionList(entry, chartProviders, formatTimestamp);
       // Annullamento motivato di una prestazione non ancora addebitata, anche se registrata dal completamento della visita.
       const box = create('span', undefined, 'clinical-void');
       if (entry.completable) {
@@ -523,6 +603,8 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
         }));
         box.append(doneOn, complete);
       }
+      box.append(...editControls(entry));
+      if (entry.revisions) box.append(revisionList(entry, chartProviders, formatTimestamp));
       if (!canVoid) return box;
       const reason = create('input');
       reason.maxLength = 300;
@@ -540,6 +622,88 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     if (filtered.length === 0 && chart.procedures.length) $('#clinical-procedure-log').nextElementSibling.textContent = t('Nessuna prestazione con questo stato.');
     else $('#clinical-procedure-log').nextElementSibling.textContent = t('Nessuna prestazione registrata.');
     if (progressDialog.open) renderProgress();
+  }
+
+  const formatTimestamp = value => timestampFormat.format(new Date(value)) + ' UTC';
+  const procedureName = entry => (entry.label ? t(entry.label) : entry.code) + (entry.tooth ? ' ' + entry.tooth : '');
+
+  // Selezione della riga, modifica e passaggio a esistente o eseguita altrove.
+  function editControls(entry) {
+    const choose = create('label', undefined, 'clinical-pick');
+    const box = create('input');
+    box.type = 'checkbox';
+    box.checked = picked.has(entry.id);
+    box.setAttribute('aria-label', t('Seleziona {0}', procedureName(entry)));
+    box.addEventListener('change', () => {
+      if (box.checked) picked.add(entry.id);
+      else picked.delete(entry.id);
+      renderBatch();
+    });
+    choose.append(box);
+    const edit = create('button', t('Modifica'));
+    edit.type = 'button';
+    edit.setAttribute('aria-label', t('Modifica {0}', procedureName(entry)));
+    edit.addEventListener('click', () => editProcedures([entry]));
+    const controls = [choose, edit];
+    if (fullyEditable(entry)) {
+      for (const [status, text] of [['existing', 'Segna esistente'], ['existing-other', 'Segna eseguita altrove']]) {
+        if (entry.status === status) continue;
+        const button = create('button', t(text));
+        button.type = 'button';
+        button.addEventListener('click', () => setProcedureStatus([entry], status));
+        controls.push(button);
+      }
+    }
+    return controls;
+  }
+
+  function renderBatch() {
+    batchBar.hidden = !canWrite || picked.size === 0;
+    batchBar.querySelector('span').textContent = t('{0} selezionate', picked.size);
+  }
+
+  const versionsOf = entries => entries.map(entry => ({ id: entry.id, version: entry.version ?? 1 }));
+
+  // Dopo un conflitto si rileggono le versioni: chiuso l'editor, la scheda mostra i valori attuali.
+  async function reloadAfterConflict(error) {
+    if (error.status !== 409) return;
+    const patient = selectedPatient;
+    try {
+      const next = await request(path(patient));
+      if (patient === selectedPatient && chart) renderChart(next);
+    } catch {
+      // Resta il messaggio del conflitto.
+    }
+  }
+
+  function editProcedures(entries) {
+    editor = openProcedureEditor({ container, entries, teeth: Object.values(dentitions).flat(2).sort(), providers: chartProviders,
+      save({ form, changes, close }) {
+        mutate(form, {
+          suffix: '/procedures', method: 'PATCH', body: { action: 'edit', items: versionsOf(entries), changes },
+          onFailure: reloadAfterConflict,
+          accept() {
+            close();
+            picked.clear();
+            setFeedback(procedureForm.querySelector('.feedback'), entries.length > 1 ? t('Prestazioni modificate: {0}.', entries.length) : t('Prestazione modificata.'));
+            onBillingChange?.();
+          },
+        });
+      } });
+  }
+
+  function setProcedureStatus(entries, status) {
+    const linked = entries.some(entry => entry.planId);
+    mutate(procedureForm, {
+      suffix: '/procedures', method: 'PATCH', body: { action: 'status', status, items: versionsOf(entries) },
+      message: t('Stato aggiornato: {0}.', t(procedureStatusLabels[status]).toLowerCase())
+        + (linked ? ' ' + t('La voce del piano di cura resta aperta: toglila dal piano se non serve più.') : ''),
+      onFailure: reloadAfterConflict,
+      accept() {
+        picked.clear();
+        onBillingChange?.();
+      },
+    });
   }
 
   // Voci aperte dei piani di trattamento: si riportano in Cartella come prestazioni da eseguire collegate, senza doppioni.
@@ -613,7 +777,10 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     saving = false;
     profileBase = null;
     profileStale = false;
-    tooth = null;
+    resetSelection();
+    syncProcedureTooth();
+    picked.clear();
+    editor?.close();
     toothHistoryToken++;
     toothHistory.hidden = true;
     dentition = 'permanent';
@@ -625,6 +792,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
       form.reset();
       setFeedback(form.querySelector('.feedback'));
     }
+    surfacePicker.refresh();
     procedureDate.value = studioToday();
     updateControls();
     state.hidden = false;
@@ -638,6 +806,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
       const { catalog, providers, ...next } = await request(path(patient) + '?include=catalog');
       if (token !== generation) return;
       code.replaceChildren(...catalog.map(item => new Option(t(item.label) + ' · ' + item.code, item.code)));
+      chartProviders = providers ?? [];
       const providerSelect = $('#clinical-procedure-provider');
       const chosenProvider = providerSelect.value;
       providerSelect.replaceChildren(new Option(t('Nessun operatore'), ''), ...(providers ?? []).map(item => new Option(item.name, item.id)));
@@ -743,20 +912,47 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     button.addEventListener('click', () => {
       if (dentition === button.dataset.dentition) return;
       dentition = button.dataset.dentition;
-      tooth = null;
+      resetSelection();
       setFeedback(toothForm.querySelector('.feedback'));
+      syncProcedureTooth();
       renderDentition();
     });
   }
+  multiSelect.addEventListener('click', () => {
+    multiple = !multiple;
+    multiSelect.setAttribute('aria-pressed', String(multiple));
+  });
+  clearSelection.addEventListener('click', () => {
+    resetSelection();
+    afterSelection();
+  });
+  // Edentulia: tutti i denti permanenti assenti in un solo salvataggio.
+  edentulous.addEventListener('click', () => {
+    if (!window.confirm(t('Segnare come assenti tutti i 32 denti permanenti?'))) return;
+    mutate(toothForm, {
+      suffix: '/teeth', method: 'PUT', body: { teeth: dentitions.permanent.flat(), status: 'missing' },
+      message: t('Edentulia registrata: 32 denti assenti.'), syncTooth: true,
+    });
+  });
+  batchBar.addEventListener('click', event => {
+    const action = event.target.closest('[data-batch]')?.dataset.batch;
+    if (!action || !chart) return;
+    const entries = chart.procedures.filter(entry => picked.has(entry.id));
+    if (action === 'edit') editProcedures(entries);
+    else if (action === 'clear') {
+      picked.clear();
+      renderChart(chart);
+    } else setProcedureStatus(entries, action);
+  });
   toothStatus.addEventListener('change', () => setFeedback(toothForm.querySelector('.feedback')));
   // Dall'odontogramma: prepara il modulo delle prestazioni come «da eseguire» sul dente selezionato.
   $('#clinical-tooth-plan').addEventListener('click', () => {
     if (!tooth) return;
-    procedureTooth.value = tooth;
+    procedureTooth.value = selection.size > 1 ? 'selection' : tooth;
     $('#clinical-procedure-status').value = 'planned';
     procedureDate.value = studioToday();
     code.focus();
-    setFeedback(procedureForm.querySelector('.feedback'), t('Scegli la prestazione da eseguire sul dente {0} e registrala.', tooth));
+    setFeedback(procedureForm.querySelector('.feedback'), t('Scegli la prestazione da eseguire sul dente {0} e registrala.', [...selection].sort().join(', ')));
   });
   $('#clinical-procedure-filter').addEventListener('change', () => chart && renderChart(chart));
   toothForm.addEventListener('submit', event => {
@@ -764,8 +960,10 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     if (!tooth) return;
     const status = toothStatus.value;
     const registeredTooth = tooth;
+    const teeth = [...selection].sort();
     mutate(toothForm, {
-      suffix: '/teeth', method: 'PUT', body: { tooth, status }, message: t('Stato registrato per il dente ') + tooth + '.',
+      suffix: '/teeth', method: 'PUT', body: teeth.length > 1 ? { teeth, status } : { tooth, status },
+      message: teeth.length > 1 ? t('Stato registrato per {0} denti.', teeth.length) : t('Stato registrato per il dente ') + tooth + '.',
       accept(next) {
         if (tooth !== registeredTooth || toothStatus.value !== status) return;
         toothStatus.value = next.teeth.find(mark => mark.tooth === tooth)?.status ?? 'unrecorded';
@@ -774,18 +972,35 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
   });
   procedureForm.addEventListener('submit', event => {
     event.preventDefault();
+    registerProcedures({ code: code.value }, 1);
+  });
+
+  // Valori comuni del modulo, su un dente o su tutti quelli selezionati.
+  function registerProcedures(work, codes) {
+    const onSelection = procedureTooth.value === 'selection';
     const body = {
-      code: code.value, tooth: procedureTooth.value, date: procedureDate.value, note: procedureNote.value,
+      ...work, ...(onSelection ? { teeth: [...selection].sort() } : { tooth: procedureTooth.value }),
+      date: procedureDate.value, note: procedureNote.value,
       status: $('#clinical-procedure-status').value, providerId: $('#clinical-procedure-provider').value || null,
-      surfaces: [...new Set(procedureSurfaces.value.toUpperCase().replace(/[^MODBLVP]/g, ''))].join(''),
+      surfaces: readSurfaces(procedureSurfaces),
+      ...Object.fromEntries(Object.entries(procedureDetailInputs).filter(([, input]) => input.value).map(([name, input]) => [name, input.value])),
     };
+    const count = codes * (onSelection ? selection.size : 1);
     mutate(procedureForm, {
-      suffix: '/procedures', body, message: t('Prestazione registrata.'),
+      suffix: '/procedures', body, message: count > 1 ? t('Prestazioni registrate: {0}.', count) : t('Prestazione registrata.'),
       accept() {
         if (procedureNote.value === body.note) procedureNote.value = '';
+        // Diagnosi, prognosi e priorità valgono per la sola prestazione appena registrata.
+        for (const [name, input] of Object.entries(procedureDetailInputs)) if (input.value === (body[name] ?? '')) input.value = '';
         onBillingChange?.();
       },
     });
-  });
+  }
+
+  function registerQuick(entry) {
+    if (!canWrite || !chart) return;
+    if (!procedureDate.reportValidity()) return;
+    registerProcedures({ codes: entry.codes }, entry.codes.length);
+  }
   return { select };
 }

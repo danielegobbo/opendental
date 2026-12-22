@@ -2,14 +2,18 @@ import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
 import { demoProcedure } from '../account/catalog.mjs';
 import { attachNoteTemplates } from './note-templates.mjs';
+import { attachProcedureEdits } from './procedure-edits.mjs';
 
 const toothPattern = /^(?:[1-4][1-8]|[5-8][1-5])$/;
 const toothStatuses = new Set(['present', 'missing', 'observed', 'unrecorded']);
 // Stati come in Open Dental: eseguita (C), da eseguire (TP), esistente (EC), eseguita altrove (EO), riferita (R), condizione (Cn).
 export const procedureStatusList = ['done', 'planned', 'existing', 'existing-other', 'referred', 'condition'];
 const procedureStatuses = new Set(procedureStatusList);
+export const procedurePriorities = ['low', 'normal', 'high'];
+const maxTeeth = 52;
+const maxProceduresAtOnce = 64;
 
-function clinicalText(value, label, maxLength) {
+export function clinicalText(value, label, maxLength) {
   if (typeof value !== 'string') throw new TypeError(`${label}: inserisci un testo valido.`);
   const trimmed = value.trim();
   if (trimmed.length > maxLength || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
@@ -31,7 +35,23 @@ export function requireTooth(tooth) {
   }
 }
 
-function requireProcedureDate(date, today) {
+export function requireSurfaces(surfaces, tooth) {
+  if (typeof surfaces !== 'string' || !/^[MODBLVP]{0,5}$/.test(surfaces) || new Set(surfaces).size !== surfaces.length
+    || (surfaces && !tooth)) {
+    throw new TypeError('Superfici non valide: usa le lettere M, O, D, B, L, V, P senza ripetizioni e indica il dente.');
+  }
+}
+
+// Elenco di denti scelti insieme nell'odontogramma: numeri FDI validi, senza ripetizioni.
+function requireTeeth(teeth) {
+  if (!Array.isArray(teeth) || !teeth.length || teeth.length > maxTeeth || new Set(teeth).size !== teeth.length) {
+    throw new TypeError('Seleziona uno o più denti, senza ripetizioni.');
+  }
+  teeth.forEach(requireTooth);
+  return teeth;
+}
+
+export function requireProcedureDate(date, today) {
   if (typeof date !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new TypeError('Inserisci una data di procedura valida.');
   }
@@ -161,6 +181,13 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       db.exec('ALTER TABLE clinical_procedures ADD COLUMN plan_id TEXT');
       db.exec('ALTER TABLE clinical_procedures ADD COLUMN plan_position INTEGER');
     }
+    // Diagnosi e prognosi dalle Definizioni, priorità come nei piani; la versione protegge le modifiche concorrenti.
+    if (!columns.some(column => column.name === 'version')) {
+      db.exec('ALTER TABLE clinical_procedures ADD COLUMN version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)');
+      db.exec('ALTER TABLE clinical_procedures ADD COLUMN diagnosis TEXT');
+      db.exec('ALTER TABLE clinical_procedures ADD COLUMN prognosis TEXT');
+      db.exec("ALTER TABLE clinical_procedures ADD COLUMN priority TEXT CHECK (priority IN ('low', 'normal', 'high'))");
+    }
     db.exec(`CREATE TABLE IF NOT EXISTS clinical_procedure_status_events (
       sequence INTEGER PRIMARY KEY,
       procedure_id TEXT NOT NULL,
@@ -231,7 +258,8 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
   const readProcedures = db.prepare(`
     SELECT p.id, p.code, p.label, p.quantity, p.tooth, p.surfaces, p.date, p.note, p.created_at AS createdAt, p.source, p.charge_id AS chargeId,
       p.voided_at AS voidedAt, p.void_reason AS voidReason, p.voided_by AS voidedBy, p.status, p.provider_id AS providerId,
-      p.completed_line_id AS completedLineId, p.plan_id AS planId, p.plan_position AS planPosition
+      p.completed_line_id AS completedLineId, p.plan_id AS planId, p.plan_position AS planPosition,
+      p.version, p.diagnosis, p.prognosis, p.priority
     FROM clinical_procedures p WHERE p.patient_id = ? ORDER BY p.date DESC, p.created_at DESC, p.rowid DESC
   `);
   const createProfile = db.prepare(`
@@ -256,8 +284,9 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     WHERE patient_id = ? AND tooth = ? AND voided_at IS NULL ORDER BY date DESC, created_at DESC LIMIT 100`);
   const currentTooth = db.prepare('SELECT status FROM clinical_teeth WHERE patient_id = ? AND tooth = ?');
   const insertProcedure = db.prepare(`
-    INSERT INTO clinical_procedures (id, patient_id, code, label, quantity, tooth, date, note, created_at, surfaces, source, unit_cents, status, provider_id, completed_line_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO clinical_procedures (id, patient_id, code, label, quantity, tooth, date, note, created_at, surfaces, source, unit_cents, status, provider_id, completed_line_id,
+      diagnosis, prognosis, priority)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const readStatusEvents = db.prepare(`SELECT e.procedure_id AS procedureId, e.from_status AS fromStatus, e.to_status AS toStatus,
     e.date, e.actor, e.recorded_at AS recordedAt FROM clinical_procedure_status_events e
@@ -266,10 +295,10 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     VALUES (?, ?, ?, ?, ?, ?)`);
   const plannedRow = db.prepare(`SELECT id, code, label, tooth, surfaces, date, provider_id AS providerId, status, voided_at AS voidedAt,
     plan_id AS planId, plan_position AS planPosition FROM clinical_procedures WHERE patient_id = ? AND id = ?`);
-  const completeChart = db.prepare(`UPDATE clinical_procedures SET status = 'done', date = ?, provider_id = ?, unit_cents = ?
+  const completeChart = db.prepare(`UPDATE clinical_procedures SET status = 'done', date = ?, provider_id = ?, unit_cents = ?, version = version + 1
     WHERE patient_id = ? AND id = ? AND status = 'planned' AND voided_at IS NULL`);
   const completeFromVisit = db.prepare(`UPDATE clinical_procedures SET status = 'done', source = 'visit', date = ?, provider_id = ?,
-    unit_cents = NULL, completed_line_id = ?, label = ?, quantity = ?
+    unit_cents = NULL, completed_line_id = ?, label = ?, quantity = ?, version = version + 1
     WHERE patient_id = ? AND plan_id = ? AND plan_position = ? AND status = 'planned' AND voided_at IS NULL RETURNING id`);
   const setPlanLink = db.prepare(`UPDATE clinical_procedures SET plan_id = ?, plan_position = ?, quantity = COALESCE(?, quantity)
     WHERE patient_id = ? AND id = ?`);
@@ -293,12 +322,26 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     planStatements.planLines = db.prepare(`SELECT l.position, l.code, l.tooth, l.surfaces, l.quantity ${open} AND l.plan_id = ? ORDER BY l.position`);
     planStatements.plans = db.prepare('SELECT id, title FROM treatment_plans WHERE patient_id = ?');
     planStatements.allLines = db.prepare('SELECT position, code, tooth, surfaces, quantity FROM treatment_plan_lines WHERE plan_id = ?');
+    // La prestazione collegata riprende diagnosi, prognosi e priorità della voce, se non ne ha di proprie.
+    planStatements.details = db.prepare(`UPDATE clinical_procedures SET diagnosis = COALESCE(clinical_procedures.diagnosis, l.diagnosis),
+      prognosis = COALESCE(clinical_procedures.prognosis, l.prognosis), priority = COALESCE(clinical_procedures.priority, NULLIF(l.priority, 'normal'))
+      FROM treatment_plan_lines l WHERE clinical_procedures.id = ? AND l.plan_id = ? AND l.position = ?`);
     planStatements.price = db.prepare(`SELECT l.unit_cents AS priceCents FROM treatment_plan_lines l JOIN treatment_plans p ON p.id = l.plan_id
       WHERE p.patient_id = ? AND l.plan_id = ? AND l.position = ?`);
     return true;
   };
   const openPlanLines = patientId => planReady() ? planStatements.lines.all(patientId).map(({ surfaces, ...row }) => ({
     ...row, ...(surfaces && { surfaces }) })) : [];
+  function linkLine(patientId, procedureId, planId, position, quantity) {
+    setPlanLink.run(planId, position, quantity, patientId, procedureId);
+    planStatements.details.run(procedureId, planId, position);
+  }
+  // Senza voce indicata: la prima voce aperta equivalente di un piano accettato o proposto.
+  function linkFirstOpen(patientId, work) {
+    const line = openPlanLines(patientId).find(item => sameWork(work, { ...item, surfaces: item.surfaces ?? '' }));
+    if (line) linkLine(patientId, work.id, line.planId, line.position, line.quantity);
+    return line;
+  }
   const planRows = patientId => planReady() ? planStatements.plans.all(patientId) : [];
   const sameWork = (procedure, line) => procedure.code === line.code && procedure.tooth === line.tooth && procedure.surfaces === line.surfaces;
   const procedureState = db.prepare(`SELECT source, charge_id AS chargeId, voided_at AS voidedAt, completed_line_id AS completedLineId
@@ -335,6 +378,7 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
         statusEvents.get(procedureId).push({ ...event });
       }
       const planLines = openPlanLines(patientId);
+      const revisions = edits.revisions(patientId);
       const planTitles = new Map(planRows(patientId).map(row => [row.id, row.title]));
       const profileHistory = readRevisions.all(patientId).map(row => ({ ...row }));
       return {
@@ -343,10 +387,14 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
         notes: readNotes.all(patientId).map(({ author, validatedBy, validatedAt, typeId, ...row }) =>
           ({ ...row, ...(typeId && { typeId }), ...(author && { author }), ...(validatedAt && { validatedBy, validatedAt }) })),
         teeth: readTeeth.all(patientId).map(row => ({ ...row })),
-        procedures: readProcedures.all(patientId).map(({ label, quantity, surfaces, source, chargeId, voidedAt, voidReason, voidedBy, status, providerId, completedLineId, planId, planPosition, ...row }) =>
+        procedures: readProcedures.all(patientId).map(({ label, quantity, surfaces, source, chargeId, voidedAt, voidReason, voidedBy, status, providerId, completedLineId, planId, planPosition,
+          version, diagnosis, prognosis, priority, ...row }) =>
           ({ ...row, ...(label !== null && { label }), ...(quantity !== 1 && { quantity }), ...(surfaces && { surfaces }),
             ...(planId !== null && { planId, planPosition, ...(planTitles.get(planId) && { planTitle: planTitles.get(planId) }) }),
             ...(status === 'planned' && !voidedAt && { completable: true }),
+            ...(version !== 1 && { version }), ...(diagnosis && { diagnosis }), ...(prognosis && { prognosis }), ...(priority && { priority }),
+            ...(revisions.has(row.id) && { revisions: revisions.get(row.id) }),
+            ...(source === 'chart' && status !== 'done' && !voidedAt && { voidable: true }),
             ...(statusEvents.has(row.id) && { statusHistory: statusEvents.get(row.id) }),
             ...(status !== 'done' && { status }), ...(providerId && { providerId, ...(providerRow(providerId) && { providerName: providerRow(providerId).name }) }),
             ...(source === 'chart' && status === 'done' && !chargeId && !voidedAt && { pendingCharge: true }), ...(chargeId && { charged: true }),
@@ -416,7 +464,12 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     return entry;
   }
 
-  function setTooth(patientId, { tooth, status }) {
+  // Un dente oppure più denti scelti insieme (ad esempio tutti assenti per l'edentulia).
+  function setTooth(patientId, { tooth, teeth, status }) {
+    if (teeth !== undefined) {
+      requireTeeth(teeth);
+      return atomic(() => teeth.map(item => setTooth(patientId, { tooth: item, status })));
+    }
     requireTooth(tooth);
     if (!toothStatuses.has(status)) throw new TypeError('Scegli uno stato del dente valido.');
     return atomic(() => {
@@ -431,17 +484,17 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     });
   }
 
-  function recordProcedure(patientId, { code, label, quantity = 1, tooth = '', surfaces = '', date, note = '', providerId = null },
+  function recordProcedure(patientId, { code, label, quantity = 1, tooth = '', surfaces = '', date, note = '', providerId = null,
+    diagnosis, prognosis, priority },
     { source = 'visit', unitCents = null, status = 'done', completedLineId = null } = {}) {
     if (tooth !== '') requireTooth(tooth);
     if (!procedureStatuses.has(status)) throw new TypeError('Stato della prestazione non valido.');
     if (providerId !== null && (typeof providerId !== 'string' || !providerExists(providerId))) {
       throw new TypeError('Scegli un operatore valido per la prestazione.');
     }
-    if (typeof surfaces !== 'string' || !/^[MODBLVP]{0,5}$/.test(surfaces) || new Set(surfaces).size !== surfaces.length
-      || (surfaces && !tooth)) {
-      throw new TypeError('Superfici non valide: usa le lettere M, O, D, B, L, V, P senza ripetizioni e indica il dente.');
-    }
+    requireSurfaces(surfaces, tooth);
+    const details = { diagnosis: edits.choice('diagnosis', diagnosis), prognosis: edits.choice('prognosis', prognosis),
+      priority: edits.choice('priority', priority) };
     requireProcedureDate(date, clock.today());
     const entry = {
       id: randomUUID(), code, tooth, date,
@@ -453,9 +506,11 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     if (surfaces) entry.surfaces = surfaces;
     if (status !== 'done') entry.status = status;
     if (providerId) entry.providerId = providerId;
+    for (const [name, value] of Object.entries(details)) if (value) entry[name] = value;
     // Le prestazioni esistenti o eseguite altrove non si addebitano: nessun prezzo registrato.
     const cents = status === 'done' ? unitCents : null;
-    insertProcedure.run(entry.id, patientId, code, label ?? null, quantity, tooth, date, entry.note, entry.createdAt, surfaces, source, cents, status, providerId, completedLineId);
+    insertProcedure.run(entry.id, patientId, code, label ?? null, quantity, tooth, date, entry.note, entry.createdAt, surfaces, source, cents, status, providerId, completedLineId,
+      details.diagnosis, details.prognosis, details.priority);
     if (source === 'chart' && status === 'done') entry.pendingCharge = true;
     return entry;
   }
@@ -478,7 +533,7 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     const line = planStatements.line.get(patientId, planId, position);
     if (!line) throw new ClinicalProcedureError(409, 'La voce del piano non è aperta: è già eseguita, collegata o il piano è stato rifiutato.');
     if (!sameWork(procedure, line)) throw new ClinicalProcedureError(409, 'La voce del piano indica un’altra prestazione, un altro dente o altre superfici.');
-    setPlanLink.run(planId, position, line.quantity, patientId, procedure.id);
+    linkLine(patientId, procedure.id, planId, position, line.quantity);
     return line;
   }
 
@@ -496,7 +551,7 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     }
     for (const line of planStatements.planLines.all(patientId, planId)) {
       const free = unlinkedPlanned.get(patientId, line.code, line.tooth, line.surfaces);
-      if (free) setPlanLink.run(planId, line.position, line.quantity, patientId, free.id);
+      if (free) linkLine(patientId, free.id, planId, line.position, line.quantity);
     }
   }
 
@@ -532,8 +587,12 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     return true;
   }
 
+  const edits = attachProcedureEdits(db, { atomic, providerExists, findProcedure, today: () => clock.today(), insertStatusEvent,
+    unlink: (patientId, id) => setPlanLink.run(null, null, null, patientId, id), linkFirstOpen });
+
   return {
     get, updateProfile, addNote, setTooth, recordProcedure, toothHistory, completeProcedure, completePlannedLine, relinkPlan,
+    changeProcedures: edits.change,
     noteTemplates: attachNoteTemplates(db),
     validateNote(patientId, id, actor) {
       if (validateNote.run(actor?.sub ?? 'demo', actor?.name ?? 'Demo locale', new Date().toISOString(), id, patientId).changes) {
@@ -541,7 +600,19 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       }
       return noteExists.get(id, patientId) ? 'existing' : 'missing';
     },
+    // Più denti o più codici (prestazioni rapide) in un solo inserimento: si registrano tutte o nessuna.
     addProcedure(patientId, body) {
+      if (body.teeth !== undefined || body.codes !== undefined) {
+        const { teeth, codes, planId, planPosition, ...rest } = body;
+        if (planId !== undefined && planId !== null) throw new TypeError('Una voce del piano si riporta in Cartella da sola.');
+        const teethList = teeth === undefined ? [rest.tooth ?? ''] : requireTeeth(teeth);
+        const codeList = codes === undefined ? [rest.code] : codes;
+        if (!Array.isArray(codeList) || !codeList.length || new Set(codeList).size !== codeList.length
+          || codeList.length * teethList.length > maxProceduresAtOnce) {
+          throw new TypeError(`Registra da 1 a ${maxProceduresAtOnce} prestazioni alla volta.`);
+        }
+        return atomic(() => teethList.flatMap(tooth => codeList.map(code => this.addProcedure(patientId, { ...rest, code, tooth }))));
+      }
       // Prezzo dal listino risolto: paziente, poi operatore, poi listino dello studio.
       const procedure = findProcedure(body.code, { patientId, providerId: typeof body.providerId === 'string' ? body.providerId : null });
       if (!procedure) throw new TypeError('Seleziona una procedura dimostrativa valida.');
@@ -552,17 +623,12 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       }
       return atomic(() => {
         const entry = recordProcedure(patientId, { code: body.code, tooth: body.tooth, surfaces: body.surfaces, date: body.date,
-          note: body.note, label: procedure.label, providerId: body.providerId || null },
+          note: body.note, label: procedure.label, providerId: body.providerId || null,
+          diagnosis: body.diagnosis, prognosis: body.prognosis, priority: body.priority },
         { source: 'chart', unitCents: procedure.priceCents, status });
         if (status !== 'planned') return entry;
         const work = { id: entry.id, code: entry.code, tooth: entry.tooth, surfaces: entry.surfaces ?? '' };
-        let line;
-        if (hasLine) line = linkPlanned(patientId, work, body.planId, body.planPosition);
-        else {
-          // Senza voce indicata: la prima voce aperta equivalente di un piano accettato o proposto.
-          line = openPlanLines(patientId).find(item => sameWork(work, { ...item, surfaces: item.surfaces ?? '' }));
-          if (line) setPlanLink.run(line.planId, line.position, line.quantity, patientId, entry.id);
-        }
+        const line = hasLine ? linkPlanned(patientId, work, body.planId, body.planPosition) : linkFirstOpen(patientId, work);
         if (line?.quantity > 1) entry.quantity = line.quantity;
         return entry;
       });

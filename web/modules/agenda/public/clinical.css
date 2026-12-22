@@ -318,3 +318,19 @@
 .clinical-filter { display: inline-grid; gap: .2rem; margin: .5rem 0; font-size: .85rem; font-weight: 650; }
 .clinical-plan-lines { margin: .5rem 0; padding: .5rem .75rem; border: 1px dashed #b9c9c0; border-radius: 6px; }
 .clinical-plan-lines h4 { margin: 0 0 .35rem; font-size: .9rem; }
+
+/* Prestazioni: pulsanti rapidi, superfici, selezione e modifica */
+.clinical-quick, .clinical-surfaces, .clinical-batch { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.clinical-quick { margin-top: .6rem; }
+.clinical-quick[hidden], .clinical-batch[hidden] { display: none; }
+.clinical-surfaces button { min-width: 2.4rem; min-height: 2.2rem; padding: .2rem .5rem; }
+.clinical-surfaces button[aria-pressed="true"], #clinical-multi-select[aria-pressed="true"] { border-color: #23755b; background: #e8f4ec; color: #145a47; font-weight: 700; }
+.clinical-form-thirds { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
+.clinical-batch { margin: .5rem 0; padding: .5rem .65rem; border: 1px solid #b6d2c2; border-radius: .42rem; background: #f1f8f4; }
+.clinical-pick { display: inline-flex; align-items: center; }
+.clinical-void .clinical-pick input { flex: none; width: 1.15rem; height: 1.15rem; min-height: 0; margin: 0; }
+.clinical-revisions { flex: 1 1 100%; font-size: .78rem; color: var(--clinical-muted); }
+.clinical-revisions ul { margin: .3rem 0 0; padding-inline-start: 1.1rem; }
+.clinical-history .clinical-revisions li { border: 0; padding: .1rem 0; }
+.clinical-procedure-editor { width: min(34rem, calc(100% - 1.5rem)); }
+.clinical-procedure-editor .dialog-actions { margin-top: .5rem; }
