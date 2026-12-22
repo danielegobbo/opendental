@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { demoProcedure } from '../account/catalog.mjs';
 import { attachNoteTemplates } from './note-templates.mjs';
 import { attachProcedureEdits } from './procedure-edits.mjs';
+import { attachProcedureLinks } from './procedure-links.mjs';
 
 const toothPattern = /^(?:[1-4][1-8]|[5-8][1-5])$/;
 const toothStatuses = new Set(['present', 'missing', 'observed', 'unrecorded']);
@@ -381,12 +382,9 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       const revisions = edits.revisions(patientId);
       const planTitles = new Map(planRows(patientId).map(row => [row.id, row.title]));
       const profileHistory = readRevisions.all(patientId).map(row => ({ ...row }));
-      return {
-        profile: { ...profile },
-        ...(profileHistory.length && { profileHistory }),
+      const chart = {
         notes: readNotes.all(patientId).map(({ author, validatedBy, validatedAt, typeId, ...row }) =>
           ({ ...row, ...(typeId && { typeId }), ...(author && { author }), ...(validatedAt && { validatedBy, validatedAt }) })),
-        teeth: readTeeth.all(patientId).map(row => ({ ...row })),
         procedures: readProcedures.all(patientId).map(({ label, quantity, surfaces, source, chargeId, voidedAt, voidReason, voidedBy, status, providerId, completedLineId, planId, planPosition,
           version, diagnosis, prognosis, priority, ...row }) =>
           ({ ...row, ...(label !== null && { label }), ...(quantity !== 1 && { quantity }), ...(surfaces && { surfaces }),
@@ -400,6 +398,14 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
             ...(source === 'chart' && status === 'done' && !chargeId && !voidedAt && { pendingCharge: true }), ...(chargeId && { charged: true }),
             ...(source === 'visit' && !voidedAt && visitLineState(completedLineId) === 'open' && { voidable: true }),
             ...(voidedAt && { voidedAt, voidReason, voidedBy }) })),
+      };
+      const { notes, procedures } = links.decorate(patientId, chart);
+      return {
+        profile: { ...profile },
+        ...(profileHistory.length && { profileHistory }),
+        notes,
+        teeth: readTeeth.all(patientId).map(row => ({ ...row })),
+        procedures,
         // Righe aperte dei piani non ancora rappresentate da una prestazione da eseguire in Cartella.
         ...(planLines.length && { planLines }),
       };
@@ -450,7 +456,8 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     return value;
   }
 
-  function addNote(patientId, { text, typeId }, actor) {
+  // Con `procedures` la nota è di gruppo; `collectNotes` toglie dalle prestazioni le note riunite nel testo (restano nello storico).
+  function addNote(patientId, { text, typeId, procedures, collectNotes = false }, actor) {
     const entry = {
       id: randomUUID(),
       text: clinicalText(text, 'Nota clinica', 2000),
@@ -460,8 +467,15 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
     const type = noteType(typeId);
     if (type) entry.typeId = type;
     entry.author = actor?.name ?? 'Demo locale';
-    insertNote.run(entry.id, patientId, entry.text, entry.createdAt, actor?.sub ?? 'demo', entry.author, type);
-    return entry;
+    if (typeof collectNotes !== 'boolean' || (collectNotes && !procedures)) throw new TypeError('Scegli le prestazioni di cui riunire le note.');
+    return atomic(() => {
+      insertNote.run(entry.id, patientId, entry.text, entry.createdAt, actor?.sub ?? 'demo', entry.author, type);
+      if (procedures !== undefined) {
+        links.linkNote(patientId, entry.id, Array.isArray(procedures) ? procedures.map(item => item?.id) : null);
+        if (collectNotes) edits.change(patientId, { action: 'edit', items: procedures, changes: { note: '' } }, actor);
+      }
+      return entry;
+    });
   }
 
   // Un dente oppure più denti scelti insieme (ad esempio tutti assenti per l'edentulia).
@@ -589,10 +603,11 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
 
   const edits = attachProcedureEdits(db, { atomic, providerExists, findProcedure, today: () => clock.today(), insertStatusEvent,
     unlink: (patientId, id) => setPlanLink.run(null, null, null, patientId, id), linkFirstOpen });
+  const links = attachProcedureLinks(db, { atomic });
 
   return {
     get, updateProfile, addNote, setTooth, recordProcedure, toothHistory, completeProcedure, completePlannedLine, relinkPlan,
-    changeProcedures: edits.change,
+    changeProcedures: edits.change, changeLinks: links.change,
     noteTemplates: attachNoteTemplates(db),
     validateNote(patientId, id, actor) {
       if (validateNote.run(actor?.sub ?? 'demo', actor?.name ?? 'Demo locale', new Date().toISOString(), id, patientId).changes) {

@@ -71,8 +71,8 @@
 .clinical-info dt { color: var(--clinical-muted); }
 .clinical-info dd { margin: 0; overflow-wrap: anywhere; }
 .clinical-summary [data-fields] { margin-top: .7rem; font-size: .9rem; }
-.clinical-summary .clinical-check { display: flex; align-items: center; gap: .45rem; }
-.clinical-summary .clinical-check input { width: 1.05rem; height: 1.05rem; min-height: 0; margin: 0; }
+.clinical-chart .clinical-check { display: flex; align-items: center; gap: .45rem; }
+.clinical-chart .clinical-check input { width: 1.05rem; height: 1.05rem; min-height: 0; margin: 0; }
 .clinical-summary-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: .85rem 1.4rem; margin-top: 1rem; padding-top: .85rem; border-top: 1px solid var(--clinical-border); }
 .clinical-summary-lists section { min-width: 0; }
 .clinical-summary-lists h4 { margin: 0; }
@@ -347,3 +347,20 @@
 .clinical-log-table td p { margin: .15rem 0 0; font-size: .83rem; }
 .clinical-log-table button { min-height: 1.8rem; padding: .1rem .55rem; font-size: .8rem; }
 .clinical-log-voided td:not(:last-child) { color: var(--clinical-muted); text-decoration: line-through; }
+
+/* Schede di visita: elenco, compilazione e modelli */
+.clinical-exam { width: min(62rem, calc(100% - 1.5rem)); }
+.clinical-exam-columns { display: grid; grid-template-columns: minmax(14rem, 1fr) minmax(0, 2fr); gap: 1rem 1.5rem; align-items: start; margin: .8rem 0; }
+.clinical-exam [data-sheet] { padding: .8rem 1rem; border: 1px solid #d5e0d9; border-radius: .42rem; }
+.clinical-exam [data-sheet][hidden] { display: none; }
+.clinical-exam [data-sheet] h3, .clinical-exam [data-sheet] h4 { margin: .3rem 0 0; }
+.clinical-exam [data-list] button[aria-pressed="true"] { border-color: #23755b; background: #e8f4ec; color: #145a47; font-weight: 700; }
+.clinical-exam [data-list] button { text-align: start; }
+.clinical-exam summary { cursor: pointer; font-weight: 650; }
+.clinical-exam-fields { display: grid; gap: .5rem; margin: 0; padding-inline-start: 1.4rem; }
+.clinical-exam-fields li > * { margin: 0 .3rem .3rem 0; vertical-align: middle; }
+.clinical-exam-fields li > input { width: 15rem; max-width: 100%; }
+.clinical-exam-fields li > select { width: auto; }
+.clinical-exam-fields li > .clinical-check { display: inline-flex; }
+.clinical-exam-fields li > [hidden] { display: none; }
+@media (max-width: 760px) { .clinical-exam-columns { grid-template-columns: minmax(0, 1fr); } }

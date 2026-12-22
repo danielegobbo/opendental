@@ -2,14 +2,14 @@ import { t, locale, translateMarkup } from './i18n.mjs';
 import { today, zonedFormat, localDate } from './studio-zone.mjs';
 import { definitionLabel } from './definitions.mjs';
 import { laboratoryStatusLabel } from './clinical-laboratory.mjs';
-import { procedureDetails } from './clinical-procedures.mjs';
+import { procedureDetails, procedureLinks, shortProcedure } from './clinical-procedures.mjs';
 import { defaultLogSettings, filterLog, logFlags, logPeriods, logStatuses, logTypes, periodRange } from './clinical-log-filter.mjs';
 
 const viewsPath = '/api/clinical/chart-views';
 const typeLabels = { procedure: 'Prestazioni', note: 'Note', appointment: 'Visite', contact: 'Comunicazioni', message: 'E-mail e SMS',
-  task: 'Attività', laboratory: 'Laboratorio', prescription: 'Ricette' };
+  task: 'Attività', laboratory: 'Laboratorio', prescription: 'Ricette', sheet: 'Schede di visita' };
 const entryLabels = { procedure: 'Prestazione', note: 'Nota', appointment: 'Visita', contact: 'Comunicazione', message: 'Messaggio',
-  task: 'Attività', laboratory: 'Laboratorio', prescription: 'Ricetta' };
+  task: 'Attività', laboratory: 'Laboratorio', prescription: 'Ricetta', sheet: 'Scheda di visita' };
 const statusLabels = { planned: 'Da eseguire', done: 'Eseguite', existing: 'Esistenti', 'existing-other': 'Eseguite altrove',
   referred: 'Riferite', condition: 'Condizioni' };
 const periodLabels = { all: 'Tutte le date', today: 'Oggi', yesterday: 'Ieri', 'this-year': 'Quest’anno', 'last-year': 'Anno scorso' };
@@ -46,20 +46,23 @@ function describe(entry, procedureStatuses) {
     case 'laboratory': return { ...common, title: joined(entry.title, due(entry)), statusLabel: laboratoryStatusLabel(entry.status) };
     case 'prescription': return { ...common, title: joined(entry.title, entry.sig), voided: Boolean(entry.voidedAt),
       statusLabel: entry.voidedAt ? t('Annullata') : '', note: joined(entry.note, entry.voidReason) };
-    case 'note': return { ...common, title: definitionLabel('clinical-note-type', entry.typeId) || t('Nota clinica'), note: entry.text,
+    case 'sheet': return { ...common, voided: Boolean(entry.voidedAt), note: entry.voidReason,
+      statusLabel: entry.voidedAt ? t('Annullata') : entry.signedAt ? t('Firmata') : t('Da firmare') };
+    case 'note': return { ...common, note: entry.text, title: joined(definitionLabel('clinical-note-type', entry.typeId) || (entry.procedures ? '' : t('Nota clinica')), entry.procedures && t('Nota di gruppo'),
+      entry.procedures?.map(shortProcedure).join(', ')),
       person: entry.author, statusLabel: entry.validatedAt ? t('Validata') : '' };
     default: {
       const status = entry.status ?? 'done';
       return { ...common, status, title: joined((entry.label ? t(entry.label) : entry.code) + (entry.quantity ? ' × ' + entry.quantity : '')
-        + (entry.surfaces ? ' ' + entry.surfaces : ''), ...procedureDetails(entry)),
-      statusLabel: joined(t(procedureStatuses[status]), entry.voidedAt && t('Annullata')),
+        + (entry.surfaces ? ' ' + entry.surfaces : ''), ...procedureDetails(entry), ...procedureLinks(entry)),
+      statusLabel: joined(t(procedureStatuses[status]), status === 'done' && entry.visitGroup?.inProcess && t('In corso'), entry.voidedAt && t('Annullata')),
       voided: Boolean(entry.voidedAt), person: entry.providerName, note: joined(entry.note, entry.voidReason) };
     }
   }
 }
 
 /** Registro unico della Cartella: tutte le voci del paziente con filtri combinabili, ricerca e viste salvate. */
-export function mountClinicalLog({ request, container, canWrite, procedureStatuses, readTeeth, onEdit }) {
+export function mountClinicalLog({ request, container, canWrite, procedureStatuses, readTeeth, onEdit, onSheet }) {
   const boxes = (name, values, labels) => values.map(value =>
     `<label><input type="checkbox" name="${name}" value="${value}"> <span>${labels[value]}</span></label>`).join('');
   container.innerHTML = translateMarkup(`
@@ -146,7 +149,7 @@ export function mountClinicalLog({ request, container, canWrite, procedureStatus
     const settings = readSettings();
     const range = period.value === 'custom' ? { from: find('[name="from"]').value, to: find('[name="to"]').value } : periodRange(period.value, today());
     const entries = [...chart.procedures.map(entry => ({ ...entry, type: 'procedure' })),
-      ...chart.notes.map(entry => ({ ...entry, type: 'note', at: entry.createdAt })), ...others].map(entry => describe(entry, procedureStatuses));
+      ...chart.notes.map(entry => ({ ...entry, type: 'note', ...(entry.serviceDate ? { date: entry.serviceDate } : { at: entry.createdAt }) })), ...others].map(entry => describe(entry, procedureStatuses));
     const rows = filterLog(entries, settings, { ...range, teeth: readTeeth(), search: search.value });
     const time = zonedFormat(locale, { timeStyle: 'short' });
     find('tbody').replaceChildren(...rows.slice(0, shown).map(entry => {
@@ -157,11 +160,11 @@ export function mountClinicalLog({ request, container, canWrite, procedureStatus
       description.append(create('span', entry.title));
       if (entry.note && (entry.type !== 'procedure' || settings.procedureNotes)) description.append(create('p', entry.note, 'clinical-detail'));
       const actions = create('td');
-      if (entry.type === 'procedure' && canWrite && !entry.voided) {
+      if (entry.type === 'sheet' || (entry.type === 'procedure' && canWrite && !entry.voided)) {
         const edit = create('button', t('Apri'));
         edit.type = 'button';
         edit.setAttribute('aria-label', t('Apri {0}', entry.title + (entry.tooth ? ' ' + entry.tooth : '')));
-        edit.addEventListener('click', () => onEdit(entry.id));
+        edit.addEventListener('click', () => entry.type === 'sheet' ? onSheet(entry.id) : onEdit(entry.id));
         actions.append(edit);
       }
       row.append(create('td', day(entry.date) + (entry.at ? ' ' + time.format(new Date(entry.at)) : '')), create('td', entry.typeLabel),

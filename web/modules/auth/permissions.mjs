@@ -102,9 +102,9 @@ const resourceRules = [
   [/^\/api\/agenda\/waitlist-matches$/, 'agenda'],
   [/^\/api\/agenda\/waitlist-offers$/, 'agenda'],
   [new RegExp('^/api/agenda/' + id + '/treatment(?:/complete)?$'), 'workflow'],
-  [new RegExp(patient + '/clinical(?:/(?:notes|teeth|timeline|summary|layout|odontogram|marks(?:/' + id + ')?|procedures(?:/' + id + ')?))?$'), 'clinical'],
+  [new RegExp(patient + '/clinical(?:/(?:notes|teeth|timeline|summary|layout|odontogram|procedure-links|exam-sheets(?:/' + id + ')?|marks(?:/' + id + ')?|procedures(?:/' + id + ')?))?$'), 'clinical'],
   [new RegExp(patient + '/clinical/teeth/[0-9]{2}/history$'), 'clinical'],
-  [new RegExp('^/api/clinical/(?:note-templates|chart-views)(?:/' + id + ')?$'), 'clinical'],
+  [new RegExp('^/api/clinical/(?:note-templates|chart-views|exam-templates)(?:/' + id + ')?$'), 'clinical'],
   [new RegExp(patient + '/clinical/notes/' + id + '/validation$'), 'clinical'],
   [new RegExp(patient + '/clinical/(?:perio|prescriptions|problems|medications|laboratory)(?:/' + id + ')?$'), 'clinical'],
   [new RegExp(patient + '/ortho-chart(?:/' + id + ')?$'), 'clinical'],
@@ -186,6 +186,8 @@ const functionRules = [
   ['POST', /^\/api\/recalls\/campaign$/, 'recalls:campaign'],
   ['POST', new RegExp(patient + '/clinical/notes/' + id + '/validation$'), 'clinical:sign'],
   ['PATCH', new RegExp(patient + '/clinical/procedures/' + id + '$'), 'clinical:void-procedure'],
+  // Compilare una scheda di visita basta con la scrittura; firmarla o annullarla richiede la validazione.
+  ['PATCH', new RegExp(patient + '/clinical/exam-sheets/' + id + '$'), body => body.action === 'save' ? [] : ['clinical:sign']],
   ['POST', new RegExp(patient + '/clinical/prescriptions$'), 'clinical:prescribe'],
   ['PATCH', new RegExp(patient + '/clinical/prescriptions/' + id + '$'), 'clinical:prescribe'],
   // Revisione, sconto, aggiornamento onorari, modifica della voce, intestazione e piano salvato bastano con treatment:write;

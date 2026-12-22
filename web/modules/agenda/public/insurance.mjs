@@ -494,6 +494,7 @@ export function mountInsurance({ request, container, onPatient }) {
     ].filter(Boolean).join(' · ');
     const lines = element('p', claim.lines.map(line => line.label + ' ' + formatCents(line.feeCents)).join(', '), 'muted');
     row.append(head, element('p', amounts, 'muted'), lines);
+    if (claim.waiting) row.append(element('p', t('In attesa delle prestazioni in più visite: {0}', claim.waiting.join(', '))));
     const actions = element('div', undefined, 'insurance-claim-actions');
     const button = (text, handler) => {
       const node = element('button', t(text));
@@ -503,7 +504,7 @@ export function mountInsurance({ request, container, onPatient }) {
       return node;
     };
     if (claim.status === 'draft') {
-      button('Segna come inviata', () => claimAction(claim, 'send'));
+      if (!claim.waiting) button('Segna come inviata', () => claimAction(claim, 'send'));
       button('Annulla bozza', () => claimAction(claim, 'cancel'));
     }
     if (claim.status === 'sent') {

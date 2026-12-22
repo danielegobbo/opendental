@@ -84,6 +84,53 @@ export const procedureDetails = entry => [
   entry.priority && t('Priorità: {0}', t(priorityLabels[entry.priority]).toLowerCase()),
 ].filter(Boolean);
 
+export const shortProcedure = entry => (entry.label ? t(entry.label) : entry.code) + (entry.tooth ? ' ' + entry.tooth : '');
+
+/** Collegamenti con altre prestazioni: più visite (in corso o concluse) e spese di laboratorio. */
+export const procedureLinks = entry => [
+  entry.visitGroup && t(entry.visitGroup.inProcess ? 'In corso, più visite con {0}' : 'Più visite con {0}', entry.visitGroup.others.map(shortProcedure).join(', ')),
+  entry.labFeeOf && t('Spesa di laboratorio di {0}', shortProcedure(entry.labFeeOf)),
+  entry.labFees && t('Spese di laboratorio: {0}', entry.labFees.map(shortProcedure).join(', ')),
+].filter(Boolean);
+
+/** Quale delle prestazioni scelte è la principale: le altre diventano le sue spese di laboratorio. */
+export function openLabFeeDialog({ container, entries, save }) {
+  const dialog = create('dialog', undefined, 'clinical-procedure-editor');
+  const form = create('form', undefined, 'clinical-fields');
+  const title = create('h2', t('Collega spesa di laboratorio'));
+  title.id = 'clinical-lab-fee-title';
+  dialog.setAttribute('aria-labelledby', title.id);
+  const label = create('label', t('Prestazione principale'));
+  const select = create('select');
+  select.append(...entries.map(entry => new Option(shortProcedure(entry), entry.id)));
+  select.value = (entries.find(entry => entry.labFees) ?? entries[0]).id;
+  label.append(select);
+  const hint = create('p', undefined, 'clinical-meta');
+  const refresh = () => { hint.textContent = t('Spese di laboratorio: {0}', entries.filter(entry => entry.id !== select.value).map(shortProcedure).join(', ')); };
+  select.addEventListener('change', refresh);
+  refresh();
+  const feedback = create('p', undefined, 'feedback');
+  feedback.setAttribute('role', 'status');
+  feedback.hidden = true;
+  const actions = create('div', undefined, 'dialog-actions');
+  const close = create('button', t('Chiudi'));
+  close.type = 'button';
+  close.addEventListener('click', () => dialog.close());
+  const submit = create('button', t('Collega'), 'primary');
+  submit.type = 'submit';
+  actions.append(close, submit);
+  form.append(label, hint, feedback, actions);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    save({ form, parentId: select.value, ids: entries.map(entry => entry.id).filter(id => id !== select.value), close: () => dialog.close() });
+  });
+  dialog.append(title, form);
+  dialog.addEventListener('close', () => dialog.remove());
+  container.append(dialog);
+  dialog.showModal();
+  return dialog;
+}
+
 /** Inserita in Cartella e non addebitata: si modificano tutti i campi e lo stato. */
 export const fullyEditable = entry => !entry.voidedAt && Boolean(entry.pendingCharge || (entry.voidable && entry.status));
 

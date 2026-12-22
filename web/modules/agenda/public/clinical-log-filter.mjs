@@ -1,7 +1,7 @@
 // Registro della Cartella: tipi di voce, impostazioni di una vista e filtro. Senza DOM: lo usano il browser e il server.
 import { addDays } from './studio-zone.mjs';
 
-export const logTypes = ['procedure', 'note', 'appointment', 'contact', 'message', 'task', 'laboratory', 'prescription'];
+export const logTypes = ['procedure', 'note', 'appointment', 'contact', 'message', 'task', 'laboratory', 'prescription', 'sheet'];
 export const logStatuses = ['planned', 'done', 'existing', 'existing-other', 'referred', 'condition'];
 export const logPeriods = ['all', 'today', 'yesterday', 'this-year', 'last-year'];
 export const logFlags = ['procedureNotes', 'voided', 'selectedTeeth', 'automated', 'household'];
