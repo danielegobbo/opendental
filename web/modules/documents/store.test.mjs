@@ -236,7 +236,7 @@ test('stores normalized non-destructive image annotations and validates revision
   assert.deepEqual(write(2, []), { status: 'stale' });
   for (const invalid of [[{ ...point, x: -1 }], [{ ...point, x: Infinity }], [{ ...point, y: '0' }],
     [{ ...line, endX: 0, endY: 0 }], [{ ...line, endX: 1.1 }], [{ ...text, text: ' ' }],
-    [{ ...text, text: 'a'.repeat(121) }], [{ ...text, text: 'test\u0000' }], Array(31).fill(point)]) {
+    [{ ...text, text: 'a'.repeat(121) }], [{ ...text, text: 'test\u0000' }], Array(201).fill(point)]) {
     assert.throws(() => write(3, invalid), TypeError);
   }
   assert.deepEqual(read(), { status: 'ok', version: 3, annotations: [point, line, text] });

@@ -14,6 +14,7 @@ import { PatientNoteError } from './patient-notes.mjs';
 import { OrthoChartError } from '../clinical/ortho-chart.mjs';
 import { DefinitionError } from '../studio/definitions.mjs';
 import { renderTemplate, templatePlaceholders, TemplateError } from '../recalls/templates.mjs';
+import { auditDrawings } from '../documents/annotations.mjs';
 import { MountError } from '../documents/mounts.mjs';
 import { CaptureError } from '../documents/captures.mjs';
 import { createCaptureRoutes } from '../documents/capture-routes.mjs';
@@ -151,6 +152,7 @@ const staticFiles = new Map([
   ['/account-family.mjs', ['account-family.mjs', 'text/javascript; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
   ['/documents.mjs', ['documents.mjs', 'text/javascript; charset=utf-8']],
+  ['/image-drawing.mjs', ['image-drawing.mjs', 'text/javascript; charset=utf-8']],
   ['/image-view.mjs', ['image-view.mjs', 'text/javascript; charset=utf-8']],
   ['/image-settings-table.mjs', ['image-settings-table.mjs', 'text/javascript; charset=utf-8']],
   ['/captures.mjs', ['captures.mjs', 'text/javascript; charset=utf-8']],
@@ -284,6 +286,7 @@ const programLinkTablePath = new RegExp('^/api/tables/program-links(?:/(' + uuid
 const hl7MessagePath = new RegExp('^/api/exchange/hl7/(' + uuid + ')(/resend)?$');
 const recordId = new RegExp('^' + uuid + '$');
 const maxBodyBytes = 8192;
+const maxDrawingBytes = 512 * 1024;
 const firstMinute = Date.UTC(2000, 0, 1) / 60_000;
 const lastMinute = Date.UTC(2100, 0, 1) / 60_000;
 
@@ -2404,6 +2407,13 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const [, patientId, mountId] = mountsMatch;
         if (!store.patients.get(patientId)) throw new HttpError(404, 'Paziente non trovato.');
         let status = 200;
+        if (mountId && url.searchParams.get('include') === 'annotations') {
+          const { getAnnotations, annotate } = store.mounts;
+          if (!['GET', 'PATCH'].includes(method)) throw new HttpError(405, 'Metodo non supportato.');
+          if (method === 'GET') return json(response, 200, applyInput(() => getAnnotations(patientId, mountId)));
+          const body = await parseBody(request, maxDrawingBytes);
+          return json(response, 200, recorded(() => auditDrawings(mountId, getAnnotations(patientId, mountId)), () => annotate(patientId, mountId, body)));
+        }
         if (mountId && method === 'PATCH') {
           const body = await parseBody(request);
           recorded(() => store.mounts.list(patientId), () => store.mounts.update(patientId, mountId, body));
@@ -2431,9 +2441,10 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             if (method === 'GET') {
               result = readPart(patientId, documentId);
             } else if (method === 'PATCH') {
-              const body = await parseBody(request, 32_768);
+              const body = await parseBody(request, part === 'annotations' ? maxDrawingBytes : 32_768);
               if (!Number.isSafeInteger(body.version) || body.version < 1) throw new HttpError(400, 'Versione dell’allegato non valida.');
-              result = recorded(() => [{ id: documentId, [part]: readPart(patientId, documentId)[part] }],
+              result = recorded(() => part === 'annotations' ? auditDrawings(documentId, readPart(patientId, documentId))
+                : [{ id: documentId, view: readPart(patientId, documentId).view }],
                 () => writePart(patientId, documentId, body));
             } else {
               throw new HttpError(405, 'Metodo non supportato.');

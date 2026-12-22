@@ -63,8 +63,8 @@ test('gives new radiographs the studio defaults and leaves photos and DICOM file
   const { store, patient } = await demo(context);
   const { imageDefaults } = store.documents;
   const initial = imageDefaults.get();
-  assert.deepEqual(initial, { brightness: 100, contrast: 100, invert: false, version: 1 });
-  assert.deepEqual(imageDefaults.save({ brightness: 110, contrast: 140, invert: false, version: 1 }), { brightness: 110, contrast: 140, invert: false, version: 2 });
+  assert.deepEqual(initial, { brightness: 100, contrast: 100, invert: false, scale: null, version: 1 });
+  assert.deepEqual(imageDefaults.save({ brightness: 110, contrast: 140, invert: false, version: 1 }), { brightness: 110, contrast: 140, invert: false, scale: null, version: 2 });
   assert.throws(() => imageDefaults.save(initial), { status: 409 });
   assert.throws(() => imageDefaults.save({ ...initial, version: 2, contrast: 10 }), TypeError);
   const view = file => store.documents.getView(patient.id, store.documents.add(patient.id, file).id).view;

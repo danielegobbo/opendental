@@ -192,7 +192,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
 
   const reports = attachReportStore(db);
   const documents = attachDocumentStore(db, { withAppointments: true });
-  const mounts = attachMounts(db);
+  const mounts = attachMounts(db, { defaultScale: documents.defaultScale });
   const exchange = attachExchangeStore(db, {
     availability, onAppointmentImported: (id, status, patientId, startMinute) => {
       appointmentInsurance.assign({ id, patientId, startMinute });

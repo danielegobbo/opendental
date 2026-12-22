@@ -1,3 +1,4 @@
+import { readScale } from './annotations.mjs';
 import { MountError } from './mounts.mjs';
 
 // Regolazioni salvate di un'immagine: come mostrarla, senza toccare il file originale.
@@ -58,14 +59,14 @@ export function attachImageViews(db) {
     else write.run(documentId, JSON.stringify(view));
   }
 
-  // Regolazioni predefinite delle nuove radiografie (Tabelle).
+  // Regolazioni predefinite delle nuove radiografie e scala delle misure per le immagini che non ne hanno una (Tabelle).
   const defaults = {
     get() {
       const { data, version } = readSettings.get();
-      return { ...levels, ...JSON.parse(data), version };
+      return { ...levels, scale: null, ...JSON.parse(data), version };
     },
     save(body) {
-      const value = readLevels(body ?? {});
+      const value = { ...readLevels(body ?? {}), scale: body.scale === undefined ? defaults.get().scale : readScale(body.scale) };
       if (!Number.isSafeInteger(body.version) || body.version < 1) throw new TypeError('Versione delle impostazioni non valida.');
       if (!updateSettings.run(JSON.stringify(value), body.version).changes) {
         throw new MountError(409, 'Le impostazioni delle immagini sono cambiate. Aggiorna e riprova.');
@@ -77,9 +78,14 @@ export function attachImageViews(db) {
     get: documentId => JSON.parse(read.get(documentId)?.data ?? 'null') ?? { ...neutralView, crop: null },
     set,
     applyDefaults(documentId) {
-      const { version, ...value } = defaults.get();
+      const { version, scale, ...value } = defaults.get();
       set(documentId, { ...neutralView, ...value });
     },
     defaults,
+    // Presente solo se lo studio l'ha indicata.
+    defaultScale() {
+      const { scale } = defaults.get();
+      return scale ? { defaultScale: scale } : {};
+    },
   };
 }
