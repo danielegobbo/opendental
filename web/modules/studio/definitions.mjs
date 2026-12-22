@@ -15,7 +15,8 @@ export const definitionCategories = {
     seed: [['courtesy', 'Sconto di cortesia'], ['write-off', 'Stralcio del credito'], ['correction', 'Correzione'],
       ['surcharge', 'Maggiorazione', '', { direction: 'charge' }]],
   },
-  // Prestazioni rapide (Quick Procs): un pulsante del conto che addebita insieme uno o più codici del listino.
+  // Prestazioni rapide (Quick Procs): un pulsante con uno o più codici del listino, che nel conto
+  // li addebita insieme e in Cartella li registra sui denti scelti.
   'quick-charge': {
     label: 'Prestazioni rapide', quickOptions: true,
     seed: [['visit', 'Visita', '', { codes: ['DEMO-VISITA'] }], ['hygiene', 'Igiene', '', { codes: ['DEMO-IGIENE'] }]],
@@ -51,13 +52,13 @@ export const definitionCategories = {
     seed: [['progress', 'Diario clinico', '#2f6f9f'], ['anamnesis', 'Anamnesi', '#8a3f6b'], ['consultation', 'Consulenza', '#267758'],
       ['post-op', 'Indicazioni post-operatorie', '#7a5a1f']],
   },
-  // Prognosi e diagnosi delle voci dei piani di cura (Prognosis e Diagnosis del desktop).
+  // Prognosi e diagnosi delle prestazioni in Cartella e delle voci dei piani di cura (Prognosis e Diagnosis del desktop).
   prognosis: {
-    label: 'Prognosi delle voci del piano',
+    label: 'Prognosi delle prestazioni',
     seed: [['good', 'Buona'], ['fair', 'Discreta'], ['guarded', 'Riservata'], ['poor', 'Sfavorevole'], ['hopeless', 'Infausta']],
   },
   diagnosis: {
-    label: 'Diagnosi delle voci del piano',
+    label: 'Diagnosi delle prestazioni',
     seed: [['caries', 'Carie'], ['pulpitis', 'Pulpite'], ['periodontitis', 'Parodontite'], ['fracture', 'Frattura'],
       ['missing', 'Elemento mancante'], ['wear', 'Usura']],
   },
@@ -125,6 +126,14 @@ const usageQueries = {
   'confirmation-status': [['appointment_confirmation_events', 'SELECT 1 FROM appointment_confirmation_events WHERE status = $id LIMIT 1']],
   'alert-category': [['patient_alerts', 'SELECT 1 FROM patient_alerts WHERE severity = $id LIMIT 1']],
   'clinical-note-type': [['clinical_notes', 'SELECT 1 FROM clinical_notes WHERE note_type = $id LIMIT 1']],
+  prognosis: [
+    ['clinical_procedures', 'SELECT 1 FROM clinical_procedures WHERE prognosis = $id LIMIT 1'],
+    ['treatment_plan_lines', 'SELECT 1 FROM treatment_plan_lines WHERE prognosis = $id LIMIT 1'],
+  ],
+  diagnosis: [
+    ['clinical_procedures', 'SELECT 1 FROM clinical_procedures WHERE diagnosis = $id LIMIT 1'],
+    ['treatment_plan_lines', 'SELECT 1 FROM treatment_plan_lines WHERE diagnosis = $id LIMIT 1'],
+  ],
   'billing-type': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE billing_type_id = $id LIMIT 1']],
   'referral-source': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE referral_source = $name LIMIT 1']],
   'household-position': [['patient_household_members', 'SELECT 1 FROM patient_household_members WHERE position = $id LIMIT 1']],

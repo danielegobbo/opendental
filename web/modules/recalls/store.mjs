@@ -158,24 +158,27 @@ export function attachRecallStore(db) {
       const remaining = column => `(SELECT ${column} FROM recall_procedure_dates
         WHERE recall_id = patient_recalls.id ORDER BY due_date DESC, procedure_id LIMIT 1)`;
       // Le prestazioni da eseguire, riferite o le condizioni non spostano i richiami: conta l'esecuzione,
-      // anche quando una prestazione da eseguire passa a eseguita.
-      const ruleBody = `
-        BEGIN
+      // anche quando una prestazione da eseguire passa a eseguita. Se cambia la data, si ricalcola la scadenza che ne dipende.
+      const moveRecall = `
           UPDATE patient_recalls SET due_date = (SELECT ${due} FROM recall_rules r WHERE r.code = NEW.code), version = version + 1,
             base_due_date = CASE WHEN rule_procedure_id IS NULL THEN due_date ELSE base_due_date END, rule_procedure_id = NEW.id
           WHERE patient_id = NEW.patient_id AND status = 'pending'
             AND title = (SELECT title FROM recall_rules WHERE code = NEW.code)
-            AND due_date < (SELECT ${due} FROM recall_rules r WHERE r.code = NEW.code);
+            AND due_date < (SELECT ${due} FROM recall_rules r WHERE r.code = NEW.code);`;
+      const createRecall = `
           INSERT INTO patient_recalls (id, patient_id, title, due_date, status, version, created_at, interval_months, rule_procedure_id)
           SELECT substr(h, 1, 8) || '-' || substr(h, 9, 4) || '-4' || substr(h, 14, 3) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1)
               || substr(h, 18, 3) || '-' || substr(h, 21, 12),
             NEW.patient_id, r.title, ${due}, 'pending', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), r.interval_months, NEW.id
           FROM recall_rules r, (SELECT lower(hex(randomblob(16))) AS h)
           WHERE r.code = NEW.code AND NOT EXISTS (SELECT 1 FROM patient_recalls x
-            WHERE x.patient_id = NEW.patient_id AND x.status = 'pending' AND x.title = r.title);
-          INSERT INTO recall_procedure_dates (recall_id, procedure_id, due_date)
+            WHERE x.patient_id = NEW.patient_id AND x.status = 'pending' AND x.title = r.title);`;
+      const saveDueDate = `
+          INSERT OR REPLACE INTO recall_procedure_dates (recall_id, procedure_id, due_date)
             SELECT id, NEW.id, due_date FROM patient_recalls
-            WHERE patient_id = NEW.patient_id AND status = 'pending' AND rule_procedure_id = NEW.id;
+            WHERE patient_id = NEW.patient_id AND status = 'pending' AND rule_procedure_id = NEW.id;`;
+      const ruleBody = `
+        BEGIN${moveRecall}${createRecall}${saveDueDate}
         END;`;
       db.exec(`DROP TRIGGER IF EXISTS clinical_procedures_recall_rules;
         CREATE TRIGGER clinical_procedures_recall_rules AFTER INSERT ON clinical_procedures
@@ -183,8 +186,21 @@ export function attachRecallStore(db) {
         ${ruleBody}
         DROP TRIGGER IF EXISTS clinical_procedures_recall_rules_completed;
         CREATE TRIGGER clinical_procedures_recall_rules_completed AFTER UPDATE OF status ON clinical_procedures
-        WHEN OLD.status = 'planned' AND NEW.status = 'done'
+        WHEN OLD.status IN ('planned', 'referred', 'condition') AND NEW.status NOT IN ('planned', 'referred', 'condition')
         ${ruleBody}
+        DROP TRIGGER IF EXISTS clinical_procedures_recall_rules_date;
+        CREATE TRIGGER clinical_procedures_recall_rules_date AFTER UPDATE OF date ON clinical_procedures
+        WHEN OLD.date <> NEW.date AND OLD.status = NEW.status AND NEW.voided_at IS NULL
+          AND NEW.status NOT IN ('planned', 'referred', 'condition')
+        BEGIN
+          UPDATE recall_procedure_dates SET due_date = (SELECT ${due} FROM recall_rules r WHERE r.code = NEW.code)
+          WHERE procedure_id = NEW.id AND EXISTS (SELECT 1 FROM recall_rules WHERE code = NEW.code);
+          UPDATE patient_recalls SET version = version + 1, rule_procedure_id = ${remaining('procedure_id')},
+            due_date = MAX(COALESCE(base_due_date, ''), ${remaining('due_date')})
+          WHERE patient_id = NEW.patient_id AND status = 'pending' AND rule_procedure_id IS NOT NULL
+            AND id IN (SELECT recall_id FROM recall_procedure_dates WHERE procedure_id = NEW.id);
+          ${moveRecall}${saveDueDate}
+        END;
         DROP TRIGGER IF EXISTS clinical_procedures_recall_rules_void;
         CREATE TRIGGER clinical_procedures_recall_rules_void AFTER UPDATE OF voided_at ON clinical_procedures
         WHEN OLD.voided_at IS NULL AND NEW.voided_at IS NOT NULL

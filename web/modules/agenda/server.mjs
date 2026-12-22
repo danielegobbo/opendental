@@ -130,6 +130,7 @@ const staticFiles = new Map([
   ['/clinical.css', ['clinical.css', 'text/css; charset=utf-8']],
   ['/clinical-records.mjs', ['clinical-records.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-laboratory.mjs', ['clinical-laboratory.mjs', 'text/javascript; charset=utf-8']],
+  ['/clinical-procedures.mjs', ['clinical-procedures.mjs', 'text/javascript; charset=utf-8']],
   ['/treatment.mjs', ['treatment.mjs', 'text/javascript; charset=utf-8']],
   ['/session-idle.mjs', ['session-idle.mjs', 'text/javascript; charset=utf-8']],
   ['/treatment.css', ['treatment.css', 'text/css; charset=utf-8']],
@@ -235,6 +236,7 @@ const clinicalWrites = new Map([
   ['POST:notes', 'addNote'],
   ['PUT:teeth', 'setTooth'],
   ['POST:procedures', 'addProcedure'],
+  ['PATCH:procedures', 'changeProcedures'],
 ]);
 const reschedulePath = new RegExp('^/api/agenda/(' + uuid + ')/(reschedule|unscheduled-close)$');
 const procedureVoidPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/procedures/(' + uuid + ')$');
