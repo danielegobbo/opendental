@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { attachDocumentTemplates, fillDocumentFields } from './templates.mjs';
 import { letterTemplates } from './letters.mjs';
 import { dicomPreview } from './dicom.mjs';
+import { readAnnotations, readScale } from './annotations.mjs';
 import { attachImageViews, readImageView } from './image-views.mjs';
 
 const bytesPerMiB = 1024 ** 2;
@@ -74,24 +75,6 @@ function readTeeth(value) {
     throw new TypeError('Inserisci denti FDI validi e senza duplicati.');
   }
   return [...value].sort();
-}
-
-function readAnnotations(value) {
-  if (!Array.isArray(value) || value.length > 30) throw new TypeError('Sono consentite al massimo 30 annotazioni per immagine.');
-  const coordinate = number => typeof number === 'number' && Number.isFinite(number) && number >= 0 && number <= 1;
-  return value.map(annotation => {
-    const { kind, x, y, endX, endY, text } = annotation ?? {};
-    if (!coordinate(x) || !coordinate(y)) throw new TypeError('Coordinate dell’annotazione non valide.');
-    if (kind === 'point') return { kind, x, y };
-    if (kind === 'line' && coordinate(endX) && coordinate(endY) && (x !== endX || y !== endY)) {
-      return { kind, x, y, endX, endY };
-    }
-    if (kind === 'text' && typeof text === 'string' && text.trim() && text.trim().length <= 120
-      && text.isWellFormed() && !/[\p{Cc}\p{Bidi_Control}]/u.test(text)) {
-      return { kind, x, y, text: text.trim() };
-    }
-    throw new TypeError('Annotazione non valida. Inserisci un punto, una linea o un testo di massimo 120 caratteri.');
-  });
 }
 
 function readSigner(value) {
@@ -195,6 +178,7 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     if (!existing.includes('acquired_on')) db.exec("ALTER TABLE patient_documents ADD COLUMN acquired_on TEXT NOT NULL DEFAULT ''");
     if (!existing.includes('teeth')) db.exec("ALTER TABLE patient_documents ADD COLUMN teeth TEXT NOT NULL DEFAULT '[]'");
     if (!existing.includes('annotations')) db.exec("ALTER TABLE patient_documents ADD COLUMN annotations TEXT NOT NULL DEFAULT '[]'");
+    if (!existing.includes('scale')) db.exec('ALTER TABLE patient_documents ADD COLUMN scale TEXT');
     db.exec(`CREATE TABLE IF NOT EXISTS patient_document_dicom (
       document_id TEXT PRIMARY KEY NOT NULL REFERENCES patient_documents(id) ON DELETE CASCADE,
       content BLOB NOT NULL CHECK (length(content) BETWEEN 1 AND 5242880)
@@ -271,10 +255,10 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
       (SELECT content FROM patient_document_dicom WHERE document_id = patient_documents.id) AS original
     FROM patient_documents WHERE patient_id = ? AND id = ?
   `);
-  const annotationsFor = db.prepare(`SELECT version, category, annotations FROM patient_documents WHERE patient_id = ? AND id = ?`);
+  const annotationsFor = db.prepare(`SELECT version, category, annotations, scale FROM patient_documents WHERE patient_id = ? AND id = ?`);
   const touchImage = db.prepare(`UPDATE patient_documents SET version = version + 1
     WHERE patient_id = ? AND id = ? AND version = ? AND category = 'image' RETURNING version`);
-  const updateAnnotations = db.prepare(`UPDATE patient_documents SET annotations = ?, version = version + 1
+  const updateAnnotations = db.prepare(`UPDATE patient_documents SET annotations = ?, scale = ?, version = version + 1
     WHERE patient_id = ? AND id = ? AND version = ? AND category = 'image' RETURNING version`);
   // Quota sui documenti attivi: archiviare libera spazio, perché i documenti non si eliminano.
   const usage = db.prepare(`
@@ -371,21 +355,24 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
     const row = annotationsFor.get(patientId, documentId);
     if (!row) return { status: 'missing' };
     if (row.category !== 'image') return { status: 'unsupported' };
-    return { status: 'ok', version: row.version, annotations: JSON.parse(row.annotations) };
+    return { status: 'ok', version: row.version, annotations: JSON.parse(row.annotations), ...(row.scale && { scale: JSON.parse(row.scale) }) };
   }
 
-  function annotate(patientId, documentId, { version, annotations }) {
+  // La scala delle misure si salva insieme ai disegni; se manca nella richiesta resta quella presente.
+  function annotate(patientId, documentId, { version, annotations, scale }) {
     const entries = readAnnotations(annotations);
-    const updated = updateAnnotations.get(JSON.stringify(entries), patientId, documentId, version);
-    if (updated) return { status: 'ok', version: updated.version, annotations: entries };
+    const measure = scale === undefined ? undefined : readScale(scale);
     const current = getAnnotations(patientId, documentId);
-    return current.status === 'ok' ? { status: 'stale' } : current;
+    if (current.status !== 'ok') return current;
+    const saved = measure === undefined ? current.scale : measure;
+    const updated = updateAnnotations.get(JSON.stringify(entries), saved ? JSON.stringify(saved) : null, patientId, documentId, version);
+    return updated ? { status: 'ok', version: updated.version, annotations: entries, ...(saved && { scale: saved }) } : { status: 'stale' };
   }
 
   // Regolazioni salvate, con le annotazioni della stessa versione.
   function getView(patientId, documentId) {
     const current = getAnnotations(patientId, documentId);
-    return current.status === 'ok' ? { ...current, view: views.get(documentId) } : current;
+    return current.status === 'ok' ? { ...current, ...views.defaultScale(), view: views.get(documentId) } : current;
   }
 
   function adjust(patientId, documentId, { version, view }) {
@@ -495,5 +482,5 @@ export function attachDocumentStore(db, { withAppointments = false } = {}) {
   }
 
   const previewConsent = (body, patientName, plan) => prepareConsent(body, { patientName, date: new Date().toISOString().slice(0, 10), plan });
-  return { list, add, addBatch, addWithin, isFolder, get, edit, getAnnotations, annotate, getView, adjust, imageDefaults: views.defaults, templates, configuredLetters, settings, previewConsent, sign, consents };
+  return { list, add, addBatch, addWithin, isFolder, get, edit, getAnnotations, annotate, getView, adjust, imageDefaults: views.defaults, defaultScale: views.defaultScale, templates, configuredLetters, settings, previewConsent, sign, consents };
 }

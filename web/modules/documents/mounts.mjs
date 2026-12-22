@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readAnnotations, readScale } from './annotations.mjs';
 
 // Montaggi radiografici: schemi a caselle in cui collocare le immagini del paziente (status completo, bitewing, griglia).
 // Ogni casella ha un'etichetta dell'area; la disposizione è per righe.
@@ -33,7 +34,7 @@ export class MountError extends Error {
   }
 }
 
-export function attachMounts(db) {
+export function attachMounts(db, { defaultScale = () => ({}) } = {}) {
   db.exec(`CREATE TABLE IF NOT EXISTS patient_document_mounts (
     id TEXT PRIMARY KEY NOT NULL,
     patient_id TEXT NOT NULL REFERENCES patients(id),
@@ -44,12 +45,19 @@ export function attachMounts(db) {
     version INTEGER NOT NULL DEFAULT 1
   ) STRICT;
   CREATE INDEX IF NOT EXISTS patient_document_mounts_patient ON patient_document_mounts (patient_id, created_at)`);
+  // Disegni e scala stanno sul montaggio, in coordinate della composizione: restano fermi se si cambia un'immagine.
+  const existing = db.prepare('PRAGMA table_info(patient_document_mounts)').all().map(column => column.name);
+  if (!existing.includes('annotations')) db.exec("ALTER TABLE patient_document_mounts ADD COLUMN annotations TEXT NOT NULL DEFAULT '[]'");
+  if (!existing.includes('scale')) db.exec('ALTER TABLE patient_document_mounts ADD COLUMN scale TEXT');
   const columns = 'id, title, layout, slots, created_at AS createdAt, version';
   const byPatient = db.prepare(`SELECT ${columns} FROM patient_document_mounts WHERE patient_id = ? ORDER BY created_at DESC, rowid DESC`);
   const byId = db.prepare(`SELECT ${columns} FROM patient_document_mounts WHERE patient_id = ? AND id = ?`);
   const insert = db.prepare(`INSERT INTO patient_document_mounts (id, patient_id, title, layout, slots, created_at)
     VALUES (?, ?, ?, ?, ?, ?)`);
   const update = db.prepare(`UPDATE patient_document_mounts SET title = ?, slots = ?, version = version + 1
+    WHERE patient_id = ? AND id = ? AND version = ?`);
+  const drawings = db.prepare('SELECT version, annotations, scale FROM patient_document_mounts WHERE patient_id = ? AND id = ?');
+  const updateDrawings = db.prepare(`UPDATE patient_document_mounts SET annotations = ?, scale = ?, version = version + 1
     WHERE patient_id = ? AND id = ? AND version = ?`);
   const count = db.prepare('SELECT COUNT(*) AS total FROM patient_document_mounts WHERE patient_id = ?');
   const image = db.prepare(`SELECT 1 FROM patient_documents
@@ -65,7 +73,24 @@ export function attachMounts(db) {
     return value.trim();
   }
 
+  function getAnnotations(patientId, id) {
+    const row = drawings.get(patientId, id);
+    if (!row) throw new MountError(404, 'Montaggio non trovato.');
+    return { version: row.version, annotations: JSON.parse(row.annotations), ...(row.scale && { scale: JSON.parse(row.scale) }), ...defaultScale() };
+  }
+
   return {
+    getAnnotations,
+    annotate(patientId, id, { version, annotations, scale }) {
+      const entries = readAnnotations(annotations);
+      const current = getAnnotations(patientId, id);
+      const saved = scale === undefined ? current.scale : readScale(scale);
+      if (!Number.isSafeInteger(version)) throw new TypeError('Versione del montaggio non valida.');
+      if (!updateDrawings.run(JSON.stringify(entries), saved ? JSON.stringify(saved) : null, patientId, id, version).changes) {
+        throw new MountError(409, 'Il montaggio è cambiato. Ricarica e riprova.');
+      }
+      return getAnnotations(patientId, id);
+    },
     layouts: () => Object.entries(mountLayouts).map(([id, { name, rows }]) => ({ id, name, rows })),
     list: patientId => byPatient.all(patientId).map(publicMount),
     create(patientId, body) {

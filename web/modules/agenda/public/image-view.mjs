@@ -44,6 +44,9 @@ export function viewFilter({ brightness, contrast, invert }) {
     : `brightness(${brightness}%) contrast(${contrast}%)` + (invert ? ' invert(1)' : '');
 }
 
+// Dimensioni vere di un'immagine o di un montaggio composto su canvas.
+export const sourceSize = source => ({ naturalWidth: source.naturalWidth ?? source.width, naturalHeight: source.naturalHeight ?? source.height });
+
 function drawView(canvas, image, view, largest) {
   const { naturalWidth, naturalHeight } = image;
   const bounds = viewBounds(view, naturalWidth, naturalHeight);
@@ -89,6 +92,60 @@ export function viewedImage(source, alternative, view = neutralView, { largest =
   return canvas;
 }
 
+// Luminosità, contrasto e negativo scritti nei pixel: il filtro del canvas non esiste in tutti i browser.
+function applyLevels(canvas, { brightness, contrast, invert }) {
+  if (brightness === 100 && contrast === 100 && !invert) return;
+  const pen = canvas.getContext('2d');
+  const image = pen.getImageData(0, 0, canvas.width, canvas.height);
+  const limit = value => Math.max(0, Math.min(255, value));
+  const table = Array.from({ length: 256 }, (_, value) => {
+    const level = limit((limit(value * brightness / 100) - 127.5) * contrast / 100 + 127.5);
+    return Math.round(invert ? 255 - level : level);
+  });
+  for (let index = 0; index < image.data.length; index++) if (index % 4 !== 3) image.data[index] = table[image.data[index]];
+  pen.putImageData(image, 0, 0);
+}
+
+// Misure fisse: i disegni e la scala di un montaggio sono salvati sulle coordinate di questa composizione.
+const mountCell = { width: 480, height: 360, gap: 12 };
+export const mountSize = rows => ({
+  width: Math.max(...rows.map(row => row.length)) * (mountCell.width + mountCell.gap) + mountCell.gap,
+  height: rows.length * (mountCell.height + mountCell.gap) + mountCell.gap,
+});
+
+/** Compone un montaggio in un'unica immagine; pictures ha per ogni casella { source, view } oppure null. */
+export async function composeMount(rows, pictures) {
+  const canvas = Object.assign(document.createElement('canvas'), mountSize(rows));
+  const loaded = await Promise.all(pictures.map(async picture => {
+    if (!picture) return null;
+    const image = new Image();
+    image.src = picture.source;
+    await image.decode();
+    const drawn = document.createElement('canvas');
+    drawView(drawn, image, picture.view ?? neutralView, mountCell.width);
+    applyLevels(drawn, picture.view ?? neutralView);
+    return drawn;
+  }));
+  const pen = canvas.getContext('2d');
+  pen.fillStyle = '#111';
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  let index = 0;
+  for (const [line, row] of rows.entries()) {
+    const start = (canvas.width - row.length * (mountCell.width + mountCell.gap) + mountCell.gap) / 2;
+    for (let column = 0; column < row.length; column++) {
+      const [x, y] = [start + column * (mountCell.width + mountCell.gap), mountCell.gap + line * (mountCell.height + mountCell.gap)];
+      const picture = loaded[index++];
+      pen.fillStyle = picture ? '#000' : '#222';
+      pen.fillRect(x, y, mountCell.width, mountCell.height);
+      if (!picture) continue;
+      const scale = Math.min(mountCell.width / picture.width, mountCell.height / picture.height);
+      const [width, height] = [picture.width * scale, picture.height * scale];
+      pen.drawImage(picture, x + (mountCell.width - width) / 2, y + (mountCell.height - height) / 2, width, height);
+    }
+  }
+  return canvas;
+}
+
 const zoomLimits = [0.25, 8];
 
 /**
@@ -117,7 +174,7 @@ export function createViewport({ image, layers = [], label, view = neutralView, 
   let drag = null;
 
   function layout() {
-    const { naturalWidth, naturalHeight } = image;
+    const { naturalWidth, naturalHeight } = sourceSize(image);
     const { clientWidth, clientHeight } = host;
     if (!naturalWidth || !clientWidth || !clientHeight) return;
     const bounds = viewBounds(view, naturalWidth, naturalHeight);
