@@ -132,6 +132,7 @@ const staticFiles = new Map([
   ['/clinical-laboratory.mjs', ['clinical-laboratory.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-log.mjs', ['clinical-log.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-log-filter.mjs', ['clinical-log-filter.mjs', 'text/javascript; charset=utf-8']],
+  ['/clinical-summary.mjs', ['clinical-summary.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-tooth-tools.mjs', ['clinical-tooth-tools.mjs', 'text/javascript; charset=utf-8']],
   ['/odontogram-chart.mjs', ['odontogram-chart.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-procedures.mjs', ['clinical-procedures.mjs', 'text/javascript; charset=utf-8']],
@@ -237,6 +238,7 @@ const laboratoryPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/labora
 const clinicalNoteTemplatesPath = new RegExp('^/api/clinical/note-templates(?:/(' + uuid + '))?$');
 const chartViewsPath = new RegExp('^/api/clinical/chart-views(?:/(' + uuid + '))?$');
 const toothChartPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/(layout|odontogram|marks)(?:/(' + uuid + '))?$');
+const clinicalSummaryPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/summary$');
 const timelinePath = new RegExp('^/api/patients/(' + uuid + ')/clinical/timeline$');
 // Registro unico: ogni tipo di voce richiede la lettura del modulo da cui proviene.
 const timelinePermissions = { appointment: 'agenda:read', contact: 'recalls:read', message: 'messages:read', task: 'tasks:read',
@@ -691,6 +693,39 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       plans: store.treatment.list(id), problems: store.problems.list(id) });
     if (odontogram.length) chart.odontogram = odontogram;
     return { ...chart, ...store.toothChart.get(id) };
+  }
+  // Paziente in Cartella: nota di trattamento e premedicazione; le altre parti solo con la lettura del modulo da cui vengono.
+  function clinicalSummary(id, permissions, timeZone) {
+    const day = studioToday(timeZone);
+    const summary = { care: store.careNotes.get(id) };
+    if (permissions.includes('patients:read')) {
+      const { birthDate, billingTypeId, firstVisit, primaryProviderId, secondaryProviderId, referralSource } = store.patientRegistry.get(id);
+      const names = new Map(store.availability.providers().map(item => [item.id, item.name]));
+      const referredBy = store.referrals.list(id).filter(item => item.direction === 'from').map(item => item.referrer.name);
+      summary.info = { birthDate, billingTypeId, firstVisit, providers: [primaryProviderId, secondaryProviderId].map(item => names.get(item)).filter(Boolean),
+        referredBy: referredBy.length ? referredBy : [referralSource].filter(Boolean) };
+      summary.fields = store.patientFields.forPatient(id, { location: 'clinical' });
+    }
+    if (permissions.includes('insurance:read')) {
+      summary.insurance = store.insurance.list(id).filter(item => item.validFrom <= day && (item.validTo === null || item.validTo >= day))
+        .sort((a, b) => (a.ordinal ?? 9) - (b.ordinal ?? 9)).map(item => ({ insurer: item.insurer, ...(item.sharedPlanName && { planName: item.sharedPlanName }) }));
+    }
+    if (permissions.includes('agenda:read')) {
+      const types = new Map(store.studio.appointmentTypes.list({ includeInactive: true }).map(item => [item.id, item.name]));
+      summary.planned = store.plannedVisits.list({ patientId: id }).map(visit => ({ ...visit, ...(types.has(visit.typeId) && { typeName: types.get(visit.typeId) }) }));
+    }
+    if (permissions.includes('treatment:read')) {
+      summary.plans = store.treatment.list(id).map(plan => ({ id: plan.id, title: plan.title, status: plan.status, createdAt: plan.createdAt,
+        totalCents: plan.totalCents, lines: plan.lines.length, completed: plan.lines.filter(line => line.completed).length }));
+    }
+    if (permissions.includes('documents:read')) {
+      // Le firme dei consensi sono immagini, ma non sono cliniche.
+      summary.images = store.documents.list(id, { editable: true })
+        .filter(item => ['image/png', 'image/jpeg'].includes(item.mimeType) && item.folder !== 'consensi')
+        .map(item => ({ id: item.id, name: item.name, folder: item.folder, description: item.description, date: item.acquiredOn ?? item.createdAt.slice(0, 10) }))
+        .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);
+    }
+    return summary;
   }
   // Odontogramma com'era registrato alla fine di un giorno.
   function odontogramAt(id, date) {
@@ -1586,6 +1621,24 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const body = method === 'DELETE' ? null : await parseBody(request, 16_384);
         recorded(() => toothChart.rows(id), () => operation(id, body, user));
         json(response, method === 'POST' ? 201 : 200, clinicalChart(id));
+        return;
+      }
+
+      const clinicalSummaryMatch = clinicalSummaryPath.exec(url.pathname);
+      if (clinicalSummaryMatch) {
+        const [, id] = clinicalSummaryMatch;
+        if (!['GET', 'PUT'].includes(method)) throw new HttpError(405, 'Metodo non supportato.');
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        if (method === 'PUT') {
+          const body = await parseBody(request, 16_384);
+          const before = store.careNotes.get(id);
+          const saved = applyInput(() => store.careNotes.save(id, body, user));
+          const audited = ({ treatmentNote, premedication, premedicationNote }) => ({ treatmentNote, premedication, premedicationNote });
+          response.auditChanges = fieldChanges(audited(before), audited(saved));
+          json(response, 200, { care: saved });
+          return;
+        }
+        json(response, 200, clinicalSummary(id, permissions, timeZone));
         return;
       }
 

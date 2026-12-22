@@ -1305,6 +1305,7 @@ savePlanned.addEventListener('click', async () => {
     const { visit } = await request('/api/agenda/planned-visits', { method: 'POST', body });
     dialog.close();
     if (plan) stalePatientModules.add('treatment');
+    modules.clinical.panel?.refreshSummary();
     showMessage(feedback, t('Visita pianificata per {0}: portala nel pinboard da Piani da prenotare.', visit.patientName));
   } catch (error) {
     showMessage(formFeedback, error.message, true);
@@ -1543,11 +1544,39 @@ const visitTreatment = mountAppointmentTreatment({
     loadAgenda(lastDate);
   },
 });
+// Comandi della Cartella verso gli altri moduli: ognuno compare solo con i permessi del modulo di arrivo.
+const clinicalLinks = {
+  available: link => ({
+    ortho: () => allowed.has('clinical:read'),
+    consent: () => allowed.has('documents:write') && allowed.has('documents:sign'),
+    plans: () => allowed.has('treatment:read'),
+    newPlan: () => allowed.has('treatment:read') && allowed.has('treatment:write'),
+    planned: () => Boolean(pinboard),
+  })[link](),
+  async open(link, patient) {
+    if (link === 'ortho') return orthoChart.open({ patientId: patient.id, patientName: patient.firstName + ' ' + patient.lastName, date: studioToday() });
+    if (link === 'planned') {
+      if (patient.archivedAt) throw new Error(t('Riattiva il paziente prima di prenotare.'));
+      if (!operatories.length && !await loadAgenda(lastDate)) throw new Error(t('Agenda non disponibile'));
+      if (selectedPatient?.id === patient.id && activeModule === 'clinical' && !dialog.open) openDialog('create');
+      return;
+    }
+    const module = link === 'consent' ? 'documents' : 'treatment';
+    await showModule(module);
+    if (activeModule !== module) return;
+    if (link === 'consent') document.querySelector('#documents-consent-template').focus();
+    if (link === 'newPlan') document.querySelector('#treatment-new').click();
+  },
+  canPin: () => Boolean(pinboard),
+  pin: visit => pinAppointment('planned', visit),
+  patientChanged: () => patientPanel?.refresh(),
+};
 const modules = {
   agenda: { button: document.querySelector('#agenda-module'), section: document.querySelector('#agenda-section') },
   clinical: { button: document.querySelector('#clinical-module'), section: document.querySelector('#clinical-section'),
     mount: options => mountClinical({ ...options, canWrite: allowed.has('clinical:write'), onBillingChange: () => stalePatientModules.add('account'),
-      canSaveImage: allowed.has('documents:write'), onDocumentsChange: () => stalePatientModules.add('documents') }) },
+      canSaveImage: allowed.has('documents:write'), onDocumentsChange: () => stalePatientModules.add('documents'),
+      onCommunication: () => stalePatientModules.add('recalls'), links: clinicalLinks }) },
   treatment: {
     button: document.querySelector('#treatment-module'), section: document.querySelector('#treatment-section'),
     mount: options => mountTreatment({ ...options, onBook: allowed.has('agenda:write') && allowed.has('workflow:write')

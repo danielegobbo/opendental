@@ -18,10 +18,11 @@ export function fieldsLine(fields = []) {
   return parts.length ? t('Campi aggiuntivi: {0}', parts.join(' · ')) : '';
 }
 
-// Campi aggiuntivi nella scheda del paziente (PatFields): elenco dei valori e modifica secondo il tipo.
-export function mountPatientFields({ request, canWrite }) {
+// Campi aggiuntivi nella scheda del paziente o in Cartella (PatFields): elenco dei valori e modifica secondo il tipo.
+export function mountPatientFields({ request, canWrite, location = 'patient', container, onChange }) {
   const box = document.createElement('details');
-  box.id = 'patient-fields';
+  box.id = location === 'patient' ? 'patient-fields' : location + '-patient-fields';
+  box.open = Boolean(container);
   box.hidden = true;
   box.innerHTML = translateMarkup(`
     <summary>Campi aggiuntivi</summary>
@@ -32,8 +33,8 @@ export function mountPatientFields({ request, canWrite }) {
     </form>
     <button type="button" data-edit hidden>Modifica campi aggiuntivi</button>
     <p class="feedback" role="status" hidden></p>`);
-  const anchor = document.querySelector('#patient-extras') ?? document.querySelector('#patient-changes');
-  anchor.before(box);
+  if (container) container.append(box);
+  else (document.querySelector('#patient-extras') ?? document.querySelector('#patient-changes')).before(box);
   const values = box.querySelector('dl');
   const form = box.querySelector('form');
   const inputs = form.querySelector('[data-inputs]');
@@ -127,11 +128,12 @@ export function mountPatientFields({ request, canWrite }) {
       };
       const result = await request('/api/patients/' + id + '/fields', { method: 'PUT', body });
       if (id !== patientId) return;
-      fields = result.fields.filter(field => field.locations.includes('patient'));
+      fields = result.fields.filter(field => field.locations.includes(location));
       form.hidden = true;
       editButton.hidden = !canWrite;
       renderValues();
       show(result.changed.length ? t('Campi aggiuntivi salvati.') : t('Nessuna modifica.'));
+      if (result.changed.length) onChange?.();
     } catch (error) {
       if (id === patientId) show(error.message, true);
     } finally {

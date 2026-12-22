@@ -102,7 +102,7 @@ const resourceRules = [
   [/^\/api\/agenda\/waitlist-matches$/, 'agenda'],
   [/^\/api\/agenda\/waitlist-offers$/, 'agenda'],
   [new RegExp('^/api/agenda/' + id + '/treatment(?:/complete)?$'), 'workflow'],
-  [new RegExp(patient + '/clinical(?:/(?:notes|teeth|timeline|layout|odontogram|marks(?:/' + id + ')?|procedures(?:/' + id + ')?))?$'), 'clinical'],
+  [new RegExp(patient + '/clinical(?:/(?:notes|teeth|timeline|summary|layout|odontogram|marks(?:/' + id + ')?|procedures(?:/' + id + ')?))?$'), 'clinical'],
   [new RegExp(patient + '/clinical/teeth/[0-9]{2}/history$'), 'clinical'],
   [new RegExp('^/api/clinical/(?:note-templates|chart-views)(?:/' + id + ')?$'), 'clinical'],
   [new RegExp(patient + '/clinical/notes/' + id + '/validation$'), 'clinical'],
