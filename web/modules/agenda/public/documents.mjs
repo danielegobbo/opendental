@@ -5,7 +5,9 @@ import { locale, t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
 import { zonedFormat } from './studio-zone.mjs';
 import { mountDrawing } from './image-drawing.mjs';
-import { composeMount, createViewport, flipView, neutralView, sameView, sourceSize, turnView, viewBounds, viewedImage } from './image-view.mjs';
+import { composeMount, createViewport, flipView, neutralView, sameView, sourceSize, turnView, viewBounds } from './image-view.mjs';
+import { imageItems } from './mount-layouts.mjs';
+import { mountMounts, mountTexts } from './mounts.mjs';
 
 const maxBytes = 5 * 1024 * 1024;
 const maxBatchBytes = 2 * maxBytes;
@@ -79,7 +81,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     <div id="documents-workspace" class="documents-workspace" hidden>
       <form id="documents-form" class="documents-upload">
         <h3>Acquisisci allegati</h3>
-        <p id="documents-upload-hint" class="muted">PDF, PNG, JPEG o DICOM. Fino a 10 file, 5 MiB per file e 10 MiB complessivi. Per DICOM, usa immagini monocromatiche a singolo fotogramma, non compresse, Little Endian.</p>
+        <p id="documents-upload-hint" class="muted">PDF, PNG, JPEG o DICOM. Fino a 10 file, 5 MiB per file e 10 MiB complessivi. I DICOM possono essere in scala di grigi o a colori, non compressi oppure in RLE, JPEG baseline o JPEG senza perdita.</p>
         <label for="documents-file">File dimostrativi
           <input id="documents-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.dcm,.dicom,application/pdf,image/png,image/jpeg,application/dicom"
             aria-describedby="documents-upload-hint" multiple>
@@ -114,18 +116,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
         <p id="documents-empty" class="muted">Nessun allegato caricato.</p>
         <ul id="documents-list" class="documents-list" hidden></ul>
       </section>
-      <details id="documents-mounts" class="documents-consents">
-        <summary>Montaggi radiografici</summary>
-        <p class="muted">Raccogli le immagini in uno schema (status completo, bitewing, endorali o griglia) e visualizzale insieme.</p>
-        <form id="documents-mount-form" class="documents-upload">
-          <label>Titolo <input id="documents-mount-title" maxlength="80" required></label>
-          <label>Schema <select id="documents-mount-layout"></select></label>
-          <button type="submit">Crea montaggio</button>
-        </form>
-        <ul id="documents-mount-list" class="documents-list"></ul>
-        <div id="documents-mount-view" hidden></div>
-        <p id="documents-mount-feedback" class="feedback" role="status" hidden></p>
-      </details>
+      <details id="documents-mounts" class="documents-consents"></details>
       <section class="documents-consents" aria-labelledby="documents-letters-title">
         <h3 id="documents-letters-title">Lettere da modello</h3>
         <p class="muted">Compila una lettera con i dati del paziente, controlla l’anteprima e salvala come PDF negli allegati.</p>
@@ -183,6 +174,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
         <output data-zoom-value>100%</output>
         <button type="button" data-tool="zoom-in" aria-label="Ingrandisci">+</button>
         <button type="button" data-tool="fit">Adatta alla finestra</button>
+        <label data-mount hidden>Ingrandisci <select id="documents-mount-zoom"></select></label>
         <button data-adjust type="button" data-tool="rotate-left" aria-label="Ruota a sinistra">⟲</button>
         <button data-adjust type="button" data-tool="rotate-right" aria-label="Ruota a destra">⟳</button>
         <button data-adjust type="button" data-tool="rotate-half" aria-label="Ruota di 180 gradi">180°</button>
@@ -295,6 +287,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
   const letterTemplate = $('#documents-letter-template');
   const signature = $('#documents-signature');
   const signatureClear = $('#documents-signature-clear');
+  const mountZoom = $('#documents-mount-zoom');
   let viewports = [];
   let signed = false;
   let preparedConsent = null;
@@ -359,7 +352,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
       const { version, view } = await request(context.url, { method: 'PATCH', body: { version: context.version, view: chosen } });
       Object.assign(context, { version, saved: view });
       Object.assign(context.attachment, { version, view });
-      refreshMountImage(context.attachment.id, view);
+      mounts.refreshImage(context.attachment.id, view);
       onImagesChange?.();
       if (annotationView === context && dialog.open) feedback(viewState, t('Regolazioni salvate.'));
     } catch (error) {
@@ -401,7 +394,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
   }
 
   // Riquadro con i disegni per un'immagine o per un montaggio composto; own indica la voce a cui appartengono.
-  function openDrawing({ image, name, url, own, saved = neutralView }) {
+  function openDrawing({ image, name, url, own, saved = neutralView, size = null }) {
     previewName.textContent = name;
     const viewport = createViewport({ image, layers: [drawings.overlay], label: t('Immagine: rotella o + e − per lo zoom, trascina o usa le frecce per spostarti'), view: saved,
       onChange: () => { if (annotationView === context) changed(); } });
@@ -409,7 +402,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
       version: null, entries: [], scale: null, defaultScale: null, busy: false, conflict: false, dirty: false, ready: false, size: null };
     context.show = () => {
       const { naturalWidth: width, naturalHeight: height } = sourceSize(image);
-      Object.assign(context, { size: { width, height }, ready: true });
+      Object.assign(context, { size: size ?? { width, height }, ready: true });
       viewport.host.hidden = false;
       if (annotationView !== context) return;
       // Il riquadro prende le misure al primo ridisegno della pagina: le etichette si adattano subito dopo.
@@ -444,21 +437,28 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
   }
 
   // Il montaggio si apre come un'unica immagine, su cui disegnare e misurare; le regolazioni restano quelle delle singole immagini.
-  async function showMountDrawing(mount, slots) {
+  async function showMountDrawing({ mount }, pictures) {
     const token = generation;
     const base = endpoint();
     let canvas;
     try {
-      canvas = await composeMount(mount.rows, slots.map(id => id && {
-        source: base + '/' + encodeURIComponent(id) + '?preview=1', view: mountImages.find(image => image.id === id)?.view }));
+      canvas = await composeMount(mount.design, pictures, mountTexts(mount));
     } catch {
-      if (token === generation) feedback(mountFeedback, t('Anteprima non disponibile.'), true);
+      if (token === generation) feedback(uploadFeedback, t('Anteprima non disponibile.'), true);
       return;
     }
     if (token !== generation || dialog.open) return;
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', mount.title);
-    const context = openDrawing({ image: canvas, name: mount.title, url: base + '/mounts/' + mount.id, own: { mount } });
+    const { width, height, color } = mount.design;
+    const context = openDrawing({ image: canvas, name: mount.title, url: base + '/mounts/' + mount.id, own: { mount, color }, size: { width, height } });
+    const cells = imageItems(mount.design);
+    mountZoom.replaceChildren(new Option(t('Tutto il montaggio'), ''), ...cells.map((_item, index) => new Option(t('Casella {0}', index + 1), index)));
+    mountZoom.onchange = () => {
+      const cell = cells[mountZoom.value];
+      if (mountZoom.value === '') context.viewport.fit();
+      else context.viewport.focus({ x: cell.x / width, y: cell.y / height, width: cell.width / width, height: cell.height / height });
+    };
     previewContent.replaceChildren(context.viewport.host);
     openViewer([context.viewport]);
     dialog.showModal();
@@ -501,6 +501,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     viewports = shown;
     for (const node of dialog.querySelectorAll('[data-single]')) node.hidden = shown.length !== 1 || Boolean(annotationView?.mount);
     for (const node of dialog.querySelectorAll('[data-adjust]')) node.hidden = Boolean(annotationView?.mount);
+    mountZoom.parentElement.hidden = !annotationView?.mount;
     $('#documents-size').open = false;
     feedback(viewState);
     showTools();
@@ -829,11 +830,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     resetLetter();
     consentList.replaceChildren();
     feedback(consentFeedback);
-    mountSection.open = false;
-    openMount = null;
-    mountView.hidden = true;
-    $('#documents-mount-list').replaceChildren();
-    feedback(mountFeedback);
+    mounts.reset();
     updateQueue();
     feedback(uploadFeedback);
     state.hidden = false;
@@ -854,110 +851,24 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     }
   }
 
-  // Montaggi: caricati all'apertura della sezione con l'elenco delle immagini attive del paziente.
-  const mountSection = $('#documents-mounts');
-  const mountFeedback = $('#documents-mount-feedback');
-  const mountView = $('#documents-mount-view');
-  let mountImages = [];
-  let drawSlots = null;
-  function refreshMountImage(id, view) {
-    const image = mountImages.find(item => item.id === id);
-    if (!image) return;
-    image.view = view;
-    drawSlots?.();
-  }
-  let mountState = { mounts: [], layouts: [] };
-  let openMount = null;
-  function renderMountList() {
-    const layoutSelect = $('#documents-mount-layout');
-    if (!layoutSelect.options.length) layoutSelect.replaceChildren(...mountState.layouts.map(item => new Option(t(item.name), item.id)));
-    $('#documents-mount-form').hidden = !canEdit;
-    $('#documents-mount-list').replaceChildren(...mountState.mounts.map(mount => {
-      const item = element('li');
-      const filled = mount.slots.filter(Boolean).length;
-      const open = element('button', t('Apri'));
-      open.type = 'button';
-      open.setAttribute('aria-label', t('Apri montaggio {0}', mount.title));
-      open.addEventListener('click', () => showMount(mount.id));
-      item.append(element('span', mount.title + ' · ' + t(mount.layoutName) + ' · ' + t('{0} immagini su {1}', filled, mount.slots.length)), ' ', open);
-      return item;
-    }));
-  }
-  function showMount(id) {
-    const mount = mountState.mounts.find(item => item.id === id);
-    openMount = mount ?? null;
-    mountView.hidden = !mount;
-    if (!mount) return;
-    const slots = [...mount.slots];
-    const refreshers = [];
-    drawSlots = () => refreshers.forEach(refresh => refresh());
-    const grid = element('div', undefined, 'documents-mount-grid');
-    let index = 0;
-    for (const row of mount.rows) {
-      const line = element('div', undefined, 'documents-mount-row');
-      for (const label of row) {
-        const position = index++;
-        const cell = element('figure', undefined, 'documents-mount-cell');
-        const picture = element('div', undefined, 'documents-mount-picture');
-        const caption = element('figcaption', t(label));
-        const refresh = () => {
-          const id = slots[position];
-          picture.replaceChildren(...(id ? [viewedImage(endpoint() + '/' + encodeURIComponent(id) + '?preview=1', t('Casella {0}', t(label)),
-            mountImages.find(image => image.id === id)?.view)] : []));
-        };
-        cell.append(picture, caption);
-        if (canEdit) {
-          const choose = element('select');
-          choose.setAttribute('aria-label', t('Immagine della casella {0}', t(label)));
-          choose.append(new Option(t('Vuota'), ''), ...mountImages.filter(image => !image.archivedAt).map(image => new Option(image.name, image.id)));
-          choose.value = slots[position] ?? '';
-          choose.addEventListener('change', () => { slots[position] = choose.value || null; refresh(); });
-          cell.append(choose);
-        }
-        refreshers.push(refresh);
-        refresh();
-        line.append(cell);
+  // Montaggi: caricati all'apertura della sezione; la sessione cambia con il paziente.
+  const mounts = mountMounts({
+    section: $('#documents-mounts'), request, canEdit, canDelete: can('documents:archive'), endpoint, session: () => selected && generation,
+    async readFile(file) {
+      return { ...detailsFor(file), contentBase64: await readBase64(file) };
+    },
+    onEnlarge: showMountDrawing,
+    // La voce dell'elenco e quella del montaggio condividono la versione aggiornata.
+    onImage: image => showPreview(attachments.find(item => item.id === image.id) ?? image, endpoint() + '/' + encodeURIComponent(image.id)),
+    async onDocuments() {
+      const token = generation;
+      try {
+        const { documents } = await request(listUrl());
+        if (token === generation) render(documents);
+      } catch (error) {
+        if (token === generation) feedback(uploadFeedback, error.message, true);
       }
-      grid.append(line);
-    }
-    const heading = element('h4', mount.title + ' · ' + t(mount.layoutName));
-    const enlarge = element('button', t('Ingrandisci, disegna e misura'));
-    enlarge.type = 'button';
-    enlarge.addEventListener('click', () => showMountDrawing(mount, slots));
-    mountView.replaceChildren(heading, grid, enlarge);
-    if (canEdit) {
-      const save = element('button', t('Salva montaggio'));
-      save.type = 'button';
-      save.className = 'primary';
-      save.addEventListener('click', () => mountCall({ suffix: '/' + mount.id, method: 'PATCH', body: { version: mount.version, slots } },
-        t('Montaggio salvato.'), mount.id));
-      mountView.append(' ', save);
-    }
-  }
-  async function mountCall({ suffix = '', method, body } = {}, message = '', reopen = null) {
-    try {
-      const [{ documents }, state] = await Promise.all([
-        request(endpoint() + '?include=edit&archived=1'),
-        request(endpoint() + '/mounts' + suffix, method ? { method, body } : undefined),
-      ]);
-      mountImages = documents.filter(item => item.category === 'image');
-      mountState = state;
-      renderMountList();
-      showMount(reopen ?? openMount?.id);
-      feedback(mountFeedback, message);
-      return true;
-    } catch (error) {
-      feedback(mountFeedback, error.message, true);
-      return false;
-    }
-  }
-  mountSection.addEventListener('toggle', () => { if (mountSection.open && selected) mountCall(); });
-  $('#documents-mount-form').addEventListener('submit', async event => {
-    event.preventDefault();
-    const title = $('#documents-mount-title');
-    if (await mountCall({ method: 'POST', body: { title: title.value, layout: $('#documents-mount-layout').value } }, t('Montaggio creato.'))) {
-      title.value = '';
-    }
+    },
   });
 
   retry.addEventListener('click', () => select(selected, { force: true }));

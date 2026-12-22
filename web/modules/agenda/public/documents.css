@@ -173,14 +173,36 @@ dialog.documents-preview { width: min(52rem, calc(100% - 1.5rem)); }
 
 .documents-letter-preview { white-space: pre-wrap; font: inherit; background: #f7f9f8; border: 1px solid #dce5ee; border-radius: .5rem; padding: .8rem 1rem; margin-top: .6rem; }
 
-/* Montaggi radiografici: righe di caselle con immagine, etichetta e scelta dell'immagine. */
-.documents-mount-grid { display: grid; gap: 0.5rem; margin: 0.75rem 0; padding: 0.5rem; background: #111; border-radius: 6px; }
-.documents-mount-row { display: flex; gap: 0.5rem; justify-content: center; flex-wrap: wrap; }
-.documents-mount-cell { margin: 0; width: 8.5rem; display: grid; gap: 0.25rem; color: #eee; font-size: 0.8rem; text-align: center; }
-.documents-mount-picture { height: 6.5rem; background: #222; }
-.documents-mount-picture :is(img, canvas) { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; border: 1px solid #444; }
-.documents-mount-cell select { max-width: 100%; color: #111; background: #fff; }
-.documents-mount-cell { align-content: start; }
+/* Montaggi radiografici: caselle in proporzione alle misure dello schema. */
+.mount-board { position: relative; width: 100%; margin: .7rem 0; overflow: hidden; border-radius: .3rem; container-type: inline-size; touch-action: pan-y; }
+.mount-cell { position: absolute; overflow: hidden; box-sizing: border-box; border: 1px solid #646464; cursor: pointer; }
+.mount-cell > span { position: absolute; inset: 0; display: grid; place-items: center; padding: .1rem; color: #8b938f; font-size: .75rem; text-align: center; overflow: hidden; }
+.mount-cell.is-text { border-color: transparent; cursor: default; }
+.mount-cell.is-text > span { display: block; padding: 0; color: inherit; font-size: inherit; line-height: 1.25; text-align: left; white-space: pre-wrap; }
+.mount-cell.is-selected, .mount-cell:focus-visible { outline: 3px solid #37a67c; outline-offset: -3px; }
+.mount-cell.is-positioning { cursor: move; touch-action: none; }
+.mount-cell .documents-mount-picture { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+/* Ancorata in alto: se cambia l'altezza del montaggio i pulsanti sopra non si spostano sotto il puntatore. */
+dialog.mount-editor { margin-top: 2vh; max-height: 96vh; overflow-y: auto; }
+.mount-editor select { width: 100%; min-width: 0; }
+.mount-board-editor { touch-action: none; }
+.mount-board-editor .mount-cell { cursor: move; }
+.mount-board-editor .mount-cell.is-text { border: 1px dashed currentColor; }
+.mount-board-editor .mount-cell.is-text > span { font-size: .7rem; }
+.mount-corner { position: absolute; right: 0; bottom: 0; width: 1rem; height: 1rem; background: #37a67c; cursor: nwse-resize; }
+.mount-loose { margin-top: .6rem; padding: .5rem; border: 1px dashed var(--documents-border); border-radius: .4rem; }
+.mount-loose h5 { margin: 0; font-size: .95rem; }
+.mount-loose ul { display: flex; flex-wrap: wrap; gap: .6rem; margin: .4rem 0 0; padding: 0; list-style: none; }
+.mount-loose li { display: grid; gap: .25rem; width: 9rem; font-size: .8rem; overflow-wrap: anywhere; }
+.mount-loose li :is(img, canvas) { width: 100%; height: 6rem; object-fit: contain; background: #111; }
+@page mount-sheet { size: A4 portrait; margin: 10mm; }
+@page mount-sheet-wide { size: A4 landscape; margin: 10mm; }
+@media print {
+  .print-root[data-kind="mount"] { page: mount-sheet; }
+  .print-root[data-kind="mount-wide"] { page: mount-sheet-wide; }
+  .print-root[data-kind^="mount"] canvas { display: block; max-width: 100%; max-height: 235mm; margin-top: 3mm; print-color-adjust: exact; }
+  .print-root[data-kind="mount-wide"] canvas { max-height: 160mm; }
+}
 
 /* Fotocamera intraorale e coda delle immagini dai dispositivi. */
 .documents-camera { margin: .6rem 0; border: 1px solid var(--documents-border); border-radius: .55rem; padding: .5rem .6rem; }

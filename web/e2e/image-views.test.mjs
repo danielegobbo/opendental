@@ -153,9 +153,9 @@ test('turns, flips, crops and zooms an image and shows the saved view everywhere
   await page.locator('#documents-mount-title').fill('Controllo');
   await page.locator('#documents-mount-layout').selectOption('periapical-4');
   await page.getByRole('button', { name: 'Crea montaggio' }).click();
-  await page.getByRole('button', { name: 'Apri montaggio Controllo' }).click();
-  await page.locator('.documents-mount-cell select').first().selectOption({ label: 'prima.png' });
-  const slot = page.locator('.documents-mount-picture').first().locator('canvas[data-ready]');
+  await page.locator('[data-slot="0"]').click();
+  await page.getByLabel('Immagine della casella').selectOption({ label: 'prima.png' });
+  const slot = page.locator('canvas.documents-mount-picture[data-ready]');
   await slot.waitFor();
   assert.deepEqual(await slot.evaluate(canvas => [canvas.width, canvas.height]), [100, 100]);
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-mount.png' });
@@ -290,10 +290,12 @@ test('draws, measures and edits over a turned image and over a mount', async con
   const { mounts: [mount] } = await api(`/api/patients/${patient.id}/documents/mounts`, { method: 'POST', body: { title: 'Serie', layout: 'periapical-4' } });
   await page.locator('#documents-mounts > summary').click();
   await page.getByRole('button', { name: 'Apri montaggio Serie' }).click();
-  await page.locator('.documents-mount-cell select').first().selectOption({ label: 'lastra.png' });
+  await page.locator('[data-slot="0"]').click();
+  await page.getByLabel('Immagine della casella').selectOption({ label: 'lastra.png' });
   await page.getByRole('button', { name: 'Ingrandisci, disegna e misura' }).click();
+  await dialog.locator('.documents-image-stage canvas').waitFor();
   await page.waitForFunction(() => !document.querySelector('#documents-annotation-controls').hidden);
-  assert.deepEqual(await dialog.locator('.documents-image-stage canvas').evaluate(canvas => [canvas.width, canvas.height]), [996, 756]);
+  assert.deepEqual(await dialog.locator('.documents-image-stage canvas').evaluate(canvas => [canvas.width, canvas.height]), [1992, 1512]);
   assert.equal(await button('Ruota a destra').isVisible(), false);
   assert.equal(await dialog.getByLabel('Negativo').isVisible(), false);
   assert.equal(await button('Salva regolazioni').isVisible(), false);

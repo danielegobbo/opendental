@@ -4,8 +4,7 @@ import test from 'node:test';
 import { createAgendaServer } from '../agenda/server.mjs';
 import { createAgendaStore } from '../agenda/store.mjs';
 import { formatLength, insertPoint, lineLength, moveEntry, pointsOf, thinned, withPoints } from '../agenda/public/image-drawing.mjs';
-import { mountSize } from '../agenda/public/image-view.mjs';
-import { mountLayouts } from './mounts.mjs';
+import { builtinLayouts } from '../agenda/public/mount-layouts.mjs';
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const picture = { name: 'Radiografia.png', category: 'image', mimeType: 'image/png', contentBase64: png };
@@ -76,7 +75,9 @@ test('draws over a mount with the version shared with its slots', async context 
   assert.throws(() => store.mounts.update(patient.id, mount.id, { version: 1, slots: [null, null, null, null] }), { status: 409 });
   store.mounts.update(patient.id, mount.id, { version: 2, slots: [null, null, null, null] });
   assert.equal(store.mounts.getAnnotations(patient.id, mount.id).annotations.length, drawings.length);
-  assert.deepEqual(mountSize(mountLayouts['periapical-4'].rows), { width: 996, height: 756 });
+  // Le misure degli schemi iniziali non cambiano: i disegni dei montaggi già salvati ci fanno conto.
+  assert.deepEqual([builtinLayouts['periapical-4'].design.width, builtinLayouts['periapical-4'].design.height], [996, 756]);
+  assert.deepEqual([builtinLayouts['fmx-18'].design.width, builtinLayouts['fmx-18'].design.height], [3456, 1128]);
 });
 
 test('moves, measures and edits the points of a drawing', () => {
