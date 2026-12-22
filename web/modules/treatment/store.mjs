@@ -9,7 +9,8 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 
 function validDate(value) {
-  return typeof value === 'string' && isoDate.test(value) && new Date(value + 'T00:00:00Z').toISOString().startsWith(value);
+  // Un mese o un giorno fuori intervallo (2026-13-01) rende la data non valida invece di sollevare un RangeError.
+  return typeof value === 'string' && isoDate.test(value) && new Date(value + 'T00:00:00Z').toJSON()?.startsWith(value) === true;
 }
 
 // Prezzo netto dall'onorario di listino e dallo sconto in punti base: almeno un centesimo.
@@ -48,6 +49,16 @@ function readSignature(value, channel) {
   }
   if (!drawn) throw new TypeError('Disegna una firma valida.');
   return { signer, strokes };
+}
+
+// Nota del piano (come la Note del desktop): testo libero su più righe, vuota se assente.
+function readNote(value) {
+  if (value === undefined || value === null) return null;
+  const note = typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : null;
+  if (note === null || note.length > 2000 || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(note)) {
+    throw new TypeError('Inserisci una nota valida di massimo 2000 caratteri.');
+  }
+  return note || null;
 }
 
 function readTitle(value) {
@@ -147,6 +158,15 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
       snapshot TEXT NOT NULL,
       PRIMARY KEY (plan_id, revision)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS treatment_plan_snapshots (
+      id TEXT PRIMARY KEY NOT NULL,
+      plan_id TEXT NOT NULL REFERENCES treatment_plans(id),
+      revision INTEGER NOT NULL,
+      saved_at TEXT NOT NULL,
+      saved_by TEXT NOT NULL,
+      snapshot TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS treatment_plan_snapshots_plan ON treatment_plan_snapshots (plan_id, saved_at);
     CREATE TABLE IF NOT EXISTS treatment_plan_signatures (
       plan_id TEXT PRIMARY KEY NOT NULL REFERENCES treatment_plans(id),
       signer TEXT NOT NULL,
@@ -177,13 +197,18 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
     if (!planColumns.includes('acceptance_channel')) db.exec('ALTER TABLE treatment_plans ADD COLUMN acceptance_channel TEXT');
     if (!planColumns.includes('alternative_for')) db.exec('ALTER TABLE treatment_plans ADD COLUMN alternative_for TEXT REFERENCES treatment_plans(id)');
     db.exec('CREATE INDEX IF NOT EXISTS treatment_plans_alternative ON treatment_plans (alternative_for)');
+    // Intestazione del piano: nota, presentatore (operatore) e data di presentazione.
+    for (const name of ['note', 'presenter_id', 'presented_on']) {
+      if (!planColumns.includes(name)) db.exec(`ALTER TABLE treatment_plans ADD COLUMN ${name} TEXT`);
+    }
   });
 
   const readRows = db.prepare(`
     SELECT
       plan.id, plan.patient_id AS patientId, plan.title, plan.status, plan.revision AS version,
       plan.accepted_by AS acceptedBy, plan.acceptance_channel AS acceptanceChannel,
-      plan.alternative_for AS alternativeFor,
+      plan.alternative_for AS alternativeFor, plan.note, plan.presenter_id AS presenterId, plan.presented_on AS presentedOn,
+      (SELECT count(*) FROM treatment_plan_snapshots ss WHERE ss.plan_id = plan.id) AS snapshotCount,
       EXISTS (SELECT 1 FROM treatment_plan_signatures s WHERE s.plan_id = plan.id) AS hasSignature,
       plan.created_at AS createdAt, plan.accepted_at AS acceptedAt, plan.declined_at AS declinedAt, plan.decline_reason AS declineReason, plan.declined_by AS declinedBy,
       line.position, line.code, line.label, line.tooth, line.priority, line.quantity, line.unit_cents AS unitCents, line.phase, line.surfaces,
@@ -267,12 +292,14 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
   function list(patientId) {
     const plans = new Map();
     const done = completedFor(patientId);
-    for (const { position, code, label, tooth, surfaces, priority, quantity, unitCents, phase, providerId, prognosis, diagnosis, date, feeCents, discountBps, declinedAt, declineReason, declinedBy, acceptedBy, acceptanceChannel, alternativeFor, hasSignature, ...row } of readRows.all(patientId)) {
+    for (const { position, code, label, tooth, surfaces, priority, quantity, unitCents, phase, providerId, prognosis, diagnosis, date, feeCents, discountBps, declinedAt, declineReason, declinedBy, acceptedBy, acceptanceChannel, alternativeFor, hasSignature, note, presenterId, presentedOn, snapshotCount, ...row } of readRows.all(patientId)) {
       if (!plans.has(row.id)) {
         plans.set(row.id, {
           ...row, ...(declinedAt !== null && { status: 'declined', declinedAt, declineReason, ...(declinedBy !== null && { declinedBy }) }),
           ...(acceptedBy !== null && { acceptedBy }), ...(acceptanceChannel !== null && { acceptanceChannel }),
-          ...(alternativeFor !== null && { alternativeFor }), ...(hasSignature && { hasSignature: true }), lines: [], totalCents: 0,
+          ...(alternativeFor !== null && { alternativeFor }), ...(hasSignature && { hasSignature: true }),
+          ...(note !== null && { note }), ...(presenterId !== null && { presenterId }), ...(presentedOn !== null && { presentedOn }),
+          ...(snapshotCount > 0 && { snapshotCount }), lines: [], totalCents: 0,
         });
       }
       const plan = plans.get(row.id);
@@ -288,6 +315,12 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
       if (completed) plan.completedCents = (plan.completedCents ?? 0) + totalCents;
     }
     return [...plans.values()];
+  }
+
+  // Revisione archiviata: titolo, intestazione, voci e totale del piano prima della modifica.
+  function archived({ title, note, presenterId, presentedOn, lines, totalCents }) {
+    return JSON.stringify({ title, ...(note && { note }), ...(presenterId && { presenterId }), ...(presentedOn && { presentedOn }),
+      lines, totalCents });
   }
 
   function readProposal(body, { template = false, patientId } = {}) {
@@ -356,9 +389,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
       if (previous.status === 'declined' || previous.version !== version) return 'stale';
       const lines = change(previous);
       if (reviseAny.run(patientId, planId, version).changes !== 1) return 'stale';
-      archiveRevision.run(planId, version, new Date().toISOString(), actor, JSON.stringify({
-        title: previous.title, lines: previous.lines, totalCents: previous.totalCents,
-      }));
+      archiveRevision.run(planId, version, new Date().toISOString(), actor, archived(previous));
       // Aggiornamento in place: le prestazioni eseguite restano collegate alla stessa posizione.
       lines.forEach(({ tooth, surfaces = '', priority, quantity, unitCents, phase = null, providerId = null, prognosis = null,
         diagnosis = null, date = null, feeCents = null, discountBps = 0 }, position) => {
@@ -410,6 +441,56 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
     });
   }
 
+  const updateHeader = db.prepare(`
+    UPDATE treatment_plans SET note = ?, presenter_id = ?, presented_on = ?, revision = revision + 1
+    WHERE patient_id = ? AND id = ? AND revision = ? AND declined_at IS NULL
+  `);
+  // Intestazione (doppio clic sul piano nel desktop): nota, presentatore e data di presentazione, anche nel piano accettato.
+  function header(patientId, body, actor = 'Demo locale') {
+    const { planId, version } = readReference(body);
+    const note = readNote(body.note);
+    const presenterId = body.presenterId ?? null;
+    if (presenterId !== null && !checks.provider(presenterId)) throw new TypeError('Scegli un presentatore tra gli operatori attivi.');
+    const presentedOn = body.presentedOn ?? null;
+    if (presentedOn !== null && !validDate(presentedOn)) throw new TypeError('Inserisci una data di presentazione valida.');
+    return write(() => {
+      const previous = list(patientId).find(plan => plan.id === planId);
+      if (!previous) return 'missing';
+      if (previous.status === 'declined' || previous.version !== version) return 'stale';
+      if (updateHeader.run(note, presenterId, presentedOn, patientId, planId, version).changes !== 1) return 'stale';
+      archiveRevision.run(planId, version, new Date().toISOString(), actor, archived(previous));
+      return 'revised';
+    });
+  }
+
+  const insertSnapshot = db.prepare('INSERT INTO treatment_plan_snapshots VALUES (?, ?, ?, ?, ?, ?)');
+  const readSnapshots = db.prepare(`
+    SELECT s.id, s.revision, s.saved_at AS savedAt, s.saved_by AS savedBy, s.snapshot
+    FROM treatment_plan_snapshots AS s JOIN treatment_plans AS p ON p.id = s.plan_id
+    WHERE p.patient_id = ? AND p.id = ?
+    ORDER BY s.saved_at DESC, s.rowid DESC
+  `);
+  // Salva piano (Save TP): copia datata e immutabile del piano come presentato, senza cambiarne la revisione.
+  function saveSnapshot(patientId, body, actor = 'Demo locale') {
+    const { planId, version } = readReference(body);
+    return write(() => {
+      const plan = list(patientId).find(item => item.id === planId);
+      if (!plan) return 'missing';
+      if (plan.version !== version) return 'stale';
+      const { status, title, note, presenterId, presentedOn, lines, totalCents, discountCents } = plan;
+      insertSnapshot.run(randomUUID(), planId, version, new Date().toISOString(), actor, JSON.stringify({
+        status, title, ...(note && { note }), ...(presenterId && { presenterId }), ...(presentedOn && { presentedOn }),
+        lines, totalCents, ...(discountCents && { discountCents }),
+      }));
+      return 'saved';
+    });
+  }
+
+  function snapshots(patientId, planId) {
+    if (!exists.get(patientId, planId)) return null;
+    return readSnapshots.all(patientId, planId).map(({ snapshot, ...metadata }) => ({ ...metadata, ...JSON.parse(snapshot) }));
+  }
+
   function readReference(body) {
     const { planId, version } = body ?? {};
     if (typeof planId !== 'string' || !uuid.test(planId) || !Number.isSafeInteger(version) || version < 1) {
@@ -445,9 +526,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
       if (previous.status !== 'proposed' || previous.version !== version) return 'stale';
       const { title, lines } = readProposal(body, { patientId });
       reviseProposed.run(title, patientId, planId, version);
-      archiveRevision.run(planId, version, new Date().toISOString(), actor, JSON.stringify({
-        title: previous.title, lines: previous.lines, totalCents: previous.totalCents,
-      }));
+      archiveRevision.run(planId, version, new Date().toISOString(), actor, archived(previous));
       deleteLines.run(planId);
       saveLines(planId, lines);
       onLinesSaved(patientId, planId);
@@ -539,5 +618,5 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
     },
   };
 
-  return { list, create, revise, discount, updateFees, editLine, history, signature, accept, decline, templates };
+  return { list, create, revise, discount, updateFees, editLine, header, saveSnapshot, snapshots, history, signature, accept, decline, templates };
 }

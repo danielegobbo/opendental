@@ -207,3 +207,40 @@ test('keeps provider, prognosis, diagnosis, date and discount per line, also aft
   store.decline(patient.id, { planId: declined.id, version: 1, reason: 'Prova' });
   assert.equal(store.updateFees(patient.id, { planId: declined.id, version: 2 }), 'stale');
 });
+
+test('keeps note, presenter and presentation date in the plan header and saves dated snapshots', t => {
+  const { db, patient, store } = setup(t);
+  db.exec("CREATE TABLE agenda_providers (id TEXT PRIMARY KEY, name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1); INSERT INTO agenda_providers VALUES ('dr-a', 'Dott. A', 1), ('dr-old', 'Dott. Vecchio', 0)");
+  const plan = store.create(patient.id, { title: 'Intestazione', lines: [line] });
+  const header = { planId: plan.id, version: 1, note: '  Rivalutare dopo l’igiene.\r\nSeconda riga  ', presenterId: 'dr-a', presentedOn: '2026-12-22' };
+  assert.equal(store.header(patient.id, header), 'revised');
+  let [current] = store.list(patient.id);
+  assert.deepEqual([current.version, current.note, current.presenterId, current.presentedOn],
+    [2, 'Rivalutare dopo l’igiene.\nSeconda riga', 'dr-a', '2026-12-22']);
+  assert.equal(store.header(patient.id, header), 'stale');
+  for (const [field, value, message] of [['presenterId', 'dr-old', /presentatore/], ['presentedOn', '2026-13-01', /presentazione/],
+    ['note', 'x'.repeat(2001), /nota/], ['note', 'a\u0007b', /nota/]]) {
+    assert.throws(() => store.header(patient.id, { ...header, version: 2, [field]: value }), message);
+  }
+
+  // Piano salvato: copia immutabile, la revisione del piano non cambia.
+  assert.equal(store.saveSnapshot(patient.id, { planId: plan.id, version: 2 }, 'Operatore'), 'saved');
+  assert.equal(store.saveSnapshot(patient.id, { planId: plan.id, version: 1 }), 'stale');
+  [current] = store.list(patient.id);
+  assert.deepEqual([current.version, current.snapshotCount], [2, 1]);
+
+  // L'intestazione cambia anche nel piano accettato; la nota vuota si toglie e la revisione precedente resta nello storico.
+  assert.equal(store.accept(patient.id, { planId: plan.id, version: 2 }), 'accepted');
+  assert.equal(store.header(patient.id, { planId: plan.id, version: 3, note: ' ', presenterId: null, presentedOn: null }), 'revised');
+  [current] = store.list(patient.id);
+  assert.deepEqual([current.status, current.note, current.presenterId, current.presentedOn], ['accepted', undefined, undefined, undefined]);
+  assert.equal(store.history(patient.id, plan.id)[0].note, 'Rivalutare dopo l’igiene.\nSeconda riga');
+  const [snapshot] = store.snapshots(patient.id, plan.id);
+  assert.deepEqual([snapshot.revision, snapshot.savedBy, snapshot.status, snapshot.note, snapshot.presenterId, snapshot.totalCents],
+    [2, 'Operatore', 'proposed', 'Rivalutare dopo l’igiene.\nSeconda riga', 'dr-a', 5997]);
+  assert.equal(store.snapshots(patient.id, '00000000-0000-4000-8000-000000000000'), null);
+
+  const declined = store.create(patient.id, { title: 'Rifiutato', lines: [line] });
+  store.decline(patient.id, { planId: declined.id, version: 1, reason: 'Prova' });
+  assert.equal(store.header(patient.id, { planId: declined.id, version: 2, note: 'Tardi' }), 'stale');
+});

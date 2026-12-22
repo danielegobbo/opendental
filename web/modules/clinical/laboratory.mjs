@@ -41,7 +41,11 @@ export function attachLaboratory(db, write) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS clinical_lab_events_case ON clinical_lab_events(case_id);
   `);
-  const select = db.prepare(`SELECT id, lab, work, due_date AS dueDate, appointment_id AS appointmentId, status, version
+  // Caso generato da un piano di cura (LabCase del desktop): collegamento facoltativo al piano.
+  if (!db.prepare('PRAGMA table_info(clinical_lab_cases)').all().some(column => column.name === 'plan_id')) {
+    write(() => db.exec('ALTER TABLE clinical_lab_cases ADD COLUMN plan_id TEXT'));
+  }
+  const select = db.prepare(`SELECT id, lab, work, due_date AS dueDate, appointment_id AS appointmentId, plan_id AS planId, status, version
     FROM clinical_lab_cases WHERE patient_id = ?
     ORDER BY status IN ('completed','cancelled'), due_date IS NULL, due_date, created_at DESC, id`);
   const selectOne = db.prepare('SELECT status, version FROM clinical_lab_cases WHERE patient_id = ? AND id = ?');
@@ -54,8 +58,9 @@ export function attachLaboratory(db, write) {
   const findVisit = db.prepare(`SELECT id FROM appointments
     WHERE patient_id = ? AND id = ? AND status = 'scheduled'`);
   const insert = db.prepare(`INSERT INTO clinical_lab_cases
-    (id, patient_id, appointment_id, lab, work, due_date, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, 'draft', ?)`);
+    (id, patient_id, appointment_id, plan_id, lab, work, due_date, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?)`);
+  let findPlan;
   const transition = db.prepare(`UPDATE clinical_lab_cases SET status = ?, version = version + 1
     WHERE patient_id = ? AND id = ?`);
   const event = db.prepare(`INSERT INTO clinical_lab_events(case_id, status, occurred_at, actor, note)
@@ -71,13 +76,18 @@ export function attachLaboratory(db, write) {
       throw new TypeError('Indica una scadenza del laboratorio valida.');
     }
     const appointmentId = body?.appointmentId || null;
+    const planId = body?.planId || null;
     return write(() => {
       if (appointmentId !== null && (typeof appointmentId !== 'string' || !findVisit.get(patientId, appointmentId))) {
         throw new TypeError('Seleziona un appuntamento dello stesso paziente.');
       }
+      if (planId !== null) {
+        findPlan ??= db.prepare('SELECT 1 FROM treatment_plans WHERE patient_id = ? AND id = ? AND declined_at IS NULL');
+        if (typeof planId !== 'string' || !findPlan.get(patientId, planId)) throw new TypeError('Seleziona un piano di cura attivo dello stesso paziente.');
+      }
       const id = randomUUID();
       const at = new Date().toISOString();
-      insert.run(id, patientId, appointmentId, lab, work, dueDate, at);
+      insert.run(id, patientId, appointmentId, planId, lab, work, dueDate, at);
       event.run(id, 'draft', at, actor, note);
       return id;
     });
@@ -101,7 +111,7 @@ export function attachLaboratory(db, write) {
 
   return {
     add, change,
-    list: patientId => select.all(patientId).map(row => ({ ...row, events: selectEvents.all(row.id) })),
+    list: patientId => select.all(patientId).map(({ planId, ...row }) => ({ ...row, ...(planId !== null && { planId }), events: selectEvents.all(row.id) })),
     // Aggiunge a ogni appuntamento il caso collegato più recente non annullato; senza caso il campo lab resta assente.
     decorate: appointments => appointments.map(appointment => {
       const lab = selectLatestForAppointment.get(appointment.id);

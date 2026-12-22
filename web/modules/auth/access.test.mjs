@@ -75,7 +75,8 @@ test('the default groups keep exactly the permissions of the previous roles', ()
   // Sconto, aggiornamento onorari e modifica della voce richiedono solo treatment:write; accettare richiede treatment:accept.
   const treatmentRule = apiRule('/api/patients/00000000-0000-4000-8000-000000000000/treatment', 'PATCH');
   assert.equal(treatmentRule.permission, 'treatment:write');
-  for (const action of ['revise', 'discount', 'update-fees', 'edit-line']) assert.deepEqual(treatmentRule.requirements({ action }), []);
+  for (const action of ['revise', 'discount', 'update-fees', 'edit-line', 'header', 'snapshot']) assert.deepEqual(treatmentRule.requirements({ action }), []);
+  assert.deepEqual(treatmentRule.requirements({ action: 'email' }), ['messages:send']);
   assert.deepEqual(treatmentRule.requirements({ action: 'accept' }), ['treatment:accept']);
   const today = '2026-12-10';
   assert.equal(missingPermission([{ permission: 'account:past', date: today }], { permissions: [], today }), null);

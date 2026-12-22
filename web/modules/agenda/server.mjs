@@ -53,6 +53,7 @@ import { fhirBundle, hl7Adt, hl7Siu, icalendar, parseCsv, patientsCsv, patientsF
 import { analyticsCsv } from '../reports/analytics.mjs';
 import { readDefinition, ReportBuilderError, reportRowLimit } from '../reports/builder.mjs';
 import { TreatmentWorkflowError } from './treatment-workflow.mjs';
+import { quoteLines, quoteText } from '../treatment/quote.mjs';
 import { actorContext } from './history.mjs';
 import { FeeScheduleError } from '../account/fee-schedules.mjs';
 import { FinancialNoteError } from '../account/family.mjs';
@@ -2070,6 +2071,13 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             json(response, 200, { revisions });
             return;
           }
+          const snapshotsId = url.searchParams.get('snapshots');
+          if (snapshotsId !== null) {
+            const snapshots = store.treatment.snapshots(id, snapshotsId);
+            if (!snapshots) throw new HttpError(404, 'Piano di cura non trovato.');
+            json(response, 200, { snapshots });
+            return;
+          }
           const signatureId = url.searchParams.get('signature');
           if (signatureId !== null) {
             const signature = store.treatment.signature(id, signatureId);
@@ -2099,6 +2107,14 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             if (permissions.includes('agenda:write') && permissions.includes('workflow:write')) {
               result.bookablePlanIds = store.workflow.bookablePlanIds(id, result.plans);
             }
+            if (permissions.includes('clinical:read')) {
+              // Piano attivo: anche le prestazioni da eseguire della Cartella non collegate a un piano.
+              result.chartPlanned = store.clinical.get(id).procedures
+                .filter(procedure => procedure.status === 'planned' && !procedure.voidedAt && !procedure.planId)
+                .map(({ id: procedureId, code, label, tooth, surfaces, quantity, date }) => ({ id: procedureId, code, label, tooth, surfaces, quantity, date }));
+              result.labCases = store.laboratory.list(id).filter(item => item.planId)
+                .map(({ id: caseId, planId, lab, work, dueDate, status }) => ({ id: caseId, planId, lab, work, dueDate, status }));
+            }
           }
           json(response, 200, result);
           return;
@@ -2112,12 +2128,33 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (method === 'PATCH') {
           const body = await parseBody(request, 32_768);
           const actor = user?.name ?? 'Demo locale';
+          if (body?.action === 'email') {
+            // Invio del preventivo per e-mail (Email TP): il testo del piano nella coda dei messaggi del paziente.
+            const plan = store.treatment.list(id).find(item => item.id === body.planId);
+            if (!plan) throw new HttpError(404, 'Piano di cura non trovato.');
+            if (plan.version !== body.version) throw new HttpError(409, 'Piano di cura aggiornato. Ricarica e riprova.');
+            const patient = store.patientRegistry.get(id);
+            const address = communications.patientAddress(patient, 'email');
+            communications.requireSender('email');
+            const target = patient.preferredLanguage || language;
+            const studioName = store.studio.profile.get().name;
+            const text = quoteText(plan, { patientName: patient.firstName + ' ' + patient.lastName, studioName, language: target });
+            store.messages.send(id, {
+              kind: 'reply', channel: 'email', address, text,
+              subject: [translate(target, 'Preventivo') + ' · ' + plan.title, studioName].filter(Boolean).join(' · '),
+            }, actor);
+            response.auditTarget = plan.id;
+            json(response, 200, { plans: store.treatment.list(id), queued: true });
+            return;
+          }
           const outcome = recorded(() => store.treatment.list(id), () => {
             if (body?.action === 'revise') return store.treatment.revise(id, body, actor);
             if (body?.action === 'decline') return store.treatment.decline(id, body, actor);
             if (body?.action === 'discount') return store.treatment.discount(id, body, actor);
             if (body?.action === 'update-fees') return store.treatment.updateFees(id, body, actor);
             if (body?.action === 'edit-line') return store.treatment.editLine(id, body, actor);
+            if (body?.action === 'header') return store.treatment.header(id, body, actor);
+            if (body?.action === 'snapshot') return store.treatment.saveSnapshot(id, body, actor);
             if (body?.action !== undefined && body?.action !== 'accept') throw new TypeError('Azione sul piano di cura non valida.');
             return store.treatment.accept(id, body, actor);
           });
@@ -2163,12 +2200,21 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (method === 'POST') {
           const body = await parseBody(request, 1024 * 1024);
           const patientName = patient.firstName + ' ' + patient.lastName;
+          // Consenso dal piano di cura: il testo riporta le voci del piano proposto o accettato.
+          let plan;
+          if (body?.planId !== undefined) {
+            if (!permissions.includes('treatment:read')) throw new HttpError(403, 'Permesso insufficiente.');
+            const source = store.treatment.list(patientId).find(item => item.id === body.planId && item.status !== 'declined');
+            if (!source) throw new HttpError(404, 'Piano di cura non trovato.');
+            plan = { id: source.id, text: [translate('it-IT', 'Piano di cura «{0}», revisione {1}:', source.title, source.version),
+              ...quoteLines(source)].join('\n') };
+          }
           if (body?.action === 'preview') {
-            json(response, 200, applyInput(() => store.documents.previewConsent(body, patientName)));
+            json(response, 200, applyInput(() => store.documents.previewConsent(body, patientName, plan)));
             return;
           }
           recorded(() => store.documents.consents(patientId), () => store.documents.sign(patientId, body, {
-            patientName, actor: user?.name ?? 'Demo locale',
+            patientName, actor: user?.name ?? 'Demo locale', plan,
           }));
         }
         json(response, method === 'POST' ? 201 : 200, {
