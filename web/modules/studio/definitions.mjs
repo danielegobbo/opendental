@@ -91,6 +91,24 @@ export const definitionCategories = {
     label: 'Classi del paziente',
     seed: [['adult', 'Adulto'], ['pediatric', 'Pedodonzia'], ['orthodontic', 'Ortodonzia'], ['special-needs', 'Bisogni speciali']],
   },
+  // Attività e messaggi interni: priorità con colore; postazioni, messaggi e dettagli predefiniti (i SigElementDef del desktop).
+  'task-priority': {
+    label: 'Priorità delle attività', color: true,
+    seed: [['high', 'Alta', '#a44938'], ['normal', 'Normale', '#2f6f9f'], ['low', 'Bassa', '#55606b']],
+  },
+  'staff-recipient': {
+    label: 'Postazioni dei messaggi interni',
+    seed: [['reception', 'Reception'], ['chair-1', 'Studio 1'], ['chair-2', 'Studio 2'], ['sterilization', 'Sterilizzazione']],
+  },
+  'staff-message': {
+    label: 'Messaggi interni predefiniti',
+    seed: [['patient-here', 'Il paziente è arrivato'], ['patient-ready', 'Il paziente è pronto in poltrona'], ['assistant', 'Serve un assistente'],
+      ['doctor', 'Serve il dottore'], ['phone', 'C’è una telefonata per te']],
+  },
+  'staff-extra': {
+    label: 'Dettagli dei messaggi interni',
+    seed: [['urgent', 'Urgente'], ['when-free', 'Quando sei libero'], ['five-minutes', 'Tra cinque minuti']],
+  },
   'credit-type': {
     label: 'Tipi di credito',
     seed: [['regular', 'Regolare'], ['prepay', 'Pagamento anticipato'], ['hold', 'In sospeso']],
@@ -139,6 +157,8 @@ const usageQueries = {
   'household-position': [['patient_household_members', 'SELECT 1 FROM patient_household_members WHERE position = $id LIMIT 1']],
   'patient-language': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE preferred_language = $id LIMIT 1']],
   'patient-class': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE patient_class_id = $id LIMIT 1']],
+  'task-priority': [['tasks', 'SELECT 1 FROM tasks WHERE priority_id = $id LIMIT 1']],
+  'staff-recipient': [['staff_messages', "SELECT 1 FROM staff_messages WHERE to_kind = 'station' AND to_id = $id LIMIT 1"]],
   'credit-type': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE credit_type_id = $id LIMIT 1']],
   'studio-site': [['patient_registration', 'SELECT 1 FROM patient_registration WHERE site_id = $id LIMIT 1']],
   'relationship-degree': [['patient_relationships', 'SELECT 1 FROM patient_relationships WHERE degree = $id LIMIT 1']],

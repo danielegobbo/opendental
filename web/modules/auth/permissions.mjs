@@ -24,7 +24,9 @@ export const permissionCatalog = [
   ['recalls', 'Richiami', [['read', 'Consultare'], ['write', 'Modificare'], ['campaign', 'Inviare campagne di richiamo']]],
   ['messages', 'Messaggi', [['read', 'Consultare'], ['write', 'Modificare'], ['send', 'Inviare messaggi ai pazienti']]],
   ['reports', 'Report', [['read', 'Consultare']]],
-  ['tasks', 'Attività', [['read', 'Consultare'], ['write', 'Creare e chiudere attività']]],
+  ['tasks', 'Attività', [['read', 'Consultare'], ['write', 'Creare e chiudere attività'],
+    ['manage', 'Eliminare attività e gestire gli elenchi']]],
+  ['intercom', 'Messaggi interni', [['read', 'Ricevere e confermare'], ['write', 'Inviare ai colleghi']]],
   ['exchange', 'Scambio dati', [['read', 'Consultare'], ['write', 'Importare e reinviare']]],
   ['data', 'Esportazioni', [['export', 'Esportare dati in file']]],
   ['programs', 'Programmi collegati', [['launch', 'Avviare i programmi collegati']]],
@@ -44,13 +46,13 @@ const modulePermissions = (id, excluded = []) => allPermissions.filter(permissio
 export const defaultGroups = new Map([
   // programs:launch avvia i collegamenti a programmi terzi (imaging, telecamere intraorali) con i dati del paziente.
   ['reception', { name: 'Reception', permissions: [...modulePermissions('patients', ['patients:merge', 'patients:delete']), ...modulePermissions('agenda'),
-    ...modulePermissions('recalls'), ...modulePermissions('messages'), ...modulePermissions('tasks'), 'programs:launch'] }],
+    ...modulePermissions('recalls'), ...modulePermissions('messages'), ...modulePermissions('tasks'), ...modulePermissions('intercom'), 'programs:launch'] }],
   ['clinico', { name: 'Clinico', permissions: ['patients:read', 'agenda:read', ...modulePermissions('clinical'), ...modulePermissions('treatment'),
-    ...modulePermissions('documents'), ...modulePermissions('workflow'), ...modulePermissions('tasks'), 'programs:launch'] }],
-  ['contabilita', { name: 'Contabilità', permissions: ['patients:read', ...modulePermissions('account'), ...modulePermissions('insurance'),
+    ...modulePermissions('documents'), ...modulePermissions('workflow'), ...modulePermissions('tasks'), ...modulePermissions('intercom'), 'programs:launch'] }],
+  ['contabilita', { name: 'Contabilità', permissions: ['patients:read', ...modulePermissions('account'), ...modulePermissions('insurance'), ...modulePermissions('intercom'),
     'reports:read', 'data:export'] }],
   // L'unione delle schede sposta dati clinici e contabili: permesso distinto, come in Open Dental.
-  ['amministratore', { name: 'Amministratore', permissions: ['audit:read', ...modulePermissions('tables'), 'patients:merge', 'patients:delete', 'users:manage', 'data:export'] }],
+  ['amministratore', { name: 'Amministratore', permissions: ['audit:read', ...modulePermissions('tables'), ...modulePermissions('intercom'), 'patients:merge', 'patients:delete', 'users:manage', 'data:export'] }],
   ['esportazione', { name: 'Esportazione', permissions: ['patients:read', 'exchange:read', 'exchange:write', 'data:export'] }],
 ]);
 
@@ -125,7 +127,14 @@ const resourceRules = [
   [/^\/api\/insurance\/(?:claims|remittance|carriers|plans|tariffs)$/, 'insurance'],
   [new RegExp(patient + '/insurance(?:/estimate|/coordinated-estimate|/claims(?:/' + id + ')?|/preauths(?:/' + id + ')?|/' + id + ')?$'), 'insurance'],
   [/^\/api\/reports(?:\.csv)?$/, 'reports'],
-  [new RegExp('^/api/tasks(?:/' + id + ')?$'), 'tasks'],
+  // Segnare come letta e seguire un elenco riguardano solo l'utente: basta la lettura.
+  [new RegExp('^/api/tasks/(?:' + id + '/read|lists/' + id + '/subscription)$'), 'tasks', 'read'],
+  [new RegExp('^/api/tasks/lists(?:/' + id + ')?$'), 'tasks', 'manage'],
+  [new RegExp('^/api/tasks(?:/options|/' + id + '(?:/(?:notes|copy|files(?:/' + id + ')?))?)?$'), 'tasks'],
+  [/^\/api\/staff-messages(?:\/options)?$/, 'intercom'],
+  [new RegExp('^/api/staff-messages/' + id + '$'), 'intercom', 'read'],
+  // Avvisi della persona collegata: la risposta contiene solo quello che i suoi permessi consentono.
+  [/^\/api\/staff-alerts$/, 'definitions', 'read'],
   [/^\/api\/agenda\/production$/, 'reports'],
   // Report personalizzati: eseguire e salvare definizioni richiede la lettura dei report; i dati restano soggetti ai permessi dei moduli.
   [new RegExp('^/api/reports/builder(?:/run(?:[.]csv)?|/' + id + '(?:/duplicate)?)?$'), 'reports', 'read'],
@@ -159,6 +168,7 @@ const isDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(
 const onDate = date => isDate(date) ? [{ permission: 'account:past', date }] : [];
 const exportPaths = /^\/api\/(?:reports[.]csv|audit[.]csv|tables\/procedures[.]csv|tables\/fee-schedules\/[^/]+[.]csv|exchange\/(?:agenda[.](?:csv|ics|hl7)|patients[.]csv)|patients\/[^/]+\/exchange[.](?:json|fhir[.]json|hl7))$/;
 const functionRules = [
+  ['DELETE', new RegExp('^/api/tasks/' + id + '$'), 'tasks:manage'],
   ['GET', exportPaths, 'data:export'],
   ['PATCH', new RegExp(patient + '/(?:registration-status|duplicates)$'), 'patients:archive'],
   ['POST', /^\/api\/patients\/status-tool$/, body => body.action === 'apply' ? ['patients:archive'] : []],

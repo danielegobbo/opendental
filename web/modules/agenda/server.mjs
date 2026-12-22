@@ -8,7 +8,9 @@ import { AccountPriceChangedError, ProcedureCatalogError } from '../account/stor
 import { AllocationError } from '../account/allocations.mjs';
 import { AccountEntryError } from '../account/store.mjs';
 import { StudioError } from '../studio/store.mjs';
-import { TaskError } from '../tasks/store.mjs';
+import { TaskError } from '../tasks/error.mjs';
+import { createTaskRoutes } from '../tasks/routes.mjs';
+import { IntercomError } from '../intercom/store.mjs';
 import { PlannedVisitError, plannedFields } from './planned-visits.mjs';
 import { PatientNoteError } from './patient-notes.mjs';
 import { OrthoChartError } from '../clinical/ortho-chart.mjs';
@@ -97,6 +99,10 @@ const staticFiles = new Map([
   ['/agenda-production.mjs', ['agenda-production.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-contact.mjs', ['agenda-contact.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-tasks.mjs', ['agenda-tasks.mjs', 'text/javascript; charset=utf-8']],
+  ['/task-detail.mjs', ['task-detail.mjs', 'text/javascript; charset=utf-8']],
+  ['/task-fields.mjs', ['task-fields.mjs', 'text/javascript; charset=utf-8']],
+  ['/staff-messages.mjs', ['staff-messages.mjs', 'text/javascript; charset=utf-8']],
+  ['/staff-alerts.mjs', ['staff-alerts.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-staff.mjs', ['agenda-staff.mjs', 'text/javascript; charset=utf-8']],
   ['/ortho-chart.mjs', ['ortho-chart.mjs', 'text/javascript; charset=utf-8']],
   ['/agenda-confirmations.mjs', ['agenda-confirmations.mjs', 'text/javascript; charset=utf-8']],
@@ -798,6 +804,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   const communications = createCommunicationRoutes({ store, gateways, reminderSender, webhookSecret, publicOrigin: oidcOrigin?.origin,
     json, parseBody, readBody, audit, rateLimits });
   const accessRoutes = createAccessRoutes({ store, auth, mode, json, parseBody });
+  const taskRoutes = createTaskRoutes({ store, mode, json, parseBody });
   // Dati dell'archivio che servono a decidere un permesso (regole in auth/permissions.mjs).
   const facts = {
     accountEntry: (patientId, id) => typeof id === 'string' ? store.account.get(patientId).entries.find(entry => entry.id === id) : undefined,
@@ -853,7 +860,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       // Sistemi esterni: token Bearer sulle sole API, senza cookie di sessione né controllo dell'origine del browser.
       const fhirRequest = url.pathname === fhirBase || url.pathname.startsWith(fhirBase + '/') || url.pathname.startsWith('/fhir/');
       const bearer = url.pathname.startsWith('/api/') || fhirRequest ? /^Bearer (\S+)$/.exec(headers.authorization ?? '')?.[1] : undefined;
-      let user = bearer !== undefined ? store.apiTokens.authenticate(bearer) : auth?.session(request) ?? null;
+      let user = bearer !== undefined ? store.apiTokens.authenticate(bearer) : auth?.session(request, { passive: url.pathname === '/api/staff-alerts' }) ?? null;
       const authenticated = Boolean(auth) || bearer !== undefined;
       // Autore delle scritture per lo storico degli appuntamenti (trigger nella stessa transazione).
       // Gruppi e permessi attuali: una modifica in Tabelle vale dalla richiesta successiva, anche per le sessioni aperte.
@@ -4076,33 +4083,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
-      // Elenco attività (C06, E19): elenco filtrato, creazione e chiusura con controllo di versione.
-      const taskMatch = /^\/api\/tasks(?:\/([0-9a-f-]{36}))?$/.exec(url.pathname);
-      if (taskMatch) {
-        const actor = user?.name ?? 'Demo locale';
-        const [, taskId] = taskMatch;
-        if (taskId) {
-          if (method !== 'PATCH') throw new HttpError(405, 'Metodo non supportato.');
-          const task = store.tasks.update(taskId, await parseBody(request), actor);
-          response.auditTarget = task.patientId ?? taskId;
-          json(response, 200, { task });
-          return;
-        }
-        if (method === 'POST') {
-          const task = store.tasks.create(await parseBody(request), actor);
-          response.auditTarget = task.patientId ?? task.id;
-          json(response, 201, { task });
-          return;
-        }
-        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
-        const status = url.searchParams.get('status') ?? 'open';
-        const filter = name => url.searchParams.get(name) || null;
-        json(response, 200, {
-          tasks: store.tasks.list({ status: status === 'all' ? null : status, patientId: filter('patientId'), appointmentId: filter('appointmentId'), documentId: filter('documentId') }),
-          counts: store.tasks.counts(studioToday(timeZone)),
-        });
-        return;
-      }
+      if (await taskRoutes({ request, response, url, user, permissions, today: studioToday(timeZone) })) return;
 
       // Produzione del giorno: programmata, eseguita e obiettivo per operatore (permesso Report).
       if (url.pathname === '/api/agenda/production') {
@@ -4384,7 +4365,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof FinancialNoteError || error instanceof AccountToolError || error instanceof OrthoCaseError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
-        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
+        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);

@@ -145,8 +145,8 @@ export function createLocalAuth(source, { now = Date.now, idleTimeout = defaultI
   }
 
   // La sessione salvata vale solo se l'account esiste, è attivo e ha ancora le stesse credenziali; nome e gruppi sono quelli attuali.
-  function current(request) {
-    const saved = sessions.session(request);
+  function current(request, options) {
+    const saved = sessions.session(request, options);
     if (!saved) return null;
     const account = typeof saved.sub === 'string' && saved.sub.startsWith('local:') ? directory.find(saved.sub.slice(6)) : null;
     if (!account?.active || saved.credential !== credentialOf(account)) {
@@ -156,8 +156,8 @@ export function createLocalAuth(source, { now = Date.now, idleTimeout = defaultI
     return account;
   }
 
-  function session(request) {
-    const account = current(request);
+  function session(request, options) {
+    const account = current(request, options);
     return account && publicUser(account);
   }
 

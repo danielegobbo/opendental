@@ -8,6 +8,8 @@ import { renderProduction } from './agenda-production.mjs';
 import { mountAgendaContact, mountAppointmentCommunications, telHref } from './agenda-contact.mjs';
 import { mountAgendaCheckin } from './agenda-checkin.mjs';
 import { mountAgendaTasks } from './agenda-tasks.mjs';
+import { mountStaffAlerts } from './staff-alerts.mjs';
+import { mountStaffMessages } from './staff-messages.mjs';
 import { mountOrthoChart } from './ortho-chart.mjs';
 import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
 import { confirmationLabel, mountAgendaConfirmations } from './agenda-confirmations.mjs';
@@ -1461,14 +1463,16 @@ function moveDay(days) {
 const stalePatientModules = new Set();
 const tasksButton = document.querySelector('#tasks-open');
 const showTaskCounts = counts => {
-  tasksButton.textContent = counts.open ? t('Attività ({0})', counts.open) : t('Attività');
+  tasksButton.textContent = counts.fresh ? t('Attività ({0} · nuove {1})', counts.open, counts.fresh) : counts.open ? t('Attività ({0})', counts.open) : t('Attività');
   tasksButton.classList.toggle('has-due', counts.due > 0);
   tasksButton.setAttribute('aria-label', counts.due ? t('Attività: {0} da fare, {1} scadute o in scadenza oggi', counts.open, counts.due)
     : t('Attività: {0} da fare', counts.open));
 };
 const orthoChart = mountOrthoChart({ container: document.querySelector('#ortho-chart'), request, can: permission => allowed.has(permission) });
 const tasks = mountAgendaTasks({
-  container: document.querySelector('#agenda-tasks'), request, can: permission => allowed.has(permission), onCounts: showTaskCounts,
+  container: document.querySelector('#agenda-tasks'), detailContainer: document.querySelector('#task-detail'), request, can: permission => allowed.has(permission),
+  getPatient: () => selectedPatient, onCounts: counts => counts ? showTaskCounts(counts) : staffAlerts?.refresh(),
+  onOpenPatient: id => patientPanel?.select(id),
   onOpenDay(minute) {
     view = 'grid';
     showModule('agenda');
@@ -1476,6 +1480,12 @@ const tasks = mountAgendaTasks({
   },
 });
 tasksButton.addEventListener('click', () => tasks.open());
+// Messaggi interni e avvisi a comparsa, disponibili in ogni modulo.
+let staffAlerts;
+const staffMessages = mountStaffMessages({ container: document.querySelector('#staff-messages'), request, can: permission => allowed.has(permission),
+  onChanged: () => staffAlerts?.refresh() });
+const messagesButton = document.querySelector('#staff-messages-open');
+messagesButton.addEventListener('click', () => staffMessages.open());
 const contact = mountAgendaContact({
   container: document.querySelector('#agenda-contact'), request, can: permission => allowed.has(permission),
   onSent: () => loadAgenda(lastDate),
@@ -1820,7 +1830,13 @@ async function startAgenda(session) {
   document.querySelector('#new-patient').hidden = !allowed.has('patients:write');
   createButton.hidden = !allowed.has('agenda:write') || !allowed.has('agenda:create');
   tasksButton.hidden = !allowed.has('tasks:read');
-  if (allowed.has('tasks:read')) request('/api/tasks?status=open').then(data => showTaskCounts(data.counts)).catch(() => {});
+  messagesButton.hidden = !allowed.has('intercom:read');
+  if (allowed.has('tasks:read') || allowed.has('intercom:read')) staffAlerts = mountStaffAlerts({
+    onCounts: showTaskCounts, onOpenTask: id => tasks.openTask(id),
+    onReadTask: id => request('/api/tasks/' + encodeURIComponent(id) + '/read', { method: 'POST', body: {} }).catch(() => {}).finally(() => staffAlerts.refresh()),
+    onAcknowledge: id => staffMessages.acknowledge(id), onReply: allowed.has('intercom:write') ? message => staffMessages.open(message) : undefined,
+    onMessagesChange: () => staffMessages.refresh(),
+  });
   plannedOpen.hidden = !allowed.has('treatment:read') && !allowed.has('agenda:read');
   const available = [];
   for (const [name, module] of Object.entries(modules)) {
