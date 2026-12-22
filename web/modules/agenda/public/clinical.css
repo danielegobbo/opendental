@@ -334,3 +334,28 @@
 .clinical-history .clinical-revisions li { border: 0; padding: .1rem 0; }
 .clinical-procedure-editor { width: min(34rem, calc(100% - 1.5rem)); }
 .clinical-procedure-editor .dialog-actions { margin-top: .5rem; }
+
+/* Registro unico: filtri, viste salvate e tabella */
+.clinical-log { grid-column: 1 / -1; }
+.clinical-log label { font-size: .85rem; }
+.clinical-log-view, .clinical-log-main, .clinical-log-save { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem .8rem; }
+.clinical-log-main { margin-top: .6rem; }
+.clinical-log-main label, .clinical-log-save label { display: grid; gap: .2rem; font-weight: 650; }
+.clinical-log-main label[hidden], .clinical-log-save[hidden], .clinical-log fieldset label[hidden] { display: none; }
+.clinical-log-main label:first-child { flex: 1 1 14rem; }
+.clinical-log-filters { margin-top: .6rem; }
+.clinical-log-filters summary { cursor: pointer; font-weight: 650; }
+.clinical-log-filters fieldset { display: flex; flex-wrap: wrap; gap: .35rem .9rem; margin: .5rem 0 0; padding: .4rem .7rem .55rem; border: 1px solid var(--clinical-border); border-radius: .42rem; }
+.clinical-log-filters legend { padding: 0 .3rem; color: var(--clinical-muted); font-size: .78rem; }
+.clinical-log-filters fieldset label { display: inline-flex; align-items: center; gap: .3rem; min-height: 1.6rem; }
+.clinical-log-filters fieldset input { width: 1.05rem; height: 1.05rem; min-height: 0; margin: 0; }
+.clinical-log-save { margin-top: .6rem; }
+.clinical-log [data-count] { margin: .5rem 0 .3rem; }
+.clinical-log-scroll { max-height: 28rem; overflow: auto; border: 1px solid var(--clinical-border); border-radius: .42rem; }
+.clinical-log-table { width: 100%; min-width: 44rem; border-collapse: collapse; font-size: .83rem; }
+.clinical-log-table th { position: sticky; top: 0; background: #f3f6f3; }
+.clinical-log-table th, .clinical-log-table td { padding: .35rem .5rem; border-bottom: 1px solid #eef2ef; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+.clinical-log-table td:nth-child(-n+2) { white-space: nowrap; }
+.clinical-log-table td p { margin: .15rem 0 0; font-size: .83rem; }
+.clinical-log-table button { min-height: 1.8rem; padding: .1rem .55rem; font-size: .8rem; }
+.clinical-log-voided td:not(:last-child) { color: var(--clinical-muted); text-decoration: line-through; }

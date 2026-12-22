@@ -19,7 +19,7 @@ function node(tag, value) {
   return element;
 }
 
-export function mountLaboratory({ request, container, canWrite }) {
+export function mountLaboratory({ request, container, canWrite, onChange }) {
   container.innerHTML = translateMarkup(`
     <details class="clinical-card">
       <summary>Casi di laboratorio</summary>
@@ -114,6 +114,7 @@ export function mountLaboratory({ request, container, canWrite }) {
       if (token !== generation) return;
       if (method === 'POST') form.reset();
       const count = render(data);
+      if (method !== 'GET') onChange?.();
       notice(method !== 'GET' ? t('Caso aggiornato.') : count === 0 ? t('Nessun caso di laboratorio.') : '');
     } catch (error) {
       if (token === generation) notice(error.message, true);

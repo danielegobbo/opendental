@@ -130,6 +130,8 @@ const staticFiles = new Map([
   ['/clinical.css', ['clinical.css', 'text/css; charset=utf-8']],
   ['/clinical-records.mjs', ['clinical-records.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-laboratory.mjs', ['clinical-laboratory.mjs', 'text/javascript; charset=utf-8']],
+  ['/clinical-log.mjs', ['clinical-log.mjs', 'text/javascript; charset=utf-8']],
+  ['/clinical-log-filter.mjs', ['clinical-log-filter.mjs', 'text/javascript; charset=utf-8']],
   ['/clinical-procedures.mjs', ['clinical-procedures.mjs', 'text/javascript; charset=utf-8']],
   ['/treatment.mjs', ['treatment.mjs', 'text/javascript; charset=utf-8']],
   ['/session-idle.mjs', ['session-idle.mjs', 'text/javascript; charset=utf-8']],
@@ -231,6 +233,11 @@ const orthoChartPath = new RegExp('^/api/patients/(' + uuid + ')/ortho-chart(?:/
 const orthoColumnsPath = new RegExp('^/api/tables/ortho-columns(?:/(' + uuid + '))?$');
 const laboratoryPath = new RegExp('^/api/patients/(' + uuid + ')/clinical/laboratory(?:/(' + uuid + '))?$');
 const clinicalNoteTemplatesPath = new RegExp('^/api/clinical/note-templates(?:/(' + uuid + '))?$');
+const chartViewsPath = new RegExp('^/api/clinical/chart-views(?:/(' + uuid + '))?$');
+const timelinePath = new RegExp('^/api/patients/(' + uuid + ')/clinical/timeline$');
+// Registro unico: ogni tipo di voce richiede la lettura del modulo da cui proviene.
+const timelinePermissions = { appointment: 'agenda:read', contact: 'recalls:read', message: 'messages:read', task: 'tasks:read',
+  laboratory: 'clinical:read', prescription: 'clinical:read' };
 const clinicalWrites = new Map([
   ['PATCH:', 'updateProfile'],
   ['POST:notes', 'addNote'],
@@ -1531,6 +1538,34 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         }
         throw new HttpError(405, 'Metodo non supportato.');
       }
+      const chartViewsMatch = chartViewsPath.exec(url.pathname);
+      if (chartViewsMatch) {
+        const [, viewId] = chartViewsMatch;
+        const { chartViews } = store;
+        let id;
+        if (viewId && method === 'PATCH') {
+          const body = await parseBody(request);
+          id = recorded(chartViews.list, () => chartViews.change(viewId, body));
+        } else if (viewId && method === 'DELETE') id = recorded(chartViews.list, () => chartViews.remove(viewId));
+        else if (!viewId && method === 'POST') {
+          const body = await parseBody(request);
+          id = recorded(chartViews.list, () => chartViews.add(body));
+        } else if (viewId || method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        json(response, method === 'POST' ? 201 : 200, { ...(id && { id }), views: chartViews.list() });
+        return;
+      }
+
+      const timelineMatch = timelinePath.exec(url.pathname);
+      if (timelineMatch) {
+        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        const [, id] = timelineMatch;
+        if (!store.patients.get(id)) throw new HttpError(404, 'Paziente non trovato.');
+        const types = Object.keys(timelinePermissions).filter(type => permissions.includes(timelinePermissions[type]));
+        json(response, 200, { types: ['procedure', 'note', ...types],
+          entries: store.timeline(id, types, { household: url.searchParams.get('household') === '1' }) });
+        return;
+      }
+
       const noteTemplatesMatch = clinicalNoteTemplatesPath.exec(url.pathname);
       if (noteTemplatesMatch) {
         const [, templateId] = noteTemplatesMatch;

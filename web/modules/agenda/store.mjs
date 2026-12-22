@@ -19,6 +19,8 @@ import { attachCaptures } from '../documents/captures.mjs';
 import { attachMounts } from '../documents/mounts.mjs';
 import { attachPerioStore } from '../clinical/perio.mjs';
 import { attachPrescriptionStore } from '../clinical/prescriptions.mjs';
+import { attachChartViews } from '../clinical/chart-views.mjs';
+import { attachTimeline } from '../clinical/timeline.mjs';
 import { attachAccountStore } from '../account/store.mjs';
 import { attachTreatmentStore } from '../treatment/store.mjs';
 import { attachClinicalStore } from '../clinical/store.mjs';
@@ -175,6 +177,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   });
   const appointmentInsurance = attachAppointmentInsurance(db, { insurance, list, write });
   const laboratory = attachLaboratory(db, write);
+  const chartViews = attachChartViews(db, write);
+  const timeline = attachTimeline(db, { communications: account.family.communications });
   const availability = attachAvailability(db, write);
   const waitlist = attachWaitlist(db, write);
   const tasks = attachTasks(db, write);
@@ -741,5 +745,5 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     confirmations, appointmentHistory, documents, captures, recalls, insurance, appointmentInsurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
     waitlist, reminders, arrivals, checkin, savedViews, communicationSettings, outbox, messages, onlineBooking, asapOffers, findOpenings, findWaitlistMatches,
-    list, agendaList, listByPatient, planned, recallBooking, recallGrid, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
+    chartViews, timeline, list, agendaList, listByPatient, planned, recallBooking, recallGrid, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };
 }

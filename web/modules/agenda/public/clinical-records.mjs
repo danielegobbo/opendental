@@ -27,7 +27,7 @@ function signed(value, format = String) {
   return (value > 0 ? '+' : '') + format(value);
 }
 
-export function mountClinicalRecords({ request, container, onProblemsChange }) {
+export function mountClinicalRecords({ request, container, onProblemsChange, onChange }) {
   container.innerHTML = translateMarkup(`
     <section class="clinical-card clinical-problems" aria-labelledby="clinical-problems-title">
       <h3 id="clinical-problems-title">Problemi e diagnosi</h3>
@@ -355,6 +355,7 @@ export function mountClinicalRecords({ request, container, onProblemsChange }) {
       if (token !== generation) return;
       accept(data);
       setFeedback(feedback, message);
+      onChange?.();
     } catch (error) {
       if (token !== generation) return;
       onError?.(error);

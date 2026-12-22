@@ -5,6 +5,7 @@ import { mountClinicalRecords } from './clinical-records.mjs';
 import { bindDefinitions, definitionColor, definitionLabel } from './definitions.mjs';
 import { mountNoteTemplates } from './clinical-note-templates.mjs';
 import { mountLaboratory } from './clinical-laboratory.mjs';
+import { mountClinicalLog } from './clinical-log.mjs';
 import { fillDetailChoices, fullyEditable, mountQuickButtons, openProcedureEditor, procedureDetails, readSurfaces, revisionList,
   surfaceButtons } from './clinical-procedures.mjs';
 
@@ -168,6 +169,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
           <ul class="clinical-history" aria-labelledby="clinical-tooth-history-title"></ul>
         </div>
       </section>
+      <section id="clinical-log" class="clinical-card clinical-log" aria-labelledby="clinical-log-title"></section>
       <section class="clinical-card clinical-profile" aria-labelledby="clinical-profile-title">
         <h3 id="clinical-profile-title">Anamnesi e allergie</h3>
         <form id="clinical-profile-form" class="clinical-fields">
@@ -321,8 +323,14 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
   const clearSelection = $('#clinical-clear-selection');
   const edentulous = $('#clinical-edentulous');
   const batchBar = $('#clinical-procedure-batch');
-  const records = mountClinicalRecords({ request, container: $('#clinical-records'), onProblemsChange: refreshOdontogram });
-  const laboratory = mountLaboratory({ request, container: $('#clinical-laboratory'), canWrite });
+  const records = mountClinicalRecords({ request, container: $('#clinical-records'), onProblemsChange: refreshOdontogram,
+    onChange: () => log.reload() });
+  const laboratory = mountLaboratory({ request, container: $('#clinical-laboratory'), canWrite, onChange: () => log.reload() });
+  const log = mountClinicalLog({ request, container: $('#clinical-log'), canWrite, procedureStatuses: procedureStatusLabels, readTeeth: () => selection,
+    onEdit(id) {
+      const entry = chart?.procedures.find(item => item.id === id);
+      if (entry && !saving) editProcedures([entry]);
+    } });
   const progressOpen = $('#clinical-progress-open');
   const progressDialog = $('#clinical-progress');
   const progressReport = progressDialog.querySelector('article');
@@ -471,6 +479,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     }
     selectedLabel.textContent = selection.size > 1 ? t('Denti selezionati: {0}', [...selection].sort().join(', '))
       : tooth ? t('Dente selezionato · ') + tooth : t('Seleziona un dente.');
+    log.render();
     if (syncSelection) toothStatus.value = statuses.get(tooth) ?? 'unrecorded';
     updateControls();
   }
@@ -578,6 +587,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
       }));
       return button;
     });
+    log.update(chart);
     renderPlanLines();
     const filtered = filterProcedures(chart.procedures, $('#clinical-procedure-filter').value);
     picked = new Set(chart.procedures.filter(entry => !entry.voidedAt && picked.has(entry.id)).map(entry => entry.id));
@@ -798,6 +808,7 @@ export function mountClinical({ request, container, canWrite = true, onBillingCh
     state.hidden = false;
     state.textContent = patient ? t('Caricamento cartella…') : t('Seleziona un paziente per aprire la cartella.');
     laboratory.select(patient);
+    log.select(patient);
     if (!patient) {
       records.select(null);
       return;
