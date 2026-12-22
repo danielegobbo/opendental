@@ -55,6 +55,7 @@ import { attachConflicts } from './conflicts.mjs';
 import { attachPlannedTracker, attachRecallBooking } from './booking-queues.mjs';
 import { attachWaitlist } from './waitlist.mjs';
 import { attachTasks } from '../tasks/store.mjs';
+import { attachIntercom } from '../intercom/store.mjs';
 import { attachPlannedVisits } from './planned-visits.mjs';
 import { attachPatientNotes } from './patient-notes.mjs';
 import { attachStaff } from './staff.mjs';
@@ -197,7 +198,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const reports = attachReportStore(db);
   const documents = attachDocumentStore(db, { withAppointments: true, providers: () => availability.providers() });
   const documentForms = attachDocumentForms(db, write, { documents });
-  const tasks = attachTasks(db, write);
+  const tasks = attachTasks(db, write, { definitions: studio.definitions });
+  const intercom = attachIntercom(db, write, { definitions: studio.definitions });
   const mounts = attachMounts(db, {
     documents, defaultScale: documents.defaultScale, providers: () => availability.providers(), patient: id => patients.get(id), studioName: () => studio.profile.get().name,
   });
@@ -755,7 +757,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     return recalls.get(patientId).recalls.map(recall => ({ ...recall,
       ...(visits.has(recall.id) && { appointmentStartMinute: visits.get(recall.id) }) }));
   };
-  return { studio, appointmentRules, tasks, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, patientClones, patientFields, referrals, discountPlans, patientTools, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production,
+  return { studio, appointmentRules, tasks, intercom, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, patientClones, patientFields, referrals, discountPlans, patientTools, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production,
     requestConfirmation: (appointmentId, patientId) => write(() => {
       clearPatientRequests.run(patientId);
       insertConfirmationRequest.run(appointmentId, new Date().toISOString());

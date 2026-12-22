@@ -407,15 +407,62 @@ dialog .feedback { margin-top: .8rem; }
 .row-menu[open] { display: block; margin: .25rem 0 .5rem; }
 .row-menu button { margin: .2rem .3rem .2rem 0; min-height: 2.2rem; }
 
-/* Elenco attività (C06, E19). */
-.agenda-tasks { inline-size: min(42rem, 100% - 2rem); }
-.agenda-tasks textarea { font: inherit; inline-size: 100%; }
-.agenda-tasks__list { margin: .5rem 0 0; padding-inline-start: 1.2rem; }
-.agenda-tasks__list li { margin-block: .5rem; }
+/* Attività, messaggi interni e avvisi a comparsa. */
+dialog.agenda-tasks { width: min(66rem, calc(100% - 2rem)); }
+dialog.task-detail, dialog.staff-messages { width: min(46rem, calc(100% - 2rem)); }
+:is(.agenda-tasks, .task-detail) textarea { font: inherit; width: 100%; padding: .55rem .75rem; border: 1px solid var(--border); border-radius: .55rem; }
+.agenda-tasks__create { margin-top: .8rem; padding: .6rem .8rem; border: 1px solid var(--border); border-radius: .6rem; }
+.agenda-tasks__create > summary { cursor: pointer; font-weight: 650; }
+.agenda-tasks__body { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); gap: 1.2rem; margin-top: 1rem; }
+.agenda-tasks__body:has(.agenda-tasks__lists[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.agenda-tasks__lists h3 { font-size: 1rem; }
+.agenda-tasks__node { display: block; width: 100%; text-align: left; border-color: transparent; background: none; font-weight: 500; overflow-wrap: anywhere; }
+.agenda-tasks__node[aria-pressed="true"] { background: #e3f0e8; font-weight: 650; }
+.agenda-tasks__node.depth-2 { padding-inline-start: 1.6rem; }
+.agenda-tasks__node.depth-3 { padding-inline-start: 2.6rem; }
+.agenda-tasks__node.depth-4 { padding-inline-start: 3.6rem; }
+.agenda-tasks__node.depth-5 { padding-inline-start: 4.6rem; }
+.agenda-tasks__lists label { display: grid; gap: .25rem; margin-block: .6rem; font-size: .88rem; font-weight: 600; }
+.agenda-tasks__lists input:not([type="checkbox"]) { width: 100%; min-width: 0; }
+.agenda-tasks__filters { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; margin-top: .8rem; }
+.agenda-tasks__filters > label { display: grid; gap: .25rem; font-size: .88rem; font-weight: 600; }
+.agenda-tasks__filters > details { flex-basis: 100%; }
+.agenda-tasks__filters summary { cursor: pointer; }
+.agenda-tasks__period { display: flex; align-items: center; gap: .5rem; margin-top: .8rem; }
+:is(.agenda-tasks, .task-detail, .staff-messages) label.task-check { display: flex; align-items: center; gap: .45rem; font-weight: 500; }
+:is(.task-check, .task-days) input { width: auto; min-height: auto; }
+.task-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .6rem; }
+.task-grid label { display: grid; gap: .25rem; font-size: .88rem; font-weight: 600; }
+:is(.agenda-tasks, .task-detail, .staff-messages) fieldset { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; margin: 0; padding: .6rem .8rem; border: 1px solid var(--border); border-radius: .6rem; }
+:is(.agenda-tasks, .task-detail, .staff-messages) :is(fieldset, label, form, section, div)[hidden] { display: none; }
+.task-patient [data-chosen] { flex-basis: 100%; }
+.task-search { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.task-days { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
+.fields .task-days label, .task-days label { display: flex; align-items: center; gap: .35rem; font-weight: 500; }
+.task-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-block: .6rem; }
+.task-chip { display: inline-block; margin-inline-end: .4rem; padding: 0 .4rem; border: 1px solid currentColor; border-radius: .35rem; font-size: .8rem; font-weight: 650; }
+.task-chip.is-new { color: #fff; background: var(--accent); border-color: var(--accent); }
+.agenda-tasks__list { margin: .5rem 0 0; padding: 0; list-style: none; }
+.agenda-tasks__list li { padding-block: .6rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .agenda-tasks__list li p { margin: .2rem 0; }
-.agenda-tasks__list button { margin: .25rem .4rem 0 0; min-height: 2.2rem; }
-.agenda-tasks__late > span { color: #9b2c1f; font-weight: 600; }
-#tasks-open.has-due { border-color: #c0573f; }
+.agenda-tasks__list button { margin: .35rem .4rem 0 0; min-height: 2.2rem; }
+.agenda-tasks__list .agenda-tasks__day { padding-top: 1rem; font-weight: 650; }
+.agenda-tasks__late > span:not(.task-chip) { color: #9b2c1f; font-weight: 600; }
+.task-detail section { margin-top: 1.2rem; }
+.task-detail h3 { font-size: 1rem; }
+:is(.task-notes, .task-files, .task-detail details ul) { margin: .4rem 0; padding-inline-start: 1.1rem; overflow-wrap: anywhere; }
+.task-notes p { margin: .1rem 0 .5rem; white-space: pre-wrap; }
+.task-upload { display: grid; gap: .25rem; font-size: .88rem; font-weight: 600; }
+.topbar-tools { display: flex; gap: .4rem; margin-inline-start: auto; }
+#tasks-open.has-due { border-color: #ffb3a1; box-shadow: 0 0 0 1px #ffb3a1; }
+.staff-alerts { position: fixed; inset: auto 1rem 1rem auto; z-index: 40; display: grid; gap: .6rem; width: min(24rem, calc(100% - 2rem)); max-height: 80vh; overflow-y: auto; }
+dialog > .staff-alerts { position: static; width: 100%; max-height: 40vh; margin-bottom: 1rem; }
+.staff-alerts:empty { display: none; }
+.staff-alerts > * { padding: .8rem 1rem; color: #172b28; background: #fff8e2; border: 1px solid #c9a94a; border-radius: .7rem; box-shadow: 0 .5rem 1.6rem #12272340; overflow-wrap: anywhere; }
+.staff-alerts p { margin: .2rem 0 0; font-size: .88rem; }
+.staff-alerts button { margin: .5rem .4rem 0 0; min-height: 2.2rem; }
+@media (max-width: 760px) { .agenda-tasks__body { grid-template-columns: minmax(0, 1fr); } }
+@media print { .staff-alerts { display: none; } }
 /* Schema dei tempi (E06): una casella per 5 minuti, X operatore e / solo assistente. */
 .pattern-editor-field { display: grid; gap: .3rem; flex-basis: 100%; }
 .pattern-editor { display: flex; flex-wrap: wrap; gap: .2rem; }

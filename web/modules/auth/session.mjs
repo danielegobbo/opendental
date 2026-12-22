@@ -122,7 +122,8 @@ export function createSessionStore({ name, secure = true, now, idleTimeout = def
   }
 
   // Ogni richiesta autenticata rinnova la scadenza per inattività, entro il limite assoluto della sessione.
-  function session(request) {
+  // Con «passive» la legge soltanto: il controllo periodico degli avvisi non tiene aperta una sessione abbandonata.
+  function session(request, { passive = false } = {}) {
     const key = cookieKey(request, name);
     const record = key && backend.get(name, key);
     if (!record) return null;
@@ -131,7 +132,7 @@ export function createSessionStore({ name, secure = true, now, idleTimeout = def
       backend.delete(name, key);
       return null;
     }
-    backend.touch(name, key, current);
+    if (!passive) backend.touch(name, key, current);
     return record.user;
   }
 
