@@ -165,6 +165,13 @@ const staticFiles = new Map([
   ['/image-view.mjs', ['image-view.mjs', 'text/javascript; charset=utf-8']],
   ['/image-settings-table.mjs', ['image-settings-table.mjs', 'text/javascript; charset=utf-8']],
   ['/captures.mjs', ['captures.mjs', 'text/javascript; charset=utf-8']],
+  ['/acquisition.mjs', ['acquisition.mjs', 'text/javascript; charset=utf-8']],
+  ['/document-thumbnails.mjs', ['document-thumbnails.mjs', 'text/javascript; charset=utf-8']],
+  ['/image-windows.mjs', ['image-windows.mjs', 'text/javascript; charset=utf-8']],
+  ['/image-window.mjs', ['image-window.mjs', 'text/javascript; charset=utf-8']],
+  ['/image-pdf.mjs', ['image-pdf.mjs', 'text/javascript; charset=utf-8']],
+  ['/imaging-devices-table.mjs', ['imaging-devices-table.mjs', 'text/javascript; charset=utf-8']],
+  ['/image-window', ['image-window.html', 'text/html; charset=utf-8']],
   ['/documents.css', ['documents.css', 'text/css; charset=utf-8']],
   ['/recalls.mjs', ['recalls.mjs', 'text/javascript; charset=utf-8']],
   ['/recalls.css', ['recalls.css', 'text/css; charset=utf-8']],
@@ -970,7 +977,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (url.pathname.startsWith('/api/')) {
         // Ogni chiamata API è registrata, anche nella demo senza autenticazione (attore "demo").
         const rule = apiRule(url.pathname, method);
-        response.once('finish', () => audit({
+        response.once('finish', () => response.auditSilent && response.statusCode < 400 || audit({
           actor: authenticated ? user?.sub ?? null : 'demo',
           operation: rule?.permission ?? 'api:unknown',
           // Le creazioni senza identificativo nel percorso indicano il riferimento con response.auditTarget.
@@ -1245,7 +1252,16 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         });
         return;
       }
-      const studioTable = /^\/api\/tables\/(agenda-views|agenda-preferences|operatories|providers|appointment-types|appointment-fields|appointment-rules|image-settings|mount-layouts|studio|studio-profile)$/.exec(url.pathname);
+      if (url.pathname === '/api/documents/preferences') {
+        const actor = user?.sub ?? 'demo';
+        if (method === 'PUT') {
+          const body = await parseBody(request);
+          applyInput(() => store.documentPreferences.save(actor, body));
+        } else if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
+        json(response, 200, { preferences: store.documentPreferences.get(actor) });
+        return;
+      }
+      const studioTable = /^\/api\/tables\/(agenda-views|agenda-preferences|operatories|providers|appointment-types|appointment-fields|appointment-rules|image-settings|mount-layouts|imaging-devices|studio|studio-profile)$/.exec(url.pathname);
       if (studioTable) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
         const [, table] = studioTable;
@@ -1275,6 +1291,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           }
           else if (table === 'agenda-preferences') applyInput(() => store.studio.agendaPreferences.save(body));
           else if (table === 'mount-layouts') recorded(store.mounts.layouts.list, () => store.mounts.layouts.save(body));
+          else if (table === 'imaging-devices') recorded(store.imagingDevices.list, () => store.imagingDevices.save(body));
           else if (table === 'image-settings') applyInput(() => store.documents.imageDefaults.save(body));
           else if (table === 'studio-profile') applyInput(() => store.studio.profile.save(body));
           else applyInput(() => store.studio.settings.save(body, { today: studioToday(timeZone) }));
@@ -1291,6 +1308,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         else if (table === 'agenda-views') json(response, 200, { studioViews: store.studio.agendaViews.list({ includeInactive: true }) });
         else if (table === 'agenda-preferences') json(response, 200, { preferences: store.studio.agendaPreferences.get() });
         else if (table === 'mount-layouts') json(response, 200, { layouts: store.mounts.layouts.list() });
+        else if (table === 'imaging-devices') json(response, 200, { devices: store.imagingDevices.list(), services: captures.connected() });
         else if (table === 'image-settings') json(response, 200, { settings: store.documents.imageDefaults.get() });
         else if (table === 'studio-profile') json(response, 200, { profile: store.studio.profile.get() });
         else json(response, 200, { settings: store.studio.settings.get(), ...conflictCount });

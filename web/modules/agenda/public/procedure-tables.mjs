@@ -8,6 +8,7 @@ import { mountAgendaSettings } from './agenda-settings-table.mjs';
 import { mountImageSettings } from './image-settings-table.mjs';
 import { acceptAll, readFile } from './document-files.mjs';
 import { mountDocumentForms } from './document-forms-table.mjs';
+import { mountImagingDevices } from './imaging-devices-table.mjs';
 import { mountMountLayouts } from './mount-layouts-table.mjs';
 import { mountCommunicationSettings } from './communications.mjs';
 import { mountAgendaAvailability } from './agenda-availability.mjs';
@@ -230,6 +231,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     <div id="image-settings-tables"></div>
     <div id="mount-layouts-tables"></div>
     <div id="document-forms-tables"></div>
+    <div id="imaging-devices-tables"></div>
     <details class="price-tools" id="studio-appointment-fields">
       <summary>Campi aggiuntivi dell’appuntamento</summary>
       <p class="muted">Campi della scheda dell’appuntamento: testo libero fino a 255 caratteri, elenco di scelte oppure sì/no. I campi disattivati conservano i valori già salvati e restano nel fumetto e nella stampa, ma non si modificano più.</p>
@@ -1074,6 +1076,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   mountAgendaSettings({ request, container: find('agenda-settings-tables'), writable: agendaSettingsWritable, onChange: onAvailabilityChange });
   mountImageSettings({ request, container: find('image-settings-tables'), writable: agendaSettingsWritable });
   mountMountLayouts({ request, container: find('mount-layouts-tables'), writable: agendaSettingsWritable });
+  mountImagingDevices({ request, container: find('imaging-devices-tables'), writable: agendaSettingsWritable });
   mountDocumentForms({ request, container: find('document-forms-tables'), writable: agendaSettingsWritable, accept: acceptAll, readFile });
 
   // Modelli di prescrizione: farmaco, posologia e parole chiave aggiuntive per il controllo delle allergie.

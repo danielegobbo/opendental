@@ -1,9 +1,11 @@
+import { setTimeout } from 'node:timers/promises';
 import { dicomIdentity } from './dicom.mjs';
 import { dimseStatus } from './dicom-network.mjs';
 import { CaptureError, captureStates } from './captures.mjs';
 
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const capturePath = new RegExp('^/api/documents/captures(?:/(scan|' + uuid + '))?$');
+const acquisitionPath = new RegExp('^/api/patients/(' + uuid + ')/documents/acquisition$');
 const fail = (status, message) => {
   throw new CaptureError(status, message);
 };
@@ -15,14 +17,17 @@ export function createCaptureRoutes({ store, json, parseBody, writeDocument, aud
 
   // Come per le richieste HTTP: con il registro degli accessi non disponibile la ricezione è sospesa. Restituisce null.
   function receive(actor, input) {
-    const record = (targetId, status) => audit({ actor, operation: 'documents:receive', targetId, status });
+    const record = (targetId, status, changes) => audit({ actor, operation: 'documents:receive', targetId, status, ...(changes && { changes }) });
     if (!auditAvailable()) {
       record(null, 503);
       return null;
     }
     try {
       const result = store.captures.receive(input);
-      record(result.patientId ?? result.id, result.duplicate ? 200 : 201);
+      // Come per un file caricato: l'evento apre lo storico del documento. Un'acquisizione avviata da una scheda riporta chi l'ha avviata.
+      record(result.patientId ?? result.id, result.duplicate && !result.document ? 200 : 201, result.document && {
+        record: [null, result.document.id], name: [null, result.document.name], createdAt: [null, result.document.createdAt],
+        ...(result.actor && { 'avviata da': [null, result.actor] }), ...(result.mountId && { montaggio: [null, result.mountId] }) });
       return result;
     } catch (error) {
       record(null, error instanceof TypeError ? 400 : error.status ?? 500);
@@ -44,14 +49,71 @@ export function createCaptureRoutes({ store, json, parseBody, writeDocument, aud
     }
   }
 
-  const receiveScan = ({ name, originKey, content }) => receive('scanner', { source: 'scanner', origin: 'scanner', originKey, name, content });
+  const receiveScan = ({ name, originKey, content, folder = 'scanner', seenAt }) => receive('scanner', { source: 'scanner', origin: folder, originKey, name, content, seenAt });
 
   const view = state => ({
     state, captures: store.captures.list(state), counts: store.captures.counts(), devices: { dicom, scanner: scanner?.status() ?? null },
   });
 
+  const connected = () => ({ dicom, scanner: Boolean(scanner) });
+  // Dispositivi da cui si può acquisire: attivi e con il servizio corrispondente acceso.
+  const usable = () => store.imagingDevices.usable({ callingAes: dicom?.callingAes, scanner: Boolean(scanner) })
+    .filter(device => device.kind === 'dicom' ? dicom : scanner);
+  const publicDevices = () => usable().map(({ id, name, kind, folder }) => ({ id, name, kind, folder }));
+
+  // Acquisizione dal modulo: avvio, stato, casella, ripetizione e fine.
+  async function handleAcquisition({ request, response, url, user, changesOf }, patientId) {
+    const { method } = request;
+    if (!store.patients.get(patientId)) fail(404, 'Paziente non trovato.');
+    const { acquisitions } = store;
+    const id = url.searchParams.get('id');
+    if (method === 'GET') {
+      if (!id) return json(response, 200, { devices: publicDevices() });
+      // La cartella si controlla subito, senza attendere il passaggio periodico.
+      await scanner?.scan();
+      const before = acquisitions.poll(id, patientId);
+      // Il segno di vita ogni due secondi non riempie il registro: gli arrivi hanno già il loro evento.
+      response.auditSilent = true;
+      return json(response, 200, { acquisition: before });
+    }
+    if (method === 'DELETE') {
+      acquisitions.stop(id, patientId);
+      return json(response, 200, { acquisition: null });
+    }
+    if (!['POST', 'PATCH'].includes(method)) fail(405, 'Metodo non supportato.');
+    const body = await parseBody(request);
+    try {
+      if (method === 'POST') {
+        const device = usable().find(item => item.id === body.deviceId);
+        if (!device) fail(409, 'Il dispositivo non è disponibile. Controlla Tabelle e la configurazione del server.');
+        // I file già presenti nella cartella vengono visti prima dell'avvio e restano alla coda.
+        await scanner?.pending();
+        await scanner?.scan();
+        // Un file visto nello stesso millisecondo dell'avvio non deve sembrare arrivato dopo.
+        await setTimeout(2);
+        const acquisition = acquisitions.start({ patientId, device, folder: body.folder, mountId: body.mountId ?? null, slot: body.slot ?? 0,
+          actor: user?.name ?? 'Demo locale', owner: user?.sub ?? 'demo' });
+        response.auditChanges = changesOf({}, { acquisizione: device.name, montaggio: body.mountId ?? null });
+        return json(response, 201, { acquisition });
+      }
+      if (body.action === 'slot') return json(response, 200, { acquisition: acquisitions.select(body.id, patientId, body.slot) });
+      if (body.action !== 'retake') fail(400, 'Scegli la casella o ripeti uno scatto.');
+      const { index, view: acquisition } = acquisitions.retake(body.id, patientId, body.slot);
+      response.auditChanges = changesOf({}, { montaggio: acquisition.mountId, 'scatto ripetuto, casella': index + 1 });
+      return json(response, 200, { acquisition });
+    } catch (error) {
+      if (error instanceof TypeError) fail(400, error.message);
+      throw error;
+    }
+  }
+
   // Permessi e audit della chiamata sono già applicati dal server. Restituisce true se la richiesta è stata gestita.
   async function handleStaff({ request, response, url, user, permissions, changesOf }) {
+    const acquisition = acquisitionPath.exec(url.pathname);
+    if (acquisition) {
+      await handleAcquisition({ request, response, url, user, changesOf }, acquisition[1]);
+      return true;
+    }
     const match = capturePath.exec(url.pathname);
     if (!match) return false;
     const [, id] = match;
@@ -89,13 +151,18 @@ export function createCaptureRoutes({ store, json, parseBody, writeDocument, aud
       if (after.patientId) response.auditTarget = after.patientId;
       response.auditChanges = changesOf({ stato: before.state, acquisizione: null, documento: null, nota: before.note },
         { stato: after.state, acquisizione: id, documento: after.documentId, nota: after.note });
+      // L'abbinamento apre lo storico del documento.
+      if (after.documentId) Object.assign(response.auditChanges, { record: [null, after.documentId], createdAt: [null, after.resolvedAt] });
       json(response, 200, view(state));
     } else fail(405, 'Metodo non supportato.');
     return true;
   }
 
   return {
-    handleStaff, receiveDicom, receiveScan,
+    handleStaff, receiveDicom, receiveScan, connected,
+    // Titoli AE ammessi: quelli della configurazione del server e quelli attivi in Tabelle; uno disattivato in Tabelle è rifiutato.
+    allows: (title, configured) => store.imagingDevices.match('dicom', title)?.active ?? configured,
+    folders: () => store.imagingDevices.list().filter(item => item.active && item.kind === 'folder' && item.source).map(item => item.source),
     connect(devices) {
       dicom = devices.dicom ?? dicom;
       scanner = devices.scanner ?? scanner;

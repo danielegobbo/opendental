@@ -68,6 +68,52 @@ export function attachMounts(db, { documents, defaultScale = () => ({}), provide
     WHERE patient_id = ? AND id = ? AND category = 'image' AND archived_at IS NULL`);
   const updateTeeth = db.prepare(`UPDATE patient_documents SET teeth = ?, version = version + 1 WHERE patient_id = ? AND id = ?`);
 
+  // Partecipa alla transazione già aperta da chi riceve i file dei dispositivi.
+  function transaction(work) {
+    if (db.isTransaction) return work();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      work();
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  // Caselle libere nell'ordine di acquisizione: da quella indicata in avanti, poi dall'inizio.
+  function freeSlots({ slots }, start) {
+    const free = slots.flatMap((slot, index) => slot ? [] : [index]);
+    return [...free.filter(index => index >= start), ...free.filter(index => index < start)];
+  }
+
+  // Mette documenti già registrati nelle caselle libere; quelli in più restano non montati. Restituisce il montaggio e le caselle usate.
+  function arrange(patientId, id, before, added, start) {
+    const order = freeSlots(before, start);
+    const slots = [...before.slots];
+    const placements = [...before.placements];
+    const unmounted = [...before.unmounted];
+    const cells = imageItems(before.design);
+    // Un TIFF senza anteprima non si può montare: resta tra i documenti.
+    const used = added.map(({ id: documentId, category }) => {
+      if (category !== 'image') return null;
+      const index = order.shift() ?? null;
+      if (index === null) {
+        unmounted.push(documentId);
+        return null;
+      }
+      slots[index] = documentId;
+      placements[index] = null;
+      const { rotate } = cells[index];
+      if (rotate) {
+        const { version: current, view } = documents.getView(patientId, documentId);
+        documents.adjust(patientId, documentId, { version: current, view: { ...view, rotation: rotate } });
+      }
+      return index;
+    });
+    return { mount: change(patientId, id, { version: before.version, slots, placements, unmounted }), used };
+  }
+
   function mount(row) {
     const design = row.design ? JSON.parse(row.design) : builtinLayouts[row.layout].design;
     const slots = JSON.parse(row.slots);
@@ -153,16 +199,11 @@ export function attachMounts(db, { documents, defaultScale = () => ({}), provide
     const info = readInfo(body.info ?? {}, before);
     const annotations = resizeAnnotations(JSON.parse(row.annotations), before.design, design);
     const title = readTitle(body.title ?? before.title);
-    db.exec('BEGIN IMMEDIATE');
-    try {
+    transaction(() => {
       update.run(title, JSON.stringify(slots), JSON.stringify(slots.map((slot, index) => slot && placements[index])),
         JSON.stringify(unmounted), JSON.stringify(info), JSON.stringify(design), JSON.stringify(annotations), patientId, id, body.version);
       copyTeeth(patientId, before, design, slots);
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
+    });
     return publicMount(byId.get(patientId, id));
   }
 
@@ -196,30 +237,19 @@ export function attachMounts(db, { documents, defaultScale = () => ({}), provide
       const before = mount(currentMount(patientId, id, version));
       if (!Number.isInteger(start) || start < 0 || (start && start >= before.slots.length)) throw new TypeError('Scegli una casella del montaggio.');
       if (!Array.isArray(files) || !files.length || files.some(file => file?.category !== 'image')) throw new TypeError('Nelle caselle si possono acquisire solo immagini.');
-      const free = before.slots.flatMap((slot, index) => slot ? [] : [index]);
-      const order = [...free.filter(index => index >= start), ...free.filter(index => index < start)];
-      const slots = [...before.slots];
-      const placements = [...before.placements];
-      const unmounted = [...before.unmounted];
-      if (unmounted.length + files.length - order.length > maxUnmounted) throw new TypeError('Il montaggio ha troppe immagini non montate.');
-      const cells = imageItems(before.design);
+      const free = freeSlots(before, start).length;
+      if (before.unmounted.length + files.length - free > maxUnmounted) throw new TypeError('Il montaggio ha troppe immagini non montate.');
       const added = documents.addBatch(patientId, files.map(file => ({ ...file, folder: file.folder ?? before.folder })));
-      // Un TIFF senza anteprima non si può montare: resta tra i documenti.
-      for (const [position, { id: documentId }] of added.filter(item => item.category === 'image').entries()) {
-        const index = order[position];
-        if (index === undefined) {
-          unmounted.push(documentId);
-          continue;
-        }
-        slots[index] = documentId;
-        placements[index] = null;
-        const { rotate } = cells[index];
-        if (rotate) {
-          const { version: current, view } = documents.getView(patientId, documentId);
-          documents.adjust(patientId, documentId, { version: current, view: { ...view, rotation: rotate } });
-        }
-      }
-      return change(patientId, id, { version, slots, placements, unmounted });
+      return arrange(patientId, id, before, added, start).mount;
+    },
+    nextSlot: (value, start) => freeSlots(value, start)[0] ?? null,
+    // Immagine appena ricevuta da un dispositivo: restituisce la casella, o null se resta non montata.
+    receive: (patientId, id, document, start) => arrange(patientId, id, mount(currentMount(patientId, id)), [document], start).used[0],
+    takeOut(patientId, id, index) {
+      const { version, slots, unmounted } = mount(currentMount(patientId, id));
+      const taken = slots[index];
+      const left = slots.map((slot, position) => position === index ? null : slot);
+      return change(patientId, id, { version, slots: left, unmounted: left.includes(taken) || unmounted.includes(taken) ? unmounted : [...unmounted, taken] });
     },
     // Elimina il montaggio con i suoi disegni; le immagini restano tra i documenti del paziente.
     remove(patientId, id, version) {

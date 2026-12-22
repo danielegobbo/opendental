@@ -44,7 +44,7 @@ test('fills, arranges, describes, exports, prints and deletes a mount', async co
   await section.getByLabel('Acquisisci nelle caselle').setInputFiles([file('a.png'), file('b.png')]);
   await section.getByText('Immagini acquisite nelle caselle.').waitFor();
   assert.deepEqual(await names(), [[null, 'a.png', 'b.png', null], []]);
-  await page.locator('#documents-list > li', { hasText: 'a.png' }).getByText('Denti FDI 14, 15, 44, 45').waitFor();
+  await page.locator('#documents-list li', { hasText: 'a.png' }).getByText('Denti FDI 14, 15, 44, 45').waitFor();
   // Un file trascinato dal computer sulla prima casella.
   const transfer = await page.evaluateHandle(data => {
     const list = new DataTransfer();

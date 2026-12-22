@@ -186,7 +186,7 @@ export function mountCaptureQueue({ request, container, canEdit, current, onAssi
   }
 
   function sourceLine(capture) {
-    const origin = capture.source === 'dicom' ? t('DICOM da {0}', capture.origin) : t('Scanner');
+    const origin = capture.source === 'dicom' ? t('DICOM da {0}', capture.origin) : [t('Scanner'), capture.origin !== 'scanner' && capture.origin].filter(Boolean).join(' ');
     const parts = [origin, t('ricevuta il {0}', receivedAt.format(new Date(capture.receivedAt)))];
     if (capture.modality) parts.push(t('modalità {0}', capture.modality));
     return parts.join(' · ');
