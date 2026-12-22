@@ -90,3 +90,24 @@ test('the quote goes out by e-mail, and consent and lab case are generated from 
   response = await call(path + '?include=catalog');
   assert.deepEqual(response.data.labCases.map(item => [item.planId, item.work, item.status]), [[plan.id, 'Intarsio 16', 'draft']]);
 });
+
+test('a preauthorization is requested for plan lines and its answer is recorded through the API', async context => {
+  const { store, call, patient, plan, path } = await setup(context);
+  const preauths = '/api/patients/' + patient.id + '/insurance/preauths';
+  let response = await call(preauths, { method: 'POST', body: { planId: plan.id, positions: [0], date: '2026-12-22' } });
+  assert.equal(response.status, 409);
+  store.insurance.add(patient.id, { insurer: 'Mutua Prova', coverageBps: 7000, validFrom: '2026-01-01' });
+  assert.equal((await call(preauths, { method: 'POST', body: { planId: patient.id, positions: [0], date: '2026-12-22' } })).status, 404);
+  response = await call(preauths, { method: 'POST', body: { planId: plan.id, positions: [0], date: '2026-12-22' } });
+  assert.equal(response.status, 201);
+  const [created] = response.data.preauths;
+  assert.deepEqual([created.insurer, created.status, created.feeCents, created.estimateCents], ['Mutua Prova', 'draft', 8000, 5600]);
+  response = await call(preauths + '/' + created.id, { method: 'PATCH', body: { version: 1, action: 'send', date: '2026-12-22' } });
+  assert.equal(response.data.preauths[0].status, 'sent');
+  assert.equal((await call(preauths + '/' + created.id, { method: 'PATCH', body: { version: 1, action: 'cancel' } })).status, 409);
+  response = await call(preauths + '/' + created.id, { method: 'PATCH', body: { version: 2, action: 'receive', date: '2026-12-28',
+    authorized: [{ position: 0, cents: 5000 }] } });
+  assert.equal(response.data.preauths[0].authorizedCents, 5000);
+  response = await call(path + '?include=catalog');
+  assert.deepEqual(response.data.preauths.map(item => [item.planId, item.status]), [[plan.id, 'received']]);
+});

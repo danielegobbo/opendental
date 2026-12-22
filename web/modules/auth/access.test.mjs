@@ -77,6 +77,11 @@ test('the default groups keep exactly the permissions of the previous roles', ()
   assert.equal(treatmentRule.permission, 'treatment:write');
   for (const action of ['revise', 'discount', 'update-fees', 'edit-line', 'header', 'snapshot']) assert.deepEqual(treatmentRule.requirements({ action }), []);
   assert.deepEqual(treatmentRule.requirements({ action: 'email' }), ['messages:send']);
+  // Preautorizzazioni: consultazione con insurance:read, richiesta e risposta con insurance:write.
+  const preauths = '/api/patients/00000000-0000-4000-8000-000000000000/insurance/preauths';
+  assert.equal(apiRule(preauths, 'GET').permission, 'insurance:read');
+  assert.equal(apiRule(preauths, 'POST').permission, 'insurance:write');
+  assert.equal(apiRule(preauths + '/00000000-0000-4000-8000-000000000000', 'PATCH').permission, 'insurance:write');
   assert.deepEqual(treatmentRule.requirements({ action: 'accept' }), ['treatment:accept']);
   const today = '2026-12-10';
   assert.equal(missingPermission([{ permission: 'account:past', date: today }], { permissions: [], today }), null);

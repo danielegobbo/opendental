@@ -7,6 +7,7 @@ import { today as studioToday } from './studio-zone.mjs';
 const procedureLabels = { 'DEMO-VISITA': t('Visita'), 'DEMO-IGIENE': t('Igiene'), 'DEMO-RESTAURO': t('Restauro') };
 const priorityLabels = { low: t('Bassa'), normal: t('Normale'), high: 'Alta' };
 const acceptanceLabels = { in_person: 'Di persona', phone: 'Per telefono', written: 'Conferma scritta' };
+const preauthStates = { draft: 'Da inviare', sent: 'Inviata', received: 'Risposta ricevuta', denied: 'Rifiutata', cancelled: 'Annullata' };
 const labStates = { draft: 'Da inviare', sent: 'Inviato al laboratorio', received: 'Ricevuto', completed: 'Consegnato', cancelled: 'Annullato' };
 const currency = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const dates = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -87,6 +88,14 @@ function toCents(value) {
   const [whole, fraction = ''] = trimmed.split(/[.,]/);
   const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
   return cents > 0 && cents <= 100_000_000 ? cents : null;
+}
+
+// Importo in EUR che può valere anche zero (importo autorizzato dalla compagnia).
+function toAmount(value) {
+  const trimmed = value.trim();
+  if (!/^\d{1,7}(?:[.,]\d{1,2})?$/.test(trimmed)) return null;
+  const [whole, fraction = ''] = trimmed.split(/[.,]/);
+  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
 }
 
 function buildTeeth() {
@@ -298,6 +307,7 @@ export function mountTreatment({ request, container, onBook }) {
   let editedLine = null;
   let chartPlanned = [];
   let labCases = [];
+  let preauths = [];
   let headerPlan = null;
   let consentPlan = null;
   let preparedConsent = null;
@@ -533,6 +543,9 @@ export function mountTreatment({ request, container, onBook }) {
           if (line.completed) item.classList.add('treatment-line-done');
           const extra = detailText(line);
           if (extra) detail.append(node('span', extra, 'muted treatment-line-details'));
+          const authorized = preauths.find(item => item.planId === plan.id && item.status === 'received'
+            && item.lines.some(entry => entry.position === index))?.lines.find(entry => entry.position === index);
+          if (authorized) detail.append(node('span', t('Autorizzato {0}', currency.format(authorized.authorizedCents / 100)), 'muted treatment-preauth-line'));
           const open = !declined && !line.completed && can('treatment:write');
           if (open) {
             const change = node('button', t('Modifica voce'), 'treatment-line-edit');
@@ -721,6 +734,10 @@ export function mountTreatment({ request, container, onBook }) {
         command(t('Consenso'), t('Consenso dal piano {0}', plan.title), () => openConsent(plan));
       }
       if (!declined && can('clinical:write')) footer.append(labPanel(plan));
+      if (can('insurance:read')) {
+        for (const item of preauths.filter(entry => entry.planId === plan.id)) footer.append(preauthView(item));
+      }
+      if (!declined && openLines.length && can('insurance:write')) footer.append(preauthPanel(plan, openLines));
       const print = node('button', t('Stampa preventivo'));
       print.type = 'button';
       print.addEventListener('click', () => printQuote(plan));
@@ -864,6 +881,122 @@ export function mountTreatment({ request, container, onBook }) {
     });
     panel.append(save);
     return panel;
+  }
+
+  async function preauthRequest(path, method, body, message) {
+    if (busy) return false;
+    const token = generation;
+    setBusy(true);
+    notify(feedback);
+    try {
+      const result = await request('/api/patients/' + encodeURIComponent(current.id) + '/insurance/preauths' + path, { method, body });
+      if (token !== generation) return false;
+      preauths = result.preauths;
+      render(visiblePlans);
+      notify(feedback, message);
+      return true;
+    } catch (error) {
+      if (token === generation) notify(feedback, error.message, true);
+      return false;
+    } finally {
+      if (token === generation) setBusy(false);
+    }
+  }
+
+  // Preautorizzazione (PreAuth): richiesta alla compagnia per le voci scelte, con la stima della copertura.
+  function preauthPanel(plan, openLines) {
+    const panel = node('details', undefined, 'treatment-preauth-panel');
+    panel.append(node('summary', t('Preautorizzazione')));
+    const choices = node('fieldset');
+    choices.append(node('legend', t('Voci da preautorizzare')));
+    for (const { line, index } of openLines) {
+      const label = node('label');
+      const box = node('input');
+      box.type = 'checkbox';
+      box.value = String(index);
+      box.checked = true;
+      label.append(box, node('span', (line.label ? t(line.label) : procedureLabels[line.code] ?? line.code)
+        + (line.tooth ? ' · ' + t('Dente') + ' ' + line.tooth : '') + ' · ' + currency.format(line.totalCents / 100)));
+      choices.append(label);
+    }
+    const dateLabel = node('label', t('Data della stima'));
+    const date = node('input');
+    date.type = 'date';
+    date.value = studioToday();
+    dateLabel.append(date);
+    const create = node('button', t('Crea preautorizzazione'));
+    create.type = 'button';
+    create.addEventListener('click', () => {
+      const positions = [...choices.querySelectorAll('input:checked')].map(box => Number(box.value));
+      if (!positions.length || !date.value) {
+        notify(feedback, t('Scegli le voci e la data della stima.'), true);
+        return;
+      }
+      preauthRequest('', 'POST', { planId: plan.id, positions, date: date.value }, t('Preautorizzazione creata.'));
+    });
+    panel.append(choices, dateLabel, create);
+    return panel;
+  }
+
+  function preauthView(item) {
+    const box = node('div', undefined, 'treatment-preauth');
+    box.append(node('p', [t('Preautorizzazione {0}', item.insurer), t(preauthStates[item.status]),
+      t('richiesto {0}', currency.format(item.feeCents / 100)), t('stima {0}', currency.format(item.estimateCents / 100)),
+      item.authorizedCents !== undefined ? t('autorizzato {0}', currency.format(item.authorizedCents / 100)) : '',
+    ].filter(Boolean).join(' · '), 'treatment-preauth-summary'));
+    const dates = [item.sentOn ? t('Inviata il {0}', dateText(item.sentOn)) : '',
+      item.answeredOn ? t('Risposta del {0}', dateText(item.answeredOn)) : '', item.note].filter(Boolean).join(' · ');
+    if (dates) box.append(node('p', dates, 'muted'));
+    if (!can('insurance:write') || !['draft', 'sent'].includes(item.status)) return box;
+    const actions = node('details');
+    actions.append(node('summary', t('Aggiorna la preautorizzazione')));
+    const field = (label, input) => {
+      const wrapper = node('label', label);
+      wrapper.append(input);
+      actions.append(wrapper);
+      return input;
+    };
+    const date = field(t('Data'), node('input'));
+    date.type = 'date';
+    date.value = studioToday();
+    const action = (label, body, message) => {
+      const button = node('button', label);
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        const values = body();
+        if (values) preauthRequest('/' + encodeURIComponent(item.id), 'PATCH', { version: item.version, ...values }, message);
+      });
+      actions.append(button);
+    };
+    if (item.status === 'draft') {
+      action(t('Registra invio'), () => ({ action: 'send', date: date.value }), t('Invio della preautorizzazione registrato.'));
+    } else {
+      const amounts = item.lines.map(line => {
+        const input = field(t('Autorizzato per {0}', (line.label ? t(line.label) : line.code) + (line.tooth ? ' ' + line.tooth : '')), node('input'));
+        input.inputMode = 'decimal';
+        input.maxLength = 10;
+        input.value = priceInputValue(line.estimateCents);
+        return { line, input };
+      });
+      const note = field(t('Nota o motivo del rifiuto'), node('input'));
+      note.maxLength = 300;
+      action(t('Registra risposta'), () => {
+        const authorized = amounts.map(({ line, input }) => ({ position: line.position, cents: toAmount(input.value) }));
+        if (authorized.some(entry => entry.cents === null)) {
+          notify(feedback, t('L’importo autorizzato va da 0 all’onorario della voce.'), true);
+          return null;
+        }
+        return { action: 'receive', date: date.value, authorized, ...(note.value.trim() && { note: note.value }) };
+      }, t('Risposta della compagnia registrata.'));
+      action(t('Rifiutata'), () => ({ action: 'deny', date: date.value, note: note.value }), t('Rifiuto della preautorizzazione registrato.'));
+    }
+    action(t('Annulla preautorizzazione'), () => ({ action: 'cancel' }), t('Preautorizzazione annullata.'));
+    box.append(actions);
+    return box;
+  }
+
+  function dateText(value) {
+    return dates.format(new Date(value));
   }
 
   async function openConsent(plan) {
@@ -1148,10 +1281,11 @@ export function mountTreatment({ request, container, onBook }) {
     const token = generation;
     const query = estimatesQuery();
     const { plans, catalog: procedures, bookablePlanIds = [], feeSchedule, patientFields, estimates: received, lineOptions: options,
-      chartPlanned: planned = [], labCases: cases = [] } = await request(endpoint() + '?include=catalog' + (query ? '&' + query : ''));
+      chartPlanned: planned = [], labCases: cases = [], preauths: requested = [] } = await request(endpoint() + '?include=catalog' + (query ? '&' + query : ''));
     if (token === generation) {
       chartPlanned = planned;
       labCases = cases;
+      preauths = requested;
       ++estimateToken;
       keepEstimates(plans, received);
       if (options) lineOptions = options;
@@ -1223,6 +1357,7 @@ export function mountTreatment({ request, container, onBook }) {
     pendingPlan = null;
     chartPlanned = [];
     labCases = [];
+    preauths = [];
     if (headerDialog.open) headerDialog.close();
     if (consentDialog.open) consentDialog.close();
     $('#treatment-consent-template').replaceChildren();
