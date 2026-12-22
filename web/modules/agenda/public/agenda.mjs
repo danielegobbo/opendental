@@ -10,6 +10,7 @@ import { mountAgendaCheckin } from './agenda-checkin.mjs';
 import { mountAgendaTasks } from './agenda-tasks.mjs';
 import { mountStaffAlerts } from './staff-alerts.mjs';
 import { mountStaffMessages } from './staff-messages.mjs';
+import { mountInventory } from './inventory.mjs';
 import { mountTimeclock, stateLabels } from './timeclock.mjs';
 import { mountOrthoChart } from './ortho-chart.mjs';
 import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
@@ -1618,6 +1619,7 @@ const modules = {
     // Le pratiche in sospeso mostrano pazienti e compagnie: si aprono dalla riga nel modulo Assicurazioni.
     mount: options => mountReports({ ...options, outstandingClaims: allowed.has('insurance:read') && allowed.has('patients:read'),
       onClaim: allowed.has('insurance:read') && allowed.has('patients:read') ? openClaim : undefined }) },
+  inventory: { button: document.querySelector('#inventory-module'), section: document.querySelector('#inventory-section'), global: true, mount: mountInventory },
   exchange: { button: document.querySelector('#exchange-module'), section: document.querySelector('#exchange-section'),
     mount: options => mountExchange({ ...options, canImport: allowed.has('exchange:write') }) },
   tables: {

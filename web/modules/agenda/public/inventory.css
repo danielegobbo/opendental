@@ -1,0 +1,14 @@
+/* Magazzino: segnalazioni, articoli, ordini, fornitori e attrezzature. */
+.inventory { padding: .4rem 1.25rem 1.25rem; }
+.inventory > section { display: grid; gap: .75rem; min-width: 0; }
+.inventory .timeclock-tabs { margin-bottom: 0; }
+.inventory-line { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
+.inventory-line label { display: grid; gap: .25rem; flex: 1 1 18rem; font-size: .88rem; font-weight: 600; }
+.inventory td input:not([type="checkbox"]) { width: 5.5rem; min-height: 2.1rem; padding: .2rem .45rem; text-align: right; }
+.inventory-category { font-weight: 650; }
+.inventory-low { background: #fdf4e3; }
+.inventory-low td small { color: #8a4b06; }
+.inventory tr[aria-current="true"] { background: #e3f0e8; }
+.inventory [data-total] { font-weight: 650; font-variant-numeric: tabular-nums; }
+.inventory-editor .account-form-grid { align-items: end; }
+.inventory-editor form { display: grid; gap: .9rem; }

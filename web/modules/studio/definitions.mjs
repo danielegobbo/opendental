@@ -14,6 +14,11 @@ export const definitionCategories = {
     label: 'Gruppi dei pagamenti delle compagnie',
     seed: [['default', 'Pagamenti ordinari']],
   },
+  // Categorie degli articoli di magazzino (Supply Categories del desktop).
+  'supply-category': {
+    label: 'Categorie del magazzino',
+    seed: [['clinical', 'Materiali clinici'], ['hygiene', 'Igiene e sterilizzazione'], ['prosthetics', 'Impronte e protesi'], ['office', 'Cancelleria']],
+  },
   // Tipi di rettifica: direzione a credito (riduce il saldo) o in aumento (lo accresce), come il segno in Open Dental.
   'adjustment-type': {
     label: 'Tipi di rettifica', adjustmentOptions: true,
@@ -142,6 +147,7 @@ const colorPattern = /^#[0-9a-f]{6}$/;
 const usageQueries = {
   'payment-method': [['account_entries', 'SELECT 1 FROM account_entries WHERE method = $id LIMIT 1'], ['carrier_payments', 'SELECT 1 FROM carrier_payments WHERE method = $id LIMIT 1']],
   'claim-payment-group': [['carrier_payments', 'SELECT 1 FROM carrier_payments WHERE group_id = $id LIMIT 1']],
+  'supply-category': [['supplies', 'SELECT 1 FROM supplies WHERE category_id = $id LIMIT 1']],
   'adjustment-type': [['account_entries', 'SELECT 1 FROM account_entries WHERE adjustment_type = $id LIMIT 1']],
   'procedure-category': [
     ['account_procedure_prices', 'SELECT 1 FROM account_procedure_prices WHERE category = $name LIMIT 1'],

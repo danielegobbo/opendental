@@ -61,9 +61,11 @@ const patchUser = (call, cookie, user, change) => call('/api/tables/users/' + us
 test('the default groups keep exactly the permissions of the previous roles', () => {
   // Ogni funzione appartiene al modulo di chi poteva già modificarlo: nessuno perde né guadagna operazioni.
   // Unione ed eliminazione delle schede sono permessi distinti, riservati all'amministratore.
+  // Il magazzino è un modulo nuovo: fornitori e attrezzature restano a contabilità e amministratore, gli ordini anche alla reception.
   for (const [id, { permissions }] of defaultGroups) {
     for (const permission of permissions) assert.ok(allPermissions.includes(permission), id + ' ' + permission);
     for (const module of new Set(permissions.filter(item => item.endsWith(':write')).map(item => item.split(':')[0]))) {
+      if (module === 'inventory') continue;
       for (const item of allPermissions.filter(entry => entry.startsWith(module + ':') && !['patients:merge', 'patients:delete'].includes(entry))) {
         assert.ok(permissions.includes(item), id + ' must keep ' + item);
       }
@@ -72,6 +74,9 @@ test('the default groups keep exactly the permissions of the previous roles', ()
     assert.equal(permissions.includes('data:export'), exports, id + ' data:export');
   }
   assert.deepEqual(permissionsFor(['clinico']).filter(item => item.startsWith('account')), []);
+  const inventory = group => permissionsFor([group]).filter(item => item.startsWith('inventory:')).map(item => item.slice('inventory:'.length));
+  assert.deepEqual([inventory('clinico'), inventory('reception'), inventory('esportazione')], [['read', 'write'], ['read', 'write', 'order'], []]);
+  for (const group of ['contabilita', 'amministratore']) assert.equal(inventory(group).length, allPermissions.filter(item => item.startsWith('inventory:')).length);
   assert.deepEqual(apiRule('/api/agenda/00000000-0000-4000-8000-000000000000', 'DELETE').functions, ['agenda:delete']);
   // Sconto, aggiornamento onorari e modifica della voce richiedono solo treatment:write; accettare richiede treatment:accept.
   const treatmentRule = apiRule('/api/patients/00000000-0000-4000-8000-000000000000/treatment', 'PATCH');

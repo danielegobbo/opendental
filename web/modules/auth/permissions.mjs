@@ -29,6 +29,8 @@ export const permissionCatalog = [
     ['manage', 'Eliminare attività e gestire gli elenchi']]],
   ['intercom', 'Messaggi interni', [['read', 'Ricevere e confermare'], ['write', 'Inviare ai colleghi']]],
   ['timeclock', 'Timbrature', [['use', 'Timbrare e vedere il proprio cartellino'], ['manage', 'Vedere e correggere i cartellini di tutti']]],
+  ['inventory', 'Magazzino', [['read', 'Consultare'], ['write', 'Modificare articoli, giacenze e segnalazioni'], ['order', 'Gestire gli ordini'],
+    ['suppliers', 'Gestire i fornitori'], ['equipment', 'Gestire le attrezzature'], ['delete-equipment', 'Eliminare le attrezzature']]],
   ['exchange', 'Scambio dati', [['read', 'Consultare'], ['write', 'Importare e reinviare']]],
   ['data', 'Esportazioni', [['export', 'Esportare dati in file']]],
   ['programs', 'Programmi collegati', [['launch', 'Avviare i programmi collegati']]],
@@ -50,13 +52,13 @@ const modulePermissions = (id, excluded = []) => allPermissions.filter(permissio
 export const defaultGroups = new Map([
   // programs:launch avvia i collegamenti a programmi terzi (imaging, telecamere intraorali) con i dati del paziente.
   ['reception', { name: 'Reception', permissions: [...modulePermissions('patients', ['patients:merge', 'patients:delete']), ...modulePermissions('agenda'),
-    ...modulePermissions('recalls'), ...modulePermissions('messages'), ...modulePermissions('tasks'), ...modulePermissions('intercom'), 'timeclock:use', 'programs:launch'] }],
+    ...modulePermissions('recalls'), ...modulePermissions('messages'), ...modulePermissions('tasks'), ...modulePermissions('intercom'), 'timeclock:use', 'inventory:read', 'inventory:write', 'inventory:order', 'programs:launch'] }],
   ['clinico', { name: 'Clinico', permissions: ['patients:read', 'agenda:read', ...modulePermissions('clinical'), ...modulePermissions('treatment'),
-    ...modulePermissions('documents'), ...modulePermissions('workflow'), ...modulePermissions('tasks'), ...modulePermissions('intercom'), 'timeclock:use', 'programs:launch'] }],
+    ...modulePermissions('documents'), ...modulePermissions('workflow'), ...modulePermissions('tasks'), ...modulePermissions('intercom'), 'timeclock:use', 'inventory:read', 'inventory:write', 'programs:launch'] }],
   ['contabilita', { name: 'Contabilità', permissions: ['patients:read', ...modulePermissions('account'), ...modulePermissions('insurance'), ...modulePermissions('intercom'), 'timeclock:use',
-    'reports:read', 'data:export'] }],
+    ...modulePermissions('inventory'), 'reports:read', 'data:export'] }],
   // L'unione delle schede sposta dati clinici e contabili: permesso distinto, come in Open Dental.
-  ['amministratore', { name: 'Amministratore', permissions: ['audit:read', ...modulePermissions('tables'), ...modulePermissions('intercom'), ...modulePermissions('timeclock'), 'patients:merge', 'patients:delete', 'users:manage', 'data:export'] }],
+  ['amministratore', { name: 'Amministratore', permissions: ['audit:read', ...modulePermissions('tables'), ...modulePermissions('intercom'), ...modulePermissions('timeclock'), ...modulePermissions('inventory'), 'patients:merge', 'patients:delete', 'users:manage', 'data:export'] }],
   ['esportazione', { name: 'Esportazione', permissions: ['patients:read', 'exchange:read', 'exchange:write', 'data:export'] }],
 ]);
 
@@ -143,6 +145,7 @@ const resourceRules = [
   // Timbrature: con «use» solo le proprie; correzioni, cartellini degli altri, regole e periodi con «manage».
   [new RegExp('^/api/timeclock(?:/(?:punch|day|notes/' + id + '))?$'), 'timeclock', 'use'],
   [new RegExp('^/api/timeclock/(?:card|staff(?:[.]csv)?|settings|rules|(?:events|adjustments|periods)(?:/' + id + ')?)$'), 'timeclock', 'manage'],
+  [new RegExp('^/api/inventory/(?:suppliers|supplies|needs|orders|equipment)(?:/' + id + '(?:/items(?:/' + id + ')?)?|/(?:move|suggest|from-supplies|serial))?$'), 'inventory'],
   // Avvisi della persona collegata: la risposta contiene solo quello che i suoi permessi consentono.
   [/^\/api\/staff-alerts$/, 'definitions', 'read'],
   [/^\/api\/agenda\/production$/, 'reports'],
@@ -260,6 +263,10 @@ const functionRules = [
   ['POST', /^\/api\/account\/daily-close$/, 'account:close-day'],
   ...['POST', 'PATCH', 'DELETE'].map(method => [method, new RegExp('^/api/account/deposits(?:/' + id + ')?$'), 'account:deposit']),
   ['POST', new RegExp('^/api/account/deposits/' + id + '/email$'), 'messages:send'],
+  // Magazzino: articoli e segnalazioni bastano con la scrittura; ordini, fornitori e attrezzature hanno il loro permesso.
+  ...['POST', 'PATCH', 'DELETE'].flatMap(method => [['orders', 'order'], ['suppliers', 'suppliers'], ['equipment', 'equipment']]
+    .map(([resource, action]) => [method, new RegExp('^/api/inventory/' + resource + '(?:/|$)'), 'inventory:' + action])),
+  ['DELETE', new RegExp('^/api/inventory/equipment/' + id + '$'), 'inventory:delete-equipment'],
   ['PATCH', new RegExp(patient + '/insurance/claims/' + id + '$'), body => body.action === 'pay' ? ['insurance:collect', ...onDate(body.date)] : []],
   ['POST', /^\/api\/insurance\/remittance$/, body => ['insurance:collect',
     ...(Array.isArray(body.payments) ? body.payments : []).flatMap(payment => onDate(payment?.date))]],
