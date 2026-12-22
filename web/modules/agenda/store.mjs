@@ -57,6 +57,7 @@ import { attachWaitlist } from './waitlist.mjs';
 import { attachTasks } from '../tasks/store.mjs';
 import { attachIntercom } from '../intercom/store.mjs';
 import { attachTimeclock } from '../timeclock/store.mjs';
+import { attachBilling } from '../billing/store.mjs';
 import { attachPlannedVisits } from './planned-visits.mjs';
 import { attachPatientNotes } from './patient-notes.mjs';
 import { attachStaff } from './staff.mjs';
@@ -740,6 +741,8 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const discountPlans = attachDiscountPlans(db, { write, registry: patientRegistry, today: () => studioDate(studio.settings.get().timeZone) });
   const patientClones = attachPatientClones(db, { write, registry: patientRegistry });
   const patientFields = attachPatientFields(db, { write, registry: patientRegistry, today: () => studioDate(studio.settings.get().timeZone) });
+  // Prima dell'unione e dell'eliminazione dei pazienti, che leggono dallo schema le tabelle con un paziente.
+  const billing = attachBilling(db, write, { statement: account.statement, definitions: studio.definitions });
   const patientMerge = attachPatientMerge(db, { write, registry: patientRegistry, clinical, households: patientHouseholds, careNotes });
   // Dopo l'unione: l'eliminazione controlla ogni tabella che cita il paziente.
   const patientTools = attachPatientTools(db, { write, registry: patientRegistry, zonedMinute,
@@ -759,7 +762,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
     return recalls.get(patientId).recalls.map(recall => ({ ...recall,
       ...(visits.has(recall.id) && { appointmentStartMinute: visits.get(recall.id) }) }));
   };
-  return { studio, appointmentRules, tasks, intercom, timeclock, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, patientClones, patientFields, referrals, discountPlans, patientTools, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production,
+  return { studio, appointmentRules, billing, tasks, intercom, timeclock, patients, patientRegistry, patientRelationships, patientAlerts, carriers, patientHouseholds, patientMerge, patientClones, patientFields, referrals, discountPlans, patientTools, clinical, laboratory, perio, problems, medications, messageTemplates, mounts, prescriptions, treatment, account, householdAccount, statementRecipient, workflow, production,
     requestConfirmation: (appointmentId, patientId) => write(() => {
       clearPatientRequests.run(patientId);
       insertConfirmationRequest.run(appointmentId, new Date().toISOString());
