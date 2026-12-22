@@ -14,6 +14,7 @@ import { mountInventory } from './inventory.mjs';
 import { mountMail } from './mail.mjs';
 import { mountMailSettings } from './mail-settings.mjs';
 import { mountBackups } from './backups.mjs';
+import { mountReportSettings } from './report-settings.mjs';
 import { mountTimeclock, stateLabels } from './timeclock.mjs';
 import { mountOrthoChart } from './ortho-chart.mjs';
 import { agendaPrintModel, labelLines, printSheet, renderAgendaPrint, renderLabel, renderRouteSheet } from './agenda-print.mjs';
@@ -1622,7 +1623,7 @@ const modules = {
   insurance: { button: document.querySelector('#insurance-module'), section: document.querySelector('#insurance-section'), mount: mountInsurance },
   reports: { button: document.querySelector('#reports-module'), section: document.querySelector('#reports-section'), global: true,
     // Le pratiche in sospeso mostrano pazienti e compagnie: si aprono dalla riga nel modulo Assicurazioni.
-    mount: options => mountReports({ ...options, outstandingClaims: allowed.has('insurance:read') && allowed.has('patients:read'),
+    mount: options => mountReports({ ...options, userName, onPatient: allowed.has('patients:read') ? openReportPatient : undefined,
       onClaim: allowed.has('insurance:read') && allowed.has('patients:read') ? openClaim : undefined }) },
   inventory: { button: document.querySelector('#inventory-module'), section: document.querySelector('#inventory-section'), global: true, mount: mountInventory },
   exchange: { button: document.querySelector('#exchange-module'), section: document.querySelector('#exchange-section'),
@@ -1644,6 +1645,7 @@ const modules = {
       mountPatientTables({ ...options, canWrite: allowed.has('tables:write') });
       if (allowed.has('users:manage')) mountUsers({ request, container: options.container });
       mountMailSettings({ request, container: options.container });
+      mountReportSettings({ request, container: options.container });
       if (allowed.has('backup:create')) mountBackups({ request, container: options.container });
       return panel;
     },
@@ -1801,6 +1803,14 @@ async function openClaim(patientId, claimId) {
   showModule('insurance');
 }
 
+// Dalla riga di un report alla scheda del paziente, nel modulo più utile tra quelli consentiti.
+async function openReportPatient(patientId, module) {
+  await patientPanel?.select(patientId);
+  const target = [module, 'clinical', 'account', 'insurance', 'treatment', 'recalls'].find(name => name && allowed.has(name + ':read'));
+  if (target) showModule(target);
+  document.querySelector('#patient-panel').scrollIntoView({ block: 'start' });
+}
+
 function showModule(module) {
   const refreshPatientModule = (module === 'insurance' && activeModule !== module)
     || stalePatientModules.delete(module);
@@ -1819,11 +1829,13 @@ function showModule(module) {
 
 // Orari di apertura dello studio per ombreggiare le ore di chiusura nella griglia.
 let openingHours;
+let userName = '';
 let lastWeekStart;
 
 async function startAgenda(session) {
   useStudioZone(session.studio?.timeZone);
   openingHours = session.studio?.openingHours;
+  userName = session.user.name;
   lastDate = studioToday();
   allowed = new Set(session.permissions);
   viewStorageKey = 'opendental-agenda-view:' + session.user.id;

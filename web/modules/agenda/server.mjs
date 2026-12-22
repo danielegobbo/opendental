@@ -66,8 +66,8 @@ import { ExchangeError } from '../exchange/store.mjs';
 import { planCampaign } from '../recalls/campaign.mjs';
 import { renderLetter, textPdf } from '../documents/letters.mjs';
 import { fhirBundle, hl7Adt, hl7Siu, icalendar, parseCsv, patientsCsv, patientsFromFhir, patientsFromHl7 } from '../exchange/formats.mjs';
-import { analyticsCsv } from '../reports/analytics.mjs';
-import { readDefinition, ReportBuilderError, reportRowLimit } from '../reports/builder.mjs';
+import { createReportRoutes, productionScope, scopedProduction } from '../reports/routes.mjs';
+import { ReportSettingsError } from '../reports/settings.mjs';
 import { TreatmentWorkflowError } from './treatment-workflow.mjs';
 import { quoteLines, quoteText } from '../treatment/quote.mjs';
 import { actorContext } from './history.mjs';
@@ -216,6 +216,8 @@ const staticFiles = new Map([
   ['/insurance-plans.mjs', ['insurance-plans.mjs', 'text/javascript; charset=utf-8']],
   ['/insurance.css', ['insurance.css', 'text/css; charset=utf-8']],
   ['/reports.mjs', ['reports.mjs', 'text/javascript; charset=utf-8']],
+  ['/report-print.mjs', ['report-print.mjs', 'text/javascript; charset=utf-8']],
+  ['/report-settings.mjs', ['report-settings.mjs', 'text/javascript; charset=utf-8']],
   ['/reports.css', ['reports.css', 'text/css; charset=utf-8']],
   ['/exchange.mjs', ['exchange.mjs', 'text/javascript; charset=utf-8']],
   ['/hl7-interface.mjs', ['hl7-interface.mjs', 'text/javascript; charset=utf-8']],
@@ -677,22 +679,6 @@ function csvEuro(value) {
   return (cents < 0n ? '-' : '') + digits.slice(0, -2) + ',' + digits.slice(-2);
 }
 
-function reportCsv(days, language, spreadsheet, includeOutstanding = false) {
-  const separator = spreadsheet ? ';' : ',';
-  const headings = spreadsheet
-    ? ['Data', 'Prenotati', 'Disdetti', 'Prestazioni'].map(label => translate(language, label))
-      .concat(['Incassato', 'Addebitato'].map(label => translate(language, label) + ' (EUR)'))
-    : ['data', 'appuntamenti_attivi', 'appuntamenti_disdetti', 'prestazioni', 'incassi_centesimi', 'addebiti_centesimi'];
-  if (includeOutstanding) headings.push(spreadsheet ? translate(language, 'Residuo addebiti') + ' (EUR)' : 'residuo_addebiti_centesimi');
-  const rows = [headings.join(separator)];
-  for (const { date, scheduled, broken, procedures, receivedCents, billedCents, outstandingCents } of days) {
-    const amounts = spreadsheet ? [csvEuro(receivedCents), csvEuro(billedCents)] : [receivedCents, billedCents];
-    if (includeOutstanding) amounts.push(spreadsheet ? csvEuro(outstandingCents) : outstandingCents);
-    rows.push([date, scheduled, broken, procedures, ...amounts].join(separator));
-  }
-  return (spreadsheet ? '\uFEFF' : '') + rows.join('\r\n') + '\r\n';
-}
-
 function writeDocument(response, document, preview) {
   const { metadata, content } = document;
   const extension = documentExtensions.get(metadata.mimeType);
@@ -841,6 +827,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   const inventoryRoutes = createInventoryRoutes({ store, json, parseBody, changesOf: fieldChanges });
   const mailRoutes = createMailRoutes({ store, gateways, json, parseBody, changesOf: fieldChanges });
   const backupRoutes = createBackupRoutes({ backups, json, parseBody, audit });
+  const reportRoutes = createReportRoutes({ store, json, parseBody, changesOf: fieldChanges });
   const insuranceRoutes = createInsuranceRoutes({ store, json, parseBody });
   const timeclockRoutes = createTimeclockRoutes({ store, mode, json, parseBody });
   // Dati dell'archivio che servono a decidere un permesso (regole in auth/permissions.mjs).
@@ -2920,121 +2907,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
-      // Report personalizzati: insiemi di dati e colonne da elenchi ammessi, ognuno con i permessi di lettura del proprio modulo.
-      const builderMatch = /^\/api\/reports\/builder(?:\/(run(?:[.]csv)?)|\/([0-9a-f-]{36})(\/duplicate)?)?$/.exec(url.pathname);
-      if (builderMatch) {
-        const [, runPath, definitionId, duplicate] = builderMatch;
-        const builder = store.reports.builder;
-        const builderCall = operation => {
-          try {
-            return applyInput(operation);
-          } catch (error) {
-            if (error instanceof ReportBuilderError) throw new HttpError(error.status, error.message);
-            throw error;
-          }
-        };
-        if (runPath) {
-          if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
-          const body = await parseBody(request);
-          const report = builderCall(() => builder.run(readDefinition(body?.definition, permissions)));
-          if (runPath === 'run.csv') {
-            response.writeHead(200, {
-              'Content-Type': 'text/csv; charset=utf-8',
-              'Content-Disposition': `attachment; filename="report-${report.dataset}.csv"`,
-            });
-            response.end(analyticsCsv(report, { spreadsheet: body?.format === 'spreadsheet', translate: text => translate(language, text) }));
-          } else {
-            json(response, 200, report);
-          }
-          return;
-        }
-        if (!definitionId) {
-          if (method === 'GET') {
-            json(response, 200, { datasets: builder.datasets(permissions), reports: builder.list(permissions, user), rowLimit: reportRowLimit });
-            return;
-          }
-          if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
-          const body = await parseBody(request);
-          const saved = builderCall(() => builder.create(body, user, permissions));
-          response.auditTarget = saved.id;
-          response.auditChanges = fieldChanges({}, { name: saved.name, dataset: saved.dataset });
-          json(response, 201, saved);
-          return;
-        }
-        if (duplicate) {
-          if (method !== 'POST') throw new HttpError(405, 'Metodo non supportato.');
-          const copy = builderCall(() => builder.duplicate(definitionId, user, permissions));
-          response.auditTarget = copy.id;
-          response.auditChanges = fieldChanges({}, { name: copy.name, dataset: copy.dataset, duplicateOf: definitionId });
-          json(response, 201, copy);
-          return;
-        }
-        if (method === 'GET') {
-          json(response, 200, builderCall(() => builder.get(definitionId, permissions)));
-          return;
-        }
-        if (method === 'PUT') {
-          const body = await parseBody(request);
-          const { before, after } = builderCall(() => builder.update(definitionId, body, user, permissions));
-          const summary = ({ name, dataset, definition }) => ({ name, dataset, definition: JSON.stringify(definition) });
-          response.auditChanges = fieldChanges(summary(before), summary(after));
-          json(response, 200, after);
-          return;
-        }
-        if (method === 'DELETE') {
-          const body = await parseBody(request);
-          const removed = builderCall(() => builder.remove(definitionId, body, user, permissions));
-          response.auditChanges = fieldChanges({ name: removed.name, dataset: removed.dataset }, {});
-          json(response, 200, { deleted: removed.id });
-          return;
-        }
-        throw new HttpError(405, 'Metodo non supportato.');
-      }
-
-      if (url.pathname === '/api/reports' || url.pathname === '/api/reports.csv') {
-        if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
-        const type = url.searchParams.get('type') ?? 'daily';
-        if (type !== 'daily') {
-          // Le pratiche in sospeso mostrano pazienti e compagnie: servono anche le letture di anagrafica e assicurazioni.
-          if (['outstanding-claims', 'unclaimed-procedures'].includes(type) && !['patients:read', 'insurance:read'].every(name => permissions.includes(name))) {
-            throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
-          }
-          const report = applyInput(() => store.reports.run(type, type === 'aging'
-            ? { asOf: url.searchParams.get('asOf') }
-            : type === 'outstanding-claims' ? { status: url.searchParams.get('status') ?? 'sent',
-              insurer: url.searchParams.get('insurer') ?? '', provider: url.searchParams.get('provider') ?? '' }
-            : { from: url.searchParams.get('from'), to: url.searchParams.get('to'),
-              procedure: url.searchParams.get('procedure') ?? '', provider: url.searchParams.get('provider') ?? '',
-              includeProviders: url.searchParams.get('include') === 'providers',
-              group: url.searchParams.get('group'), metrics: url.searchParams.getAll('metric') }));
-          if (url.pathname === '/api/reports.csv') {
-            response.writeHead(200, {
-              'Content-Type': 'text/csv; charset=utf-8',
-              'Content-Disposition': `attachment; filename="report-${type}.csv"`,
-            });
-            response.end(analyticsCsv(report, {
-              spreadsheet: url.searchParams.get('format') === 'spreadsheet', translate: text => translate(language, text),
-            }));
-          } else {
-            json(response, 200, report);
-          }
-          return;
-        }
-        const includeOutstanding = url.searchParams.get('include') === 'outstanding';
-        const report = applyInput(() => store.reports.get({
-          from: url.searchParams.get('from'), to: url.searchParams.get('to'),
-        }, { includeOutstanding }));
-        if (url.pathname === '/api/reports.csv') {
-          response.writeHead(200, {
-            'Content-Type': 'text/csv; charset=utf-8',
-            'Content-Disposition': 'attachment; filename="report-operativo.csv"',
-          });
-          response.end(reportCsv(report.days, language, url.searchParams.get('format') === 'spreadsheet', includeOutstanding));
-        } else {
-          json(response, 200, report);
-        }
-        return;
-      }
+      if (await reportRoutes({ request, response, url, user, access, permissions, translate: text => translate(language, text) })) return;
 
       const exchangeMatch = exchangePath.exec(url.pathname);
       if (exchangeMatch) {
@@ -4134,7 +4007,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       // Produzione del giorno: programmata, eseguita e obiettivo per operatore (permesso Report).
       if (url.pathname === '/api/agenda/production') {
         if (method !== 'GET') throw new HttpError(405, 'Metodo non supportato.');
-        json(response, 200, store.production.day(agendaDay(url.searchParams.get('date') ?? undefined, timeZone)));
+        const report = store.production.day(agendaDay(url.searchParams.get('date') ?? undefined, timeZone));
+        json(response, 200, scopedProduction(report, productionScope(permissions, access)));
         return;
       }
       // Vista mensile: riepilogo per giorno e poltrona, calcolato con le stesse letture della settimana.
@@ -4411,7 +4285,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof FinancialNoteError || error instanceof AccountToolError || error instanceof OrthoCaseError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
-        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof BillingError || error instanceof DepositError || error instanceof InventoryError || error instanceof BackupError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
+        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof BillingError || error instanceof DepositError || error instanceof InventoryError || error instanceof BackupError || error instanceof ReportSettingsError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);

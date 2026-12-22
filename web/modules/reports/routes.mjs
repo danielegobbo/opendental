@@ -1,0 +1,227 @@
+import { analyticsCsv } from './analytics.mjs';
+import { readDefinition, ReportBuilderError, reportRowLimit } from './builder.mjs';
+import { ReportSettingsError, standardReports } from './settings.mjs';
+
+const allProviders = 'reports:all-providers';
+const builderPath = /^\/api\/reports\/builder(?:\/(run(?:[.]csv)?)|\/([0-9a-f-]{36})(\/duplicate)?)?$/;
+const forbidden = 'Operazione non consentita per il tuo ruolo.';
+
+/** Report consentiti ai gruppi di una persona: basta un gruppo con la lettura dei report che non sia escluso. */
+export function groupReports(settings, groupIds, groups) {
+  const readers = groups.filter(group => groupIds.includes(group.id) && group.permissions.includes('reports:read')).map(group => group.id);
+  return new Set(settings.filter(report => readers.some(id => !report.denied.includes(id))).map(report => report.id));
+}
+
+/** Produzione visibile: tutta con il permesso dedicato, altrimenti solo quella dell'operatore collegato all'utente. */
+export function productionScope(permissions, access) {
+  return permissions.includes(allProviders) ? { all: true, providerId: null } : { all: false, providerId: access?.providerId ?? null };
+}
+
+/** Produzione del giorno in Agenda ridotta all'operatore della persona. */
+export function scopedProduction(report, scope) {
+  if (scope.all) return report;
+  const providers = report.providers.filter(row => scope.providerId !== null && row.providerId === scope.providerId);
+  const total = key => providers.reduce((sum, row) => sum + row[key], 0);
+  return { ...report, providers, totals: { scheduledCents: total('scheduledCents'), completedCents: total('completedCents'),
+    goalCents: total('goalCents'), productionCents: total('productionCents') } };
+}
+
+function csvEuro(value) {
+  const cents = BigInt(value);
+  const digits = (cents < 0n ? -cents : cents).toString().padStart(3, '0');
+  return (cents < 0n ? '-' : '') + digits.slice(0, -2) + ',' + digits.slice(-2);
+}
+
+function reportCsv(days, translate, spreadsheet, includeOutstanding = false) {
+  const separator = spreadsheet ? ';' : ',';
+  const headings = spreadsheet
+    ? ['Data', 'Prenotati', 'Disdetti', 'Prestazioni'].map(label => translate(label))
+      .concat(['Incassato', 'Addebitato'].map(label => translate(label) + ' (EUR)'))
+    : ['data', 'appuntamenti_attivi', 'appuntamenti_disdetti', 'prestazioni', 'incassi_centesimi', 'addebiti_centesimi'];
+  if (includeOutstanding) headings.push(spreadsheet ? translate('Residuo addebiti') + ' (EUR)' : 'residuo_addebiti_centesimi');
+  const rows = [headings.join(separator)];
+  for (const { date, scheduled, broken, procedures, receivedCents, billedCents, outstandingCents } of days) {
+    const amounts = spreadsheet ? [csvEuro(receivedCents), csvEuro(billedCents)] : [receivedCents, billedCents];
+    if (includeOutstanding) amounts.push(spreadsheet ? csvEuro(outstandingCents) : outstandingCents);
+    rows.push([date, scheduled, broken, procedures, ...amounts].join(separator));
+  }
+  return (spreadsheet ? '\uFEFF' : '') + rows.join('\r\n') + '\r\n';
+}
+
+// Impostazioni in campi semplici per l'audit: un valore per report e proprietà.
+const auditView = ({ reports, defaults }) => Object.fromEntries([
+  ...reports.flatMap(({ id, name, hidden, denied }) => [[id + ' nome', name], [id + ' nascosto', hidden], [id + ' gruppi esclusi', denied.join(', ')]]),
+  ['ordine', reports.map(({ id }) => id).join(', ')],
+  ...Object.entries({ 'report iniziale': defaults.report, 'periodo iniziale': defaults.period, orientamento: defaults.orientation, 'nomi nei crediti': defaults.agingNames }),
+]);
+
+/** Report operativi, costruttore, preferiti e Tabelle › Report. */
+export function createReportRoutes({ store, json, parseBody, changesOf }) {
+  const { settings, builder } = store.reports;
+  const fail = (status, message) => { throw new ReportSettingsError(status, message); };
+  const only = (method, ...methods) => { if (!methods.includes(method)) fail(405, 'Metodo non supportato.'); };
+  const input = operation => {
+    try {
+      return operation();
+    } catch (error) {
+      if (error instanceof TypeError) fail(400, error.message);
+      if (error instanceof ReportBuilderError) fail(error.status, error.message);
+      throw error;
+    }
+  };
+  const csv = (response, name, content) => {
+    response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"` });
+    response.end(content);
+  };
+
+  return async function handle({ request, response, url, user, access, permissions, translate }) {
+    const isBuilder = builderPath.exec(url.pathname);
+    if (!isBuilder && !/^\/api\/(?:reports(?:[.]csv|\/options|\/favorites)?|tables\/reports)$/.test(url.pathname)) return false;
+    const { method } = request;
+    const actor = user?.sub ?? 'demo';
+    const scope = productionScope(permissions, access);
+    const granted = list => access ? groupReports(list, access.groups, store.access.groups.list()) : new Set(standardReports.keys());
+    // Perché un report non si apre: gruppo escluso, permesso del modulo mancante o produzione di tutto lo studio.
+    const refusal = (id, allowed) => {
+      const { production, permissions: needed = [] } = standardReports.get(id);
+      if (!allowed.has(id)) return 'Il tuo gruppo non può aprire questo report.';
+      if (needed.some(name => !permissions.includes(name))) return forbidden;
+      if (production === 'all' && !scope.all) return 'Questo report riassume tutto lo studio: serve il permesso di vedere la produzione di tutti gli operatori.';
+      if (production && !scope.all && !scope.providerId) return 'Il tuo utente non è collegato a un operatore e non può vedere la produzione degli altri.';
+      return null;
+    };
+
+    if (url.pathname === '/api/tables/reports') {
+      only(method, 'GET', 'PUT');
+      const canGroups = !access || permissions.includes('users:manage');
+      if (method === 'PUT') {
+        const body = await parseBody(request, 65_536);
+        const { before, after } = input(() => settings.save(body, (was, now) => {
+          const denied = list => JSON.stringify(list.map(({ id, denied: groups }) => [id, groups]).sort());
+          if (denied(was) === denied(now)) return;
+          if (!canGroups) fail(403, 'Per scegliere i gruppi serve il permesso di gestire utenti e gruppi.');
+          const mine = granted(was);
+          if ([...granted(now)].some(id => !mine.has(id))) fail(403, 'Non puoi aumentare i tuoi permessi: chiedi a un altro amministratore.');
+        }));
+        response.auditChanges = changesOf(auditView(before), auditView(after));
+      }
+      const { version, ...defaults } = settings.defaults();
+      json(response, 200, { reports: settings.list(), defaults, version, canGroups,
+        groups: store.access.groups.list().filter(group => group.permissions.includes('reports:read')).map(({ id, name }) => ({ id, name })) });
+      return true;
+    }
+
+    // Report salvati visibili alla persona: chi non può comporne vede solo quelli approvati.
+    const canBuild = permissions.includes('reports:build');
+    const saved = () => builder.list(permissions, user).filter(report => canBuild || report.released);
+    const savedReport = id => {
+      const report = input(() => builder.get(id, permissions));
+      if (!canBuild && !report.released) fail(404, 'Report salvato non trovato.');
+      return report;
+    };
+
+    if (url.pathname === '/api/reports/options' || url.pathname === '/api/reports/favorites') {
+      only(method, url.pathname.endsWith('options') ? 'GET' : 'PUT');
+      if (method === 'PUT') {
+        const body = await parseBody(request, 1024);
+        input(() => settings.setFavorite(actor, body?.report, body?.selected));
+        response.auditChanges = { preferito: body.selected ? [null, body.report] : [body.report, null] };
+      }
+      const list = settings.list();
+      const allowed = granted(list);
+      const reports = list.filter(report => !report.hidden && refusal(report.id, allowed) === null).map(({ id, label, name }) => ({ id, label, name }));
+      const names = new Map([...reports.map(({ id, label, name }) => [id, { id, label, name }]), ...saved().map(({ id, name }) => [id, { id, label: name, name, saved: true }])]);
+      const { report, period, orientation } = settings.defaults();
+      json(response, 200, { reports, favorites: settings.favorites(actor).map(id => names.get(id)).filter(Boolean),
+        defaults: { report: reports.some(({ id }) => id === report) ? report : reports[0]?.id ?? null, period, orientation },
+        studio: store.studio.profile.get().name,
+        scope: { all: scope.all, ...(scope.providerId && { provider: store.availability.providers().find(({ id }) => id === scope.providerId)?.name ?? '' }) } });
+      return true;
+    }
+
+    // Report personalizzati: insiemi di dati e colonne da elenchi ammessi, ognuno con i permessi di lettura del proprio modulo.
+    if (isBuilder) {
+      const [, runPath, definitionId, duplicate] = isBuilder;
+      if (runPath) {
+        only(method, 'POST');
+        const body = await parseBody(request);
+        const definition = input(() => {
+          if (!Object.hasOwn(body ?? {}, 'reportId')) return readDefinition(body?.definition, permissions);
+          // Report approvato: colonne e condizioni sono quelle salvate, si cambiano solo i valori dei filtri.
+          const { definition: fixed } = savedReport(body.reportId);
+          const values = body.values ?? fixed.filters.map(filter => filter.value);
+          if (!Array.isArray(values) || values.length !== fixed.filters.length) throw new TypeError('Indica un valore per ogni filtro del report.');
+          return readDefinition({ ...fixed, filters: fixed.filters.map((filter, index) => ({ ...filter, value: values[index] })) }, permissions);
+        });
+        const report = input(() => builder.run(definition, scope));
+        if (runPath === 'run.csv') csv(response, `report-${report.dataset}.csv`, analyticsCsv(report, { spreadsheet: body?.format === 'spreadsheet', translate }));
+        else json(response, 200, report);
+        return true;
+      }
+      if (!definitionId) {
+        only(method, 'GET', 'POST');
+        if (method === 'GET') {
+          json(response, 200, { datasets: builder.datasets(permissions), reports: saved(), rowLimit: reportRowLimit, canBuild });
+          return true;
+        }
+        const body = await parseBody(request);
+        const created = input(() => builder.create(body, user, permissions));
+        response.auditTarget = created.id;
+        response.auditChanges = changesOf({}, { name: created.name, dataset: created.dataset, released: created.released });
+        json(response, 201, created);
+        return true;
+      }
+      if (duplicate) {
+        only(method, 'POST');
+        const copy = input(() => builder.duplicate(definitionId, user, permissions));
+        response.auditTarget = copy.id;
+        response.auditChanges = changesOf({}, { name: copy.name, dataset: copy.dataset, duplicateOf: definitionId });
+        json(response, 201, copy);
+        return true;
+      }
+      only(method, 'GET', 'PUT', 'DELETE');
+      if (method === 'GET') {
+        json(response, 200, savedReport(definitionId));
+        return true;
+      }
+      const body = await parseBody(request);
+      if (method === 'PUT') {
+        const { before, after } = input(() => builder.update(definitionId, body, user, permissions));
+        const summary = ({ name, dataset, definition, released }) => ({ name, dataset, released, definition: JSON.stringify(definition) });
+        response.auditChanges = changesOf(summary(before), summary(after));
+        json(response, 200, after);
+        return true;
+      }
+      const removed = input(() => builder.remove(definitionId, body, user, permissions));
+      response.auditChanges = changesOf({ name: removed.name, dataset: removed.dataset }, {});
+      json(response, 200, { deleted: removed.id });
+      return true;
+    }
+
+    only(method, 'GET');
+    const query = url.searchParams;
+    const type = query.get('type') ?? 'daily';
+    if (!standardReports.has(type)) fail(400, 'Tipo di report non valido.');
+    const refused = refusal(type, granted(settings.list()));
+    if (refused) fail(403, refused);
+    const asCsv = url.pathname.endsWith('.csv');
+    const spreadsheet = query.get('format') === 'spreadsheet';
+    if (type === 'daily') {
+      const includeOutstanding = query.get('include') === 'outstanding';
+      const report = input(() => store.reports.get({ from: query.get('from'), to: query.get('to') }, { includeOutstanding }));
+      if (asCsv) csv(response, 'report-operativo.csv', reportCsv(report.days, translate, spreadsheet, includeOutstanding));
+      else json(response, 200, report);
+      return true;
+    }
+    const own = !scope.all && standardReports.get(type).production ? scope.providerId : null;
+    const report = input(() => store.reports.run(type, type === 'aging'
+      ? { asOf: query.get('asOf'), names: settings.defaults().agingNames && permissions.includes('patients:read') }
+      : type === 'outstanding-claims' ? { status: query.get('status') ?? 'sent', insurer: query.get('insurer') ?? '', provider: query.get('provider') ?? '' }
+        : { from: query.get('from'), to: query.get('to'), procedure: query.get('procedure') ?? '', provider: own ?? query.get('provider') ?? '',
+          includeProviders: query.get('include') === 'providers', ownProvider: own, group: query.get('group'), metrics: query.getAll('metric') }));
+    if (own && report.providers) report.providers = report.providers.filter(({ id }) => id === own);
+    if (asCsv) csv(response, `report-${type}.csv`, analyticsCsv(report, { spreadsheet, translate }));
+    else json(response, 200, report);
+    return true;
+  };
+}

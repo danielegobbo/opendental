@@ -28,7 +28,7 @@ const yesNo = { yes: 'Sì', no: 'No' };
 // [chiave, etichetta, tipo, espressione SQL, opzioni dell'elenco oppure origine della data ('minute' | 'iso')]
 const datasets = {
   patients: {
-    label: 'Pazienti', permissions: ['patients:read'], table: 'patient_registration',
+    patient: 'p.id', label: 'Pazienti', permissions: ['patients:read'], table: 'patient_registration',
     from: 'patients p LEFT JOIN patient_registration r ON r.patient_id = p.id', where: 'r.merged_at IS NULL',
     columns: [
       ['lastName', 'Cognome', 'text', 'p.last_name'], ['firstName', 'Nome', 'text', 'p.first_name'],
@@ -45,7 +45,7 @@ const datasets = {
     ],
   },
   appointments: {
-    label: 'Appuntamenti', permissions: ['agenda:read', 'patients:read'], table: 'appointments',
+    patient: 'a.patient_id', label: 'Appuntamenti', permissions: ['agenda:read', 'patients:read'], table: 'appointments',
     from: `appointments a LEFT JOIN agenda_providers pr ON pr.id = a.provider_id
       LEFT JOIN studio_operatories o ON o.id = a.operatory_id LEFT JOIN studio_appointment_types t ON t.id = a.type_id`,
     columns: [
@@ -58,7 +58,7 @@ const datasets = {
     ],
   },
   procedures: {
-    label: 'Prestazioni', permissions: ['clinical:read', 'patients:read'], table: 'clinical_procedures',
+    patient: 'c.patient_id', provider: 'c.provider_id', label: 'Prestazioni', permissions: ['clinical:read', 'patients:read'], table: 'clinical_procedures',
     from: 'clinical_procedures c JOIN patients p ON p.id = c.patient_id LEFT JOIN agenda_providers pr ON pr.id = c.provider_id',
     columns: [
       ['date', 'Data', 'date', 'c.date'], ...patientColumns('p'),
@@ -71,7 +71,7 @@ const datasets = {
     ],
   },
   entries: {
-    label: 'Movimenti contabili', permissions: ['account:read', 'patients:read'], table: 'account_entries',
+    patient: 'e.patient_id', label: 'Movimenti contabili', permissions: ['account:read', 'patients:read', 'reports:all-providers'], table: 'account_entries',
     from: 'account_entries e JOIN patients p ON p.id = e.patient_id',
     columns: [
       ['date', 'Data', 'date', 'e.date'], ...patientColumns('p'),
@@ -86,7 +86,7 @@ const datasets = {
     ],
   },
   claims: {
-    label: 'Pratiche assicurative', permissions: ['insurance:read', 'patients:read'], table: 'insurance_claims',
+    patient: 'c.patient_id', label: 'Pratiche assicurative', permissions: ['insurance:read', 'patients:read'], table: 'insurance_claims',
     from: 'insurance_claims c JOIN patients p ON p.id = c.patient_id LEFT JOIN patient_insurance i ON i.id = c.coverage_id',
     columns: [
       ['serviceDate', 'Data delle prestazioni', 'date', 'c.service_date'], ...patientColumns('p'),
@@ -96,7 +96,7 @@ const datasets = {
     ],
   },
   recalls: {
-    label: 'Richiami', permissions: ['recalls:read', 'patients:read'], table: 'patient_recalls',
+    patient: 'rc.patient_id', label: 'Richiami', permissions: ['recalls:read', 'patients:read'], table: 'patient_recalls',
     from: 'patient_recalls rc JOIN patients p ON p.id = rc.patient_id',
     columns: [
       ['dueDate', 'Scadenza', 'date', 'rc.due_date'], ...patientColumns('p'), ['phone', 'Telefono', 'text', 'p.phone'],
@@ -226,6 +226,10 @@ export function attachReportBuilder(db) {
     updated_at TEXT NOT NULL,
     version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)
   ) STRICT`);
+  // Report approvati (Released del desktop): li esegue anche chi non può comporne.
+  if (!db.prepare('PRAGMA table_info(report_definitions)').all().some(column => column.name === 'released')) {
+    db.exec('ALTER TABLE report_definitions ADD COLUMN released INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1))');
+  }
   // Il fuso dello studio è letto all'inizio di ogni esecuzione e usato per minuti e istanti UTC.
   let zone = 'UTC';
   const dayOf = (value, source) => value === null || value === undefined || value === '' ? null
@@ -236,7 +240,8 @@ export function attachReportBuilder(db) {
   db.function('report_iso_date', value => dayOf(value, 'iso'));
   const hasTable = db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?");
 
-  function run(definition) {
+  // `scope`: senza la produzione di tutti gli operatori, le prestazioni sono solo quelle dell'operatore collegato all'utente.
+  function run(definition, scope = { all: true }) {
     const dataset = datasets[definition.dataset];
     if (!hasTable.get(dataset.table)) throw new ReportBuilderError(409, 'L’insieme di dati non è disponibile in questo archivio.');
     zone = clock.timeZone();
@@ -251,6 +256,7 @@ export function attachReportBuilder(db) {
       return bind(col.source === 'minute' ? minute : new Date(minute * 60_000).toISOString());
     };
     const conditions = [dataset.where ?? '1'];
+    if (dataset.provider && !scope.all) conditions.push(`${dataset.provider} = ${bind(scope.providerId ?? '')}`);
     for (const { column: key, op, value } of definition.filters) {
       const col = column(key);
       const sql = `(${col.sql})`;
@@ -296,6 +302,7 @@ export function attachReportBuilder(db) {
         ? definition.sort.map(({ column: key, direction }) => `"${key}" ${direction === 'desc' ? 'DESC' : 'ASC'}`).join(', ') : '1';
     } else {
       select = definition.columns.map(key => `${column(key).sql} AS "${key}"`);
+      select.push(`${dataset.patient} AS "patient id"`);
       columns = definition.columns.map(key => ({ key, label: column(key).label, kind: column(key).kind, options: column(key).options }));
       order = definition.sort.map(({ column: key, direction }) => {
         const col = column(key);
@@ -320,6 +327,8 @@ export function attachReportBuilder(db) {
         type: 'builder', dataset: definition.dataset, datasetLabel: dataset.label, grouped: Boolean(definition.groupBy),
         columns: columns.map(({ options, ...col }) => col), rows,
         totals: { count: totalsRow.count, ...Object.fromEntries(sums.map(key => [key, Math.round(totalsRow[key])])) },
+        // Scheda di ogni riga, nello stesso ordine: serve ad aprirla e non entra nel CSV.
+        ...(!definition.groupBy && { patientIds: raw.slice(0, definition.limit).map(row => row['patient id']) }),
         matched: totalsRow.count, truncated: raw.length > definition.limit, limit: definition.limit,
       };
     } finally {
@@ -328,17 +337,22 @@ export function attachReportBuilder(db) {
   }
 
   const fields = `id, name, dataset, definition, owner, owner_name AS ownerName, created_at AS createdAt,
-    updated_at AS updatedAt, version`;
+    updated_at AS updatedAt, released, version`;
   const select = db.prepare(`SELECT ${fields} FROM report_definitions ORDER BY name_key, id`);
   const byId = db.prepare(`SELECT ${fields} FROM report_definitions WHERE id = ?`);
   const sameName = db.prepare('SELECT id FROM report_definitions WHERE name_key = ?');
   const insert = db.prepare(`INSERT INTO report_definitions
-    (id, name, name_key, dataset, definition, owner, owner_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-  const update = db.prepare(`UPDATE report_definitions SET name = ?, name_key = ?, dataset = ?, definition = ?, updated_at = ?,
+    (id, name, name_key, dataset, definition, owner, owner_name, created_at, updated_at, released) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const update = db.prepare(`UPDATE report_definitions SET name = ?, name_key = ?, dataset = ?, definition = ?, updated_at = ?, released = ?,
     version = version + 1 WHERE id = ? AND version = ?`);
   const remove = db.prepare('DELETE FROM report_definitions WHERE id = ? AND version = ?');
   const nameKey = name => reportFold(name.normalize('NFC'));
-  const present = ({ definition, ...row }) => ({ ...row, definition: JSON.parse(definition) });
+  const present = ({ definition, released, ...row }) => ({ ...row, released: released === 1, definition: JSON.parse(definition) });
+  const releasedOf = (body, fallback = false) => {
+    const value = body?.released ?? fallback;
+    if (typeof value !== 'boolean') throw new TypeError('Indica se il report è approvato.');
+    return value;
+  };
   function atomic(operation) {
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -375,10 +389,10 @@ export function attachReportBuilder(db) {
     const other = sameName.get(nameKey(name));
     if (other && other.id !== id) throw new ReportBuilderError(409, 'Esiste già un report salvato con questo nome.');
   }
-  function store(name, definition, actor) {
+  function store(name, definition, actor, released = false) {
     const id = randomUUID();
     const now = new Date().toISOString();
-    insert.run(id, name, nameKey(name), definition.dataset, JSON.stringify(definition), actorId(actor), actor?.name ?? 'Demo locale', now, now);
+    insert.run(id, name, nameKey(name), definition.dataset, JSON.stringify(definition), actorId(actor), actor?.name ?? 'Demo locale', now, now, Number(released));
     return present(byId.get(id));
   }
 
@@ -393,7 +407,7 @@ export function attachReportBuilder(db) {
       const definition = readDefinition(body?.definition, permissions);
       return atomic(() => {
         freeName(name);
-        return store(name, definition, actor);
+        return store(name, definition, actor, releasedOf(body));
       });
     },
     update(id, body, actor, permissions) {
@@ -403,7 +417,7 @@ export function attachReportBuilder(db) {
       return atomic(() => {
         const before = present(owned(id, version, actor, permissions));
         freeName(name, id);
-        update.run(name, nameKey(name), definition.dataset, JSON.stringify(definition), new Date().toISOString(), id, version);
+        update.run(name, nameKey(name), definition.dataset, JSON.stringify(definition), new Date().toISOString(), Number(releasedOf(body, before.released)), id, version);
         return { before, after: present(byId.get(id)) };
       });
     },

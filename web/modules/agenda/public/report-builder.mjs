@@ -49,27 +49,28 @@ export function filterValue(kind, op, inputs) {
 }
 
 // Report → Costruttore di report: insieme di dati, colonne, filtri, raggruppamento, ordinamento, salvataggio e CSV.
-export function mountReportBuilder({ request, container }) {
+export function mountReportBuilder({ request, container, onPrint, onPatient, favorites, onSaved = () => {} }) {
   container.innerHTML = translateMarkup(`
     <details id="report-builder" class="reports-breakdown report-builder">
       <summary><h3 class="reports-heading">Costruttore di report</h3></summary>
       <p class="muted">Componi un report scegliendo colonne e filtri tra quelli ammessi. Vedi solo gli insiemi di dati dei moduli che il tuo ruolo può leggere.</p>
       <form id="report-builder-form" class="report-builder-form">
         <div class="report-builder-row">
+          <label>Cerca tra i report salvati <input type="search" id="report-builder-search" maxlength="80"></label>
           <label>Report salvato <select id="report-builder-saved"><option value="">Nuovo report</option></select></label>
-          <label>Nome del report <input id="report-builder-name" maxlength="80"></label>
-          <label>Insieme di dati <select id="report-builder-dataset"></select></label>
+          <label data-build>Nome del report <input id="report-builder-name" maxlength="80"></label>
+          <label data-build>Insieme di dati <select id="report-builder-dataset"></select></label>
         </div>
-        <fieldset>
+        <fieldset data-build>
           <legend>Colonne</legend>
           <div id="report-builder-columns" class="report-builder-columns"></div>
         </fieldset>
-        <fieldset>
+        <fieldset id="report-builder-filter-set">
           <legend>Filtri</legend>
           <ul id="report-builder-filters" class="report-builder-filters"></ul>
-          <button type="button" id="report-builder-add-filter">Aggiungi filtro</button>
+          <button type="button" id="report-builder-add-filter" data-build>Aggiungi filtro</button>
         </fieldset>
-        <div class="report-builder-row">
+        <div class="report-builder-row" data-build>
           <label>Raggruppa per <select id="report-builder-group"></select></label>
           <label id="report-builder-granularity-label" hidden>Periodo <select id="report-builder-granularity">
             <option value="day">Giorno</option><option value="month">Mese</option><option value="year">Anno</option>
@@ -84,13 +85,16 @@ export function mountReportBuilder({ request, container }) {
           </select></label>
           <label>Righe massime <input id="report-builder-limit" type="number" min="1" max="5000" value="500" required></label>
         </div>
+        <label class="reports-check" data-build><input type="checkbox" id="report-builder-released"> Approvato: lo esegue anche chi non può comporre report</label>
         <div class="report-builder-actions">
           <button type="submit" class="primary">Esegui report</button>
-          <button type="button" id="report-builder-save">Salva report</button>
-          <button type="button" id="report-builder-duplicate" disabled>Duplica report</button>
-          <button type="button" id="report-builder-delete" disabled>Elimina report</button>
-          <button type="button" id="report-builder-csv">Scarica CSV</button>
-          <button type="button" id="report-builder-spreadsheet">Scarica CSV per foglio di calcolo</button>
+          <button type="button" data-build id="report-builder-save">Salva report</button>
+          <button type="button" data-build id="report-builder-duplicate" disabled>Duplica report</button>
+          <button type="button" data-build id="report-builder-delete" disabled>Elimina report</button>
+          <button type="button" id="report-builder-favorite" aria-pressed="false" hidden>Aggiungi ai preferiti</button>
+          <button type="button" id="report-builder-print" hidden>Stampa</button>
+          <button type="button" class="data-export" id="report-builder-csv">Scarica CSV</button>
+          <button type="button" class="data-export" id="report-builder-spreadsheet">Scarica CSV per foglio di calcolo</button>
         </div>
       </form>
       <p id="report-builder-feedback" class="feedback" role="status" hidden></p>
@@ -110,7 +114,8 @@ export function mountReportBuilder({ request, container }) {
   const datasetSelect = $('#report-builder-dataset');
   const savedSelect = $('#report-builder-saved');
   const feedback = $('#report-builder-feedback');
-  let catalog = { datasets: [], reports: [], rowLimit: 5000 };
+  let catalog = { datasets: [], reports: [], rowLimit: 5000, canBuild: true };
+  let result = null;
   let current = null;
   let generation = 0;
 
@@ -169,6 +174,16 @@ export function mountReportBuilder({ request, container }) {
     opSelect.addEventListener('change', () => renderValues());
     renderOperators();
     item.append(columnSelect, opSelect, values, remove);
+    item.lock = () => {
+      columnSelect.disabled = true;
+      opSelect.disabled = true;
+      remove.hidden = true;
+    };
+    item.describe = () => {
+      const inputs = [...values.querySelectorAll('input, select')].map(input => input.multiple ? [...input.selectedOptions].map(entry => entry.textContent).join(', ')
+        : input.type === 'date' && input.value ? formatBuilderValue('date', input.value) : input.value);
+      return [columnSelect.selectedOptions[0].textContent, opSelect.selectedOptions[0].textContent, inputs.join(t(' e '))].filter(Boolean).join(' ');
+    };
     item.readFilter = () => {
       const column = columnOf(columnSelect.value);
       const inputs = [...values.querySelectorAll('input, select')].map(input => input.multiple
@@ -238,20 +253,55 @@ export function mountReportBuilder({ request, container }) {
     };
   }
 
+  const fold = value => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('it');
+  // Ricerca per nome, autore o insieme di dati; il report aperto resta nell'elenco.
+  function foundReports(selected) {
+    const words = fold($('#report-builder-search').value).split(/\s+/).filter(Boolean);
+    return catalog.reports.filter(report => {
+      const text = fold([report.name, report.ownerName, t(catalog.datasets.find(set => set.id === report.dataset)?.label ?? '')].join(' '));
+      return report.id === selected || words.every(word => text.includes(word));
+    });
+  }
+  function favoritesChanged() {
+    const star = $('#report-builder-favorite');
+    const selected = Boolean(current && favorites?.has(current.id));
+    star.hidden = !current || !favorites;
+    star.setAttribute('aria-pressed', String(selected));
+    star.textContent = t(selected ? 'Togli dai preferiti' : 'Aggiungi ai preferiti');
+  }
+
   function renderSaved(selected = current?.id ?? '') {
-    savedSelect.replaceChildren(option('', t('Nuovo report')),
-      ...catalog.reports.map(report => option(report.id, report.name + (report.editable ? '' : ' · ' + report.ownerName), report.id === selected)));
+    savedSelect.replaceChildren(option('', t(catalog.canBuild ? 'Nuovo report' : 'Scegli un report')),
+      ...foundReports(selected).map(report => option(report.id, report.name + (report.editable ? '' : ' · ' + report.ownerName), report.id === selected)));
     current = catalog.reports.find(report => report.id === selected) ?? null;
     $('#report-builder-duplicate').disabled = !current;
     $('#report-builder-delete').disabled = !current?.editable;
+    favoritesChanged();
   }
 
   function showDefinition() {
     generation++;
-    $('#report-builder-result').hidden = true;
+    clearResult();
+    $('#report-builder-released').checked = current?.released ?? false;
     $('#report-builder-name').value = current?.name ?? '';
     if (current) datasetSelect.value = current.dataset;
     renderDataset(current?.definition);
+    lockDefinition();
+  }
+  function clearResult() {
+    result = null;
+    $('#report-builder-result').hidden = true;
+    $('#report-builder-print').hidden = true;
+  }
+  // Chi non può comporre report cambia solo i valori dei filtri di quelli approvati.
+  function lockDefinition() {
+    for (const node of container.querySelectorAll('[data-build]')) node.hidden = !catalog.canBuild;
+    if (catalog.canBuild) return;
+    $('#report-builder-filter-set').hidden = !current?.definition.filters.length;
+    if (!current) $('#report-builder-filters').replaceChildren();
+    for (const item of container.querySelectorAll('.report-builder-filter')) item.lock();
+    for (const id of ['csv', 'spreadsheet']) $('#report-builder-' + id).disabled = !current;
+    $('#report-builder-form').querySelector('[type="submit"]').disabled = !current;
   }
 
   async function load(selected) {
@@ -266,6 +316,8 @@ export function mountReportBuilder({ request, container }) {
     $('#report-builder-limit').max = catalog.rowLimit;
     renderSaved(selected);
     if (!$('#report-builder-columns').children.length) renderDataset();
+    lockDefinition();
+    if (!catalog.canBuild && !catalog.reports.length) notify(t('Nessun report approvato per il tuo gruppo.'));
   }
 
   function showResult(report) {
@@ -275,11 +327,25 @@ export function mountReportBuilder({ request, container }) {
       if (numeric(column.kind)) cell.className = 'numeric';
       return cell;
     });
+    const target = { entries: 'account', procedures: 'clinical', claims: 'insurance', recalls: 'recalls' }[report.dataset];
+    const opens = Boolean(onPatient && report.patientIds?.some(Boolean));
+    if (opens) head.push(Object.assign(element('th', t('Azioni')), { scope: 'col' }));
     $('#report-builder-head').replaceChildren(...head);
-    $('#report-builder-rows').replaceChildren(...report.rows.map(entry => {
+    $('#report-builder-rows').replaceChildren(...report.rows.map((entry, index) => {
       const row = element('tr');
       row.append(...report.columns.map(column => element('td', formatBuilderValue(column.kind, entry[column.key]),
         numeric(column.kind) ? 'numeric' : undefined)));
+      if (opens) {
+        const cell = row.insertCell();
+        const patientId = report.patientIds[index];
+        if (patientId) {
+          const open = element('button', t('Apri paziente'));
+          open.type = 'button';
+          open.setAttribute('aria-label', t('Apri il paziente della riga {0}', index + 1));
+          open.addEventListener('click', () => onPatient(patientId, target));
+          cell.append(open);
+        }
+      }
       return row;
     }));
     $('#report-builder-totals').replaceChildren(...report.columns.map((column, index) => {
@@ -287,21 +353,40 @@ export function mountReportBuilder({ request, container }) {
       const value = column.key === 'count' ? report.totals.count : report.totals[column.key];
       return element(label ? 'th' : 'td', label ? t('Totale') : numeric(column.kind) ? formatBuilderValue(column.kind, value) : '',
         numeric(column.kind) ? 'numeric' : undefined);
-    }));
+    }), ...(opens ? [element('td')] : []));
     let note = t('{0}: {1} righe corrispondono ai filtri.', t(report.datasetLabel), integer.format(report.matched));
     if (report.grouped) note += ' ' + t('Gruppi mostrati: {0}.', integer.format(report.rows.length));
     if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe, anche nel CSV; i totali comprendono tutte le righe filtrate.', integer.format(report.limit));
     if (!report.rows.length) note += ' ' + t('Nessun dato corrisponde ai filtri.');
     $('#report-builder-note').textContent = note;
+    result = { report, note };
+    $('#report-builder-print').hidden = !onPrint;
     $('#report-builder-result').hidden = false;
+  }
+
+  // Con un report approvato viaggiano solo l'identificativo e i valori dei filtri.
+  const execution = () => catalog.canBuild ? { definition: readDefinition() }
+    : { reportId: current?.id, values: [...container.querySelectorAll('.report-builder-filter')].map(item => item.readFilter().value) };
+
+  function printResult() {
+    if (!result) return;
+    const { report, note, title, filters } = result;
+    onPrint({ title, filters, notes: [note], sections: [{ columns: report.columns.map(column => ({ label: t(column.label), numeric: numeric(column.kind) })),
+      rows: report.rows.map(entry => report.columns.map(column => formatBuilderValue(column.kind, entry[column.key]))),
+      totals: report.columns.map((column, index) => numeric(column.kind) ? formatBuilderValue(column.kind, report.totals[column.key]) : index ? '' : t('Totale')) }] });
   }
 
   async function run() {
     const token = ++generation;
     notify();
     try {
-      const report = await request(path + '/run', { method: 'POST', body: { definition: readDefinition() } });
-      if (token === generation) showResult(report);
+      // Titolo e filtri sono quelli dell'esecuzione, anche se poi la definizione cambia.
+      const title = $('#report-builder-name').value.trim() || current?.name || t('Costruttore di report');
+      const filters = [...container.querySelectorAll('.report-builder-filter')].map(item => item.describe());
+      const report = await request(path + '/run', { method: 'POST', body: execution() });
+      if (token !== generation) return;
+      showResult(report);
+      Object.assign(result, { title, filters });
     } catch (error) {
       if (token === generation) notify(error.message, true);
     }
@@ -311,7 +396,7 @@ export function mountReportBuilder({ request, container }) {
     notify();
     try {
       const response = await fetch(path + '/run.csv', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ definition: readDefinition(), ...(spreadsheet && { format: 'spreadsheet' }) }) });
+        body: JSON.stringify({ ...execution(), ...(spreadsheet && { format: 'spreadsheet' }) }) });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
         throw new Error(body.error ?? t('Download non riuscito.'));
@@ -330,12 +415,13 @@ export function mountReportBuilder({ request, container }) {
 
   async function save() {
     notify();
-    const body = { name: $('#report-builder-name').value, definition: readDefinition() };
+    const body = { name: $('#report-builder-name').value, definition: readDefinition(), released: $('#report-builder-released').checked };
     try {
       const saved = current?.editable
         ? await request(path + '/' + current.id, { method: 'PUT', body: { ...body, version: current.version } })
         : await request(path, { method: 'POST', body });
       await load(saved.id);
+      onSaved();
       notify(t('Report «{0}» salvato.', saved.name));
     } catch (error) {
       notify(error.message, true);
@@ -364,6 +450,7 @@ export function mountReportBuilder({ request, container }) {
       current = null;
       await load('');
       showDefinition();
+      onSaved();
       notify(t('Report «{0}» eliminato.', name));
     } catch (error) {
       notify(error.message, true);
@@ -387,10 +474,26 @@ export function mountReportBuilder({ request, container }) {
     event.preventDefault();
     run();
   });
+  $('#report-builder-search').addEventListener('input', () => renderSaved());
+  $('#report-builder-favorite').addEventListener('click', () => current && favorites.toggle(current.id));
+  $('#report-builder-print').addEventListener('click', printResult);
   $('#report-builder-save').addEventListener('click', save);
   $('#report-builder-duplicate').addEventListener('click', duplicate);
   $('#report-builder-delete').addEventListener('click', removeReport);
   $('#report-builder-csv').addEventListener('click', () => downloadCsv(false));
   $('#report-builder-spreadsheet').addEventListener('click', () => downloadCsv(true));
-  load('').catch(error => notify(error.message, true));
+  const ready = load('').catch(error => notify(error.message, true));
+  return {
+    favoritesChanged,
+    // Apre ed esegue un report salvato, dai preferiti.
+    async open(id) {
+      await ready;
+      await load(id);
+      if (!current) return;
+      $('#report-builder').open = true;
+      showDefinition();
+      $('#report-builder').scrollIntoView({ block: 'start' });
+      await run();
+    },
+  };
 }

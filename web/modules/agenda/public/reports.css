@@ -110,7 +110,7 @@
 .reports-table-wrap .numeric { text-align: right; font-variant-numeric: tabular-nums; }
 .reports-table-wrap tfoot :is(th, td) { border-top: 2px solid #cfdad4; font-weight: 700; }
 #reports-analytic { margin-top: .8rem; }
-.reports-table-wrap #reports-analytic-rows td:not(.numeric) { text-align: left; }
+.reports-table-wrap :is(#reports-analytic-rows td, #report-builder-head th, #report-builder-rows td):not(.numeric) { text-align: left; }
 
 .reports-chart { margin: .6rem 0 .8rem; position: relative; }
 .reports-chart figcaption { display: flex; gap: 1rem; font-size: .85rem; color: #3d4f47; margin-bottom: .3rem; }
@@ -146,3 +146,33 @@
 .report-builder-filter, .report-builder-values { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .report-builder-values select[multiple] { min-height: 4.5rem; }
 #report-builder-limit { width: 6rem; }
+
+/* Preferiti, stampa e impostazioni */
+.reports-head-actions, .reports-favorites, .report-preview__actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.reports-favorites[hidden], .report-builder [data-build][hidden], .report-builder fieldset[hidden] { display: none; }
+#reports-favorite[aria-pressed="true"], #report-builder-favorite[aria-pressed="true"] { background: #e2efe7; }
+.report-preview { width: min(72rem, 96vw); max-height: 94vh; }
+.report-preview__actions { margin: .6rem 0; }
+.report-preview__actions label { display: inline-flex; align-items: center; gap: .4rem; margin-right: auto; }
+.report-preview .report-sheet { width: 186mm; max-width: 100%; max-height: 72vh; box-sizing: border-box; margin: 0 auto; padding: 8mm; overflow: auto;
+  border: 1px solid #c9d6ce; color: #000; background: #fff; font: 9pt/1.35 system-ui, sans-serif; }
+.report-preview .report-sheet[data-orientation="landscape"] { width: 273mm; }
+.report-sheet__studio { margin: 0; font-weight: 700; }
+.report-sheet__period, .report-sheet__filters, .report-sheet__note { margin: 0 0 .25rem; }
+.report-sheet__note { font-size: 8pt; }
+.report-sheet__heading { margin: .9rem 0 .3rem; font-size: 11pt; break-after: avoid; }
+.report-sheet__table { display: table; width: 100%; margin-top: .5rem; border-collapse: collapse; }
+.report-sheet__table thead { display: table-header-group; position: static; width: auto; height: auto; clip-path: none; }
+/* I totali solo in fondo, non a ogni pagina. */
+.report-sheet__table tbody, .report-sheet__table tfoot { display: table-row-group; }
+.report-sheet__table tr { display: table-row; break-inside: avoid; }
+.report-sheet__table :is(th, td) { display: table-cell; padding: .2rem .35rem; border-bottom: 1px solid #bbb; text-align: left; font-size: 8pt; overflow-wrap: anywhere; }
+.report-sheet__table .numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.report-sheet__table thead th, .report-sheet__table tfoot th { border-bottom: 1px solid #000; }
+#report-settings td input:not([type="checkbox"]) { min-width: 12rem; }
+@page report-portrait { size: A4 portrait; margin: 12mm 12mm 16mm; @bottom-right { content: counter(page) " / " counter(pages); font: 8pt system-ui, sans-serif; } }
+@page report-landscape { size: A4 landscape; margin: 12mm 12mm 16mm; @bottom-right { content: counter(page) " / " counter(pages); font: 8pt system-ui, sans-serif; } }
+@media print {
+  .print-root[data-kind="report-portrait"] { page: report-portrait; }
+  .print-root[data-kind="report-landscape"] { page: report-landscape; }
+}

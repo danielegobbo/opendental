@@ -206,8 +206,10 @@ export function attachAnalytics(db) {
     };
   }
 
+  const patientName = lazy("SELECT last_name || ' ' || first_name AS name FROM patients WHERE id = ?");
   // Anzianità dei crediti alla data: residui per addebito, poi credito non imputato applicato dal più vecchio.
-  function aging({ asOf }) {
+  // Con `names` la riga ha il nome e l'identificativo completo, per aprire la scheda; altrimenti solo l'inizio dell'identificativo.
+  function aging({ asOf, names = false }) {
     const reference = utcDay(asOf);
     const credits = new Map(unallocatedCredit.all(asOf, asOf).map(row => [row.patientId, row.credit]));
     const patients = new Map();
@@ -220,7 +222,7 @@ export function attachAnalytics(db) {
     const rows = [];
     for (const [patientId, debits] of patients) {
       let credit = Math.max(0, credits.get(patientId) ?? 0);
-      const row = { patient: shortId(patientId), days0to30: 0, days31to60: 0, days61to90: 0, days90plus: 0, totalCents: 0 };
+      const row = { patient: names ? patientName.get(patientId).name : shortId(patientId), ...(names && { patientId }), days0to30: 0, days31to60: 0, days61to90: 0, days90plus: 0, totalCents: 0 };
       for (const debit of debits) {
         const applied = Math.min(credit, debit.open);
         credit -= applied;
@@ -238,7 +240,7 @@ export function attachAnalytics(db) {
     return {
       type: 'aging', asOf,
       columns: [
-        { key: 'patient', label: 'Paziente (id)', kind: 'text' },
+        { key: 'patient', label: names ? 'Paziente' : 'Paziente (id)', kind: 'text' },
         { key: 'days0to30', label: '0–30 giorni', kind: 'cents' }, { key: 'days31to60', label: '31–60 giorni', kind: 'cents' },
         { key: 'days61to90', label: '61–90 giorni', kind: 'cents' }, { key: 'days90plus', label: 'Oltre 90 giorni', kind: 'cents' },
         { key: 'totalCents', label: 'Totale', kind: 'cents' },
@@ -426,6 +428,7 @@ export function attachAnalytics(db) {
   const hasProviderTables = () => ['agenda_providers', 'account_allocations', 'completed_appointment_procedures']
     .every(name => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
 
+  // Con `ownProvider` resta solo la riga di quell'operatore, anche nei totali.
   // Produzione (addebiti per data) e incassi (pagamenti imputati per data del pagamento) per operatore.
   function providers(range) {
     const { from, to } = readRange(range);
@@ -441,7 +444,7 @@ export function attachAnalytics(db) {
       const unallocated = unallocatedPayments.get(from, to).cents;
       if (unallocated) rows.set('unallocated', { provider: 'Incassi non imputati', charges: 0, billedCents: 0, collectedCents: unallocated });
     }
-    const list = [...rows.values()];
+    const list = range.ownProvider ? [rows.get(range.ownProvider)].filter(Boolean) : [...rows.values()];
     const totals = list.reduce((sum, item) => ({ charges: sum.charges + item.charges, billedCents: sum.billedCents + item.billedCents,
       collectedCents: sum.collectedCents + item.collectedCents }), { charges: 0, billedCents: 0, collectedCents: 0 });
     return {
