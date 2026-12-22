@@ -17,6 +17,8 @@ import { BillingError } from '../billing/store.mjs';
 import { createBillingRoutes } from '../billing/routes.mjs';
 import { DepositError } from '../deposits/store.mjs';
 import { createDepositRoutes } from '../deposits/routes.mjs';
+import { InventoryError } from '../inventory/store.mjs';
+import { createInventoryRoutes } from '../inventory/routes.mjs';
 import { createInsuranceRoutes } from '../insurance/routes.mjs';
 import { PlannedVisitError, plannedFields } from './planned-visits.mjs';
 import { PatientNoteError } from './patient-notes.mjs';
@@ -163,6 +165,11 @@ const staticFiles = new Map([
   ['/account.mjs', ['account.mjs', 'text/javascript; charset=utf-8']],
   ['/account-billing.mjs', ['account-billing.mjs', 'text/javascript; charset=utf-8']],
   ['/account-deposits.mjs', ['account-deposits.mjs', 'text/javascript; charset=utf-8']],
+  ['/inventory.mjs', ['inventory.mjs', 'text/javascript; charset=utf-8']],
+  ['/inventory-form.mjs', ['inventory-form.mjs', 'text/javascript; charset=utf-8']],
+  ['/inventory-orders.mjs', ['inventory-orders.mjs', 'text/javascript; charset=utf-8']],
+  ['/inventory-equipment.mjs', ['inventory-equipment.mjs', 'text/javascript; charset=utf-8']],
+  ['/inventory.css', ['inventory.css', 'text/css; charset=utf-8']],
   ['/insurance-worklist.mjs', ['insurance-worklist.mjs', 'text/javascript; charset=utf-8']],
   ['/insurance-payments.mjs', ['insurance-payments.mjs', 'text/javascript; charset=utf-8']],
   ['/list-tools.mjs', ['list-tools.mjs', 'text/javascript; charset=utf-8']],
@@ -823,6 +830,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   const taskRoutes = createTaskRoutes({ store, mode, json, parseBody });
   const billingRoutes = createBillingRoutes({ store, json, parseBody, communications, translate });
   const depositRoutes = createDepositRoutes({ store, json, parseBody, communications, gateways });
+  const inventoryRoutes = createInventoryRoutes({ store, json, parseBody, changesOf: fieldChanges });
   const insuranceRoutes = createInsuranceRoutes({ store, json, parseBody });
   const timeclockRoutes = createTimeclockRoutes({ store, mode, json, parseBody });
   // Dati dell'archivio che servono a decidere un permesso (regole in auth/permissions.mjs).
@@ -4107,6 +4115,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (await taskRoutes({ request, response, url, user, permissions, today: studioToday(timeZone) })) return;
       if (await billingRoutes({ request, response, url, user, permissions, today: studioToday(timeZone) })) return;
       if (await depositRoutes({ request, response, url, user, translate: label => translate(language, label) })) return;
+      if (await inventoryRoutes({ request, response, url, user })) return;
       if (await insuranceRoutes({ request, response, url, user, permissions, translateError: message => translateError(language, message) })) return;
       if (await timeclockRoutes({ request, response, url, user, permissions, today: studioToday(timeZone), timeZone, translate: label => translate(language, label) })) return;
 
@@ -4390,7 +4399,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof FinancialNoteError || error instanceof AccountToolError || error instanceof OrthoCaseError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
-        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof BillingError || error instanceof DepositError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
+        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof BillingError || error instanceof DepositError || error instanceof InventoryError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);

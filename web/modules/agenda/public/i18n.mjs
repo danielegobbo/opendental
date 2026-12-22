@@ -150,6 +150,8 @@ const dynamicErrors = [
   [/^([^:]+): (obbligatorio, )?massimo (\d+) caratteri\.$/,
     (language, [field, required = '', maximum]) =>
       translate(language, '{0}: ' + required + 'massimo {1} caratteri.', translate(language, field), maximum)],
+  [/^([^:]+): (inserisci un importo valido)\.$/, (language, [label, rest]) => translate(language, `{0}: ${rest}.`, translate(language, label))],
+  [/^([^:]+): inserisci un numero (intero )?da 0 a (\d+)\.$/, (language, [label, integer = '', maximum]) => translate(language, `{0}: inserisci un numero ${integer}da 0 a {1}.`, translate(language, label), maximum)],
   [/^([^:]+): (inserisci al massimo|inserisci un testo di massimo) (\d+) (caratteri(?: senza caratteri di controllo)?\.)$/,
     (language, [field, detail, maximum, unit]) =>
       translate(language, '{0}: ' + detail + ' {1} ' + unit, translate(language, field), maximum)],

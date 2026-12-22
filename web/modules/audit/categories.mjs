@@ -12,6 +12,8 @@ const entries = [
   ['intercom-view', 'Consultazione messaggi interni', 'Lettura e conferma dei messaggi tra colleghi e postazioni.', ['intercom:read']],
   ['intercom-edit', 'Invio messaggi interni', 'Messaggi inviati a colleghi e postazioni.', ['intercom:*']],
   ['timeclock', 'Timbrature', 'Timbrature del personale, cartellini, correzioni, regole e periodi di paga.', ['timeclock:*']],
+  ['inventory-view', 'Consultazione magazzino', 'Lettura di articoli, fornitori, ordini e attrezzature.', ['inventory:read']],
+  ['inventory-edit', 'Modifica magazzino', 'Articoli, giacenze, segnalazioni, fornitori, ordini e attrezzature.', ['inventory:*']],
   ['visits-view', 'Consultazione prestazioni della visita', 'Lettura del piano e delle prestazioni collegate a un appuntamento.', ['workflow:read']],
   ['visits-edit', 'Completamento visite', 'Collegamento dei piani agli appuntamenti e registrazione delle prestazioni eseguite.', ['workflow:*']],
   ['clinical-view', 'Consultazione cartella clinica', 'Lettura di odontogramma, prestazioni, note, parodontologia, prescrizioni e laboratorio.', ['clinical:read']],
