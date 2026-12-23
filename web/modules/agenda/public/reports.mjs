@@ -153,6 +153,7 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
           <legend>Operatori (nessuna spunta: tutti)</legend>
           <div data-choices></div>
         </fieldset>
+        <div id="reports-list-filters" class="reports-list-filters" hidden></div>
         <fieldset id="reports-custom" hidden>
           <legend>Impostazioni del report personalizzato</legend>
           <label>Raggruppa per <select id="reports-group">
@@ -272,9 +273,10 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
     custom: 'I totali includono solo i giorni selezionati, anche quando il report raggruppa per settimana o mese.',
   };
   const reportQuery = (params, type, format) => {
-    const { metrics, providers, ...filters } = params;
+    const { metrics, providers, list, ...filters } = params;
     const query = new URLSearchParams({ ...filters, type, ...(format && { format }) });
     for (const metric of metrics ?? []) query.append('metric', metric);
+    for (const [key, values] of list ?? []) for (const value of values) query.append('f.' + key, value);
     for (const provider of providers ?? []) query.append('provider', provider);
     return query;
   };
@@ -343,6 +345,8 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
   // Filtri attivi in parole, come compaiono nella pagina.
   function activeFilters(params) {
     const chosen = select => select.selectedOptions[0]?.textContent ?? '';
+    if (params.list) return listFilters.fields.map(field => [field.label, field.text()]).filter(([, text]) => text).map(([label, text]) => label + ': ' + text)
+      .concat(!options.scope.all && options.scope.provider ? t('Operatore: {0}', options.scope.provider) : []);
     return [params.procedure && t('Prestazione: {0}', params.procedure),
       type.value === 'outstanding-claims' && t('Stato: {0}', chosen($('#reports-claims-status'))),
       params.insurer && t('Compagnia: {0}', params.insurer),
@@ -372,7 +376,7 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
     const measure = report.columns.find(column => column.kind === 'cents') ?? report.columns.find(column => column.kind === 'count');
     const rows = report.rows.slice(0, 31);
     const max = Math.max(0, ...rows.map(row => Number(row[measure?.key]) || 0));
-    figure.hidden = lineReports.includes(report.type) || report.type === 'payroll' || !label || !measure || max <= 0 || rows.length < 2;
+    figure.hidden = report.list && !report.bars || lineReports.includes(report.type) || report.type === 'payroll' || !label || !measure || max <= 0 || rows.length < 2;
     if (figure.hidden) return;
     figure.querySelector('figcaption').textContent = t(measure.label) + (report.rows.length > rows.length ? ' · ' + t('prime {0} righe', rows.length) : '');
     const list = figure.querySelector('.reports-bars-list');
@@ -401,9 +405,15 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
         ? 'Quantità registrate in cartella al di fuori del completamento di una visita.'
         : 'Quantità delle prestazioni collegate a visite concluse. Addebiti e incassi sono consultabili nei report complessivi.';
     }
-    note = t(note);
+    note = report.list ? report.notes.map(text => t(text)).join(' ') : t(note);
+    if (report.list) {
+      note += ' ' + t('Righe: {0}', integer.format(report.count));
+      if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe, anche nel CSV; i totali comprendono tutte le voci.', integer.format(report.rows.length));
+    }
     if (report.type === 'aging' && !report.rows.some(row => row.patientId)) note += ' ' + t('I pazienti sono indicati solo con l’inizio dell’identificativo.');
-    const claimsReport = ['outstanding-claims', 'unclaimed-procedures'].includes(report.type);
+    const claimsReport = ['outstanding-claims', 'unclaimed-procedures'].includes(report.type) || report.open === 'claim';
+    const claimRow = report.type === 'outstanding-claims' || report.open === 'claim';
+    const claimOf = entry => report.open === 'claim' ? entry.claimId ?? null : report.type === 'outstanding-claims' ? entry.id : null;
     const opener = claimsReport ? onClaim : report.rows.some(row => row.patientId) ? onPatient : undefined;
     if (report.type === 'unclaimed-procedures') {
       note += ' ' + t('Prestazioni: {0}', report.rows.length);
@@ -434,12 +444,13 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
         return cell;
       }));
       if (opener) {
-        const open = element('button', t(report.type === 'outstanding-claims' ? 'Apri pratica' : 'Apri paziente'));
+        const open = element('button', t(claimRow && claimOf(entry) ? 'Apri pratica' : 'Apri paziente'));
         open.type = 'button';
-        open.setAttribute('aria-label', t(report.type === 'outstanding-claims' ? 'Apri la pratica di {0}' : claimsReport ? 'Apri le assicurazioni di {0}' : 'Apri il conto di {0}', entry.patient));
-        open.addEventListener('click', () => claimsReport ? onClaim(entry.patientId, report.type === 'outstanding-claims' ? entry.id : null)
-          : onPatient(entry.patientId, 'account'));
-        row.insertCell().append(open);
+        open.setAttribute('aria-label', t(claimRow && claimOf(entry) ? 'Apri la pratica di {0}' : claimsReport ? 'Apri le assicurazioni di {0}' : (report.open ?? 'account') === 'account' ? 'Apri il conto di {0}' : 'Apri la scheda di {0}', entry.patient));
+        open.addEventListener('click', () => claimsReport ? onClaim(entry.patientId, claimOf(entry))
+          : onPatient(entry.patientId, report.open ?? 'account'));
+        const actions = row.insertCell();
+        if (entry.patientId) actions.append(open);
       }
       return row;
     }));
@@ -467,6 +478,56 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
     analytic.hidden = false;
   }
 
+  // Elenchi: filtri dichiarati dal server, uno per tipo di campo.
+  const listOption = () => options.reports.find(({ id }) => id === type.value)?.list;
+  let listFilters = { type: null, fields: [] };
+  function listValues() {
+    if (listFilters.type !== type.value) return [];
+    return listFilters.fields.map(({ key, kind, read }) => {
+      const value = read();
+      return [key, kind === 'checks' ? value.length ? value : [''] : [value]];
+    });
+  }
+  function renderListFilters(report) {
+    const box = $('#reports-list-filters');
+    const focused = box.contains(document.activeElement) ? document.activeElement.dataset.filter : null;
+    const name = option => option.literal ? option.label : t(option.label);
+    const fields = report.filters.map(({ key, label, kind, options: choices = [], value }) => {
+      if (kind === 'checks') {
+        const node = element('fieldset', undefined, 'reports-choices');
+        const group = element('div');
+        group.dataset.choices = '';
+        group.append(...choices.map(option => {
+          const line = element('label', undefined, 'reports-check');
+          const input = Object.assign(element('input'), { type: 'checkbox', value: option.value, checked: value.includes(option.value) });
+          input.dataset.filter = key + '|' + option.value;
+          line.append(input, ' ' + name(option));
+          return line;
+        }));
+        node.append(element('legend', t(label)), group);
+        return { key, kind, node, read: () => [...group.querySelectorAll('input:checked')].map(input => input.value),
+          text: () => [...group.querySelectorAll('input:checked')].map(input => input.parentElement.textContent.trim()).join(', '), label: t(label).replace(/ \(.*\)$/, '') };
+      }
+      const node = element('label', undefined, kind === 'check' ? 'reports-check' : undefined);
+      const input = element(kind === 'select' ? 'select' : 'input');
+      input.dataset.filter = key;
+      if (kind === 'select') {
+        input.append(...choices.map(option => new Option(name(option), option.value)));
+        input.value = value;
+        // Una scelta da elenco si applica subito, come negli altri report.
+        input.addEventListener('change', () => load({ from: from.value, to: to.value }));
+      } else if (kind === 'check') Object.assign(input, { type: 'checkbox', checked: value });
+      else Object.assign(input, kind === 'number' ? { type: 'number', min: 0, max: 9_999_999, value } : { type: 'search', maxLength: 100, value });
+      node.append(...(kind === 'check' ? [input, ' ' + t(label)] : [t(label) + ' ', input]));
+      return { key, kind, node, label: t(label), read: () => kind === 'check' ? input.checked ? '1' : '0' : input.value.trim(),
+        text: () => kind === 'select' ? input.value && input.selectedOptions[0].textContent : kind === 'check' ? input.checked && t('sì') : input.value.trim() };
+    });
+    listFilters = { type: report.type, fields };
+    box.replaceChildren(...fields.map(field => field.node));
+    box.hidden = !fields.length;
+    if (focused) [...box.querySelectorAll('[data-filter]')].find(node => node.dataset.filter === focused)?.focus();
+  }
+
   function renderProviderChoices(report, chosen) {
     const income = report.type.startsWith('income') || report.type === 'providers';
     const choices = [...report.providers.map(({ id, name }) => [id, name]), ...(report.type.startsWith('payroll') ? [] : [['unassigned', t('Senza operatore')]]),
@@ -484,7 +545,7 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
 
   async function loadAnalytic(range) {
     const token = ++generation;
-    const params = type.value === 'aging' ? { asOf: range.to } : { ...range };
+    const params = listOption() ? { ...(listOption() === 'range' ? range : listOption() === 'asOf' ? { asOf: range.to } : {}), list: listValues() } : type.value === 'aging' ? { asOf: range.to } : { ...range };
     if (type.value === 'production') {
       const procedure = $('#reports-procedure').value.trim();
       if (procedure) params.procedure = procedure;
@@ -512,7 +573,8 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
       const report = await request('/api/reports?' + reportQuery(params, type.value));
       if (token !== generation) return;
       currentRange = range;
-      if (report.type === 'outstanding-claims') {
+      if (report.list) renderListFilters(report);
+      else if (report.type === 'outstanding-claims') {
         for (const [key, entries, first] of [['insurer', report.insurers.map(name => [name, name]), t('Tutte le compagnie')],
           ['provider', [['unassigned', t('Senza operatore assegnato')], ...report.providers.map(({ id, name }) => [id, name])], t('Tutti gli operatori')]]) {
           const select = $('#reports-claims-' + key);
@@ -651,7 +713,10 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
     download.hidden = true;
   }
   function applyType() {
-    const aging = type.value === 'aging';
+    const list = listOption();
+    const aging = type.value === 'aging' || list === 'asOf';
+    if (listFilters.type !== type.value) $('#reports-list-filters').hidden = true;
+    else $('#reports-list-filters').hidden = !listFilters.fields.length;
     // Senza la produzione di tutti gli operatori la scelta è già fissata dal server.
     $('#reports-compare-label').hidden = type.value !== 'daily';
     $('#reports-custom').hidden = type.value !== 'custom';
@@ -660,14 +725,15 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
     // Scelte che il nuovo report non prevede: tolte prima di interrogare il server.
     const excluded = type.value.startsWith('payroll') ? ['unassigned', 'unallocated'] : type.value === 'net-production' ? ['unallocated'] : [];
     for (const input of $('#reports-providers').querySelectorAll('input:checked')) if (excluded.includes(input.value)) input.checked = false;
-    fromLabel.hidden = aging || type.value === 'outstanding-claims';
-    to.closest('label').hidden = type.value === 'outstanding-claims';
+    const undated = type.value === 'outstanding-claims' || list === 'none';
+    fromLabel.hidden = aging || undated;
+    to.closest('label').hidden = undated;
     $('#reports-procedure-label').hidden = type.value !== 'production';
     $('#reports-provider-label').hidden = (type.value !== 'operatories' && type.value !== 'production') || !options.scope.all;
-    $('#reports-period-label').hidden = type.value === 'outstanding-claims';
+    $('#reports-period-label').hidden = undated;
     if (type.value !== 'production' && providerFilter.value === 'untracked') providerFilter.value = '';
-    from.required = !aging && type.value !== 'outstanding-claims';
-    to.required = type.value !== 'outstanding-claims';
+    from.required = !aging && !undated;
+    to.required = !undated;
     toText.textContent = t(aging ? 'Alla data' : 'Al');
     clearOutput();
     renderFavorites();
@@ -678,7 +744,7 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
   });
   // Un credito si calcola al massimo a oggi, anche se il periodo scelto finisce dopo.
   function asOfToday(range) {
-    if (type.value !== 'aging' || range.to <= studioToday()) return range;
+    if ((type.value !== 'aging' && listOption() !== 'asOf') || range.to <= studioToday()) return range;
     to.value = studioToday();
     return { ...range, to: to.value };
   }

@@ -8,6 +8,7 @@ import test from 'node:test';
 import { createAgendaServer } from '../agenda/server.mjs';
 import { createAgendaStore } from '../agenda/store.mjs';
 import { periodRange } from '../agenda/public/reports.mjs';
+import { standardReports } from './settings.mjs';
 import { groupReports, scopedProduction } from './routes.mjs';
 
 // Dati sintetici. L'utente della sessione cambia con l'intestazione x-user: `sub|ruolo,ruolo`.
@@ -68,7 +69,7 @@ test('the studio renames, orders, hides and restricts reports; the administrator
   const { store, call } = await start(context);
   const admin = 'capo|amministratore';
   const view = (await call(admin, '/api/tables/reports')).data;
-  assert.deepEqual([view.reports.length, view.reports[0].id, view.canGroups], [19, 'daily', true]);
+  assert.deepEqual([view.reports.length, view.reports[0].id, view.canGroups], [standardReports.size, 'daily', true]);
   assert.deepEqual(view.groups.map(group => group.id), ['contabilita']);
   const change = edit => {
     const reports = structuredClone(view.reports).map(({ label, ...item }) => item);

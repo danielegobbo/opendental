@@ -32,6 +32,7 @@
 .reports-filter .reports-check { display: inline-flex; align-items: center; min-height: 2.4rem; }
 .reports-filter .reports-check input { min-width: auto; }
 .reports-filter label[hidden] { display: none; }
+.reports-list-filters:not([hidden]) { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .45rem .65rem; flex-basis: 100%; }
 .reports-choices:not([hidden]) { flex-basis: 100%; min-width: 0; }
 .reports-choices [data-choices] { display: flex; flex-wrap: wrap; gap: .1rem .9rem; max-height: 9rem; overflow-y: auto; }
 #reports-custom:not([hidden]) {

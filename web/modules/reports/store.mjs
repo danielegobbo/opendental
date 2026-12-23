@@ -4,6 +4,7 @@ import { customReport } from './custom.mjs';
 import { attachOutstandingClaims } from './outstanding-claims.mjs';
 import { attachUnclaimedProcedures } from './unclaimed-procedures.mjs';
 import { attachReportBuilder } from './builder.mjs';
+import { attachReportLists, listReports } from './lists.mjs';
 import { attachReportSettings, ReportSettingsError } from './settings.mjs';
 import { attachCompensation, attachIncomeReports, incomeTypes } from './income.mjs';
 
@@ -115,7 +116,8 @@ export function attachReportStore(db) {
   const settings = attachReportSettings(db);
   const compensation = attachCompensation(db, { conflict: message => { throw new ReportSettingsError(409, message); } });
   const income = attachIncomeReports(db, { readRange, compensation: compensation.rates });
+  const lists = attachReportLists(db, { readRange, facts: income.facts });
   return { get, outstandingClaims, builder, settings, compensation, run: (type, params) => type === 'custom' ? customReport(get, params)
-    : incomeTypes.includes(type) ? income(type, params)
+    : incomeTypes.includes(type) ? income.run(type, params) : listReports.has(type) ? lists(type, params)
     : type === 'outstanding-claims' ? outstandingClaims(params) : type === 'unclaimed-procedures' ? unclaimedProcedures(params) : analytics.run(type, params) };
 }

@@ -1,5 +1,7 @@
 // Elenco dei report dello studio: nomi, ordine, visibilità e gruppi esclusi (Report Setup del desktop), impostazioni
 // predefinite e preferiti di ogni persona. Senza modifiche valgono l'ordine e i nomi del codice.
+import { listReports } from './lists.mjs';
+
 export const periodChoices = ['month-to-date', 'today', 'yesterday', 'week', 'last-week', 'month', 'last-month', 'year', 'last-year'];
 
 // `production`: 'own' si può limitare al proprio operatore; 'all' riassume tutto lo studio e chiede reports:all-providers.
@@ -22,6 +24,7 @@ export const standardReports = new Map([
   ['payroll-detail', { label: 'Compensi degli operatori per paziente', production: 'own', permissions: ['patients:read'] }],
   ['outstanding-claims', { label: 'Pratiche assicurative in sospeso', permissions: ['patients:read', 'insurance:read'] }],
   ['unclaimed-procedures', { label: 'Prestazioni senza pratica assicurativa', permissions: ['patients:read', 'insurance:read'] }],
+  ...[...listReports].map(([id, { label, production, permissions }]) => [id, { label, ...(production && { production }), ...(permissions && { permissions }) }]),
   ['custom', { label: 'Report personalizzato', production: 'all' }],
 ]);
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;

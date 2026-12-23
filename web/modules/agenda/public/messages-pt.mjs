@@ -6262,4 +6262,10 @@ export const portuguese = {
   "I compensi sono cambiati. Aggiorna e riprova.": "As remunerações foram alteradas. Atualize e tente novamente.",
   "Scegli operatori esistenti, senza ripetizioni.": "Escolha profissionais existentes, sem repetições.",
   "Indica gli operatori e le percentuali.": "Indique os profissionais e as percentagens.",
+  "Rettifiche del periodo, con il segno che hanno sul saldo: quelle a credito sono negative. Storni e trasferimenti nel nucleo sono esclusi.": "Ajustes do período, com o sinal que têm no saldo: os que são a crédito são negativos. Os estornos e as transferências no agregado são excluídos.",
+  "Senza tipo": "Sem tipo",
+  "Righe: {0}": "Linhas: {0}",
+  "sì": "sim",
+  "Apri la scheda di {0}": "Abrir a ficha de {0}",
+  "Filtro del report non valido.": "Filtro do relatório inválido.",
 };

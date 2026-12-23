@@ -33,10 +33,11 @@ function complete(sums) {
     goalPercent: sums.goalCents ? Math.round(netCents * 1000 / sums.goalCents) / 10 : null };
 }
 
-const tableProvider = alias => `COALESCE(${alias}.provider_id,
+/** SQL dell'operatore di un addebito: movimento, poi visita, poi Cartella. */
+export const tableProvider = alias => `COALESCE(${alias}.provider_id,
   (SELECT a.provider_id FROM completed_appointment_procedures d JOIN appointments a ON a.id = d.appointment_id WHERE d.charge_id = ${alias}.id LIMIT 1),
   (SELECT c.provider_id FROM clinical_procedures c WHERE c.charge_id = ${alias}.id LIMIT 1))`;
-const notReversed = alias => `NOT EXISTS (SELECT 1 FROM account_entries s WHERE s.reverses_id = ${alias}.id)`;
+export const notReversed = alias => `NOT EXISTS (SELECT 1 FROM account_entries s WHERE s.reverses_id = ${alias}.id)`;
 const relatedProvider = alias => `(SELECT ${tableProvider('o')} FROM account_entries o WHERE o.id = ${alias}.related_entry_id)`;
 // Un rimborso toglie l'incasso all'operatore dell'addebito rimborsato; se l'addebito è stornato (o manca) il pagamento non è più imputato.
 const refundProvider = alias => `CASE WHEN EXISTS (SELECT 1 FROM account_entries o WHERE o.id = ${alias}.related_entry_id AND ${notReversed('o')})
@@ -52,7 +53,7 @@ export function attachIncomeReports(db, { readRange, compensation }) {
     if (!['agenda_providers', 'account_allocations', 'completed_appointment_procedures', 'clinical_procedures', 'patients'].every(has)) return null;
     const insurance = has('insurance_claims') ? 'EXISTS (SELECT 1 FROM insurance_claims i WHERE i.payment_entry_id = e.id)' : '0';
     const valid = `e.date BETWEEN ? AND ? AND e.reverses_id IS NULL AND ${notReversed('e')}`;
-    const columns = "e.id, e.patient_id AS patientId, p.last_name || ' ' || p.first_name AS patient, e.date, e.created_at AS createdAt, e.label, e.amount_cents AS amount";
+    const columns = "e.id, e.patient_id AS patientId, p.last_name || ' ' || p.first_name AS patient, e.date, e.created_at AS createdAt, e.label, e.amount_cents AS amount, e.method, e.note, e.receipt_number AS receipt, e.adjustment_type AS adjustmentType";
     const from = 'FROM account_entries e JOIN patients p ON p.id = e.patient_id';
     prepared = {
       providers: db.prepare('SELECT id, name FROM agenda_providers ORDER BY name COLLATE NOCASE, id'),
@@ -82,8 +83,8 @@ export function attachIncomeReports(db, { readRange, compensation }) {
   // Voci del periodo: una per movimento e operatore. Un pagamento imputato a più operatori dà una voce per ciascuno.
   function facts(query, from, to, keep) {
     const items = [];
-    const push = ({ id, patientId, patient, date, createdAt, label, code = '', relatedId = null }, provider, amounts) => {
-      if (keep(provider)) items.push({ id, patientId, patient, date, createdAt, label, code, relatedId, provider, ...amounts });
+    const push = ({ id, patientId, patient, date, createdAt, label, method, note, receipt, adjustmentType, code = '', relatedId = null }, provider, amounts) => {
+      if (keep(provider)) items.push({ id, patientId, patient, date, createdAt, label, method, note, receipt, adjustmentType, code, relatedId, provider, ...amounts });
     };
     for (const row of query.production.all(from, to)) {
       push(row, row.provider, row.subtype ? { adjustmentCents: row.kind === 'debit' ? row.amount : -row.amount } : { billedCents: row.amount });
@@ -202,7 +203,13 @@ export function attachIncomeReports(db, { readRange, compensation }) {
     totals: { ...totalOf([...groups.values()].map(group => group.sums)), percent: null, compensationCents: paid.reduce((sum, row) => sum + row.compensationCents, 0) } };
   }
 
-  return function run(type, params) {
+  /** Voci del periodo per gli altri report: stessi criteri di produzione e incassi. `keep` riceve l'operatore ('' o 'unallocated' se manca). */
+  const periodFacts = (from, to, keep = () => true) => {
+    const query = statements();
+    return query ? facts(query, from, to, keep) : [];
+  };
+
+  return { facts: periodFacts, run(type, params) {
     const range = readRange(params);
     const { from, to } = range;
     const query = statements();
@@ -220,7 +227,7 @@ export function attachIncomeReports(db, { readRange, compensation }) {
     } finally {
       db.exec('RELEASE read_income');
     }
-  };
+  } };
 }
 
 // Percentuale facoltativa per operatore, separata dall'anagrafica degli operatori perché quella è leggibile da tutta l'Agenda.

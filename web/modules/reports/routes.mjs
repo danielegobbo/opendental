@@ -1,5 +1,6 @@
 import { analyticsCsv } from './analytics.mjs';
 import { readDefinition, ReportBuilderError, reportRowLimit } from './builder.mjs';
+import { listReports } from './lists.mjs';
 import { ReportSettingsError, standardReports } from './settings.mjs';
 
 const allProviders = 'reports:all-providers';
@@ -143,7 +144,7 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
       }
       const list = settings.list();
       const allowed = granted(list);
-      const reports = list.filter(report => !report.hidden && refusal(report.id, allowed) === null).map(({ id, label, name }) => ({ id, label, name }));
+      const reports = list.filter(report => !report.hidden && refusal(report.id, allowed) === null).map(({ id, label, name }) => ({ id, label, name, ...(listReports.has(id) && { list: listReports.get(id).period ?? 'range' }) }));
       const names = new Map([...reports.map(({ id, label, name }) => [id, { id, label, name }]), ...saved().map(({ id, name }) => [id, { id, label: name, name, saved: true }])]);
       const { report, period, orientation } = settings.defaults();
       json(response, 200, { reports, favorites: settings.favorites(actor).map(id => names.get(id)).filter(Boolean),
@@ -228,12 +229,15 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
       return true;
     }
     const own = !scope.all && standardReports.get(type).production ? scope.providerId : null;
-    const report = input(() => store.reports.run(type, type === 'aging'
+    // Filtri degli elenchi: parametri `f.<chiave>`, ripetuti per le scelte multiple.
+    const listValues = () => Object.fromEntries([...new Set(query.keys())].filter(key => key.startsWith('f.')).map(key => [key.slice(2), query.getAll(key)]));
+    const report = input(() => store.reports.run(type, listReports.has(type)
+      ? { from: query.get('from'), to: query.get('to'), asOf: query.get('asOf'), values: listValues(), providers: own ? [own] : null } : type === 'aging'
       ? { asOf: query.get('asOf'), names: settings.defaults().agingNames && permissions.includes('patients:read') }
       : type === 'outstanding-claims' ? { status: query.get('status') ?? 'sent', insurer: query.get('insurer') ?? '', provider: query.get('provider') ?? '' }
         : { from: query.get('from'), to: query.get('to'), procedure: query.get('procedure') ?? '', provider: own ?? query.get('provider') ?? '',
           includeProviders: query.get('include') === 'providers', providers: own ? [own] : query.getAll('provider'), group: query.get('group'), metrics: query.getAll('metric') }));
-    if (own && report.providers) report.providers = report.providers.filter(({ id }) => id === own);
+    if (own && Array.isArray(report.providers)) report.providers = report.providers.filter(({ id }) => id === own);
     if (asCsv) csv(response, `report-${type}.csv`, analyticsCsv(report, { spreadsheet, translate }));
     else json(response, 200, report);
     return true;
