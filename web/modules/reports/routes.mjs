@@ -2,6 +2,7 @@ import { today as studioToday } from '../agenda/public/studio-zone.mjs';
 import { letterClinic, renderLetter } from '../documents/letters.mjs';
 import { analyticsCsv } from './analytics.mjs';
 import { readDefinition, ReportBuilderError, reportRowLimit } from './builder.mjs';
+import { chartCsv, maxDashboardCharts, ReportChartError } from './charts.mjs';
 import { listReports } from './lists.mjs';
 import { ReportSettingsError, standardReports } from './settings.mjs';
 
@@ -9,6 +10,10 @@ const allProviders = 'reports:all-providers';
 const builderPath = /^\/api\/reports\/builder(?:\/(run(?:[.]csv)?)|\/([0-9a-f-]{36})(\/duplicate)?)?$/;
 // Elenchi di pazienti con etichette e lettere.
 const actionLists = new Set(['birthdays', 'treatment-finder', 'active-patients', 'new-patients']);
+const chartsPath = /^\/api\/reports\/charts([.]csv)?$/;
+const dashboardsPath = /^\/api\/reports\/dashboards(?:\/([0-9a-f-]{36}))?$/;
+// Un grafico si apre a chi può aprire il report con gli stessi dati.
+const chartReports = { production: 'income-annual', income: 'income-annual', ar: 'aging', 'new-patients': 'patients', broken: 'operatories' };
 const forbidden = 'Operazione non consentita per il tuo ruolo.';
 
 /** Report consentiti ai gruppi di una persona: basta un gruppo con la lettura dei report che non sia escluso. */
@@ -63,9 +68,9 @@ const auditView = ({ reports, defaults }) => Object.fromEntries([
 const compensationView = ({ providers }) => Object.fromEntries(providers.map(({ id, name, bps, basis }) => ['compenso ' + name + ' (' + id.slice(0, 8) + ')',
   bps === null ? '' : csvEuro(bps) + '% ' + (basis === 'income' ? 'su incassato' : 'su produzione netta')]));
 
-/** Report operativi, costruttore, preferiti e Tabelle › Report. */
+/** Report operativi, costruttore, grafici, preferiti e Tabelle › Report. */
 export function createReportRoutes({ store, json, parseBody, changesOf }) {
-  const { settings, builder } = store.reports;
+  const { settings, builder, charts } = store.reports;
   const fail = (status, message) => { throw new ReportSettingsError(status, message); };
   const only = (method, ...methods) => { if (!methods.includes(method)) fail(405, 'Metodo non supportato.'); };
   const input = operation => {
@@ -73,7 +78,7 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
       return operation();
     } catch (error) {
       if (error instanceof TypeError) fail(400, error.message);
-      if (error instanceof ReportBuilderError) fail(error.status, error.message);
+      if (error instanceof ReportBuilderError || error instanceof ReportChartError) fail(error.status, error.message);
       throw error;
     }
   };
@@ -85,7 +90,9 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
   return async function handle({ request, response, url, user, access, permissions, translate }) {
     const isBuilder = builderPath.exec(url.pathname);
     const isListActions = url.pathname === '/api/reports/list-actions';
-    if (!isBuilder && !isListActions && !/^\/api\/(?:reports(?:[.]csv|\/options|\/favorites)?|tables\/(?:reports|compensation))$/.test(url.pathname)) return false;
+    const isCharts = chartsPath.exec(url.pathname);
+    const isDashboards = dashboardsPath.exec(url.pathname);
+    if (!isBuilder && !isListActions && !isCharts && !isDashboards && !/^\/api\/(?:reports(?:[.]csv|\/options|\/favorites)?|tables\/(?:reports|compensation))$/.test(url.pathname)) return false;
     const { method } = request;
     const actor = user?.sub ?? 'demo';
     const scope = productionScope(permissions, access);
@@ -261,6 +268,62 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
       }
       const removed = input(() => builder.remove(definitionId, body, user, permissions));
       response.auditChanges = changesOf({ name: removed.name, dataset: removed.dataset }, {});
+      json(response, 200, { deleted: removed.id });
+      return true;
+    }
+
+    // Grafici nel tempo e schede di grafici dello studio.
+    if (isCharts) {
+      only(method, 'GET');
+      const query = url.searchParams;
+      const source = chartReports[query.get('metric')];
+      const refused = source && refusal(source, granted(settings.list()));
+      if (refused) fail(403, refused);
+      const chart = input(() => charts.run({
+        metric: query.get('metric'),
+        from: query.get('from'),
+        to: query.get('to'),
+        groupBy: query.get('groupBy') ?? 'month',
+        breakdown: query.get('breakdown') ?? 'none',
+        topN: query.get('topN'),
+        incomeKind: query.get('incomeKind') ?? 'both',
+        brokenKind: query.get('brokenKind') ?? 'both',
+      }, scope));
+      if (isCharts[1]) csv(response, `grafico-${chart.metric}.csv`, chartCsv(chart, { spreadsheet: query.get('format') === 'spreadsheet', translate }));
+      else json(response, 200, chart);
+      return true;
+    }
+
+    if (isDashboards) {
+      const [, dashboardId] = isDashboards;
+      const dashboardView = ({ name, position, charts: list }) => ({ name, position, charts: JSON.stringify(list) });
+      if (!dashboardId) {
+        only(method, 'GET', 'POST');
+        if (method === 'GET') {
+          json(response, 200, { dashboards: charts.dashboards.list(), canBuild, maxCharts: maxDashboardCharts });
+          return true;
+        }
+        const body = await parseBody(request);
+        const created = input(() => charts.dashboards.create(body));
+        response.auditTarget = created.id;
+        response.auditChanges = changesOf({}, dashboardView(created));
+        json(response, 201, created);
+        return true;
+      }
+      only(method, 'GET', 'PUT', 'DELETE');
+      if (method === 'GET') {
+        json(response, 200, input(() => charts.dashboards.get(dashboardId)));
+        return true;
+      }
+      const body = await parseBody(request);
+      if (method === 'PUT') {
+        const { before, after } = input(() => charts.dashboards.update(dashboardId, body));
+        response.auditChanges = changesOf(dashboardView(before), dashboardView(after));
+        json(response, 200, after);
+        return true;
+      }
+      const removed = input(() => charts.dashboards.remove(dashboardId, body));
+      response.auditChanges = changesOf(dashboardView(removed), {});
       json(response, 200, { deleted: removed.id });
       return true;
     }

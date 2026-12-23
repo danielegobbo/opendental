@@ -166,6 +166,9 @@ const resourceRules = [
   [/^\/api\/agenda\/production$/, 'reports'],
   // Report personalizzati: eseguire e salvare definizioni richiede la lettura dei report; i dati restano soggetti ai permessi dei moduli.
   [new RegExp('^/api/reports/builder(?:/run(?:[.]csv)?|/' + id + '(?:/duplicate)?)?$'), 'reports', 'read'],
+  // Grafici nel tempo e schede di grafici dello studio.
+  [/^\/api\/reports\/charts(?:\.csv)?$/, 'reports', 'read'],
+  [new RegExp('^/api/reports/dashboards(?:/' + id + ')?$'), 'reports', method => method === 'GET' ? 'read' : 'build'],
   [new RegExp(patient + '/exchange(?:[.]json|[.]fhir[.]json|[.]hl7|/preview|/import)$'), 'exchange'],
   [/^\/api\/exchange\/(?:agenda[.](?:csv|ics|hl7)|patients[.]csv|patients\/(?:preview|import))$/, 'exchange'],
   [/^\/api\/audit(?:\.csv|\/summary|\/verify)?$/, 'audit'],
@@ -196,7 +199,7 @@ const firstId = new RegExp('/(' + id + ')(?:/|$)');
 // `{ permission: 'account:past', date }` chiede il permesso solo per una data passata ed entro i giorni concessi.
 const isDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const onDate = date => isDate(date) ? [{ permission: 'account:past', date }] : [];
-const exportPaths = /^\/api\/(?:reports[.]csv|timeclock\/staff[.]csv|audit[.]csv|tables\/procedures[.]csv|tables\/fee-schedules\/[^/]+[.]csv|exchange\/(?:agenda[.](?:csv|ics|hl7)|patients[.]csv)|patients\/[^/]+\/exchange[.](?:json|fhir[.]json|hl7))$/;
+const exportPaths = /^\/api\/(?:reports(?:\/charts)?[.]csv|timeclock\/staff[.]csv|audit[.]csv|tables\/procedures[.]csv|tables\/fee-schedules\/[^/]+[.]csv|exchange\/(?:agenda[.](?:csv|ics|hl7)|patients[.]csv)|patients\/[^/]+\/exchange[.](?:json|fhir[.]json|hl7))$/;
 const functionRules = [
   ['DELETE', new RegExp('^/api/tasks/' + id + '$'), 'tasks:manage'],
   ['GET', exportPaths, 'data:export'],

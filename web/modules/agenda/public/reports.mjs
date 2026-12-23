@@ -1,6 +1,7 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { mountReportBuilder } from './report-builder.mjs';
 import { createReportListActions } from './report-list-actions.mjs';
+import { mountReportCharts } from './report-charts.mjs';
 import { openReportPreview } from './report-print.mjs';
 import { renderReportClaims } from './report-claims.mjs';
 import { addDays, today as studioToday } from './studio-zone.mjs';
@@ -224,7 +225,8 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
         </div>
       </section>
     </div>
-    <div id="reports-builder"></div>`);
+    <div id="reports-builder"></div>
+    <div id="reports-charts"></div>`);
 
   const $ = (selector) => container.querySelector(selector);
   let options = { reports: [], favorites: [], defaults: { report: null, period: 'month-to-date', orientation: 'portrait' }, studio: '', scope: { all: true } };
@@ -235,6 +237,8 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
     orientation: model.sections.some(section => section.columns.length > 8) ? 'landscape' : options.defaults.orientation });
   const builder = mountReportBuilder({ request, container: $('#reports-builder'), onPrint: preview, onPatient,
     favorites: { has: id => options.favorites.some(item => item.id === id), toggle: toggleFavorite }, onSaved: () => loadOptions().catch(() => {}) });
+  mountReportCharts({ request, container: $('#reports-charts'), studio: () => options.studio, userName,
+    scope: () => options.scope, orientation: () => options.defaults.orientation });
   const form = $('#reports-filter');
   const from = $('#reports-from');
   const to = $('#reports-to');

@@ -444,6 +444,16 @@ L’anzianità dei crediti a una data passata considera uno storno solo dal gior
 
 In Compleanni, Cure da fare, Pazienti attivi e Nuovi pazienti si scelgono le righe per **Stampa etichette** o **Prepara lettere** da un modello (serve `documents:read`); **Etichette con testo libero** stampa più copie dello stesso testo. **Prepara auguri** e ogni altra azione sui compleanni sono possibili solo per chi ha il consenso alle comunicazioni promozionali: il controllo è sul server. Il programma non invia nulla, il testo si stampa o si copia. API: `GET` e `POST /api/reports/list-actions`.
 
+**Grafici.** La sezione **Grafici** mostra nel tempo produzione netta, incassi di pazienti e compagnie, crediti aperti, nuovi pazienti e appuntamenti mancati o disdetti, a barre, a barre in pila o a linee.
+
+- Si raggruppa per giorno o settimana (fino a 366 giorni) oppure per mese o anno (fino a cinque anni). Produzione, incassi e appuntamenti si dividono anche per operatore, con le sole serie principali e le altre riunite in **Altri**.
+- La legenda nasconde una serie; i valori si leggono passando sul grafico, con i tasti freccia o nella tabella sotto.
+- **Nuova scheda** raccoglie più grafici con nome e posizione, visibili a chi legge i Report; per crearla o modificarla serve `reports:build`.
+- **Stampa** aggiunge la tabella dei dati, **Scarica SVG** e **Scarica CSV** esportano un grafico (il CSV richiede `data:export`).
+- I dati e i permessi sono quelli dei report corrispondenti: chi vede solo la propria produzione vede solo le proprie serie, e un report negato a un gruppo nega anche il grafico. Crediti e nuovi pazienti riguardano tutto lo studio.
+
+API: `GET /api/reports/charts`, `GET /api/reports/charts.csv`, `/api/reports/dashboards`.
+
 **Produzione di tutti o solo la propria.** Senza il permesso `reports:all-providers` una persona vede solo la produzione dell’operatore collegato al suo utente in **Utenti e gruppi**: vale per Produzione per prestazione, Poltrone e operatori, tutti i report di Produzione e incassi e dei compensi, Prestazioni nel Costruttore e Produzione del giorno in Agenda. Se l’utente non è collegato a un operatore, questi report non si aprono. Riepilogo giornaliero, Incassi per metodo, Report personalizzato e i Movimenti contabili del Costruttore riassumono tutto lo studio e richiedono il permesso. Al primo avvio i gruppi che leggevano già i report ricevono `reports:all-providers` e `reports:build`; per limitare una persona, togli il primo al suo gruppo.
 
 **Tabelle → Report: elenco, permessi e impostazioni** cambia nome e ordine dei report, li nasconde e sceglie quali gruppi li aprono (serve `users:manage`; nessuno può ampliare i propri accessi). Con più gruppi basta che uno lo consenta. Un report nascosto manca dall’elenco ma non è vietato: per impedirne l’apertura togli il gruppo. Qui si scelgono anche report, periodo e orientamento iniziali e i nomi dei pazienti nell’anzianità dei crediti.
