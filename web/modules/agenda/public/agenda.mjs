@@ -940,6 +940,45 @@ printForm.addEventListener('submit', async event => {
   }
 });
 
+// Fogli di percorso di tutte le visite del giorno (Routing Slips): poltrone e fascia scelte, un foglio per pagina.
+const routesButton = document.querySelector('#agenda-print-routes');
+routesButton.addEventListener('click', async () => {
+  if (!printForm.reportValidity()) return;
+  const data = new FormData(printForm);
+  const [from, to] = ['from', 'to'].map(name => clockMinute(data.get(name)));
+  const submit = printForm.querySelector('[type="submit"]');
+  showMessage(printFeedback, '');
+  routesButton.disabled = submit.disabled = true;
+  try {
+    const { shown } = filteredAgenda('');
+    const model = agendaPrintModel({ appointments: shown, operatories: visibleOperatories(''), providers, windows: [], appointmentTypes, appointmentFields, date: lastDate,
+      operatoryIds: data.getAll('chair'), from, to });
+    const included = new Set(model.columns.flatMap(column => column.items.map(item => item.id)));
+    // Le visite senza scheda paziente non hanno un foglio di percorso.
+    const visits = shown.filter(visit => included.has(visit.id) && visit.patientId).sort((a, b) => a.startMinute - b.startMinute);
+    if (!visits.length) throw new Error(t('Nessun appuntamento nella fascia scelta.'));
+    const sheets = [];
+    for (const visit of visits) {
+      showMessage(printFeedback, t('Preparazione dei fogli di percorso: {0} di {1}', sheets.length + 1, visits.length));
+      sheets.push(await request('/api/agenda/' + encodeURIComponent(visit.id) + '/route-sheet'));
+    }
+    if (!printDialog.open) return;
+    printDialog.close();
+    printSheet('route-sheet', root => {
+      for (const sheet of sheets) {
+        const page = document.createElement('article');
+        page.className = 'route-sheet__page';
+        renderRouteSheet(page, sheet);
+        root.append(page);
+      }
+    });
+  } catch (error) {
+    showMessage(printFeedback, error.message, true);
+  } finally {
+    routesButton.disabled = submit.disabled = false;
+  }
+});
+
 async function bookFromPlan(plan) {
   const patient = selectedPatient;
   if (!patient || plan.patientId !== patient.id || dialog.open) return;

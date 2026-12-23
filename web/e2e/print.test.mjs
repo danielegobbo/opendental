@@ -71,5 +71,20 @@ test('prints the day agenda, the route sheet and the address labels', async cont
   await page.getByRole('button', { name: 'Etichetta del nucleo appuntamento di Nino Senzavia' }).click();
   await page.locator('#feedback').getByText('Nella scheda di Nino Senzavia manca l’indirizzo.').waitFor();
   assert.equal(await printed(), 3);
+
+  // Fogli di percorso di tutto il giorno: solo poltrone e fascia scelte, in ordine di orario, uno per pagina.
+  await page.getByRole('button', { name: 'Stampa agenda' }).click();
+  await dialog.getByLabel('Poltrona 3').uncheck();
+  await dialog.getByLabel('Dalle', { exact: true }).fill('08:00');
+  await dialog.getByLabel('Alle', { exact: true }).fill('12:00');
+  await dialog.getByRole('button', { name: 'Stampa fogli di percorso' }).click();
+  await sheet.locator('.route-sheet__page').first().waitFor({ state: 'attached' });
+  const pages = await sheet.locator('.route-sheet__page').allTextContents();
+  assert.deepEqual(pages.map(text => /Stella Stampa|Nino Senzavia/.exec(text)[0]), ['Stella Stampa', 'Nino Senzavia']);
+  assert.equal(await printed(), 4);
+  // Il PDF usa lo stile di stampa: si toglie l’emulazione dello schermo impostata sopra.
+  await page.emulateMedia({ media: null });
+  const pdf = await page.pdf(process.env.SHOT_DIR ? { path: process.env.SHOT_DIR + '/percorso.pdf' } : {});
+  assert.equal(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g).length, 2);
   assert.deepEqual(errors, []);
 });

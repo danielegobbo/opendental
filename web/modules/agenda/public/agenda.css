@@ -388,6 +388,7 @@ dialog .feedback { margin-top: .8rem; }
 .agenda-print__event em { font-style: italic; }
 .agenda-print__lab { font-weight: 700; }
 .agenda-print__lab--late { text-decoration: underline; }
+.route-sheet__page + .route-sheet__page { break-before: page; }
 .route-sheet__facts { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; margin: 0 0 .6rem; }
 .route-sheet__facts dt { font-weight: 600; }
 .route-sheet__facts dd { margin: 0; }

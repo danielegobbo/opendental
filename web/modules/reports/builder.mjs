@@ -77,7 +77,7 @@ const datasets = {
       ['date', 'Data', 'date', 'e.date'], ...patientColumns('p'),
       ['kind', 'Tipo di movimento', 'enum', 'COALESCE(e.subtype, e.kind)', entryKinds],
       ['label', 'Descrizione', 'text', 'e.label'], ['code', 'Codice prestazione', 'text', "COALESCE(e.procedure_code, '')"],
-      ['method', 'Metodo di pagamento', 'text', "COALESCE(e.method, '')"],
+      ['method', 'Metodo di pagamento', 'text', `COALESCE((SELECT d.name FROM studio_definitions d WHERE d.category = 'payment-method' AND d.id = e.method), e.method, '')`],
       ['receipt', 'Ricevuta', 'text', "COALESCE(e.receipt_number, '')"],
       ['amountCents', 'Importo', 'cents', 'e.amount_cents'],
       ['signedCents', 'Importo con segno', 'cents', "CASE WHEN e.kind = 'payment' THEN -e.amount_cents ELSE e.amount_cents END"],
