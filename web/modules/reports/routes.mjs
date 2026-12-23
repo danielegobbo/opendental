@@ -65,8 +65,8 @@ const auditView = ({ reports, defaults }) => Object.fromEntries([
   ...Object.entries({ 'report iniziale': defaults.report, 'periodo iniziale': defaults.period, orientamento: defaults.orientation, 'nomi nei crediti': defaults.agingNames }),
 ]);
 
-const compensationView = ({ providers }) => Object.fromEntries(providers.map(({ id, name, bps, basis }) => ['compenso ' + name + ' (' + id.slice(0, 8) + ')',
-  bps === null ? '' : csvEuro(bps) + '% ' + (basis === 'income' ? 'su incassato' : 'su produzione netta')]));
+const compensationView = ({ providers }) => Object.fromEntries(providers.flatMap(({ id, name, history }) => history.map(({ effectiveFrom, bps, basis }) => ['compenso ' + name + ' (' + id.slice(0, 8) + ') ' + (effectiveFrom ? 'dal ' + effectiveFrom : 'da sempre'),
+  bps === null ? 'nessuno' : csvEuro(bps) + '% ' + (basis === 'income' ? 'su incassato' : 'su produzione netta')])));
 
 /** Report operativi, costruttore, grafici, preferiti e Tabelle › Report. */
 export function createReportRoutes({ store, json, parseBody, changesOf }) {
@@ -92,7 +92,7 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
     const isListActions = url.pathname === '/api/reports/list-actions';
     const isCharts = chartsPath.exec(url.pathname);
     const isDashboards = dashboardsPath.exec(url.pathname);
-    if (!isBuilder && !isListActions && !isCharts && !isDashboards && !/^\/api\/(?:reports(?:[.]csv|\/options|\/favorites)?|tables\/(?:reports|compensation))$/.test(url.pathname)) return false;
+    if (!isBuilder && !isListActions && !isCharts && !isDashboards && !/^\/api\/(?:reports(?:[.]csv|\/options|\/favorites|\/compensation(?:\/[0-9a-f-]{36})?)?|tables\/(?:reports|compensation))$/.test(url.pathname)) return false;
     const { method } = request;
     const actor = user?.sub ?? 'demo';
     const scope = productionScope(permissions, access);
@@ -135,6 +135,27 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
         response.auditChanges = changesOf(compensationView(before), compensationView(after));
       }
       json(response, 200, store.reports.compensation.get());
+      return true;
+    }
+
+    // Conteggi dei compensi: li legge chi apre il report dei compensi; li approva e li annulla chi gestisce le Tabelle e vede tutti gli operatori.
+    const compensationPath = /^\/api\/reports\/compensation(?:\/(.+))?$/.exec(url.pathname);
+    if (compensationPath) {
+      const [, approvalId] = compensationPath;
+      only(method, ...(approvalId ? ['DELETE'] : ['GET', 'POST']));
+      const refused = refusal('payroll', granted(settings.list()));
+      if (refused) fail(403, refused);
+      if (method === 'GET') {
+        json(response, 200, input(() => store.reports.payroll.get({ from: url.searchParams.get('from'), to: url.searchParams.get('to') }, scope.all ? null : scope.providerId)));
+        return true;
+      }
+      if (!permissions.includes('tables:write') || !scope.all) fail(403, forbidden);
+      const body = await parseBody(request);
+      const result = input(() => approvalId ? store.reports.payroll.cancel(approvalId, body, user) : store.reports.payroll.approve(body ?? {}, user));
+      const summary = { operatore: result.provider, periodo: result.from + ' – ' + result.to, compenso: csvEuro(result.compensationCents) };
+      response.auditTarget = result.id;
+      response.auditChanges = approvalId ? changesOf(summary, { motivo: result.cancelReason }) : changesOf({}, summary);
+      json(response, approvalId ? 200 : 201, result);
       return true;
     }
 
@@ -346,12 +367,13 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
     const own = !scope.all && standardReports.get(type).production ? scope.providerId : null;
     // Filtri degli elenchi: parametri `f.<chiave>`, ripetuti per le scelte multiple.
     const listValues = () => Object.fromEntries([...new Set(query.keys())].filter(key => key.startsWith('f.')).map(key => [key.slice(2), query.getAll(key)]));
+    // A schermo le righe hanno un limite; il file le contiene tutte, così i suoi totali tornano.
     const report = input(() => store.reports.run(type, listReports.has(type)
-      ? { from: query.get('from'), to: query.get('to'), asOf: query.get('asOf'), values: listValues(), providers: own ? [own] : null } : type === 'aging'
+      ? { from: query.get('from'), to: query.get('to'), asOf: query.get('asOf'), values: listValues(), providers: own ? [own] : null, full: asCsv } : type === 'aging'
       ? { asOf: query.get('asOf'), names: settings.defaults().agingNames && permissions.includes('patients:read') }
-      : type === 'outstanding-claims' ? { status: query.get('status') ?? 'sent', insurer: query.get('insurer') ?? '', provider: query.get('provider') ?? '' }
+      : type === 'outstanding-claims' ? { status: query.get('status') ?? 'sent', insurer: query.get('insurer') ?? '', provider: query.get('provider') ?? '', full: asCsv }
         : { from: query.get('from'), to: query.get('to'), procedure: query.get('procedure') ?? '', provider: own ?? query.get('provider') ?? '',
-          includeProviders: query.get('include') === 'providers', providers: own ? [own] : query.getAll('provider'), group: query.get('group'), metrics: query.getAll('metric') }));
+          includeProviders: query.get('include') === 'providers', providers: own ? [own] : query.getAll('provider'), full: asCsv, group: query.get('group'), metrics: query.getAll('metric') }));
     if (own && Array.isArray(report.providers)) report.providers = report.providers.filter(({ id }) => id === own);
     if (asCsv) csv(response, `report-${type}.csv`, analyticsCsv(report, { spreadsheet, translate }));
     else json(response, 200, report);

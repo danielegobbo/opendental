@@ -147,6 +147,8 @@ const resourceRules = [
   // I preferiti sono della persona: basta la lettura.
   [/^\/api\/reports\/favorites$/, 'reports', 'read'],
   [/^\/api\/reports\/list-actions$/, 'reports', 'read'],
+  // Approvare e annullare i conteggi richiede anche tables:write e la produzione di tutti: lo controlla la rotta.
+  [new RegExp('^/api/reports/compensation(?:/' + id + ')?$'), 'reports', 'read'],
   [/^\/api\/tables\/(?:reports|compensation)$/, 'tables'],
   // Segnare come letta e seguire un elenco riguardano solo l'utente: basta la lettura.
   [new RegExp('^/api/tasks/(?:' + id + '/read|lists/' + id + '/subscription)$'), 'tasks', 'read'],

@@ -23,12 +23,13 @@ export function attachUnclaimedProcedures(db, { readRange }) {
   }
 
   return function unclaimedProcedures(params) {
+    const full = Boolean(params?.full);
     const { from, to } = readRange(params);
     const columns = [{ key: 'date', label: 'Data', kind: 'date' }, { key: 'patient', label: 'Paziente', kind: 'text' }, { key: 'code', label: 'Codice', kind: 'text' },
       { key: 'label', label: 'Prestazione', kind: 'text' }, { key: 'insurer', label: 'Compagnia', kind: 'text' }, { key: 'provider', label: 'Operatore', kind: 'text' },
       { key: 'amountCents', label: 'Importo', kind: 'cents' }];
     const found = has('insurance_claims') && has('account_entries') ? (query ??= prepare()).all({ from, to }) : [];
-    return { type: 'unclaimed-procedures', from, to, columns, rows: found.slice(0, unclaimedRowLimit).map(row => ({ ...row })),
-      totals: { amountCents: found.reduce((sum, row) => sum + row.amountCents, 0) }, truncated: found.length > unclaimedRowLimit };
+    return { type: 'unclaimed-procedures', from, to, columns, rows: (full ? found : found.slice(0, unclaimedRowLimit)).map(row => ({ ...row })),
+      totals: { amountCents: found.reduce((sum, row) => sum + row.amountCents, 0) }, truncated: !full && found.length > unclaimedRowLimit };
   };
 }

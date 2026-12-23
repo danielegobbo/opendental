@@ -1,6 +1,7 @@
 // Report analitici con forma comune: colonne tipizzate, righe e totali. Nessun nominativo dei pazienti.
 // Giorni e mesi seguono il fuso dello studio; le date inserite come testo (movimenti, prestazioni, scadenze) restano invariate.
 import { studioClock } from '../studio/clock.mjs';
+import { movements } from './movements.mjs';
 const dayMs = 86_400_000;
 
 export const reportTypes = ['production', 'operatories', 'aging', 'recalls', 'patients', 'claims', 'treatment', 'payments'];
@@ -64,10 +65,9 @@ export function attachAnalytics(db) {
     GROUP BY p.code
   `);
   const billedByCode = lazy(`
-    SELECT COALESCE(e.procedure_code, '') AS code, MAX(e.label) AS label, COUNT(*) AS entries, SUM(e.amount_cents) AS cents
-    FROM account_entries e WHERE e.kind = 'debit' AND e.subtype IS NULL AND e.reverses_id IS NULL
-      AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id)
-      AND e.date BETWEEN ? AND ? GROUP BY COALESCE(e.procedure_code, '')
+    SELECT COALESCE(e.procedure_code, '') AS code, MAX(e.label) AS label, SUM(m.sign) AS entries, SUM(e.amount_cents * m.sign) AS cents
+    FROM ${movements} m JOIN account_entries e ON e.id = m.originalId WHERE e.kind = 'debit' AND e.subtype IS NULL
+    GROUP BY COALESCE(e.procedure_code, '') HAVING SUM(m.sign) <> 0 OR SUM(e.amount_cents * m.sign) <> 0
   `);
   const operatoryRows = lazy(`
     SELECT a.operatory_id AS operatoryId, COALESCE(p.name, '') AS provider,
@@ -374,19 +374,19 @@ export function attachAnalytics(db) {
     };
   }
 
-  // Incassi per metodo di pagamento; i rimborsi riducono il netto. Rettifiche e storni restano esclusi.
+  // Incassi per metodo di pagamento; i rimborsi riducono il netto. Uno storno conta nella propria data, con il metodo
+  // del movimento originale; le rettifiche restano escluse.
   const hasDefinitions = () => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_definitions'").get();
   const definitionRows = lazy("SELECT id, name, active FROM studio_definitions WHERE category = 'payment-method' ORDER BY position, name COLLATE NOCASE");
   const paymentRows = lazy(`
-    SELECT COALESCE(method, 'other') AS method,
-      SUM(CASE WHEN kind = 'payment' AND subtype IS NULL THEN 1 ELSE 0 END) AS payments,
-      SUM(CASE WHEN kind = 'payment' AND subtype IS NULL THEN amount_cents ELSE 0 END) AS receivedCents,
-      SUM(CASE WHEN subtype = 'refund' THEN 1 ELSE 0 END) AS refunds,
-      SUM(CASE WHEN subtype = 'refund' THEN amount_cents ELSE 0 END) AS refundedCents
-    FROM account_entries WHERE date BETWEEN ? AND ? AND reverses_id IS NULL
-      AND id NOT IN (SELECT reverses_id FROM account_entries WHERE reverses_id IS NOT NULL)
-      AND ((kind = 'payment' AND subtype IS NULL) OR subtype = 'refund')
-    GROUP BY COALESCE(method, 'other')`);
+    SELECT COALESCE(e.method, 'other') AS method,
+      SUM(CASE WHEN e.subtype IS NULL THEN m.sign ELSE 0 END) AS payments,
+      SUM(CASE WHEN e.subtype IS NULL THEN e.amount_cents * m.sign ELSE 0 END) AS receivedCents,
+      SUM(CASE WHEN e.subtype = 'refund' THEN m.sign ELSE 0 END) AS refunds,
+      SUM(CASE WHEN e.subtype = 'refund' THEN e.amount_cents * m.sign ELSE 0 END) AS refundedCents
+    FROM ${movements} m JOIN account_entries e ON e.id = m.originalId
+    WHERE (e.kind = 'payment' AND e.subtype IS NULL) OR e.subtype = 'refund'
+    GROUP BY COALESCE(e.method, 'other')`);
   function payments(range) {
     const { from, to } = readRange(range);
     // Metodi attivi dello studio, più quelli disattivati o sconosciuti che hanno movimenti nel periodo.
@@ -463,6 +463,20 @@ export function analyticsCsv(report, { spreadsheet = false, translate = text => 
   const text = value => /^[=+\-@\t\r]/.test(String(value)) ? "'" + value : value;
   const lines = [heading.map(quote).join(separator)];
   for (const row of report.rows) lines.push(report.columns.map(column => quote(format(column, row[column.key]))).join(separator));
+  // Un file con una parte delle righe (Costruttore) porta il totale di quelle righe, quello complessivo e quante sono.
+  if (report.type === 'builder' && report.truncated) {
+    const numeric = column => ['cents', 'count'].includes(column.kind);
+    const exported = Object.fromEntries(report.columns.filter(numeric).map(({ key }) => [key, report.rows.reduce((sum, row) => sum + (Number(row[key]) || 0), 0)]));
+    const labelAt = report.columns.findIndex(column => !numeric(column));
+    const addTotals = (label, totals) => {
+      if (labelAt < 0) lines.push(quote(text(translate(label))));
+      lines.push(report.columns.map((column, index) => quote(index === labelAt ? text(translate(label)) : numeric(column) ? format(column, totals[column.key]) : '')).join(separator));
+    };
+    addTotals('Totale delle righe esportate', exported);
+    addTotals('Totale complessivo', report.totals);
+    lines.push(quote(translate(report.grouped ? 'Gruppi esportati' : 'Righe esportate')) + separator + report.rows.length + (report.grouped ? '' : separator + quote(translate('su')) + separator + report.matched));
+    return (spreadsheet ? '\uFEFF' : '') + lines.join('\r\n') + '\r\n';
+  }
   const totals = report.columns.map((column, index) => index === 0 && !['cents', 'count', 'percent'].includes(column.kind) ? text(translate('Totale')) : format(column, report.totals[column.key]));
   lines.push(totals.map(quote).join(separator));
   return (spreadsheet ? '﻿' : '') + lines.join('\r\n') + '\r\n';

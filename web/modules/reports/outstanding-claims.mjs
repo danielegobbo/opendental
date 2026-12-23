@@ -44,7 +44,7 @@ export function attachOutstandingClaims(db) {
     };
   };
 
-  return function outstandingClaims({ status = 'sent', insurer = '', provider = '' } = {}, now = Date.now()) {
+  return function outstandingClaims({ status = 'sent', insurer = '', provider = '', full = false } = {}, now = Date.now()) {
     if (!Object.hasOwn(outstandingStatuses, status)) throw new TypeError('Stato della pratica non valido.');
     if (typeof insurer !== 'string' || insurer.length > 120 || /\p{Cc}/u.test(insurer)) throw new TypeError('Compagnia non valida.');
     if (typeof provider !== 'string' || (provider && provider !== 'unassigned' && !uuid.test(provider))) {
@@ -82,7 +82,7 @@ export function attachOutstandingClaims(db) {
         totals.estimateCents += claim.estimateCents;
         totals[bucket] += claim.estimateCents;
         counts[bucket]++;
-        if (rows.length >= outstandingRowLimit) continue;
+        if (!full && rows.length >= outstandingRowLimit) continue;
         const followup = statements.lastFollowup.get(claim.id);
         const done = followup?.closedAt;
         rows.push({

@@ -14,10 +14,33 @@ export function attachAllocations(db, write, { lockDate = () => null } = {}) {
       PRIMARY KEY (payment_id, debit_id)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS account_allocations_debit ON account_allocations(debit_id);
+    -- Imputazioni che un pagamento aveva quando è stato stornato: servono solo ai report, che attribuiscono incasso e
+    -- storno agli stessi operatori. Non coprono più gli addebiti.
+    CREATE TABLE IF NOT EXISTS account_released_allocations (
+      payment_id TEXT NOT NULL REFERENCES account_entries(id),
+      debit_id TEXT NOT NULL REFERENCES account_entries(id),
+      amount_cents INTEGER NOT NULL CHECK (amount_cents BETWEEN 1 AND 9007199254740991),
+      PRIMARY KEY (payment_id, debit_id)
+    ) STRICT;
+    -- Pagamenti di compagnia stornati: la pratica riaperta perde il collegamento con il pagamento.
+    CREATE TABLE IF NOT EXISTS account_reversed_claim_payments (
+      payment_id TEXT PRIMARY KEY NOT NULL REFERENCES account_entries(id),
+      insurer TEXT NOT NULL
+    ) STRICT;
   `);
   const entry = db.prepare(`SELECT e.kind, e.amount_cents AS amount, e.reverses_id AS reversesId, e.date,
     EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id) AS reversed
     FROM account_entries e WHERE e.patient_id = ? AND e.id = ?`);
+  const keepReleased = db.prepare(`INSERT INTO account_released_allocations (payment_id, debit_id, amount_cents)
+    SELECT payment_id, debit_id, amount_cents FROM account_allocations WHERE payment_id = ?`);
+  // Le pratiche appartengono a un modulo collegato dopo il conto, e possono mancare.
+  let keepClaim;
+  function keepClaimPayment(entryId) {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'insurance_claims'").get()) return;
+    keepClaim ??= db.prepare(`INSERT INTO account_reversed_claim_payments (payment_id, insurer)
+      SELECT c.payment_entry_id, i.insurer FROM insurance_claims c JOIN patient_insurance i ON i.id = c.coverage_id WHERE c.payment_entry_id = ? LIMIT 1`);
+    keepClaim.run(entryId);
+  }
   const releaseEntry = db.prepare('DELETE FROM account_allocations WHERE payment_id = ? OR debit_id = ?');
   const current = db.prepare('SELECT amount_cents AS amount FROM account_allocations WHERE payment_id = ? AND debit_id = ?');
   const paid = db.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS total FROM account_allocations WHERE payment_id = ?');
@@ -82,7 +105,11 @@ export function attachAllocations(db, write, { lockDate = () => null } = {}) {
   }
 
   // Chiamata nella transazione dello storno: il movimento stornato non copre più né riceve imputazioni.
-  const release = entryId => releaseEntry.run(entryId, entryId).changes;
+  function release(entryId) {
+    keepReleased.run(entryId);
+    keepClaimPayment(entryId);
+    return releaseEntry.run(entryId, entryId).changes;
+  }
 
   return { apply, allocateInOrder, release, list: patientId => list.all(patientId) };
 }

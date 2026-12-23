@@ -1,11 +1,17 @@
-import { copyFile, rename, rm, stat } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { execFile } from 'node:child_process';
+import { copyFile, mkdtemp, rename, rm, stat } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { backupDatabase } from './backup.mjs';
 
-// Ripristino di una copia SQLite a servizio fermo: verifica la copia, conserva il database attuale accanto con un
-// suffisso e sostituisce il file in un solo passaggio. I file -wal e -shm del database attuale vengono messi da parte.
+// Ripristino di una copia SQLite a servizio fermo: controlla la copia e prova ad aprirla con il programma, conserva il
+// database attuale accanto con un suffisso e sostituisce il file in un solo passaggio. I file -wal, -shm e -journal del
+// database attuale vengono messi da parte; se la sostituzione non riesce tornano al loro posto.
+const trialProgram = fileURLToPath(new URL('open-trial.mjs', import.meta.url));
+const sideFiles = ['-wal', '-shm', '-journal'];
+
 export function verifyCopy(file) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
@@ -25,34 +31,78 @@ export function verifyCopy(file) {
   }
 }
 
+/**
+ * Controllo completo: oltre a `verifyCopy` apre con il programma una copia di prova, creata in `folder`, così gli
+ * aggiornamenti dello schema vengono eseguiti davvero. La copia indicata non viene modificata e la prova viene eliminata.
+ */
+export async function validateCopy(file, folder = dirname(resolve(file))) {
+  const counts = verifyCopy(file);
+  const working = await mkdtemp(join(resolve(folder), '.opendental-prova-'));
+  try {
+    const trial = join(working, 'prova.sqlite');
+    await backupDatabase(file, trial);
+    // In un processo separato: un'apertura interrotta a metà non lascia il file aperto in questo.
+    const { stdout } = await promisify(execFile)(process.execPath, [trialProgram, trial], { windowsHide: true });
+    const { error } = JSON.parse(stdout);
+    if (error) throw new Error('La copia non si apre con questa versione di OpenDental Web: ' + error);
+    const opened = verifyCopy(trial);
+    if (opened.patients < counts.patients || opened.appointments < counts.appointments) {
+      throw new Error('La copia perde pazienti o appuntamenti quando si apre con questa versione di OpenDental Web.');
+    }
+    return counts;
+  } finally {
+    await rm(working, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
+// Aprire il database attuale completa o annulla una scrittura interrotta, così la copia conservata è coerente da sola.
+// Un database danneggiato si può comunque sostituire.
+function settle(file) {
+  try {
+    const db = new DatabaseSync(file);
+    try {
+      db.prepare('SELECT COUNT(*) AS count FROM sqlite_master').get();
+    } finally {
+      db.close();
+    }
+  } catch { /* si conserva il file com'è */ }
+}
+
 const exists = file => stat(file).then(() => true, error => {
   if (error.code === 'ENOENT') return false;
   throw error;
 });
 
-export async function restoreDatabase(source, target, { now = new Date() } = {}) {
+export async function restoreDatabase(source, target, { now = new Date(), replace = rename } = {}) {
   if (!source || !target || source === ':memory:' || target === ':memory:') {
     throw new TypeError('Indica la copia da ripristinare e il database SQLite di destinazione.');
   }
   const input = resolve(source);
   const output = resolve(target);
   if (input === output) throw new TypeError('La copia e il database di destinazione devono essere file distinti.');
-  const counts = verifyCopy(input);
+  const counts = await validateCopy(input, dirname(output));
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
   const staging = output + '.restore-' + stamp;
   const previous = (await exists(output)) ? output + '.before-restore-' + stamp : null;
   // La copia passa per un file temporaneo nella stessa cartella, così la sostituzione è atomica.
   await backupDatabase(input, staging);
+  const moved = [];
   try {
     if (previous) {
+      settle(output);
       await copyFile(output, previous);
-      for (const suffix of ['-wal', '-shm']) {
-        if (await exists(output + suffix)) await rename(output + suffix, previous + suffix);
-      }
     }
-    await rename(staging, output);
+    for (const suffix of sideFiles) {
+      if (!await exists(output + suffix)) continue;
+      const aside = output + '.before-restore-' + stamp + suffix;
+      await rename(output + suffix, aside);
+      moved.push([aside, output + suffix]);
+    }
+    await replace(staging, output);
   } catch (error) {
+    for (const [aside, original] of moved) await rename(aside, original);
     await rm(staging, { force: true });
+    if (previous) await rm(previous, { force: true });
     throw error;
   }
   return { target: output, previous, ...counts };
@@ -63,7 +113,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     // «--check copia»: solo il controllo, con l'esito in JSON per la pagina Copie di sicurezza.
     if (source === '--check' && target && extra === undefined) {
-      console.log(JSON.stringify(verifyCopy(resolve(target))));
+      console.log(JSON.stringify(await validateCopy(resolve(target))));
       process.exit();
     }
     if (extra !== undefined) throw new TypeError('Indica soltanto la copia da ripristinare e il database di destinazione.');

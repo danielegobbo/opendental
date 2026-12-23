@@ -6,7 +6,9 @@ import { attachUnclaimedProcedures } from './unclaimed-procedures.mjs';
 import { attachReportBuilder } from './builder.mjs';
 import { attachReportLists, listReports } from './lists.mjs';
 import { attachReportSettings, ReportSettingsError } from './settings.mjs';
-import { attachCompensation, attachIncomeReports, incomeTypes } from './income.mjs';
+import { attachIncomeReports, incomeTypes } from './income.mjs';
+import { attachCompensation, attachPayroll } from './compensation.mjs';
+import { movements } from './movements.mjs';
 import { attachReportCharts } from './charts.mjs';
 
 const dayMs = 86_400_000;
@@ -42,11 +44,11 @@ export function attachReportStore(db, { paymentPlans, estimateLines } = {}) {
     SELECT date AS day, SUM(quantity) AS count
     FROM clinical_procedures WHERE date BETWEEN ? AND ? AND voided_at IS NULL AND status = 'done' GROUP BY date
   `);
-  // Gli storni annullano il movimento originale: nei report non contano né l'uno né l'altro.
+  // Il residuo da incassare è quello attuale: un addebito stornato non è più dovuto.
   const notReversed = 'e.reverses_id IS NULL AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id)';
   const readMovements = db.prepare(`
-    SELECT e.date AS day, e.kind, e.subtype, e.amount_cents AS amount FROM account_entries e
-    WHERE e.date BETWEEN ? AND ? AND (e.subtype IS NULL OR e.subtype = 'refund') AND ${notReversed}
+    SELECT m.date AS day, e.kind, e.subtype, e.amount_cents * m.sign AS amount
+    FROM ${movements} m JOIN account_entries e ON e.id = m.originalId WHERE e.subtype IS NULL OR e.subtype = 'refund'
   `);
   readMovements.setReadBigInts(true);
   const unpaidDebits = db.prepare(`
@@ -115,11 +117,13 @@ export function attachReportStore(db, { paymentPlans, estimateLines } = {}) {
   const unclaimedProcedures = attachUnclaimedProcedures(db, { readRange });
   const builder = attachReportBuilder(db);
   const settings = attachReportSettings(db);
-  const compensation = attachCompensation(db, { conflict: message => { throw new ReportSettingsError(409, message); } });
-  const income = attachIncomeReports(db, { readRange, compensation: compensation.rates });
+  const fail = (status, message) => { throw new ReportSettingsError(status, message); };
+  const compensation = attachCompensation(db, { conflict: message => fail(409, message) });
+  const payroll = attachPayroll(db, { readRange, fail, rateAt: compensation.reader, facts: (...values) => income.facts(...values) });
+  const income = attachIncomeReports(db, { readRange, payroll: payroll.report });
   const lists = attachReportLists(db, { readRange, facts: income.facts, analytics, paymentPlans, estimateLines });
   const charts = attachReportCharts(db, { facts: income.facts });
-  return { get, outstandingClaims, builder, settings, compensation, charts, run: (type, params) => type === 'custom' ? customReport(get, params)
+  return { get, outstandingClaims, builder, settings, compensation, payroll, charts, run: (type, params) => type === 'custom' ? customReport(get, params)
     : incomeTypes.includes(type) ? income.run(type, params) : listReports.has(type) ? lists(type, params)
     : type === 'outstanding-claims' ? outstandingClaims(params) : type === 'unclaimed-procedures' ? unclaimedProcedures(params) : analytics.run(type, params) };
 }

@@ -1,4 +1,5 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
+import { mountCompensationApprovals } from './compensation-approvals.mjs';
 import { mountReportBuilder } from './report-builder.mjs';
 import { createReportListActions } from './report-list-actions.mjs';
 import { mountReportCharts } from './report-charts.mjs';
@@ -255,6 +256,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
   const toText = $('#reports-to-text');
   const analytic = $('#reports-analytic');
   const listActions = createReportListActions({ request, section: analytic });
+  const approvals = mountCompensationApprovals({ request, container: analytic, mayApprove: () => options.scope.all, onChange: () => loadAnalytic(currentRange) });
   const providerFilter = $('#reports-provider');
   const compare = $('#reports-compare');
   const comparison = $('#reports-comparison');
@@ -267,14 +269,14 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
     patients: 'Anagrafiche create per giorno nel fuso dello studio.',
     claims: 'Pratiche assicurative con data delle prestazioni nel periodo, per stato.',
     treatment: 'Piani di cura per mese di proposta: accettati, rifiutati e in attesa, con valori e percentuale di accettazione sui piani decisi.',
-    payments: 'Incassi del periodo per metodo di pagamento; i rimborsi riducono il netto, rettifiche e movimenti stornati sono esclusi.',
-    'income-daily': 'Una riga per movimento. Un pagamento imputato ad addebiti di più operatori ha una riga per ciascuno; i rimborsi riducono gli incassi. I movimenti stornati e i trasferimenti nel nucleo sono esclusi.',
+    payments: 'Incassi del periodo per metodo di pagamento; i rimborsi riducono il netto, le rettifiche sono escluse. Uno storno conta nella propria data, con il metodo del movimento originale.',
+    'income-daily': 'Una riga per movimento. Un pagamento imputato ad addebiti di più operatori ha una riga per ciascuno; i rimborsi riducono gli incassi. Uno storno ha una riga propria, con segno opposto, nella sua data. I trasferimenti nel nucleo sono esclusi.',
     'income-monthly': 'Totale previsto: produzione netta più le voci da eseguire dei piani collegati alle visite aperte. L’obiettivo viene dall’obiettivo orario degli operatori per le ore di turno.',
     'income-annual': 'Totale previsto: produzione netta più le voci da eseguire dei piani collegati alle visite aperte. Contano solo i giorni del periodo scelto.',
     providers: 'Produzione: addebiti del periodo attribuiti all’operatore del movimento, altrimenti della visita o della prestazione. Incassato: pagamenti del periodo imputati a quegli addebiti, al netto dei rimborsi; la parte non imputata è indicata a parte.',
-    'net-production': 'Una riga per addebito con le rettifiche del periodo riferite a lui. Le rettifiche senza addebito o su addebiti di altri periodi hanno una riga propria.',
-    payroll: 'Base di calcolo e compenso per operatore e giorno, con la percentuale attuale di Tabelle › Compensi degli operatori. È un prospetto interno, non un documento fiscale.',
-    'payroll-detail': 'Base di calcolo e compenso per operatore, giorno e paziente, con la percentuale attuale di Tabelle › Compensi degli operatori. È un prospetto interno, non un documento fiscale.',
+    'net-production': 'Una riga per addebito con le rettifiche del periodo riferite a lui. Gli storni e le rettifiche senza addebito o su addebiti di altri periodi hanno una riga propria.',
+    payroll: 'Base di calcolo e compenso per operatore e giorno, con la percentuale in vigore quel giorno. I giorni di un conteggio approvato mostrano gli importi approvati; le differenze successive sono nella riga Conguaglio. È un prospetto interno, non un documento fiscale.',
+    'payroll-detail': 'Base di calcolo e compenso per operatore, giorno e paziente, con la percentuale in vigore quel giorno. I giorni di un conteggio approvato mostrano gli importi approvati; le differenze successive sono nella riga Conguaglio. È un prospetto interno, non un documento fiscale.',
     'outstanding-claims': 'Pratiche non ancora pagate né chiuse, per anzianità dall’invio (le bozze dalla creazione) alla data di oggi. Le fasce sommano l’importo atteso dalla compagnia. Apri la pratica dalla riga per registrare esito o sollecito.',
     'unclaimed-procedures': 'Addebiti del periodo di pazienti con una copertura primaria valida in quella data e nessuna pratica. Scegli gli addebiti per creare le bozze, oppure apri il paziente dalla riga.',
     custom: 'I totali includono solo i giorni selezionati, anche quando il report raggruppa per settimana o mese.',
@@ -415,7 +417,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
     note = report.list ? report.notes.map(text => t(text)).join(' ') : t(note);
     if (report.list) {
       note += ' ' + t('Righe: {0}', integer.format(report.count));
-      if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe, anche nel CSV; i totali comprendono tutte le voci.', integer.format(report.rows.length));
+      if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe; il CSV e i totali comprendono tutte le righe.', integer.format(report.rows.length));
     }
     if (report.type === 'aging' && !report.rows.some(row => row.patientId)) note += ' ' + t('I pazienti sono indicati solo con l’inizio dell’identificativo.');
     const claimsReport = ['outstanding-claims', 'unclaimed-procedures'].includes(report.type) || report.open === 'claim';
@@ -424,14 +426,14 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
     const opener = claimsReport ? onClaim : report.rows.some(row => row.patientId) ? onPatient : undefined;
     if (report.type === 'unclaimed-procedures') {
       note += ' ' + t('Prestazioni: {0}', report.rows.length);
-      if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe, anche nel CSV; il totale comprende tutte le prestazioni.', report.rows.length);
+      if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe; il CSV e i totali comprendono tutte le righe.', report.rows.length);
     }
     if (report.type === 'outstanding-claims') {
       note += ' ' + t('Pratiche: {0}', report.claims ?? report.rows.length) + ' · ' + report.columns.filter(column => column.key.startsWith('days'))
         .map(column => t(column.label) + ': ' + integer.format(report.counts[column.key])).join(' · ');
-      if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe, anche nel CSV; i totali comprendono tutte le pratiche.', report.rows.length);
+      if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe; il CSV e i totali comprendono tutte le righe.', report.rows.length);
     }
-    if (providerReports.includes(report.type) && report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe, anche nel CSV; i totali comprendono tutte le voci.', report.rows.length);
+    if (providerReports.includes(report.type) && report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe; il CSV e i totali comprendono tutte le righe.', report.rows.length);
     if (report.compensation) {
       note += ' ' + (report.compensation.length ? t('Compensi: {0}', report.compensation.map(row => row.provider + ' ' + formatCents(row.compensationCents)).join(' · '))
         : t('Nessuna percentuale impostata per gli operatori del periodo.'));
@@ -472,6 +474,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
     renderReportClaims(report, { table: $('#reports-analytic-rows').closest('table'), request,
       refresh: () => loadAnalytic(currentRange), notify, onCreated: onClaimsCreated, isCurrent: () => type.value === report.type });
     renderBars(report);
+    approvals.show(report.compensation ? { from: report.from, to: report.to } : null);
     printable = () => ({ title: option, period: periodText(report), filters: activeFilters(params), notes: [note],
       sections: [{ columns: report.columns.map(column => ({ label: t(column.label), numeric: numeric(column.kind) })),
         rows: report.rows.map(entry => report.columns.map(column => formatValue(column.kind, column.kind === 'enum' ? t(entry[column.key]) : entry[column.key]))),

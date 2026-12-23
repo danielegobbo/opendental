@@ -26,3 +26,5 @@
 .billing-tools table :is(th, td) { padding: .5rem .55rem; }
 .billing-tools thead th { text-align: start; }
 .billing-tools [data-status] { margin-top: .8rem; }
+.compensation-history { display: grid; gap: .3rem; margin: 0; padding: 0; list-style: none; }
+#compensation-approvals th, #compensation-approvals td { text-align: start; }

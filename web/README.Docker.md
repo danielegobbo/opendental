@@ -68,7 +68,7 @@ La copia passa dal volume `/data`: `/tmp` del container è un tmpfs e `docker co
 
 ## Ripristino
 
-Il ripristino sostituisce il database a servizio fermo. Lo script verifica la copia (integrità SQLite, chiavi esterne, tabelle di OpenDental Web), conserva il database attuale come `agenda.sqlite.before-restore-<data>` nel volume e poi sostituisce il file. Dalla radice del clone, con la copia `agenda-AAAAMMGG-hhmmss.sqlite` nella cartella corrente:
+Il ripristino sostituisce il database a servizio fermo. Lo script verifica la copia (integrità SQLite, chiavi esterne, tabelle di OpenDental Web) e ne apre una di prova nel volume con la versione installata, compresi gli aggiornamenti dello schema. Solo se la prova riesce conserva il database attuale come `agenda.sqlite.before-restore-<data>` e sostituisce il file. Se un passaggio fallisce il database attuale resta al suo posto. Durante la prova serve nel volume lo spazio per altre due copie. Dalla radice del clone, con la copia `agenda-AAAAMMGG-hhmmss.sqlite` nella cartella corrente:
 
 ```powershell
 $copy = 'agenda-20261209-142506.sqlite'

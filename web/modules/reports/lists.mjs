@@ -42,7 +42,7 @@ export function attachReportLists(db, { readRange, facts, analytics, paymentPlan
   const has = name => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
 
   /** `values`: valori dei filtri come elenchi di testi per chiave. `providers`: operatori a cui la persona è limitata. */
-  return function run(id, { from, to, asOf, values = {}, providers = null } = {}) {
+  return function run(id, { from, to, asOf, values = {}, providers = null, full = false } = {}) {
     const list = listReports.get(id);
     const { period = 'range', open = 'account' } = list;
     const today = clock.today();
@@ -60,7 +60,7 @@ export function attachReportLists(db, { readRange, facts, analytics, paymentPlan
       const chosen = Object.fromEntries(filters.map(filter => [filter.key, readValue(filter, values[filter.key] ?? [])]));
       const { rows, note, ...report } = list.run(ctx, chosen);
       return { type: id, list: true, ...(period === 'range' && { from: range.from, to: range.to }), ...(period === 'asOf' && { asOf: range.asOf }), ...(period === 'none' && { asOf: today }),
-        ...report, rows: rows.slice(0, listRowLimit), count: rows.length, truncated: rows.length > listRowLimit, open, notes: [list.note, note].filter(Boolean),
+        ...report, rows: full ? rows : rows.slice(0, listRowLimit), count: rows.length, truncated: !full && rows.length > listRowLimit, open, notes: [list.note, note].filter(Boolean),
         filters: filters.map(({ scoped, ...filter }) => ({ ...filter, value: chosen[filter.key] })) };
     } finally {
       db.exec('RELEASE read_report_list');

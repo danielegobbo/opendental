@@ -14,7 +14,7 @@ const methodNames = { cash: 'Contanti', card: 'Carta', transfer: 'Bonifico', che
 export const dailyLists = [
   {
     id: 'adjustments', label: 'Rettifiche', production: 'own', permissions: ['patients:read'],
-    note: 'Rettifiche del periodo, con il segno che hanno sul saldo: quelle a credito sono negative. Storni e trasferimenti nel nucleo sono esclusi.',
+    note: 'Rettifiche del periodo, con il segno che hanno sul saldo: quelle a credito sono negative. Uno storno ha una riga propria, con segno opposto, nella sua data. I trasferimenti nel nucleo sono esclusi.',
     filters: ctx => [
       { key: 'kind', label: 'Tipo di rettifica', kind: 'select', options: [{ value: '', label: 'Tutti i tipi' }, { value: 'none', label: 'Senza tipo' },
         ...ctx.definitions('adjustment-type').map(({ id, name }) => ({ value: id, label: name, literal: true }))] },
@@ -31,7 +31,7 @@ export const dailyLists = [
   },
   {
     id: 'payment-list', label: 'Pagamenti uno per uno', production: 'own', permissions: ['patients:read'],
-    note: 'Pagamenti e rimborsi del periodo. Un pagamento imputato ad addebiti di più operatori ha una riga per ciascuno; la parte non imputata è indicata a parte. Gli storni sono esclusi.',
+    note: 'Pagamenti e rimborsi del periodo. Un pagamento imputato ad addebiti di più operatori ha una riga per ciascuno; la parte non imputata è indicata a parte. Uno storno ha una riga propria, con segno opposto, nella sua data.',
     filters: ctx => [
       { key: 'source', label: 'Provenienza', kind: 'select', options: [choice('', 'Pazienti e compagnie'), choice('patient', 'Pazienti'), choice('insurance', 'Compagnie')] },
       { key: 'method', label: 'Metodo di pagamento', kind: 'select', options: [choice('', 'Tutti i metodi'), choice('none', 'Senza metodo'), ...ctx.definitions('payment-method').map(named)] },
@@ -42,10 +42,10 @@ export const dailyLists = [
     run(ctx, { source, method, group, providers }) {
       const methods = new Map(ctx.definitions('payment-method').map(({ id, name }) => [id, name]));
       const insurers = new Map(ctx.has('insurance_claims') ? ctx.query(`SELECT c.payment_entry_id AS id, i.insurer FROM insurance_claims c JOIN patient_insurance i ON i.id = c.coverage_id
-        JOIN account_entries e ON e.id = c.payment_entry_id WHERE e.date BETWEEN ? AND ?`).all(ctx.from, ctx.to).map(row => [row.id, row.insurer]) : []);
+        WHERE c.payment_entry_id IS NOT NULL UNION ALL SELECT payment_id, insurer FROM account_reversed_claim_payments`).all().map(row => [row.id, row.insurer]) : []);
       const lines = ctx.facts(keepsProvider(ctx, providers)).filter(item => item.patientCents || item.insuranceCents)
         .filter(item => (!source || (source === 'insurance') === Boolean(item.insuranceCents)) && (!method || (method === 'none' ? !item.method : item.method === method)))
-        .map(item => ({ date: item.date, patientId: item.patientId, patient: item.patient, insurer: insurers.get(item.id) ?? '', label: item.label,
+        .map(item => ({ date: item.date, patientId: item.patientId, patient: item.patient, insurer: insurers.get(item.originalId) ?? '', label: item.label,
           method: item.method ? methods.get(item.method) ?? methodNames[item.method] ?? item.method : '', receipt: item.receipt ?? '',
           provider: item.provider === 'unallocated' ? 'Incassi non imputati' : providerName(ctx, item.provider), entry: item.id, amountCents: item.patientCents ?? item.insuranceCents }));
       const amount = column('amountCents', 'Importo', 'cents');

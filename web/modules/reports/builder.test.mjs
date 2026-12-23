@@ -39,6 +39,11 @@ test('filters, sorts, groups and totals account entries with allowed columns onl
   const limited = run({ columns: ['label', 'amountCents'], sort: [{ column: 'amountCents' }], limit: 1 });
   assert.deepEqual([limited.rows.length, limited.truncated, limited.totals.amountCents], [1, true, 39000]);
 
+  // Un file parziale distingue il totale delle righe esportate da quello di tutte le righe.
+  assert.deepEqual(analyticsCsv(limited, { spreadsheet: true }).split('\r\n').slice(2, 5), ['Totale delle righe esportate;40,00', 'Totale complessivo;390,00', 'Righe esportate;1;su;3']);
+  assert.deepEqual(analyticsCsv(run({ columns: ['amountCents'], sort: [{ column: 'amountCents' }], limit: 1 })).split('\r\n').slice(1, -1),
+    ['4000', 'Totale delle righe esportate', '4000', 'Totale complessivo', '39000', 'Righe esportate,1,su,3']);
+
   const csv = analyticsCsv(run({ columns: ['label', 'amountCents'], sort: [{ column: 'label' }] }), { spreadsheet: true });
   assert.match(csv, /^﻿Descrizione;Importo \(EUR\)\r\n'=Formula sintetica;250,00\r\nAcconto;40,00\r\n/);
   assert.match(csv, /Totale;390,00\r\n$/);

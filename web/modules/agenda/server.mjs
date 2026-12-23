@@ -220,6 +220,7 @@ const staticFiles = new Map([
   ['/insurance-plans.mjs', ['insurance-plans.mjs', 'text/javascript; charset=utf-8']],
   ['/insurance.css', ['insurance.css', 'text/css; charset=utf-8']],
   ['/reports.mjs', ['reports.mjs', 'text/javascript; charset=utf-8']],
+  ['/compensation-approvals.mjs', ['compensation-approvals.mjs', 'text/javascript; charset=utf-8']],
   ['/report-claims.mjs', ['report-claims.mjs', 'text/javascript; charset=utf-8']],
   ['/report-charts.mjs', ['report-charts.mjs', 'text/javascript; charset=utf-8']],
   ['/report-charts.css', ['report-charts.css', 'text/css; charset=utf-8']],

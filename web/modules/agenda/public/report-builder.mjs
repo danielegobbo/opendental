@@ -356,7 +356,7 @@ export function mountReportBuilder({ request, container, onPrint, onPatient, fav
     }), ...(opens ? [element('td')] : []));
     let note = t('{0}: {1} righe corrispondono ai filtri.', t(report.datasetLabel), integer.format(report.matched));
     if (report.grouped) note += ' ' + t('Gruppi mostrati: {0}.', integer.format(report.rows.length));
-    if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe, anche nel CSV; i totali comprendono tutte le righe filtrate.', integer.format(report.limit));
+    if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe; i totali comprendono tutte le righe filtrate. Il CSV contiene le righe mostrate, con il totale delle righe esportate e quello complessivo.', integer.format(report.limit));
     if (!report.rows.length) note += ' ' + t('Nessun dato corrisponde ai filtri.');
     $('#report-builder-note').textContent = note;
     result = { report, note };

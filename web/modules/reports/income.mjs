@@ -1,11 +1,12 @@
 // Produzione e incassi (Production and Income del desktop): movimenti, giorni, mesi, operatori, produzione netta e compensi.
 // Tutti i report partono dalle stesse voci, quindi a parità di periodo e operatori i totali coincidono.
-// - Produzione: addebiti ordinari. Rettifiche con segno. Movimenti stornati e storni non contano.
+// - Produzione: addebiti ordinari. Rettifiche con segno. Uno storno conta nella propria data, con segno opposto (movements.mjs).
 // - Operatore di un addebito: quello scritto sul movimento, poi quello della visita, poi quello della prestazione in Cartella.
 // - Incassi: seguono gli addebiti a cui sono imputati; il resto è in «Incassi non imputati». I rimborsi li riducono.
 // - I trasferimenti di incassi tra pazienti non sono né produzione né incassi.
 import { attachProduction } from '../agenda/production.mjs';
 import { studioClock } from '../studio/clock.mjs';
+import { movements } from './movements.mjs';
 
 export const incomeTypes = ['income-daily', 'income-monthly', 'income-annual', 'providers', 'net-production', 'payroll', 'payroll-detail'];
 export const incomeRowLimit = 5000;
@@ -21,13 +22,13 @@ const incomeColumns = [cents('patientCents', 'Incassi dei pazienti'), cents('ins
 const planColumns = [cents('scheduledCents', 'Programmato'), cents('expectedCents', 'Totale previsto')];
 const goalColumns = [cents('goalCents', 'Obiettivo'), { key: 'goalPercent', label: 'Obiettivo raggiunto %', kind: 'percent' }];
 
-const emptySums = () => ({ billedCents: 0, adjustmentCents: 0, patientCents: 0, insuranceCents: 0, scheduledCents: 0, goalCents: 0 });
-function add(sums, item) {
+export const emptySums = () => ({ billedCents: 0, adjustmentCents: 0, patientCents: 0, insuranceCents: 0, scheduledCents: 0, goalCents: 0 });
+export function add(sums, item) {
   for (const key of Object.keys(sums)) sums[key] += item[key] ?? 0;
   return sums;
 }
 // Colonne derivate: produzione netta, totale previsto, incassato e percentuale dell'obiettivo.
-function complete(sums) {
+export function complete(sums) {
   const netCents = sums.billedCents + sums.adjustmentCents;
   return { ...sums, netCents, collectedCents: sums.patientCents + sums.insuranceCents, expectedCents: netCents + sums.scheduledCents,
     goalPercent: sums.goalCents ? Math.round(netCents * 1000 / sums.goalCents) / 10 : null };
@@ -43,7 +44,7 @@ const relatedProvider = alias => `(SELECT ${tableProvider('o')} FROM account_ent
 const refundProvider = alias => `CASE WHEN EXISTS (SELECT 1 FROM account_entries o WHERE o.id = ${alias}.related_entry_id AND ${notReversed('o')})
   THEN COALESCE(${relatedProvider(alias)}, ${alias}.provider_id, '') ELSE '${unallocated}' END`;
 
-export function attachIncomeReports(db, { readRange, compensation }) {
+export function attachIncomeReports(db, { readRange, payroll }) {
   const clock = studioClock(db);
   const has = name => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
   let prepared;
@@ -51,23 +52,22 @@ export function attachIncomeReports(db, { readRange, compensation }) {
   function statements() {
     if (prepared) return prepared;
     if (!['agenda_providers', 'account_allocations', 'completed_appointment_procedures', 'clinical_procedures', 'patients'].every(has)) return null;
-    const insurance = has('insurance_claims') ? 'EXISTS (SELECT 1 FROM insurance_claims i WHERE i.payment_entry_id = e.id)' : '0';
-    const valid = `e.date BETWEEN ? AND ? AND e.reverses_id IS NULL AND ${notReversed('e')}`;
-    const columns = "e.id, e.patient_id AS patientId, p.last_name || ' ' || p.first_name AS patient, e.date, e.created_at AS createdAt, e.label, e.amount_cents AS amount, e.method, e.note, e.receipt_number AS receipt, e.adjustment_type AS adjustmentType";
-    const from = 'FROM account_entries e JOIN patients p ON p.id = e.patient_id';
+    const insurance = has('insurance_claims') ? '(EXISTS (SELECT 1 FROM insurance_claims i WHERE i.payment_entry_id = e.id) OR EXISTS (SELECT 1 FROM account_reversed_claim_payments s WHERE s.payment_id = e.id))' : '0';
+    const columns = "m.id, m.originalId, m.sign, e.patient_id AS patientId, p.last_name || ' ' || p.first_name AS patient, m.date, m.createdAt, m.label, e.amount_cents * m.sign AS amount, e.method, m.note, e.receipt_number AS receipt, e.adjustment_type AS adjustmentType";
+    const from = `FROM ${movements} m JOIN account_entries e ON e.id = m.originalId JOIN patients p ON p.id = e.patient_id`;
     prepared = {
       providers: db.prepare('SELECT id, name FROM agenda_providers ORDER BY name COLLATE NOCASE, id'),
       production: db.prepare(`SELECT ${columns}, e.kind, e.subtype, COALESCE(e.procedure_code, '') AS code, e.related_entry_id AS relatedId,
           COALESCE(${tableProvider('e')}, ${relatedProvider('e')}, '') AS provider
-        ${from} WHERE ${valid} AND (e.kind = 'debit' AND e.subtype IS NULL OR e.subtype = 'adjustment' AND e.transfer_id IS NULL)
-        ORDER BY e.date, e.created_at, e.rowid`),
+        ${from} WHERE e.kind = 'debit' AND e.subtype IS NULL OR e.subtype = 'adjustment' AND e.transfer_id IS NULL
+        ORDER BY m.date, m.createdAt, m.position`),
       income: db.prepare(`SELECT ${columns}, e.subtype, CASE WHEN e.subtype = 'refund' THEN ${refundProvider('e')} END AS provider, ${insurance} AS insurance
-        ${from} WHERE ${valid} AND (e.kind = 'payment' AND e.subtype IS NULL OR e.subtype = 'refund') ORDER BY e.date, e.created_at, e.rowid`),
+        ${from} WHERE e.kind = 'payment' AND e.subtype IS NULL OR e.subtype = 'refund' ORDER BY m.date, m.createdAt, m.position`),
       allocations: db.prepare(`SELECT x.payment_id AS paymentId, x.amount_cents AS amount,
           CASE WHEN d.transfer_id IS NOT NULL THEN '${unallocated}' WHEN d.subtype = 'refund' THEN ${refundProvider('d')}
             ELSE COALESCE(${tableProvider('d')}, ${relatedProvider('d')}, e.provider_id, '') END AS provider
-        FROM account_allocations x JOIN account_entries e ON e.id = x.payment_id JOIN account_entries d ON d.id = x.debit_id
-        WHERE ${valid} AND e.kind = 'payment' AND e.subtype IS NULL`),
+        FROM (SELECT * FROM account_allocations UNION ALL SELECT * FROM account_released_allocations) x JOIN account_entries e ON e.id = x.payment_id JOIN account_entries d ON d.id = x.debit_id
+        WHERE e.kind = 'payment' AND e.subtype IS NULL AND e.id IN (SELECT m.originalId FROM ${movements} m)`),
       day: attachProduction(db).plan,
     };
     return prepared;
@@ -80,11 +80,12 @@ export function attachIncomeReports(db, { readRange, compensation }) {
     return value.length ? new Set(value.map(id => id === 'unassigned' ? unassigned : id)) : null;
   }
 
-  // Voci del periodo: una per movimento e operatore. Un pagamento imputato a più operatori dà una voce per ciascuno.
+  // Voci del periodo: una per movimento e operatore. Un pagamento imputato a più operatori dà una voce per ciascuno, e il suo
+  // storno anche. `id` è il movimento mostrato, `originalId` quello stornato (uguale a `id` se non è uno storno).
   function facts(query, from, to, keep) {
     const items = [];
-    const push = ({ id, patientId, patient, date, createdAt, label, method, note, receipt, adjustmentType, code = '', relatedId = null }, provider, amounts) => {
-      if (keep(provider)) items.push({ id, patientId, patient, date, createdAt, label, method, note, receipt, adjustmentType, code, relatedId, provider, ...amounts });
+    const push = ({ id, originalId, patientId, patient, date, createdAt, label, method, note, receipt, adjustmentType, code = '', relatedId = null }, provider, amounts) => {
+      if (keep(provider)) items.push({ id, originalId, patientId, patient, date, createdAt, label, method, note, receipt, adjustmentType, code, relatedId, provider, ...amounts });
     };
     for (const row of query.production.all(from, to)) {
       push(row, row.provider, row.subtype ? { adjustmentCents: row.kind === 'debit' ? row.amount : -row.amount } : { billedCents: row.amount });
@@ -101,10 +102,10 @@ export function attachIncomeReports(db, { readRange, compensation }) {
         push(row, row.provider, { patientCents: -row.amount });
         continue;
       }
-      const share = shares.get(row.id) ?? new Map();
-      const rest = row.amount - [...share.values()].reduce((sum, amount) => sum + amount, 0);
+      const share = shares.get(row.originalId) ?? new Map();
+      const rest = row.amount * row.sign - [...share.values()].reduce((sum, amount) => sum + amount, 0);
       if (rest) share.set(unallocated, (share.get(unallocated) ?? 0) + rest);
-      for (const [provider, amount] of share) push(row, provider, { [key]: amount });
+      for (const [provider, amount] of share) push(row, provider, { [key]: amount * row.sign });
     }
     return items.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0);
   }
@@ -117,14 +118,15 @@ export function attachIncomeReports(db, { readRange, compensation }) {
     }
   }
 
-  const limited = rows => ({ rows: rows.slice(0, incomeRowLimit), truncated: rows.length > incomeRowLimit });
+  // A schermo un numero massimo di righe; il CSV le chiede tutte.
+  const limited = (rows, full) => ({ rows: full ? rows : rows.slice(0, incomeRowLimit), truncated: !full && rows.length > incomeRowLimit });
   const totalOf = items => complete(items.reduce(add, emptySums()));
   const withGoal = (columns, totals) => totals.goalCents ? [...columns, ...goalColumns] : columns;
 
-  function daily({ items, name }) {
+  function daily({ items, name, full }) {
     const rows = items.map(item => ({ ...complete(add(emptySums(), item)), date: item.date, patientId: item.patientId, patient: item.patient, label: item.label, provider: name(item.provider) }));
     return { columns: [{ key: 'date', label: 'Data', kind: 'date' }, text('patient', 'Paziente'), text('label', 'Descrizione'), text('provider', 'Operatore'),
-      ...productionColumns.slice(0, 2), ...incomeColumns.slice(0, 2)], ...limited(rows), totals: totalOf(items) };
+      ...productionColumns.slice(0, 2), ...incomeColumns.slice(0, 2)], ...limited(rows, full), totals: totalOf(items) };
   }
 
   function byPeriod({ items, planned, range }, monthly) {
@@ -145,15 +147,15 @@ export function attachIncomeReports(db, { readRange, compensation }) {
       if (!rows.has(item.provider)) rows.set(item.provider, { charges: 0, sums: emptySums() });
       const row = rows.get(item.provider);
       add(row.sums, item);
-      if (item.billedCents) row.charges++;
+      row.charges += Math.sign(item.billedCents ?? 0);
     }
-    const totals = { charges: items.filter(item => item.billedCents).length, ...totalOf(all) };
+    const totals = { charges: items.reduce((sum, item) => sum + Math.sign(item.billedCents ?? 0), 0), ...totalOf(all) };
     return { columns: withGoal([text('provider', 'Operatore'), { key: 'charges', label: 'Addebiti', kind: 'count' }, ...productionColumns, ...planColumns, ...incomeColumns], totals),
       rows: [...rows].map(([id, { charges, sums }]) => ({ provider: name(id), charges, ...complete(sums) })), totals };
   }
 
-  // Una riga per addebito, con le rettifiche del periodo riferite a lui; le altre rettifiche hanno una riga propria.
-  function netProduction({ items, name }) {
+  // Una riga per addebito, con le rettifiche del periodo riferite a lui; storni e altre rettifiche hanno una riga propria.
+  function netProduction({ items, name, full }) {
     const produced = items.filter(item => item.billedCents || item.adjustmentCents);
     const charges = new Map(produced.filter(item => item.billedCents).map(item => [item.id, { item, sums: add(emptySums(), item) }]));
     const lines = [];
@@ -164,43 +166,8 @@ export function attachIncomeReports(db, { readRange, compensation }) {
       else lines.push({ item, sums: add(emptySums(), item) });
     }
     return { columns: [{ key: 'date', label: 'Data', kind: 'date' }, text('patient', 'Paziente'), text('code', 'Codice'), text('label', 'Descrizione'), text('provider', 'Operatore'), ...productionColumns],
-      ...limited(lines.map(({ item, sums }) => ({ date: item.date, patientId: item.patientId, patient: item.patient, code: item.code, label: item.label, provider: name(item.provider), ...complete(sums) }))),
+      ...limited(lines.map(({ item, sums }) => ({ date: item.date, patientId: item.patientId, patient: item.patient, code: item.code, label: item.label, provider: name(item.provider), ...complete(sums) })), full),
       totals: totalOf(produced) };
-  }
-
-  // Compensi: percentuale attuale dell'operatore sulla produzione netta o sugli incassi. L'arrotondamento segue il totale
-  // progressivo, così la somma delle righe è sempre uguale alla percentuale applicata al totale dell'operatore.
-  function payroll({ items, names, name }, detailed) {
-    const rates = compensation();
-    const groups = new Map();
-    for (const item of items) {
-      if (!names.has(item.provider)) continue;
-      const key = [item.provider, item.date, detailed ? item.patientId : ''].join('|');
-      if (!groups.has(key)) groups.set(key, { item, sums: emptySums() });
-      add(groups.get(key).sums, item);
-    }
-    const order = new Map([...names.keys()].map((id, index) => [id, index]));
-    const progress = new Map();
-    const rows = [...groups.values()].sort((a, b) => order.get(a.item.provider) - order.get(b.item.provider) || a.item.date.localeCompare(b.item.date)
-      || a.item.patient.localeCompare(b.item.patient, 'it')).map(({ item, sums }) => {
-      const row = complete(sums);
-      const rate = rates.get(item.provider);
-      let compensationCents = null;
-      const before = progress.get(item.provider) ?? { baseCents: 0, compensationCents: 0 };
-      if (rate) {
-        const baseCents = before.baseCents + (rate.basis === 'income' ? row.collectedCents : row.netCents);
-        const reached = Math.round(baseCents * rate.bps / 10_000);
-        compensationCents = reached - before.compensationCents;
-        progress.set(item.provider, { baseCents, compensationCents: reached });
-      }
-      return { provider: name(item.provider), date: item.date, ...(detailed && { patientId: item.patientId, patient: item.patient }), ...row,
-        basis: rate ? rate.basis === 'income' ? 'Incassato' : 'Produzione netta' : '', percent: rate ? rate.bps / 100 : null, compensationCents };
-    });
-    const paid = [...progress].map(([id, sums]) => ({ provider: name(id), ...sums }));
-    return { columns: [text('provider', 'Operatore'), { key: 'date', label: 'Data', kind: 'date' }, ...(detailed ? [text('patient', 'Paziente')] : []), ...productionColumns, ...incomeColumns,
-      text('basis', 'Base del compenso'), { key: 'percent', label: 'Percentuale', kind: 'percent' }, cents('compensationCents', 'Compenso')],
-    ...limited(rows), compensation: paid,
-    totals: { ...totalOf([...groups.values()].map(group => group.sums)), percent: null, compensationCents: paid.reduce((sum, row) => sum + row.compensationCents, 0) } };
   }
 
   /** Voci del periodo per gli altri report: stessi criteri di produzione e incassi. `keep` riceve l'operatore ('' o 'unallocated' se manca). */
@@ -219,64 +186,13 @@ export function attachIncomeReports(db, { readRange, compensation }) {
       const chosen = chosenProviders(params.providers ?? [], names);
       const keep = provider => !chosen || chosen.has(provider);
       const planning = ['income-monthly', 'income-annual', 'providers'].includes(type);
-      const data = { range, names, chosen, name: id => names.get(id) ?? specialNames.get(id) ?? 'Senza operatore',
+      const data = { range, full: params.full, names, chosen, name: id => names.get(id) ?? specialNames.get(id) ?? 'Senza operatore',
         items: query ? facts(query, from, to, keep) : [], planned: query && planning ? [...plans(query, range, keep)] : [] };
       const report = type === 'income-daily' ? daily(data) : type === 'income-monthly' ? byPeriod(data, false) : type === 'income-annual' ? byPeriod(data, true)
-        : type === 'providers' ? byProvider(data) : type === 'net-production' ? netProduction(data) : payroll(data, type === 'payroll-detail');
+        : type === 'providers' ? byProvider(data) : type === 'net-production' ? netProduction(data) : payroll({ ...data, from, to, keep, limited }, type === 'payroll-detail');
       return { type, from, to, ...report, ...(params.includeProviders && { providers: [...names].map(([id, name]) => ({ id, name })) }) };
     } finally {
       db.exec('RELEASE read_income');
     }
   } };
-}
-
-// Percentuale facoltativa per operatore, separata dall'anagrafica degli operatori perché quella è leggibile da tutta l'Agenda.
-export function attachCompensation(db, { conflict }) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS provider_compensation (
-      provider_id TEXT PRIMARY KEY NOT NULL,
-      bps INTEGER NOT NULL CHECK (bps BETWEEN 1 AND 10000),
-      basis TEXT NOT NULL CHECK (basis IN ('production', 'income'))
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS provider_compensation_state (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)
-    ) STRICT;
-    INSERT INTO provider_compensation_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
-  `);
-  const rates = () => new Map(db.prepare('SELECT provider_id AS id, bps, basis FROM provider_compensation').all().map(({ id, ...rate }) => [id, rate]));
-  function get() {
-    const saved = rates();
-    return { version: db.prepare('SELECT version FROM provider_compensation_state WHERE id = 1').get().version,
-      providers: db.prepare("SELECT id, name, active FROM agenda_providers WHERE role <> 'assistant' ORDER BY name COLLATE NOCASE, id").all()
-        .filter(({ id, active }) => active || saved.has(id))
-        .map(({ id, name }) => ({ id, name, bps: saved.get(id)?.bps ?? null, basis: saved.get(id)?.basis ?? 'production' })) };
-  }
-  function save(body) {
-    if (!Array.isArray(body?.providers)) throw new TypeError('Indica gli operatori e le percentuali.');
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const before = get();
-      const known = new Set(before.providers.map(({ id }) => id));
-      const ids = body.providers.map(item => item?.id);
-      if (new Set(ids).size !== ids.length || ids.some(id => !known.has(id))) throw new TypeError('Scegli operatori esistenti, senza ripetizioni.');
-      for (const { bps, basis } of body.providers) {
-        if (bps !== null && (!Number.isSafeInteger(bps) || bps < 1 || bps > 10_000)) throw new TypeError('La percentuale va da 0,01 a 100, oppure resta vuota.');
-        if (!['production', 'income'].includes(basis)) throw new TypeError('Scegli la base del compenso: produzione netta o incassato.');
-      }
-      if (body.version !== before.version) conflict('I compensi sono cambiati. Aggiorna e riprova.');
-      for (const { id, bps, basis } of body.providers) {
-        if (bps === null) db.prepare('DELETE FROM provider_compensation WHERE provider_id = ?').run(id);
-        else db.prepare('INSERT INTO provider_compensation (provider_id, bps, basis) VALUES (?, ?, ?) ON CONFLICT (provider_id) DO UPDATE SET bps = excluded.bps, basis = excluded.basis').run(id, bps, basis);
-      }
-      db.exec('UPDATE provider_compensation_state SET version = version + 1');
-      const after = get();
-      db.exec('COMMIT');
-      return { before, after };
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
-  }
-  return { get, save, rates };
 }

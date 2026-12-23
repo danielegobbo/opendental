@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createAgendaServer } from '../agenda/server.mjs';
 import { createAgendaStore } from '../agenda/store.mjs';
@@ -7,6 +12,7 @@ import { analyticsCsv } from './analytics.mjs';
 
 // Dati sintetici: due operatori, addebiti con e senza operatore, rettifiche, rimborsi, compagnie e compensi.
 const march = { from: '2026-03-01', to: '2026-03-31' };
+const april = { from: '2026-04-01', to: '2026-04-30' };
 function open(t) {
   const store = createAgendaStore(':memory:', { defaultTimeZone: 'Europe/Rome' });
   t.after(() => store.close());
@@ -19,7 +25,7 @@ function open(t) {
 }
 const pay = (store, patient, payment, debit, amountCents) =>
   store.account.allocations.apply(patient, { paymentId: payment.id, debitId: debit.id, amountCents, expectedCents: 0 });
-const compensate = (store, providers) => store.reports.compensation.save({ version: store.reports.compensation.get().version, providers });
+const compensate = (store, providers, effectiveFrom = '') => store.reports.compensation.save({ version: store.reports.compensation.get().version, effectiveFrom, providers });
 
 test('the provider written on a movement wins; adjustments, refunds and unallocated income are kept apart', t => {
   const { store, rossi, verdi, patient, entry, run, row } = open(t);
@@ -36,6 +42,7 @@ test('the provider written on a movement wins; adjustments, refunds and unalloca
   const cancelled = entry({ kind: 'debit', amountCents: 99_000, date: '2026-03-08', providerId: rossi });
   store.account.reverse(patient, cancelled.id, { date: '2026-03-09', note: 'Errore' });
 
+  // Addebito e storno nello stesso mese si annullano anche nel numero di addebiti.
   const report = run('providers');
   const charged = store.account.get(patient).entries.filter(item => item.procedureCode === 'IGI').length;
   const verdiRow = row(report, 'Dott. Verdi');
@@ -88,6 +95,15 @@ test('insurance income is separate from patient income and follows the provider 
   pay(store, id, own, debit, 4_000);
   const { patientCents, insuranceCents, collectedCents } = row(run('providers'), 'Dott. Rossi');
   assert.deepEqual([patientCents, insuranceCents, collectedCents], [4_000, 6_000, 10_000]);
+  // Pagamento della compagnia stornato e pratica riaperta: marzo resta com'era, anche se la pratica non è più collegata.
+  const received = store.account.get(id).entries.find(item => item.kind === 'payment' && item.amountCents === 6_000);
+  store.account.reverse(id, received.id, { date: '2026-04-02', note: 'Errore' });
+  const [{ id: paymentId }] = store.insurance.payments.list(march);
+  const registered = store.insurance.payments.get(paymentId);
+  store.insurance.payments.detach(paymentId, { version: registered.version, reopen: true, claims: [{ claimId: claim, version: registered.claims[0].version }] }, 'Prova');
+  assert.equal(row(run('providers'), 'Dott. Rossi').insuranceCents, 6_000);
+  assert.equal(row(run('providers', april), 'Dott. Rossi').insuranceCents, -6_000);
+  assert.deepEqual(store.reports.run('payment-list', { ...april, values: { source: ['insurance'] } }).rows.map(item => [item.insurer, item.amountCents]), [['Fondo Demo', -6_000]]);
 });
 
 test('net production joins an adjustment to its charge only inside the period', t => {
@@ -186,11 +202,86 @@ test('a person without the dedicated permission sees only their own lines and ca
   assert.doesNotMatch((await call('/api/reports/options')).text, /4000/);
   user = { sub: 'capo', name: 'Capo', roles: ['amministratore'] };
   const { version, providers } = JSON.parse((await call('/api/tables/compensation')).text);
-  const body = { version, providers: providers.map(({ id }) => ({ id, bps: 2_500, basis: 'income' })) };
+  const body = { version, effectiveFrom: '', providers: providers.map(({ id }) => ({ id, bps: 2_500, basis: 'income' })) };
   assert.equal((await call('/api/tables/compensation', body)).status, 200);
   assert.equal((await call('/api/tables/compensation', body)).status, 409);
   // Con la scelta di più operatori i totali sono la somma dei due.
   user = { sub: 'conti', name: 'Conti', roles: ['contabilita'] };
   const both = JSON.parse((await call(`/api/reports?type=providers&from=2026-03-01&to=2026-03-31&provider=${rossi}&provider=${verdi}`)).text);
   assert.deepEqual([both.rows.length, both.totals.billedCents], [2, 20_000]);
+});
+
+const sums = ({ totals }) => [totals.billedCents, totals.adjustmentCents, totals.patientCents, totals.insuranceCents];
+
+test('a reversal counts on its own date with the attributes of the original, like the daily close', t => {
+  const { store, rossi, verdi, patient, entry, run, row } = open(t);
+  const charge = entry({ kind: 'debit', amountCents: 10_000, date: '2026-03-30', providerId: rossi });
+  const other = entry({ kind: 'debit', amountCents: 6_000, date: '2026-03-30', providerId: verdi });
+  const discount = entry({ kind: 'adjustment', amountCents: 500, date: '2026-03-30', note: 'Sconto', providerId: rossi });
+  const payment = entry({ kind: 'payment', amountCents: 9_000, date: '2026-03-31', method: 'cash' });
+  pay(store, patient, payment, charge, 5_000);
+  pay(store, patient, payment, other, 3_000);
+  const refund = entry({ kind: 'refund', amountCents: 700, date: '2026-03-31', method: 'card', note: 'Reso' });
+  const before = run('providers');
+  for (const [item, date] of [[payment, '2026-04-02'], [discount, '2026-04-03'], [refund, '2026-04-04'], [charge, '2026-04-05']]) store.account.reverse(patient, item.id, { date, note: 'Errore' });
+
+  // Marzo non cambia; aprile ha gli stessi importi con segno opposto, per gli stessi operatori.
+  const [closed, next] = [run('providers'), run('providers', april)];
+  assert.deepEqual(closed.rows.filter(item => item.provider !== 'Incassi non imputati'), before.rows.filter(item => item.provider !== 'Incassi non imputati'));
+  assert.deepEqual([sums(closed), sums(next)], [[16_000, -500, 8_300, 0], [-10_000, 500, -8_300, 0]]);
+  assert.deepEqual(['Dott. Rossi', 'Dott. Verdi', 'Incassi non imputati'].map(name => row(next, name).patientCents), [-5_000, -3_000, -300]);
+  assert.deepEqual([row(closed, 'Dott. Rossi').charges, row(next, 'Dott. Rossi').charges], [1, -1]);
+  assert.deepEqual(sums(run('providers', { from: march.from, to: april.to })), [6_000, 0, 0, 0]);
+  for (const type of ['income-daily', 'income-monthly', 'income-annual']) assert.deepEqual(sums(run(type, april)), sums(next), type);
+  assert.deepEqual(run('net-production', april).rows.map(item => [item.date, item.provider, item.netCents]), [['2026-04-03', 'Dott. Rossi', 500], ['2026-04-05', 'Dott. Rossi', -10_000]]);
+  assert.deepEqual(sums(run('income-daily', { ...april, providers: [verdi] })), [0, 0, -3_000, 0]);
+
+  // Stessi totali giornalieri della chiusura di cassa, per metodo.
+  const methods = new Map(run('payments').rows.map(item => [item.method, item.netCents]));
+  assert.deepEqual([methods.get('Contanti'), methods.get('Carta')], [9_000, -700]);
+  for (const date of ['2026-03-31', '2026-04-02', '2026-04-04']) {
+    const close = store.account.dailyClose.get(date).totals.reduce((sum, item) => sum + Number(item.netCents), 0);
+    const day = { from: date, to: date };
+    assert.equal(run('payments', day).totals.netCents, close, date);
+    assert.equal(run('income-daily', day).totals.collectedCents, close, date);
+    assert.equal(Number(store.reports.get(day).totals.receivedCents), close, date);
+  }
+  const list = store.reports.run('payment-list', { ...april, values: { method: ['cash'] } });
+  assert.deepEqual(list.rows.map(item => [item.label, item.amountCents]).sort((a, b) => a[1] - b[1]), [['Storno: Voce', -5_000], ['Storno: Voce', -3_000], ['Storno: Voce', -1_000]]);
+  assert.match(analyticsCsv(run('income-daily', april), { spreadsheet: true }), /Totale;;;;-100,00;5,00;-83,00;0,00/);
+});
+
+test('the CSV holds every line while the screen stops at 5,000', async t => {
+  // Archivio su file e movimenti inseriti in una sola transazione da un'altra connessione: uno per uno richiederebbero mezzo minuto.
+  const directory = await mkdtemp(join(tmpdir(), 'agenda-csv-'));
+  const file = join(directory, 'agenda.sqlite');
+  const store = createAgendaStore(file);
+  const db = new DatabaseSync(file);
+  t.after(async () => {
+    db.close();
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const patient = store.patients.create({ firstName: 'Ada', lastName: 'Sintetica' }).id;
+  store.account.add(patient, { kind: 'debit', amountCents: 100, date: '2026-03-02', label: 'Voce' });
+  const run = (type, params) => store.reports.run(type, { ...march, ...params });
+  const fields = db.prepare('PRAGMA table_info(account_entries)').all().map(({ name }) => name).filter(name => name !== 'id').join(', ');
+  const copy = db.prepare(`INSERT INTO account_entries (id, ${fields}) SELECT ?, ${fields} FROM account_entries LIMIT 1`);
+  const add = count => {
+    db.exec('BEGIN');
+    for (let index = 0; index < count; index++) copy.run(randomUUID());
+    db.exec('COMMIT');
+  };
+  for (const [count, total, truncated] of [[4_998, 4_999, false], [1, 5_000, false], [1, 5_001, true]]) {
+    add(count);
+    for (const type of ['income-daily', 'net-production']) {
+      const screen = run(type);
+      assert.deepEqual([screen.rows.length, screen.truncated, screen.totals.billedCents], [Math.min(total, 5_000), truncated, total * 100], type);
+      for (const spreadsheet of [false, true]) {
+        const lines = analyticsCsv(run(type, { full: true }), { spreadsheet }).trim().split('\r\n');
+        assert.equal(lines.length, total + 2);
+        assert.ok(lines.at(-1).includes(spreadsheet ? (total + ',00') : String(total * 100)), lines.at(-1));
+      }
+    }
+  }
 });

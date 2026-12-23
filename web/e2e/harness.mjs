@@ -9,23 +9,32 @@ import { today as studioToday } from '../modules/agenda/public/studio-zone.mjs';
 // per usare gli utenti di Tabelle › Utenti e gruppi (store.access.directory).
 // Le opzioni del browser consentono di usare fotocamera e autorizzazioni simulate nei test.
 export async function startDemo(context, serverOptions = {}, { args = [], permissions = [] } = {}) {
+  // Ogni risorsa registra subito la propria chiusura: se un passaggio successivo fallisce (per esempio Chrome non si
+  // avvia) il processo dei test termina comunque. Si chiude nell'ordine inverso.
+  const cleanup = [];
+  context.after(async () => {
+    const failures = [];
+    for (const close of cleanup.reverse()) await Promise.resolve().then(close).catch(error => failures.push(error));
+    if (failures.length) throw failures[0];
+  });
   const store = createAgendaStore();
+  cleanup.push(() => store.close());
   const server = createAgendaServer(store, typeof serverOptions === 'function' ? await serverOptions(store) : serverOptions);
+  cleanup.push(() => new Promise(resolve => {
+    server.close(resolve);
+    server.closeAllConnections();
+  }));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
   const executablePath = process.env.OPENDENTAL_E2E_BROWSER;
   const browser = await chromium.launch({ headless: process.env.OPENDENTAL_E2E_HEADED !== '1', args,
     ...(executablePath ? { executablePath } : { channel: 'chrome' }) });
+  cleanup.push(() => browser.close());
   const browserContext = await browser.newContext({ baseURL: origin, locale: 'it-IT', timezoneId: 'UTC', acceptDownloads: true, permissions });
   const page = await browserContext.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  context.after(async () => {
-    await browser.close();
-    await new Promise(resolve => server.close(resolve));
-    store.close();
-  });
   async function api(path, { method = 'GET', body } = {}) {
     const response = await page.request.fetch(path, { method, headers: { Origin: origin }, ...(body !== undefined && { data: body }) });
     const data = response.headers()['content-type']?.startsWith('application/json') ? await response.json() : await response.text();

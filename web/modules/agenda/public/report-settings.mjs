@@ -1,5 +1,5 @@
 import { can } from './access.mjs';
-import { t, translateMarkup } from './i18n.mjs';
+import { locale, t, translateMarkup } from './i18n.mjs';
 import { button, element, table } from './list-tools.mjs';
 import { periodLabels } from './reports.mjs';
 
@@ -124,7 +124,8 @@ function mountCompensation({ request, container, canWrite }) {
   details.innerHTML = translateMarkup(`
     <summary>Compensi degli operatori</summary>
     <form class="billing-tools">
-      <p class="muted">Percentuale usata dai report dei compensi. Lascia vuoto per mostrare solo la base di calcolo. Una modifica vale anche per i periodi passati.</p>
+      <p class="muted">Percentuale usata dai report dei compensi. Lascia vuoto per mostrare solo la base di calcolo. Una percentuale vale dal giorno indicato fino alla decorrenza seguente; senza data vale da sempre.</p>
+      <label>In vigore dal <input type="date" name="effectiveFrom" min="2000-01-01" max="2099-12-31"></label>
       <div data-list></div>
       <p class="feedback" role="status" data-status></p>
       <div class="account-operation-actions"><button type="submit" class="primary">Salva compensi</button></div>
@@ -132,24 +133,46 @@ function mountCompensation({ request, container, canWrite }) {
   container.append(details);
   const form = details.querySelector('form');
   const submit = form.querySelector('[type="submit"]');
+  const date = form.elements.effectiveFrom;
   let data;
   const notify = (message, error = false) => {
     const status = details.querySelector('[data-status]');
     status.textContent = message;
     status.classList.toggle('error', error);
   };
+  const percentText = bps => String(bps / 100).replace('.', ',');
+  const dayFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
+  // Percentuale in vigore nella data scelta; senza data, quella che vale da sempre.
+  const inForce = provider => provider.history.find(({ effectiveFrom }) => effectiveFrom <= date.value) ?? { bps: null, basis: 'production' };
+  function historyOf(provider) {
+    const list = element('ul', undefined, 'compensation-history');
+    list.append(...provider.history.map(({ effectiveFrom, bps, basis }) => {
+      const from = effectiveFrom ? t('dal {0}', dayFormat.format(new Date(effectiveFrom + 'T00:00:00Z'))) : t('da sempre');
+      const line = element('li', from + ': ' + (bps === null ? t('nessun compenso') : percentText(bps) + '% · ' + t(basis === 'income' ? 'Incassato' : 'Produzione netta')));
+      if (canWrite) {
+        const remove = button(t('Elimina'), () => save({ remove: [{ id: provider.id, effectiveFrom }] }, t('Decorrenza eliminata.')));
+        remove.setAttribute('aria-label', t('Elimina la decorrenza di {0}: {1}', provider.name, from));
+        line.append(' ', remove);
+      }
+      return line;
+    }));
+    return provider.history.length ? list : '—';
+  }
   function render() {
-    details.querySelector('[data-list]').replaceChildren(data.providers.length ? table([t('Operatore'), t('Percentuale'), t('Base del compenso')], data.providers.map(provider => {
+    date.disabled = !canWrite;
+    details.querySelector('[data-list]').replaceChildren(data.providers.length ? table([t('Operatore'), t('Percentuale'), t('Base del compenso'), t('Decorrenze')], data.providers.map(provider => {
+      const { bps, basis: base } = inForce(provider);
       const row = element('tr');
       row.dataset.provider = provider.id;
       const percent = Object.assign(element('input'), { name: 'percent', inputMode: 'decimal', maxLength: 6, disabled: !canWrite,
-        value: provider.bps === null ? '' : String(provider.bps / 100).replace('.', ',') });
+        value: bps === null ? '' : percentText(bps) });
       percent.setAttribute('aria-label', t('Percentuale di {0}', provider.name));
       const basis = Object.assign(element('select'), { name: 'basis', disabled: !canWrite });
       basis.setAttribute('aria-label', t('Base del compenso di {0}', provider.name));
       basis.append(new Option(t('Produzione netta'), 'production'), new Option(t('Incassato'), 'income'));
-      basis.value = provider.basis;
-      row.append(element('td', provider.name), ...[percent, basis].map(node => {
+      basis.value = base;
+      for (const field of [percent, basis]) field.addEventListener('input', () => { row.dataset.changed = ''; });
+      row.append(element('td', provider.name), ...[percent, basis, historyOf(provider)].map(node => {
         const cell = element('td');
         cell.append(node);
         return cell;
@@ -162,14 +185,37 @@ function mountCompensation({ request, container, canWrite }) {
     if (!details.open) return;
     try {
       data = await request(url);
+      date.value = data.today;
       render();
       notify('');
     } catch (error) {
       notify(error.message, true);
     }
   });
+  // Cambiando data le righe mostrano la percentuale di quel giorno; quelle già modificate restano come sono.
+  date.addEventListener('change', () => {
+    if (!data) return;
+    for (const row of details.querySelectorAll('tr[data-provider]:not([data-changed])')) {
+      const { bps, basis } = inForce(data.providers.find(({ id }) => id === row.dataset.provider));
+      row.querySelector('[name="percent"]').value = bps === null ? '' : percentText(bps);
+      row.querySelector('[name="basis"]').value = basis;
+    }
+  });
+  async function save(changes, done) {
+    submit.disabled = true;
+    try {
+      data = await request(url, { method: 'PUT', body: { version: data.version, ...changes } });
+      render();
+      notify(done);
+    } catch (error) {
+      notify(error.message, true);
+    } finally {
+      submit.disabled = false;
+    }
+  }
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (date.validity.badInput || !date.checkValidity()) return notify(t('Indica da quando vale la percentuale.'), true);
     const providers = [...details.querySelectorAll('tr[data-provider]')].map(row => {
       const value = row.querySelector('[name="percent"]').value.trim();
       const bps = value === '' ? null : /^\d{1,3}(?:[.,]\d{1,2})?$/.test(value) ? Math.round(Number(value.replace(',', '.')) * 100) : NaN;
@@ -178,15 +224,6 @@ function mountCompensation({ request, container, canWrite }) {
     if (providers.some(({ bps }) => bps !== null && !(bps >= 1 && bps <= 10_000))) {
       return notify(t('La percentuale va da 0,01 a 100, oppure resta vuota.'), true);
     }
-    submit.disabled = true;
-    try {
-      data = await request(url, { method: 'PUT', body: { version: data.version, providers } });
-      render();
-      notify(t('Compensi salvati.'));
-    } catch (error) {
-      notify(error.message, true);
-    } finally {
-      submit.disabled = false;
-    }
+    await save({ effectiveFrom: date.value, providers }, t('Compensi salvati.'));
   });
 }

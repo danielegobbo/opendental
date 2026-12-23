@@ -28,8 +28,10 @@ test('sets the compensation, filters the income reports by provider and prints t
   await settings.getByRole('button', { name: 'Salva compensi' }).click();
   await settings.getByText('La percentuale va da 0,01 a 100, oppure resta vuota.').waitFor();
   await settings.getByLabel('Percentuale di Dott. Rossi').fill('33,33');
+  await settings.getByLabel('In vigore dal').fill('');
   await settings.getByRole('button', { name: 'Salva compensi' }).click();
   await settings.getByText('Compensi salvati.').waitFor();
+  await settings.getByText('da sempre: 33,33% · Produzione netta').waitFor();
   assert.equal(await settings.getByLabel('Percentuale di Dott. Rossi').inputValue(), '33,33');
   await shot(settings, 'compensation');
 
@@ -96,5 +98,50 @@ test('sets the compensation, filters the income reports by provider and prints t
   await shot(panel, 'income-daily');
   await panel.getByRole('button', { name: 'Apri il conto di Sintetica Ada' }).first().click();
   await page.locator('#account-section').getByText('Visita sintetica').filter({ visible: true }).first().waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('approves a past period, shows the later difference as a settlement and cancels the approval', async context => {
+  const { page, store, errors } = await startDemo(context, { localAuth: { session: () => ({ sub: 'capo', name: 'Verifica', roles: ['amministratore', 'reception', 'contabilita'] }) } });
+  page.setDefaultTimeout(15_000);
+  const rossi = store.availability.addProvider('Dott. Rossi').id;
+  const patient = store.patients.create({ firstName: 'Ada', lastName: 'Sintetica' }).id;
+  store.account.add(patient, { kind: 'debit', amountCents: 10_000, date: '2026-03-10', label: 'Visita sintetica', providerId: rossi });
+  const { compensation } = store.reports;
+  const rate = bps => compensation.save({ version: compensation.get().version, effectiveFrom: '', providers: [{ id: rossi, bps, basis: 'production' }] });
+  rate(2_000);
+  await page.goto('/');
+  await page.locator('#reports-module').click();
+  const panel = page.locator('#reports-section');
+  await panel.getByText('Report aggiornato.').waitFor();
+  const show = async (from, to) => {
+    await panel.locator('#reports-from').fill(from);
+    await panel.locator('#reports-to').fill(to);
+    await panel.getByRole('button', { name: 'Aggiorna report' }).click();
+    await panel.getByText('Report aggiornato.').waitFor();
+  };
+  await panel.locator('#reports-type').selectOption('payroll');
+  await panel.locator('#reports-analytic-title').getByText('Compensi degli operatori per giorno').waitFor();
+  await show('2026-03-01', '2026-03-31');
+  const approvals = panel.locator('#compensation-approvals');
+  await approvals.locator('summary').click();
+  await approvals.getByRole('button', { name: 'Approva il conteggio di Dott. Rossi' }).click();
+  await approvals.getByText('Conteggio approvato.', { exact: true }).waitFor();
+  await approvals.getByText('Il periodo comprende giorni già approvati.').waitFor();
+  assert.match(await panel.locator('#reports-analytic-rows').innerText(), /Approvato/);
+
+  rate(3_000);
+  await show('2026-04-01', '2026-04-30');
+  const rows = panel.locator('#reports-analytic-rows');
+  await rows.getByText('Conguaglio').waitFor();
+  assert.match(await rows.innerText(), /10,00/);
+  await approvals.getByText('Periodo mostrato: dal 1 apr 2026 al 30 apr 2026').waitFor();
+  await shot(panel, 'compensation-approvals');
+
+  await approvals.getByRole('button', { name: 'Annulla il conteggio di Dott. Rossi' }).click();
+  await approvals.getByLabel('Motivo dell’annullamento').fill('Percentuale errata');
+  await approvals.getByRole('button', { name: 'Conferma annullamento' }).click();
+  await approvals.getByText(/Annullato il .* da Verifica: Percentuale errata/).waitFor();
+  await rows.getByText('Conguaglio').waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });

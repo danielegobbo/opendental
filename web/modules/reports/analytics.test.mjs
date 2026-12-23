@@ -200,7 +200,7 @@ test('reports treatment acceptance by month and net payments by method excluding
   assert.equal(payments.totals.netCents, 4500);
 });
 
-test('reversed charges and payments count nowhere: daily summary, outstanding, production and payments', t => {
+test('a reversal counts on its own date: daily summary, production and payments; nothing stays outstanding', t => {
   const { store, patient } = open(t);
   const add = body => store.account.add(patient, body);
   add({ kind: 'debit', amountCents: 10000, date: '2026-06-01', label: 'Visita' });
@@ -215,7 +215,7 @@ test('reversed charges and payments count nowhere: daily summary, outstanding, p
   const summary = store.reports.get({ from: '2026-06-01', to: '2026-06-03' }, { includeOutstanding: true });
   // Il rimborso non è produzione ma riduce l'incassato del giorno.
   assert.deepEqual([summary.totals.billedCents, summary.totals.receivedCents, summary.totals.outstandingCents], ['3000', '-700', '3000']);
-  assert.deepEqual(summary.days.map(day => [day.billedCents, day.receivedCents]), [['0', '0'], ['3000', '-700'], ['0', '0']]);
+  assert.deepEqual(summary.days.map(day => [day.billedCents, day.receivedCents]), [['10000', '5000'], ['3000', '-700'], ['-10000', '-5000']]);
   const production = store.reports.run('production', { from: '2026-06-01', to: '2026-06-03' });
   assert.equal(production.totals.billedCents ?? production.totals.chargedCents ?? production.totals.amountCents, 3000);
   assert.equal(store.reports.run('payments', { from: '2026-06-01', to: '2026-06-03' }).totals.netCents, -700);
