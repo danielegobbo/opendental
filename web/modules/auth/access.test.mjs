@@ -340,6 +340,60 @@ test('two-step verification is enabled and disabled from the profile with fresh 
   assert.ok(store.audit.latest().some(event => event.operation === 'profile:write' && event.changes?.totp?.[1] === false));
 });
 
+test('with two-step verification on, a code is spent once and is needed to change the password', async context => {
+  const directory = await mkdtemp(join(tmpdir(), 'odw-mfa-'));
+  const file = join(directory, 'agenda.sqlite');
+  let now = Date.parse('2026-12-10T09:00:00Z');
+  const { store, call, login } = await start(context, { store: createAgendaStore(file), now: () => now });
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  let { cookie } = await login('reception-demo', receptionPassword);
+  const totp = body => call('/api/profile/totp', { cookie, method: 'POST', body });
+  const password = (currentPassword, newPassword, code) => call('/api/profile/password', { cookie, method: 'POST', body: { currentPassword, newPassword, code } });
+  const { secret } = (await totp({ action: 'start', currentPassword: receptionPassword })).data;
+  const code = () => totpCode(base32Decode(secret), Math.floor(now / 30_000));
+  const used = code();
+  ({ cookie } = await totp({ action: 'confirm', code: used }));
+
+  // Il codice di attivazione è speso anche per l'accesso, e il segreto non compare tra i codici usati.
+  const enter = (value, secretWord = receptionPassword) => login('reception-demo', secretWord, { code: value });
+  assert.equal((await enter(used)).status, 401);
+  const db = new DatabaseSync(file, { readOnly: true });
+  const keys = db.prepare('SELECT username FROM auth_totp_steps').all().map(row => row.username);
+  db.close();
+  assert.ok(keys.includes('reception-demo'));
+  assert.ok(keys.every(key => !key.includes(secret)));
+
+  // Con la verifica attiva la sola password non basta a cambiarla.
+  const next = 'Another synthetic password 7';
+  now += 60_000;
+  assert.equal((await password(receptionPassword, next)).status, 403);
+  assert.equal((await password(receptionPassword, next, '000000')).status, 403);
+  const changed = await password(receptionPassword, next, code());
+  assert.equal(changed.status, 200);
+
+  // Una password provvisoria si cambia con il solo codice già usato per entrare.
+  const access = store.access.directory;
+  const stale = access.find('reception-demo');
+  const user = store.access.users.list('local').find(item => item.username === 'reception-demo');
+  const admin = await login('admin-demo', adminPassword);
+  const provisional = 'Provisional synthetic password 9';
+  assert.equal((await call('/api/tables/users/' + user.id + '/password', { cookie: admin.cookie, method: 'POST',
+    body: { version: user.version, password: provisional } })).status, 200);
+  now += 60_000;
+  const entered = await enter(code(), provisional);
+  assert.equal(entered.status, 204);
+  ({ cookie } = entered);
+  assert.equal((await password(provisional, receptionPassword)).status, 200);
+
+  // Credenziali superate, segreto sostituito o scaduto: l'attivazione non si salva.
+  assert.equal(access.startTotp(stale, secret, now + 600_000), false);
+  const current = access.find('reception-demo');
+  assert.equal(access.startTotp(current, 'A'.repeat(32), now + 600_000), true);
+  assert.equal(access.saveTotp(current, 'B'.repeat(32), { now }), false);
+  assert.equal(access.saveTotp(current, 'A'.repeat(32), { now: now + 600_000 }), false);
+  assert.equal(access.saveTotp(current, 'A'.repeat(32), { now }), true);
+});
+
 test('OIDC people are listed, mapped from provider groups and blocked without passwords', async context => {
   const store = createAgendaStore();
   const people = new Map([['admin', { sub: 'oidc-admin', name: 'Admin IdP', roles: ['amministratore'] }],

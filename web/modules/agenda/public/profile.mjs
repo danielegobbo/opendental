@@ -44,6 +44,9 @@ function render(next) {
   setup.textContent = profile.setup === 'password' ? t('Stai usando una password provvisoria: scegline una nuova per continuare.')
     : profile.setup === 'mfa' ? t('In questo studio la verifica in due passaggi è obbligatoria: attivala per continuare.') : '';
   totpForm.hidden = profile.setup === 'password';
+  const passwordCode = profile.totp && profile.setup !== 'password';
+  find('[data-password-code]').hidden = !passwordCode;
+  passwordForm.elements.code.required = passwordCode;
   find('[data-totp-state]').textContent = profile.totp ? t('La verifica in due passaggi è attiva.') : t('La verifica in due passaggi non è attiva.');
   find('[data-current-code]').hidden = !profile.totp;
   totpForm.elements.code.required = profile.totp;
@@ -74,14 +77,14 @@ async function perform(operation, message) {
 
 passwordForm.addEventListener('submit', event => {
   event.preventDefault();
-  const { currentPassword, newPassword, repeatPassword } = passwordForm.elements;
+  const { currentPassword, newPassword, repeatPassword, code } = passwordForm.elements;
   if (newPassword.value !== repeatPassword.value) {
     show(t('Le due password non coincidono.'), true);
     repeatPassword.focus();
     return;
   }
   perform(async () => {
-    const result = await request('/api/profile/password', 'POST', { currentPassword: currentPassword.value, newPassword: newPassword.value });
+    const result = await request('/api/profile/password', 'POST', { currentPassword: currentPassword.value, newPassword: newPassword.value, code: code.value });
     passwordForm.reset();
     return result;
   }, t('Password cambiata. Le altre sessioni sono state chiuse.'));

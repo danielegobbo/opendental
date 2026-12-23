@@ -128,3 +128,45 @@ test('users and groups: the administrator creates a group and a user, who change
   assert.equal((await page.request.get('/api/tables/users')).status(), 403);
   assert.deepEqual(errors, []);
 });
+
+test('with two-step verification on, the profile asks for a fresh code to change the password', async context => {
+  const password = randomBytes(18).toString('base64url');
+  const chosen = 'Scelta-' + randomBytes(12).toString('base64url');
+  let serverTime = Date.parse('2026-12-08T09:00:00Z');
+  const { page, errors } = await startDemo(context, async store => {
+    store.access.importAccounts([{ username: 'e2e-codice', name: 'Codice E2E', roles: ['reception'], passwordHash: await hashLocalPassword(password), totpSecret: null }]);
+    return { localAuth: createLocalAuth(store.access.directory, { now: () => serverTime, sessionBackend: store.sessions }) };
+  });
+  await page.goto('/login');
+  await page.getByLabel('Nome utente').fill('e2e-codice');
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Accedi' }).click();
+  await page.waitForURL(url => url.pathname === '/');
+  await page.goto('/profile');
+  const passwordForm = page.locator('[data-password-form]');
+  const totpForm = page.locator('[data-totp-form]');
+  await totpForm.getByText('La verifica in due passaggi non è attiva.').waitFor();
+  assert.equal(await passwordForm.getByLabel('Codice attuale').isVisible(), false);
+
+  await totpForm.getByLabel('Password attuale').fill(password);
+  await totpForm.getByRole('button', { name: 'Attiva la verifica' }).click();
+  const confirmForm = page.locator('[data-confirm-form]');
+  await confirmForm.getByLabel('Codice di verifica').waitFor();
+  const secret = base32Decode(await confirmForm.getByLabel('Chiave').inputValue());
+  const code = () => totpCode(secret, Math.floor(serverTime / 30_000));
+  await confirmForm.getByLabel('Codice di verifica').fill(code());
+  await confirmForm.getByRole('button', { name: 'Conferma' }).click();
+  await page.getByText('Verifica in due passaggi attivata. Le altre sessioni sono state chiuse.').waitFor();
+
+  await passwordForm.getByLabel('Password attuale').fill(password);
+  await passwordForm.getByLabel('Nuova password', { exact: true }).fill(chosen);
+  await passwordForm.getByLabel('Ripeti la nuova password').fill(chosen);
+  await passwordForm.getByLabel('Codice attuale').fill(code());
+  await passwordForm.getByRole('button', { name: 'Cambia password' }).click();
+  await page.getByText('Codice di verifica non valido.').waitFor();
+  serverTime += 60_000;
+  await passwordForm.getByLabel('Codice attuale').fill(code());
+  await passwordForm.getByRole('button', { name: 'Cambia password' }).click();
+  await page.getByText('Password cambiata. Le altre sessioni sono state chiuse.').waitFor();
+  assert.deepEqual(errors, []);
+});

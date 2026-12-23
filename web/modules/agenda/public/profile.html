@@ -23,6 +23,10 @@
       <input id="new-password" name="newPassword" type="password" autocomplete="new-password" minlength="15" maxlength="256" required>
       <label for="repeat-password">Ripeti la nuova password</label>
       <input id="repeat-password" name="repeatPassword" type="password" autocomplete="new-password" minlength="15" maxlength="256" required>
+      <div class="local-login-code" data-password-code hidden>
+        <label for="password-code">Codice attuale</label>
+        <input id="password-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6">
+      </div>
       <p class="local-login-hint">Almeno 15 caratteri, senza il nome utente. Le altre sessioni verranno chiuse.</p>
       <button class="access-login-link" type="submit">Cambia password</button>
     </form>

@@ -104,10 +104,10 @@ export function createLocalAuth(source, { now = Date.now, idleTimeout = defaultI
     }
   }
 
-  // Un codice già usato non vale una seconda volta, nemmeno in un altro processo.
+  // Un codice già usato non vale una seconda volta, nemmeno in un altro processo. Restituisce il passo accettato, oppure null.
   function acceptCode(key, secret, code) {
     const step = verifyTotp(base32Decode(secret), typeof code === 'string' ? code.trim() : '', now(), shared.lastTotpStep(key));
-    return step !== null && shared.useTotpStep(key, step, now());
+    return step !== null && shared.useTotpStep(key, step, now()) ? step : null;
   }
 
   // Primo accesso da completare: password provvisoria da cambiare, poi verifica in due passaggi se obbligatoria.
@@ -128,7 +128,7 @@ export function createLocalAuth(source, { now = Date.now, idleTimeout = defaultI
       // Con la verifica in due passaggi la password da sola non basta.
       if (account.totpSecret) {
         if (code === undefined || code === '') throw new AuthHttpError(401, 'Inserisci il codice di verifica.', { mfaRequired: true });
-        if (!acceptCode(account.username, account.totpSecret, code)) throw new AuthHttpError(401, 'Codice di verifica non valido.', { mfaRequired: true });
+        if (acceptCode(account.username, account.totpSecret, code) === null) throw new AuthHttpError(401, 'Codice di verifica non valido.', { mfaRequired: true });
       }
       const issuedAt = now();
       sessions.start(request, response, { sub: account.sub, name: account.name, roles: account.roles, credential: credentialOf(account) },
@@ -173,16 +173,18 @@ export function createLocalAuth(source, { now = Date.now, idleTimeout = defaultI
   async function confirm(account, { currentPassword, code }, { withCode = true } = {}) {
     await limited([['profile:' + account.username, attemptLimit]], async () => {
       if (!await matches(currentPassword, account.passwordHash)) throw new AuthHttpError(403, 'La password attuale non è corretta.');
-      if (withCode && account.totpSecret && !acceptCode(account.username, account.totpSecret, code)) throw new AuthHttpError(403, 'Codice di verifica non valido.');
+      if (withCode && account.totpSecret && acceptCode(account.username, account.totpSecret, code) === null) throw new AuthHttpError(403, 'Codice di verifica non valido.');
     });
   }
 
   // Le credenziali sono cambiate: le altre sessioni decadono e quella corrente riceve un nuovo identificativo, con la stessa scadenza.
   function renew(request, response, username) {
-    const { expiresAt } = sessions.timing(request);
+    const timing = sessions.timing(request);
+    if (!timing) throw new AuthHttpError(401, 'Accedi per continuare.');
     const account = directory.find(username);
     sessions.revokeOthers(request, account.sub);
-    sessions.start(request, response, { sub: account.sub, name: account.name, roles: account.roles, credential: credentialOf(account) }, expiresAt, now());
+    sessions.start(request, response, { sub: account.sub, name: account.name, roles: account.roles, credential: credentialOf(account) },
+      timing.expiresAt, now());
     return profileOf(account);
   }
 
@@ -197,7 +199,9 @@ export function createLocalAuth(source, { now = Date.now, idleTimeout = defaultI
     get: request => profileOf(signedIn(request)),
     async changePassword(request, response, body) {
       const account = signedIn(request);
-      await confirm(account, body, { withCode: false });
+      // Con la verifica attiva serve anche il codice. Fa eccezione la password provvisoria: il codice è appena servito per entrare
+      // e quella sessione permette solo di completare l'accesso.
+      await confirm(account, body, { withCode: !account.mustChange });
       if (body.newPassword === body.currentPassword) throw new TypeError('La nuova password deve essere diversa da quella attuale.');
       const passwordHash = await hashChosenPassword(body.newPassword, account.username);
       changed(directory.changePassword(account, passwordHash));
@@ -210,17 +214,22 @@ export function createLocalAuth(source, { now = Date.now, idleTimeout = defaultI
       if (account.mustChange) throw new AuthHttpError(409, 'Cambia prima la password provvisoria.');
       await confirm(account, body);
       const secret = generateTotpSecret();
-      directory.startTotp(account, secret, now() + pendingTotpLifetime);
+      changed(directory.startTotp(account, secret, now() + pendingTotpLifetime));
       return { secret, uri: totpUri({ secret, account: account.username }) };
     },
     async confirmTotp(request, response, body) {
       const account = signedIn(request);
       if (!account.totpPending || account.totpPendingUntil <= now()) throw new AuthHttpError(409, 'L’attivazione è scaduta. Ricomincia.');
-      await limited([['profile-code:' + account.username, attemptLimit]], async () => {
+      const step = await limited([['profile-code:' + account.username, attemptLimit]], async () => {
         // Il nuovo segreto ha un proprio contatore: il codice del telefono precedente non consuma il passo.
-        if (!acceptCode(account.username + '|' + account.totpPending, account.totpPending, body.code)) throw new AuthHttpError(403, 'Codice di verifica non valido.');
+        // La chiave del contatore è un'impronta: il segreto non finisce nella tabella dei codici usati.
+        const key = account.username + '|' + createHash('sha256').update(account.totpPending).digest('hex');
+        const accepted = acceptCode(key, account.totpPending, body.code);
+        if (accepted === null) throw new AuthHttpError(403, 'Codice di verifica non valido.');
+        return accepted;
       });
-      changed(directory.saveTotp(account, account.totpPending));
+      // Il codice usato per attivare la verifica non vale poi per accedere.
+      changed(directory.saveTotp(account, account.totpPending, { now: now(), recordStep: () => shared.useTotpStep(account.username, step, now()) }));
       return renew(request, response, account.username);
     },
     async disableTotp(request, response, body) {

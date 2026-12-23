@@ -406,8 +406,17 @@ export function attachAccess(db, write, { sessions } = {}) {
     // Le modifiche dal profilo valgono solo se le credenziali sono ancora quelle verificate (epoch).
     changePassword: (account, passwordHash) => write(() => userById.get(account.id)?.epoch === account.epoch
       && setPassword.run(passwordHash, 0, account.id).changes === 1),
-    startTotp: (account, secret, until) => { setPendingTotp.run(secret, until, account.id); },
-    saveTotp: (account, secret) => write(() => userById.get(account.id)?.epoch === account.epoch && setTotp.run(secret, account.id).changes === 1),
+    startTotp: (account, secret, until) => write(() => userById.get(account.id)?.epoch === account.epoch
+      && setPendingTotp.run(secret, until, account.id).changes === 1),
+    // Un nuovo segreto si salva solo se è ancora quello in attesa e non è scaduto; `recordStep` segna usato il codice di conferma.
+    saveTotp: (account, secret, { now, recordStep } = {}) => write(() => {
+      const current = userById.get(account.id);
+      if (current?.epoch !== account.epoch) return false;
+      if (secret !== null && (current.totpPending !== secret || current.totpPendingUntil <= now)) return false;
+      if (setTotp.run(secret, account.id).changes !== 1) return false;
+      recordStep?.();
+      return true;
+    }),
   };
 
   // Prima apertura: gli account del file entrano nell'archivio una volta sola, anche con due processi insieme.
