@@ -1,5 +1,6 @@
 import { studioClock } from '../studio/clock.mjs';
 import { randomUUID } from 'node:crypto';
+import { recipientInput } from './fatturapa.mjs';
 
 // Fatture dimostrative (non fiscali): numerazione progressiva per anno, addebiti fatturati una sola volta, annullamento motivato.
 export class InvoiceError extends Error {
@@ -53,13 +54,17 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
     CREATE INDEX IF NOT EXISTS account_invoices_patient ON account_invoices (patient_id, date);
     CREATE INDEX IF NOT EXISTS account_invoice_lines_entry ON account_invoice_lines (entry_id);
   `);
-  const invoiceColumns = new Set(db.prepare('PRAGMA table_info(account_invoices)').all().map(column => column.name));
-  for (const column of ['holder_street', 'holder_postal_code', 'holder_city', 'holder_country']) {
-    if (!invoiceColumns.has(column)) db.exec(`ALTER TABLE account_invoices ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
-  }
-  // Nota di credito: numerazione propria per anno (NC-AAAA-NNNNN), assegnata all'annullamento.
-  if (!invoiceColumns.has('credit_number')) {
-    write(() => {
+  write(() => {
+    const invoiceColumns = new Set(db.prepare('PRAGMA table_info(account_invoices)').all().map(column => column.name));
+    for (const column of ['holder_street', 'holder_postal_code', 'holder_city', 'holder_country',
+      'holder_vat_number', 'holder_recipient_code', 'holder_pec']) {
+      if (!invoiceColumns.has(column)) db.exec(`ALTER TABLE account_invoices ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!invoiceColumns.has('holder_kind')) {
+      db.exec("ALTER TABLE account_invoices ADD COLUMN holder_kind TEXT NOT NULL DEFAULT 'person' CHECK (holder_kind IN ('person', 'company', 'entity'))");
+    }
+    // Nota di credito: numerazione propria per anno (NC-AAAA-NNNNN), assegnata all'annullamento.
+    if (!invoiceColumns.has('credit_number')) {
       db.exec('ALTER TABLE account_invoices ADD COLUMN credit_number TEXT');
       const voided = db.prepare('SELECT id, voided_at AS voidedAt FROM account_invoices WHERE voided_at IS NOT NULL ORDER BY voided_at, rowid').all();
       const counters = new Map();
@@ -69,16 +74,14 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
         counters.set(year, (counters.get(year) ?? 0) + 1);
         assign.run('NC-' + year + '-' + String(counters.get(year)).padStart(5, '0'), id);
       }
-    });
-  }
-  // Data della nota di credito: giorno dello studio all'annullamento (le note precedenti usano la data UTC registrata).
-  if (!invoiceColumns.has('credit_date')) {
-    write(() => {
+    }
+    // Le note di credito precedenti usano la data UTC registrata.
+    if (!invoiceColumns.has('credit_date')) {
       db.exec('ALTER TABLE account_invoices ADD COLUMN credit_date TEXT');
       db.exec('UPDATE account_invoices SET credit_date = substr(voided_at, 1, 10) WHERE voided_at IS NOT NULL');
-    });
-  }
-  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS account_invoices_credit ON account_invoices (credit_number) WHERE credit_number IS NOT NULL');
+    }
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS account_invoices_credit ON account_invoices (credit_number) WHERE credit_number IS NOT NULL');
+  });
   const invoiceable = db.prepare(`
     SELECT e.id, e.date, e.label, e.amount_cents AS amountCents FROM account_entries e
     WHERE e.patient_id = ? AND e.kind = 'debit' AND (e.subtype IS NULL OR e.subtype = 'adjustment') AND e.transfer_id IS NULL AND e.reverses_id IS NULL
@@ -88,7 +91,9 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
     ORDER BY e.date, e.rowid`);
   const readInvoices = db.prepare(`SELECT id, number, date, total_cents AS totalCents, holder_name AS holderName,
     holder_tax_code AS holderTaxCode, holder_address AS holderAddress, holder_street AS holderStreet,
-    holder_postal_code AS holderPostalCode, holder_city AS holderCity, holder_country AS holderCountry, note, created_at AS createdAt, voided_at AS voidedAt,
+    holder_postal_code AS holderPostalCode, holder_city AS holderCity, holder_country AS holderCountry, holder_kind AS holderKind,
+    holder_vat_number AS holderVatNumber, holder_recipient_code AS holderRecipientCode, holder_pec AS holderPec,
+    note, created_at AS createdAt, voided_at AS voidedAt,
     void_reason AS voidReason, credit_number AS creditNumber, credit_date AS creditDate, version FROM account_invoices WHERE patient_id = ?
     ORDER BY date DESC, LENGTH(number) DESC, number DESC`);
   const readLines = db.prepare(`SELECT entry_id AS entryId, date, label, amount_cents AS amountCents
@@ -104,8 +109,12 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
     COALESCE(r.country, '') AS country
     FROM patients p LEFT JOIN patient_registration r ON r.patient_id = p.id WHERE p.id = ?`;
   const insert = db.prepare(`INSERT INTO account_invoices (id, patient_id, number, date, total_cents, holder_name, holder_tax_code,
-    holder_address, note, created_at, holder_street, holder_postal_code, holder_city, holder_country)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    holder_address, note, created_at, holder_street, holder_postal_code, holder_city, holder_country, holder_kind, holder_vat_number,
+    holder_recipient_code, holder_pec)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const updateRecipient = db.prepare(`UPDATE account_invoices SET holder_tax_code = ?, holder_vat_number = ?, holder_recipient_code = ?,
+    holder_pec = ?, holder_street = ?, holder_postal_code = ?, holder_city = ?, holder_country = ?, holder_address = ?, version = version + 1
+    WHERE patient_id = ? AND id = ? AND version = ? AND voided_at IS NULL`);
   const insertLine = db.prepare('INSERT INTO account_invoice_lines (invoice_id, position, entry_id, date, label, amount_cents) VALUES (?, ?, ?, ?, ?, ?)');
   const voidOne = db.prepare(`UPDATE account_invoices SET voided_at = ?, void_reason = ?, version = version + 1
     WHERE patient_id = ? AND id = ? AND version = ? AND voided_at IS NULL`);
@@ -134,6 +143,7 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
     }
     const taxCode = text(body.holderTaxCode, 'Codice fiscale', 20, /^[A-Za-z0-9]+$/).toUpperCase();
     const note = text(body.note, 'Nota', 300);
+    const recipient = recipientInput(body, taxCode);
     return write(() => {
       const locked = lockDate();
       if (locked && date <= locked) {
@@ -156,6 +166,9 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
       const number = 'F-' + year + '-' + String((previous ? Number(previous.number.slice(7)) : 0) + 1).padStart(5, '0');
       const owner = holder.get(patientId);
       const holderName = text(body.holderName, 'Intestatario', 120) || owner.name;
+      if (recipient.kind !== 'person' && holderName.toLocaleLowerCase('it') === owner.name.toLocaleLowerCase('it')) {
+        throw new TypeError('Per una società o un ente indica la denominazione dell’intestatario.');
+      }
       // Un intestatario diverso dal paziente usa il proprio indirizzo; senza indirizzo l'XML FatturaPA segnala i dati mancanti.
       const other = holderName.toLocaleLowerCase('it') !== owner.name.toLocaleLowerCase('it');
       const given = { street: text(body.holderStreet, 'Indirizzo', 120), postalCode: text(body.holderPostalCode, 'CAP', 10),
@@ -165,7 +178,7 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
       const id = randomUUID();
       insert.run(id, patientId, number, date, lines.reduce((sum, line) => sum + line.amountCents, 0),
         holderName, taxCode, address, note, new Date().toISOString(),
-        place.street, place.postalCode, place.city, place.country);
+        place.street, place.postalCode, place.city, place.country, recipient.kind, recipient.vatNumber, recipient.recipientCode, recipient.pec);
       lines.forEach((line, index) => insertLine.run(id, index, line.id, line.date, line.label, line.amountCents));
       return number;
     });
@@ -193,5 +206,17 @@ export function attachInvoices(db, write, { lockDate = () => null, today = studi
     return list(patientId).invoices.find(invoice => invoice.id === invoiceId) ?? null;
   }
 
-  return { list, get, create, void: voidInvoice };
+  // Correzione dei dati di fatturazione elettronica (per esempio dopo uno scarto dello SdI) nella transazione del chiamante.
+  // Tipo e denominazione dell'intestatario non cambiano. Restituisce false se la fattura è cambiata o annullata.
+  function updateRecipientWithin(patientId, invoice, body) {
+    const taxCode = text(body.holderTaxCode, 'Codice fiscale', 20, /^[A-Za-z0-9]+$/).toUpperCase();
+    const recipient = recipientInput({ ...body, holderKind: invoice.holderKind }, taxCode);
+    const place = { street: text(body.holderStreet, 'Indirizzo', 120), postalCode: text(body.holderPostalCode, 'CAP', 10),
+      city: text(body.holderCity, 'Comune', 80), country: text(body.holderCountry, 'Nazione', 2, /^[A-Za-z]{2}$/).toUpperCase() };
+    const address = [place.street, place.postalCode, place.city].filter(Boolean).join(' ');
+    return updateRecipient.run(taxCode, recipient.vatNumber, recipient.recipientCode, recipient.pec, place.street, place.postalCode,
+      place.city, place.country, address, patientId, invoice.id, body.version).changes > 0;
+  }
+
+  return { list, get, create, void: voidInvoice, updateRecipientWithin };
 }

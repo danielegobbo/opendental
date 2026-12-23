@@ -20,6 +20,9 @@ import { createAcquisitions } from '../documents/acquisitions.mjs';
 import { attachImagingDevices } from '../documents/imaging-devices.mjs';
 import { attachDocumentPreferences } from '../documents/preferences.mjs';
 import { attachDocumentForms } from '../documents/forms.mjs';
+import { attachSubmissions } from '../submissions/queue.mjs';
+import { attachElectronicClaims } from '../insurance/electronic.mjs';
+import { attachSdi } from '../account/sdi.mjs';
 import { attachMounts } from '../documents/mounts.mjs';
 import { attachDocumentMoves } from '../documents/moves.mjs';
 import { attachPerioStore } from '../clinical/perio.mjs';
@@ -390,6 +393,10 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const renameReferralSource = db.prepare('UPDATE patient_registration SET referral_source = ? WHERE referral_source = ?');
   studio.definitions.onRename('referral-source', (previous, next) => renameReferralSource.run(next, previous));
   const patientRelationships = attachPatientRelationships(db, { write, registry: patientRegistry, definitions: studio.definitions });
+  // Invii elettronici: pratiche all'intermediario assicurativo e fatture allo SdI, con una coda comune.
+  const submissions = attachSubmissions(db, write);
+  const electronicClaims = attachElectronicClaims(db, write, { submissions, insurance });
+  const sdi = attachSdi(db, write, { invoices: account.invoices, submissions });
   const patientAlerts = attachPatientAlerts(db);
   const carriers = attachCarriers(db);
   const patientHouseholds = attachPatientHouseholds(db, { write, registry: patientRegistry, relationships: patientRelationships, definitions: studio.definitions });
@@ -775,7 +782,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
       clearPatientRequests.run(patientId);
       insertConfirmationRequest.run(appointmentId, new Date().toISOString());
     }),
-    confirmations, appointmentHistory, documents, documentForms, documentMoves, captures, acquisitions, imagingDevices, documentPreferences, recalls, insurance, appointmentInsurance, reports, exchange,
+    confirmations, appointmentHistory, documents, documentForms, documentMoves, captures, submissions, electronicClaims, sdi, acquisitions, imagingDevices, documentPreferences, recalls, insurance, appointmentInsurance, reports, exchange,
     audit, apiTokens, sessions, access, programLinks, hl7, fhir, availability, conflicts: attachConflicts({ list, studio, availability }),
     waitlist, reminders, arrivals, checkin, savedViews, communicationSettings, outbox, messages, mailbox, backupRuns, onlineBooking, asapOffers, findOpenings, findWaitlistMatches,
     chartViews, timeline, toothChart, careNotes, examSheets, list, agendaList, listByPatient, planned, recallBooking, recallGrid, plannedVisits, patientNotes, staff, orthoChart, get: id => { const row = byId.get(id); return row ? publicRecord(row) : null; }, save, remove, unscheduled, reschedule, closeUnscheduledVisit, close: () => db.close() };

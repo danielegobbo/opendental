@@ -1,0 +1,11 @@
+# Cartella di acquisizione dello scanner, da aggiungere a compose.yaml o compose.public.yaml:
+#   docker compose -f web/compose.yaml -f web/compose.scanner.yaml up -d
+# La cartella dell'host deve essere scrivibile dall'utente del container (node, uid 1000): i file importati
+# vengono spostati in importati/ oppure eliminati con OPENDENTAL_SCANNER_AFTER=delete.
+services:
+  web:
+    environment:
+      OPENDENTAL_SCANNER_DIR: /scanner
+      OPENDENTAL_SCANNER_AFTER: "${OPENDENTAL_SCANNER_AFTER:-move}"
+    volumes:
+      - "${OPENDENTAL_SCANNER_FOLDER:?Indica la cartella dello scanner sull’host}:/scanner"

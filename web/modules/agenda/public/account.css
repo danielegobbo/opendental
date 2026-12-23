@@ -182,3 +182,11 @@
 .account-split-debits input { width: 8rem; }
 .account-walkout { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin: .6rem 0; }
 .account-walkout label { display: grid; gap: .3rem; font-size: .85rem; font-weight: 650; }
+
+/* Canale SdI: stato per fattura e pannello degli invii. */
+.account-sdi-status { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; font-size: .84rem; }
+.account-sdi-status p { margin: 0; flex: 1 1 100%; }
+.account-sdi-status details { flex: 1 1 100%; }
+.account-sdi { margin-top: .8rem; }
+.account-sdi summary { cursor: pointer; font-weight: 600; }
+.submission-errors { margin: .2rem 0; padding-left: 1.1rem; flex: 1 1 100%; }

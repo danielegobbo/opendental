@@ -1,5 +1,29 @@
 name: opendental-web-app
 
+# Integrazioni esterne: tutte spente con le variabili vuote (valori predefiniti). Le chiavi arrivano da file
+# montati come secret; senza file si monta .integration-key-empty, che il server tratta come chiave assente.
+x-integrations: &integrations
+  AGENDA_SMS_ENDPOINT: "${AGENDA_SMS_ENDPOINT:-}"
+  AGENDA_SMS_KEY_FILE: "${AGENDA_SMS_KEY_FILE:+/run/secrets/sms_key}"
+  AGENDA_EMAIL_ENDPOINT: "${AGENDA_EMAIL_ENDPOINT:-}"
+  AGENDA_EMAIL_KEY_FILE: "${AGENDA_EMAIL_KEY_FILE:+/run/secrets/email_key}"
+  AGENDA_WEBHOOK_SECRET_FILE: "${AGENDA_WEBHOOK_SECRET_FILE:+/run/secrets/webhook_secret}"
+  OPENDENTAL_PROGRAM_LINK_SCHEMES: "${OPENDENTAL_PROGRAM_LINK_SCHEMES:-}"
+  OPENDENTAL_HL7_OUTBOUND_HOST: "${OPENDENTAL_HL7_OUTBOUND_HOST:-}"
+  OPENDENTAL_HL7_OUTBOUND_PORT: "${OPENDENTAL_HL7_OUTBOUND_PORT:-}"
+  OPENDENTAL_CLAIMS_ENDPOINT: "${OPENDENTAL_CLAIMS_ENDPOINT:-}"
+  OPENDENTAL_CLAIMS_KEY_FILE: "${OPENDENTAL_CLAIMS_KEY_FILE:+/run/secrets/claims_key}"
+  OPENDENTAL_SDI_ENDPOINT: "${OPENDENTAL_SDI_ENDPOINT:-}"
+  OPENDENTAL_SDI_KEY_FILE: "${OPENDENTAL_SDI_KEY_FILE:+/run/secrets/sdi_key}"
+  OPENDENTAL_STUDIO_PIVA: "${OPENDENTAL_STUDIO_PIVA:-}"
+  OPENDENTAL_STUDIO_CF: "${OPENDENTAL_STUDIO_CF:-}"
+  OPENDENTAL_STUDIO_NAME: "${OPENDENTAL_STUDIO_NAME:-}"
+  OPENDENTAL_STUDIO_REGIME: "${OPENDENTAL_STUDIO_REGIME:-}"
+  OPENDENTAL_STUDIO_ADDRESS: "${OPENDENTAL_STUDIO_ADDRESS:-}"
+  OPENDENTAL_STUDIO_CAP: "${OPENDENTAL_STUDIO_CAP:-}"
+  OPENDENTAL_STUDIO_CITY: "${OPENDENTAL_STUDIO_CITY:-}"
+  OPENDENTAL_STUDIO_PROVINCE: "${OPENDENTAL_STUDIO_PROVINCE:-}"
+
 services:
   web:
     image: opendental-web-app:local
@@ -13,6 +37,7 @@ services:
     security_opt: [no-new-privileges:true]
     tmpfs: [/tmp]
     environment:
+      <<: *integrations
       AGENDA_BIND: 0.0.0.0
       AGENDA_PORT: "3080"
       AGENDA_LOOPBACK_PORT: "${OPENDENTAL_WEB_PORT:-3085}"
@@ -25,6 +50,11 @@ services:
       - web-data:/data
     secrets:
       - local_accounts
+      - sms_key
+      - email_key
+      - webhook_secret
+      - claims_key
+      - sdi_key
     logging:
       options:
         max-size: "10m"
@@ -36,3 +66,13 @@ volumes:
 secrets:
   local_accounts:
     file: "${OPENDENTAL_ACCOUNTS_FILE:?Indica il file JSON degli account locali}"
+  sms_key:
+    file: "${AGENDA_SMS_KEY_FILE:-./.integration-key-empty}"
+  email_key:
+    file: "${AGENDA_EMAIL_KEY_FILE:-./.integration-key-empty}"
+  webhook_secret:
+    file: "${AGENDA_WEBHOOK_SECRET_FILE:-./.integration-key-empty}"
+  claims_key:
+    file: "${OPENDENTAL_CLAIMS_KEY_FILE:-./.integration-key-empty}"
+  sdi_key:
+    file: "${OPENDENTAL_SDI_KEY_FILE:-./.integration-key-empty}"

@@ -4,6 +4,7 @@ import { priceInputValue } from './account.mjs';
 import { mountInsurancePlans } from './insurance-plans.mjs';
 import { claimNumber, eventLabels, mountWorklist, renderClaim, statusLabels } from './insurance-worklist.mjs';
 import { printWindow } from './list-tools.mjs';
+import { errorLabel, formatTime, stateLabel, submissionSummary } from './submissions.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 });
@@ -109,6 +110,13 @@ export function mountInsurance({ request, container, onPatient }) {
         <p id="insurance-coverage-feedback" class="feedback" role="status" hidden></p>
         <p id="insurance-empty" class="muted insurance-empty">Nessuna copertura registrata.</p>
         <ul id="insurance-coverages" class="insurance-coverages" role="list" hidden></ul>
+        <p id="insurance-eligibility-feedback" class="feedback" role="status" hidden></p>
+        <details id="insurance-eligibility" class="insurance-followups">
+          <summary>Verifiche della copertura</summary>
+          <p class="muted">Esito della verifica presso l’intermediario per le compagnie con identificativo elettronico. Viene inviato solo il minimo: identificativo della compagnia, polizza, nome e data di nascita dell’assicurato.</p>
+          <p id="insurance-eligibility-empty" class="muted">Nessuna verifica registrata.</p>
+          <ul id="insurance-eligibility-list" class="insurance-followup-history"></ul>
+        </details>
       </section>
       <section class="insurance-card" aria-labelledby="insurance-estimate-title">
         <h3 id="insurance-estimate-title">Stima della copertura</h3>
@@ -158,6 +166,21 @@ export function mountInsurance({ request, container, onPatient }) {
         <ul id="insurance-claim-list" class="insurance-claim-list" role="list"></ul>
       </section>
     </div>
+    <details id="insurance-submissions" class="insurance-card insurance-followups">
+      <summary>Invii elettronici delle pratiche</summary>
+      <p id="insurance-submissions-state" class="muted"></p>
+      <div class="insurance-remittance">
+        <label>Stato
+          <select id="insurance-submissions-filter">
+            <option value="open">Da seguire</option><option value="">Tutti</option><option value="accepted">Accettate</option>
+            <option value="rejected">Respinte</option><option value="cancelled">Annullati</option>
+          </select>
+        </label>
+        <button type="button" id="insurance-submissions-run">Verifica ora</button>
+      </div>
+      <p id="insurance-submissions-feedback" class="feedback" role="status" hidden></p>
+      <ul id="insurance-submissions-list" class="insurance-followup-history"></ul>
+    </details>
     <div id="insurance-lists"></div>`);
 
   const $ = (selector) => container.querySelector(selector);
@@ -324,7 +347,9 @@ export function mountInsurance({ request, container, onPatient }) {
     notify(estimateFeedback);
   }
 
-  function render({ coverages: available, plans, procedures: catalog = procedures }) {
+  function render(data) {
+    lastCoverages = data;
+    const { coverages: available, plans, procedures: catalog = procedures } = data;
     procedures = catalog;
     const rows = available.map(coverage => {
       const row = element('li');
@@ -345,6 +370,13 @@ export function mountInsurance({ request, container, onPatient }) {
       edit.setAttribute('aria-label', t('Modifica copertura {0}', coverage.insurer));
       edit.addEventListener('click', () => editCoverage(coverage));
       row.append(heading, element('p', details, 'muted'), element('p', validity, 'muted'), edit);
+      const verify = element('button', t('Verifica copertura'));
+      verify.type = 'button';
+      verify.setAttribute('aria-label', t('Verifica copertura {0}', coverage.insurer));
+      verify.addEventListener('click', () => checkEligibility(coverage));
+      row.append(' ', verify);
+      const [last] = eligibilityChecks.filter(check => check.coverageId === coverage.id);
+      if (last) row.append(element('p', eligibilityText(last), 'muted'));
       return row;
     });
     coverages.replaceChildren(...rows);
@@ -452,6 +484,34 @@ export function mountInsurance({ request, container, onPatient }) {
   }
 
   let pendingClaim = null;
+  // Invio elettronico della pratica: stato, nuovo tentativo, annullamento o motivo per cui non è disponibile.
+  function electronicActions(claim, row, button) {
+    const electronic = claim.electronic ?? {};
+    const submission = electronic.submission;
+    if (submission) {
+      row.append(element('p', t('Invio elettronico: {0}', submissionSummary(submission, 'claim')), 'muted insurance-electronic'));
+      const path = '/claims/' + encodeURIComponent(claim.id) + '/submission';
+      const change = (action, message) => submit(path, { action, submissionId: submission.id, version: submission.version }, claimFeedback, data => {
+        acceptClaims({ ...claimData, claims: data.claims });
+        notify(claimFeedback, message);
+        refreshSubmissions();
+      });
+      if (submission.state === 'failed') button('Ritenta invio', () => change('retry', t('Invio rimesso in coda.')));
+      if (['pending', 'failed'].includes(submission.state)) button('Annulla invio elettronico', () => change('cancel', t('Invio elettronico annullato.')));
+    }
+    const active = submission && ['pending', 'sending', 'submitted', 'failed', 'accepted'].includes(submission.state);
+    if (claim.status !== 'draft' || active) return;
+    if (electronic.blocked || !electronic.payerId) {
+      row.append(element('p', t('Invio elettronico non disponibile: {0}', t(electronic.blocked ?? 'Intermediario delle pratiche non configurato.')), 'muted'));
+      return;
+    }
+    button('Invia elettronicamente', () => submit('/claims/' + encodeURIComponent(claim.id) + '/submission', { version: claim.version }, claimFeedback, data => {
+      acceptClaims({ ...claimData, claims: data.claims });
+      notify(claimFeedback, t('Pratica in coda per l’invio elettronico a {0}.', electronic.payerId));
+      refreshSubmissions();
+    }));
+  }
+
   function claimRow(claim) {
     const row = element('li', undefined, 'insurance-claim');
     row.dataset.claim = claim.id;
@@ -476,10 +536,14 @@ export function mountInsurance({ request, container, onPatient }) {
       actions.append(node);
       return node;
     };
-    if (claim.status === 'draft') {
+    // Con un invio elettronico in corso lo stato cambia solo con l'esito; dopo l'accettazione l'invio non si annulla.
+    const electronicState = claim.electronic?.submission?.state;
+    const awaiting = ['pending', 'sending', 'submitted', 'failed'].includes(electronicState);
+    if (claim.status === 'draft' && !awaiting) {
       if (!claim.waiting) button('Segna come inviata', () => claimAction(claim, 'send'));
       button('Annulla bozza', () => claimAction(claim, 'cancel'));
     }
+    electronicActions(claim, row, button);
     if (claim.status === 'sent') {
       const amount = element('input');
       amount.inputMode = 'decimal';
@@ -506,8 +570,11 @@ export function mountInsurance({ request, container, onPatient }) {
       reason.placeholder = t('Motivo del rifiuto');
       reason.setAttribute('aria-label', t('Motivo del rifiuto'));
       actions.append(reason);
-      button('Annulla l’invio', () => window.confirm(t('Riportare la pratica in bozza? L’invio resta nello storico.')) && claimAction(claim, 'undo-send'));
-      button('Segna come respinta', () => claimAction(claim, 'deny', reason.value.trim() ? { reason: reason.value.trim() } : {}));
+      if (!awaiting && electronicState !== 'accepted') {
+        button('Annulla l’invio', () => window.confirm(t('Riportare la pratica in bozza? L’invio resta nello storico.')) && claimAction(claim, 'undo-send'));
+      }
+      if (awaiting) reason.remove();
+      else button('Segna come respinta', () => claimAction(claim, 'deny', reason.value.trim() ? { reason: reason.value.trim() } : {}));
     }
     if (claim.denialReason) row.append(element('p', t('Motivo del rifiuto: {0}', claim.denialReason), 'muted'));
     if (claim.status === 'denied' && !claim.resubmittedAs) button('Ripresenta', () => claimAction(claim, 'resubmit'));
@@ -561,6 +628,86 @@ export function mountInsurance({ request, container, onPatient }) {
     if (token === generation) acceptClaims(data);
   }
 
+  // Verifiche della copertura: storico del paziente ed esito dell'ultima verifica accanto a ogni copertura.
+  const eligibilityList = $('#insurance-eligibility-list');
+  const eligibilityFeedback = $('#insurance-eligibility-feedback');
+  const eligibilityLabels = { pending: 'In corso', active: 'Copertura attiva', inactive: 'Copertura non attiva', unknown: 'Esito non determinato',
+    error: 'Verifica non riuscita' };
+  let eligibilityChecks = [];
+  let lastCoverages = null;
+  function eligibilityText(check) {
+    return [t(eligibilityLabels[check.state]), formatTime(check.completedAt ?? check.requestedAt),
+      check.coveredUntil && t('valida fino al {0}', formatDate(check.coveredUntil)),
+      check.state === 'error' ? errorLabel(check.message) : check.message].filter(Boolean).join(' · ');
+  }
+  function renderEligibility() {
+    $('#insurance-eligibility-empty').hidden = eligibilityChecks.length > 0;
+    eligibilityList.replaceChildren(...eligibilityChecks.map(check => {
+      const item = element('li');
+      item.append(element('p', check.insurer + (check.policy ? ' · ' + t('Polizza ') + check.policy : '') + ' · ' + t('alla data {0}', formatDate(check.serviceDate))),
+        element('p', eligibilityText(check) + ' · ' + check.requestedBy, 'muted'));
+      return item;
+    }));
+  }
+  async function loadEligibility(token) {
+    try {
+      const { checks } = await request(endpoint() + '/eligibility');
+      if (token !== generation) return;
+      eligibilityChecks = checks;
+      renderEligibility();
+    } catch {
+      // Ruolo senza permesso di lettura o servizio non disponibile: lo storico resta vuoto.
+    }
+  }
+  function checkEligibility(coverage) {
+    if (busy) return;
+    notify(eligibilityFeedback, t('Verifica della copertura in corso…'));
+    submit('/eligibility', { coverageId: coverage.id }, eligibilityFeedback, data => {
+      eligibilityChecks = data.checks;
+      renderEligibility();
+      const [latest] = data.checks;
+      notify(eligibilityFeedback, t('{0}: {1}', coverage.insurer, eligibilityText(latest)), latest.state === 'error');
+      if (lastCoverages) render(lastCoverages);
+    });
+  }
+
+  // Coda degli invii elettronici di tutte le pratiche.
+  const submissionsPanel = $('#insurance-submissions');
+  const submissionsFilter = $('#insurance-submissions-filter');
+  const submissionsFeedback = $('#insurance-submissions-feedback');
+  async function loadSubmissions(method) {
+    if (!submissionsPanel.open && !method) return;
+    try {
+      const data = await request('/api/insurance/submissions?state=' + submissionsFilter.value, method ? { method } : undefined);
+      $('#insurance-submissions-state').textContent = data.configured
+        ? t('Intermediario configurato. Gli invii partono e gli esiti si aggiornano ogni 30 secondi.')
+        : t('Intermediario delle pratiche non configurato: imposta OPENDENTAL_CLAIMS_ENDPOINT e OPENDENTAL_CLAIMS_KEY_FILE.');
+      $('#insurance-submissions-run').hidden = !data.configured;
+      $('#insurance-submissions-list').replaceChildren(...data.submissions.map(row => {
+        const item = element('li');
+        item.append(element('p', row.firstName + ' ' + row.lastName + ' · ' + stateLabel(row, 'claim')),
+          element('p', submissionSummary(row, 'claim'), 'muted'));
+        return item;
+      }));
+      if (!data.submissions.length) $('#insurance-submissions-list').append(element('li', t('Nessun invio in questo stato.'), 'muted'));
+      notify(submissionsFeedback, method ? t('Invii ed esiti aggiornati.') : '');
+      if (method) {
+        if (selected) loadClaims(generation);
+        loadWorklist({ preserveAmounts: true });
+      }
+    } catch (error) {
+      notify(submissionsFeedback, error.message, true);
+    }
+  }
+  // Dopo un'azione sulla pratica cambiano anche la versione e lo stato nell'elenco di tutti i pazienti.
+  function refreshSubmissions() {
+    loadSubmissions();
+    loadWorklist({ preserveAmounts: true });
+  }
+  submissionsPanel.addEventListener('toggle', () => loadSubmissions());
+  submissionsFilter.addEventListener('change', () => loadSubmissions());
+  $('#insurance-submissions-run').addEventListener('click', () => loadSubmissions('POST'));
+
   const refreshSelected = () => selected && select(selected, { force: true });
   const worklist = mountWorklist($('#insurance-lists'), { request, onPatient, onChanged: refreshSelected });
   const loadWorklist = worklist.load;
@@ -592,6 +739,10 @@ export function mountInsurance({ request, container, onPatient }) {
     patientName.textContent = patient ? patient.firstName + ' ' + patient.lastName : '';
     coverages.replaceChildren();
     claimData = { claims: [], charges: [] };
+    eligibilityChecks = [];
+    lastCoverages = null;
+    eligibilityList.replaceChildren();
+    notify(eligibilityFeedback);
     claimList.replaceChildren();
     claimCoverage.replaceChildren();
     estimateCoverage.replaceChildren();
@@ -603,7 +754,8 @@ export function mountInsurance({ request, container, onPatient }) {
     setBusy(false);
     if (!patient) return;
     try {
-      const data = await request(endpoint() + '?include=edit');
+      // Le verifiche arrivano insieme alle coperture: un nuovo disegno a pratiche mostrate toglierebbe il focus.
+      const [data] = await Promise.all([request(endpoint() + '?include=edit'), loadEligibility(token)]);
       if (token !== generation) return;
       render(data);
       await loadClaims(token);

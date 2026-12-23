@@ -160,3 +160,6 @@
 .insurance-followups .insurance-fields { max-width: 32rem; }
 .insurance-followup-history { margin: .4rem 0 0; padding-inline-start: 1.15rem; }
 .insurance-claim-focus { outline: 3px solid #257de0; outline-offset: 2px; }
+
+/* Invii elettronici e verifiche della copertura. */
+.insurance-electronic { font-size: .84rem; }

@@ -134,7 +134,10 @@ const resourceRules = [
   // Immagini ricevute dai dispositivi e non ancora abbinate a un paziente.
   [new RegExp('^/api/documents/captures(?:/scan|/' + id + ')?$'), 'documents'],
   [new RegExp('^/api/recalls(?:/communications|/campaign)?$|' + patient + '/(?:recalls(?:/' + id + ')?|communications)$'), 'recalls'],
-  [/^\/api\/insurance\/(?:claims|remittance|carriers|plans|tariffs)$/, 'insurance'],
+  [/^\/api\/insurance\/(?:claims|remittance|carriers|plans|tariffs|submissions)$/, 'insurance'],
+  [new RegExp(patient + '/insurance/(?:eligibility|claims/' + id + '/submission)$'), 'insurance'],
+  [new RegExp(patient + '/account/invoices/' + id + '/sdi$'), 'account'],
+  [/^\/api\/account\/sdi$/, 'account'],
   // Stampa ed etichette delle pratiche scelte: solo lettura, con gli identificativi nel corpo.
   [/^\/api\/insurance\/claims\/(?:print|labels)$/, 'insurance', 'read'],
   [/^\/api\/insurance\/claims\/(?:work|batch)$/, 'insurance', 'write'],

@@ -32,6 +32,9 @@ import { auditDrawings } from '../documents/annotations.mjs';
 import { MountError } from '../documents/mounts.mjs';
 import { maxUploadBytes } from '../documents/store.mjs';
 import { CaptureError } from '../documents/captures.mjs';
+import { SubmissionError } from '../submissions/queue.mjs';
+import { createSubmissionRoutes, SubmissionRouteError } from '../submissions/routes.mjs';
+import { claimsHelp, createIntermediary, sdiHelp } from '../submissions/connector.mjs';
 import { createCaptureRoutes } from '../documents/capture-routes.mjs';
 import { captureDevicesFromEnv, startCaptureDevices } from '../documents/devices.mjs';
 import { ApiTokenError } from '../auth/api-tokens.mjs';
@@ -209,6 +212,7 @@ const staticFiles = new Map([
   ['/image-pdf.mjs', ['image-pdf.mjs', 'text/javascript; charset=utf-8']],
   ['/imaging-devices-table.mjs', ['imaging-devices-table.mjs', 'text/javascript; charset=utf-8']],
   ['/image-window', ['image-window.html', 'text/html; charset=utf-8']],
+  ['/submissions.mjs', ['submissions.mjs', 'text/javascript; charset=utf-8']],
   ['/documents.css', ['documents.css', 'text/css; charset=utf-8']],
   ['/recalls.mjs', ['recalls.mjs', 'text/javascript; charset=utf-8']],
   ['/recalls.css', ['recalls.css', 'text/css; charset=utf-8']],
@@ -735,7 +739,8 @@ export function createHl7Sender({ host, port, timeoutMs = 10_000 }) {
   return message => sendMllp({ host, port, message, timeoutMs });
 }
 
-export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender, gateways = {}, webhookSecret, rateLimits, backups } = {}) {
+export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender, gateways = {}, webhookSecret, rateLimits, backups,
+  intermediaries = {} } = {}) {
   if (localAuth && (oidc || publicOrigin)) throw new TypeError('L’accesso locale richiede l’indirizzo di loopback.');
   if (loopbackPort !== undefined && (!localAuth || !Number.isInteger(loopbackPort) || loopbackPort < 1 || loopbackPort > 65535)) {
     throw new TypeError('La porta pubblicata su loopback richiede account locali e una porta valida.');
@@ -833,6 +838,11 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
     householdPaymentDate: (patientId, id) => store.account.householdPayments.dateOf(patientId, id),
   };
   const captures = createCaptureRoutes({ store, json, parseBody, writeDocument, audit, auditAvailable: () => auditAvailable });
+  const submissions = createSubmissionRoutes({ store, json, parseBody, connectors: intermediaries, audit, auditAvailable: () => auditAvailable,
+    issuer: () => {
+      const profile = store.studio.profile.get();
+      return profile.vatNumber ? profile : studioFromEnv(process.env, { demoDefaults: false });
+    } });
   const reminderChannels = reminderSender ? reminderSender.channels ?? ['sms'] : [];
   const attemptedUser = body => typeof body?.username === 'string'
     ? body.username.replace(/\p{Cc}/gu, '').slice(0, 64) || null : null;
@@ -1047,6 +1057,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (await accessRoutes.handle({ request, response, url, user })) return;
       if (await communications.handleStaff({ request, response, url, origin, language, user, permissions, hasAccounts: Boolean(auth), changesOf: fieldChanges })) return;
       if (await captures.handleStaff({ request, response, url, user, permissions, changesOf: fieldChanges })) return;
+      if (await submissions.handleStaff({ request, response, url, user, changesOf: fieldChanges })) return;
       if (/^\/api\/audit(?:\.csv|\/summary|\/verify)?$/.test(url.pathname) && method === 'GET' && auth) {
         const params = url.searchParams;
         if (url.pathname === '/api/audit/verify') {
@@ -2168,6 +2179,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             recorded(() => store.account.invoices.list(id).invoices, () => store.account.invoices.create(id, body));
           } else if (method === 'PATCH' && invoiceId) {
             const body = await parseBody(request);
+            store.sdi.guardVoid(invoiceId);
             const outcome = recorded(() => store.account.invoices.list(id).invoices, () => store.account.invoices.void(id, invoiceId, body));
             if (outcome === 'missing') throw new HttpError(404, 'Fattura non trovata.');
             if (outcome === 'stale') throw new HttpError(409, 'La fattura è cambiata o è già annullata. Aggiorna e riprova.');
@@ -2178,7 +2190,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           if (error instanceof InvoiceError) throw new HttpError(error.status, error.message);
           throw error;
         }
-        json(response, method === 'POST' ? 201 : 200, store.account.invoices.list(id));
+        json(response, method === 'POST' ? 201 : 200, submissions.invoiceList(id));
         return;
       }
 
@@ -2836,7 +2848,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           }
         }
         json(response, method === 'POST' ? 201 : 200, {
-          claims: store.insurance.listClaims(patientId, { details: true }),
+          claims: submissions.decorateClaims(store.insurance.listClaims(patientId, { details: true })),
           ...(permissions.includes('account:read') && { charges: store.insurance.claimable(patientId) }),
         });
         return;
@@ -4283,7 +4295,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof AvailabilityError || error instanceof PatientError || error instanceof AllocationError
         || error instanceof AccountEntryError || error instanceof FinancialNoteError || error instanceof AccountToolError || error instanceof OrthoCaseError || error instanceof StudioError || error instanceof DefinitionError || error instanceof FeeScheduleError || error instanceof TemplateError || error instanceof MountError || error instanceof ApiTokenError || error instanceof AccessError
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
-        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof BillingError || error instanceof DepositError || error instanceof InventoryError || error instanceof BackupError || error instanceof ReportSettingsError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError) {
+        || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof BillingError || error instanceof DepositError || error instanceof InventoryError || error instanceof BackupError || error instanceof ReportSettingsError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError
+        || error instanceof SubmissionError || error instanceof SubmissionRouteError || error instanceof InvoiceError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
         console.error('Agenda demo:', error.code ?? error.name);
@@ -4295,6 +4308,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   server.hl7Pending = () => hl7Dispatch;
   server.auditAvailable = () => auditAvailable;
   server.captures = captures;
+  server.runSubmissions = submissions.run;
+  server.submissionsPending = submissions.pending;
   server.receiveHl7 = hl7InboundHandler(store, { audit, auditAvailable: () => auditAvailable });
   return server;
 }
@@ -4393,7 +4408,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       idleTimeout, requireMfa: mfaPolicy === 'required', sessionBackend: store.sessions,
     });
   }
-  const keyFrom = async path => path ? (await readFile(path, 'utf8')).trim() : undefined;
+  // Un file vuoto (valore predefinito dei file di compose) equivale a nessuna chiave.
+  const keyFrom = async path => path ? (await readFile(path, 'utf8')).trim() || undefined : undefined;
   const gateways = {
     sms: createSmsGateway({ endpoint: process.env.AGENDA_SMS_ENDPOINT, key: await keyFrom(process.env.AGENDA_SMS_KEY_FILE) }),
     email: createEmailGateway({
@@ -4402,12 +4418,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     }),
   };
   const webhookSecret = await keyFrom(process.env.AGENDA_WEBHOOK_SECRET_FILE);
+  // Intermediari per pratiche assicurative e SdI: spenti senza endpoint e chiave.
+  const intermediaries = {
+    claim: createIntermediary({ endpoint: process.env.OPENDENTAL_CLAIMS_ENDPOINT, key: await keyFrom(process.env.OPENDENTAL_CLAIMS_KEY_FILE), help: claimsHelp }),
+    invoice: createIntermediary({ endpoint: process.env.OPENDENTAL_SDI_ENDPOINT, key: await keyFrom(process.env.OPENDENTAL_SDI_KEY_FILE), help: sdiHelp }),
+  };
   const reminderSender = createReminderSender({
     ...gateways, publicOrigin, replyHint: Boolean(webhookSecret), studioName: () => store.studio.profile.get().name,
     timeZone: () => store.studio.settings.get().timeZone,
   });
   const hl7Sender = hl7Outbound ? createHl7Sender(hl7Outbound) : undefined;
-  const server = createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender, gateways, webhookSecret, backups: backups ?? undefined });
+  const server = createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender, gateways, webhookSecret, backups: backups ?? undefined,
+    intermediaries });
   const hl7Timer = hl7Sender && setInterval(() => {
     server.deliverHl7().catch(error => console.error('Coda HL7:', error.code ?? error.name));
   }, 15_000);
@@ -4419,6 +4441,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.log('Interfaccia HL7 in ascolto (MLLP) su ' + hl7Inbound.host + ':' + hl7Inbound.port);
   });
   const stopCaptureDevices = startCaptureDevices(server.captures, captureDevices);
+  const submissionTimer = (intermediaries.claim || intermediaries.invoice) && setInterval(() => {
+    server.runSubmissions().catch(error => console.error('Invii elettronici:', error.code ?? error.name));
+  }, 30_000);
   let dispatch;
   const reminderTimer = reminderSender && setInterval(() => {
     // Con il registro degli accessi non disponibile anche gli invii automatici restano sospesi.
@@ -4430,8 +4455,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   server.once('close', async () => {
     clearInterval(reminderTimer);
     clearInterval(hl7Timer);
+    clearInterval(submissionTimer);
     hl7Listener?.closeAll();
     await stopCaptureDevices();
+    await server.submissionsPending()?.catch(() => {});
     await dispatch;
     await server.hl7Pending()?.catch(() => {});
     store.close();

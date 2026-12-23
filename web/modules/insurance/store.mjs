@@ -820,20 +820,28 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
     });
   }
 
+  // Prima dell'invio, a mano o elettronico: prestazioni su più visite concluse e date aggiornate.
+  function prepareSend(claimId) {
+    const waiting = waitingFor(claimId);
+    if (waiting.length) throw new ClaimError(409, `Prestazioni in corso su più visite: ${waiting.join(', ')}. La pratica si invia quando sono concluse.`);
+    useGroupDates(claimId);
+  }
+
+  // Gli invii elettronici bloccano qui i passaggi manuali, singoli o in serie.
+  let transitionGuard;
   // Applica il passaggio di stato nella transazione del chiamante.
   function transition_(patientId, claimId, body, from, to, paidCents, { actor = 'Demo locale', method = null } = {}) {
     {
       const claim = readClaim.get(patientId, claimId);
       if (!claim) throw new ClaimError(404, 'Pratica non trovata per questo paziente.');
+      transitionGuard?.(claimId, body.action);
       if (claim.version !== body.version) throw new ClaimError(409, 'La pratica è cambiata. Aggiorna l’elenco e riprova.');
       if (claim.status !== from) throw new ClaimError(409, 'Operazione non consentita nello stato attuale della pratica.');
       if (paidCents !== null && paidCents > claim.feeCents) {
         throw new TypeError('L’importo pagato supera il totale della pratica.');
       }
       if (body.action === 'send') {
-        const waiting = waitingFor(claimId);
-        if (waiting.length) throw new ClaimError(409, `Prestazioni in corso su più visite: ${waiting.join(', ')}. La pratica si invia quando sono concluse.`);
-        useGroupDates(claimId);
+        prepareSend(claimId);
       }
       const now = new Date().toISOString();
       let paymentEntryId = null;
@@ -977,6 +985,6 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
   const preauths = attachPreauthorizations(db, write, { estimateLines: planLineEstimates, ClaimError });
 
   return { plans, preauths, payments, tools, claimWork, worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, planLineEstimates, appointmentWarnings, claimable, listClaims, createClaim,
-    changeClaimStatus, claimStatuses, activeCoverages: (patientId, date) => active.all(patientId, date, date),
+    changeClaimStatus, prepareSend, guardTransitions: guard => { transitionGuard = guard; }, claimStatuses, activeCoverages: (patientId, date) => active.all(patientId, date, date),
     recordVerification, verificationHistory: coverageId => readVerifications.all(coverageId) };
 }

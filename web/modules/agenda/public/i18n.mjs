@@ -141,6 +141,8 @@ const dynamicErrors = [
     new RegExp('^' + message.replace(/[.()]/g, '\\$&').replace('{0}', '(.+)') + '$'),
     (language, [value]) => translate(language, message, value),
   ]),
+  [/^Per l’invio elettronico completa: (.+)\.$/,
+    (language, [fields]) => translate(language, 'Per l’invio elettronico completa: {0}.', translate(language, fields))],
   [/^Ripetizione: indica un intervallo da 1 a (\d+)\.$/, (language, [maximum]) => translate(language, 'Ripetizione: indica un intervallo da 1 a {0}.', maximum)],
   [/^Nome: da 1 a (\d+) caratteri senza caratteri di controllo\.$/,
     (language, [maximum]) => translate(language, 'Nome: da 1 a {0} caratteri senza caratteri di controllo.', maximum)],

@@ -8,6 +8,7 @@ import { mountLedger } from './account-ledger.mjs';
 import { mountAccountFamily } from './account-family.mjs';
 import { mountAccountTools } from './account-tools.mjs';
 import { mountAccountOrtho } from './account-ortho.mjs';
+import { submissionErrors, submissionSummary } from './submissions.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -202,18 +203,43 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
           <ul id="account-invoiceable" class="account-invoiceable" role="list"></ul>
           <div class="account-form-grid">
             <label for="account-invoice-date">Data fattura<input id="account-invoice-date" type="date" required></label>
+            <label for="account-invoice-kind">Tipo di intestatario
+              <select id="account-invoice-kind">
+                <option value="person">Persona fisica</option><option value="company">Società</option><option value="entity">Ente o associazione</option>
+              </select>
+            </label>
             <label for="account-invoice-holder">Intestatario<input id="account-invoice-holder" maxlength="120" placeholder="Paziente"></label>
             <label for="account-invoice-tax">Codice fiscale<input id="account-invoice-tax" maxlength="20"></label>
             <label for="account-invoice-street">Indirizzo dell’intestatario<input id="account-invoice-street" maxlength="120" placeholder="Come nella scheda del paziente"></label>
             <label for="account-invoice-postal">CAP<input id="account-invoice-postal" maxlength="10"></label>
             <label for="account-invoice-city">Comune<input id="account-invoice-city" maxlength="80"></label>
             <label for="account-invoice-country">Nazione<input id="account-invoice-country" maxlength="2" pattern="[A-Za-z]{2}" placeholder="IT"></label>
+            <label for="account-invoice-vat">Partita IVA<input id="account-invoice-vat" maxlength="30" autocomplete="off"></label>
+            <label for="account-invoice-code">Codice destinatario SdI<input id="account-invoice-code" maxlength="7" placeholder="0000000"></label>
+            <label for="account-invoice-pec">PEC del destinatario<input id="account-invoice-pec" type="email" maxlength="160"></label>
             <label for="account-invoice-note">Nota<input id="account-invoice-note" maxlength="300"></label>
             <button type="submit">Emetti fattura</button>
           </div>
         </form>
+        <p id="account-invoice-hint" class="muted">Il canale SdI dello studio è riservato alle fatture sanitarie intestate a società o enti.</p>
         <p id="account-invoice-feedback" class="feedback" role="status" hidden></p>
         <ul id="account-invoices" class="account-invoices" role="list"></ul>
+        <details id="account-sdi" class="account-sdi">
+          <summary>Canale SdI</summary>
+          <p id="account-sdi-state" class="muted"></p>
+          <p id="account-sdi-issuer" class="muted"></p>
+          <div class="account-form-grid">
+            <label for="account-sdi-filter">Stato
+              <select id="account-sdi-filter">
+                <option value="open">Da seguire</option><option value="">Tutti</option><option value="accepted">Consegnate</option>
+                <option value="rejected">Scartate</option><option value="undelivered">Mancata consegna</option>
+              </select>
+            </label>
+            <button type="button" id="account-sdi-run">Verifica ora</button>
+          </div>
+          <p id="account-sdi-feedback" class="feedback" role="status" hidden></p>
+          <ul id="account-sdi-list" class="account-invoices" role="list"></ul>
+        </details>
       </section>
       <section class="account-ledger" aria-labelledby="account-plans-title">
         <h3 id="account-plans-title">Piani di rateizzazione</h3>
@@ -888,7 +914,9 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       xml.type = 'button';
       xml.addEventListener('click', () => downloadFatturaPa(invoice));
       item.append(print, xml);
-      if (!invoice.voidedAt && can('account:void-invoice')) {
+      if (invoice.sdi) item.append(sdiBlock(invoice));
+      const sending = ['pending', 'sending', 'submitted', 'failed'].includes(invoice.sdi?.invoice?.state);
+      if (!invoice.voidedAt && !sending && can('account:void-invoice')) {
         const reason = cell('input');
         reason.maxLength = 300;
         reason.placeholder = t('Motivo dell’annullamento');
@@ -902,6 +930,118 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       return item;
     }));
   }
+  // Stato SdI della fattura e della nota di credito, con invio, reinvio dopo uno scarto, correzione dei dati e nuovo tentativo.
+  function sdiBlock(invoice) {
+    const { sdi } = invoice;
+    const box = cell('div');
+    box.className = 'account-sdi-status';
+    if (sdi.blocked && !sdi.invoice) {
+      const details = cell('details');
+      details.append(cell('summary', t('Non trasmissibile allo SdI')), cell('p', t(sdi.blocked)));
+      box.append(details);
+      return box;
+    }
+    const button = (text, label, handler) => {
+      const node = cell('button', t(text));
+      node.type = 'button';
+      node.setAttribute('aria-label', t(label, invoice.number));
+      node.disabled = !canWrite;
+      node.addEventListener('click', handler);
+      box.append(node);
+      return node;
+    };
+    const send = (document, message) => invoiceRequest('/' + invoice.id + '/sdi', { method: 'POST', body: { document, version: invoice.version } }, message)
+      .then(() => loadSdi());
+    const change = (row, action, message) => invoiceRequest('/' + invoice.id + '/sdi', { method: 'POST',
+      body: { action, submissionId: row.id, version: row.version } }, message).then(() => loadSdi());
+    for (const [document, row] of [['invoice', sdi.invoice], ['credit', sdi.credit]]) {
+      if (!row) continue;
+      const title = document === 'credit' ? t('Nota di credito SdI: {0}', submissionSummary(row, 'invoice')) : t('SdI: {0}', submissionSummary(row, 'invoice'));
+      box.append(cell('p', title));
+      if (row.errors?.length) box.append(submissionErrors(row));
+      if (row.state === 'failed') button('Ritenta invio', 'Ritenta l’invio di {0}', () => change(row, 'retry', t('Invio rimesso in coda.')));
+      if (['pending', 'failed'].includes(row.state)) button('Annulla invio', 'Annulla l’invio di {0}', () => change(row, 'cancel', t('Invio annullato.')));
+    }
+    if (sdi.blocked) {
+      box.append(cell('p', t(sdi.blocked)));
+      return box;
+    }
+    const open = row => !row || ['rejected', 'cancelled'].includes(row.state);
+    if (!invoice.voidedAt && open(sdi.invoice)) {
+      if (sdi.ready.invoice) box.append(cell('p', t(sdi.ready.invoice)));
+      else button(sdi.invoice?.state === 'rejected' ? 'Reinvia allo SdI' : 'Invia allo SdI', 'Invia allo SdI la fattura {0}',
+        () => send('invoice', t('Fattura in coda per lo SdI.')));
+      if (sdi.invoice?.state === 'rejected') box.append(recipientForm(invoice));
+    }
+    if (invoice.voidedAt && open(sdi.credit) && !sdi.ready.credit) {
+      button('Invia nota di credito allo SdI', 'Invia allo SdI la nota di credito di {0}', () => send('credit', t('Nota di credito in coda per lo SdI.')));
+    }
+    return box;
+  }
+  // Correzione dei dati del destinatario dopo uno scarto: partita IVA, codice fiscale, codice destinatario, PEC e indirizzo.
+  function recipientForm(invoice) {
+    const details = cell('details');
+    details.append(cell('summary', t('Correggi dati del destinatario')));
+    const form = cell('form');
+    form.className = 'account-form-grid';
+    const fields = [['holderVatNumber', 'Partita IVA', 30], ['holderTaxCode', 'Codice fiscale', 20], ['holderRecipientCode', 'Codice destinatario SdI', 7],
+      ['holderPec', 'PEC del destinatario', 160], ['holderStreet', 'Indirizzo dell’intestatario', 120], ['holderPostalCode', 'CAP', 10],
+      ['holderCity', 'Comune', 80], ['holderCountry', 'Nazione', 2]];
+    for (const [name, label, maximum] of fields) {
+      const field = cell('label', t(label));
+      const input = cell('input');
+      Object.assign(input, { name, maxLength: maximum, value: invoice[name] ?? '' });
+      field.append(input);
+      form.append(field);
+    }
+    const save = cell('button', t('Salva dati del destinatario'));
+    save.type = 'submit';
+    save.disabled = !canWrite;
+    form.append(save);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const body = Object.fromEntries(fields.map(([name]) => [name, form.elements[name].value]));
+      invoiceRequest('/' + invoice.id + '/sdi', { method: 'POST', body: { action: 'recipient', version: invoice.version, ...body } },
+        t('Dati del destinatario aggiornati: puoi reinviare la fattura.'));
+    });
+    details.append(form);
+    return details;
+  }
+  // Pannello del canale SdI: stato dell'intermediario e del cedente, invii da seguire.
+  const sdiPanel = find('account-sdi');
+  function sdiMessage(node, message = '', error = false) {
+    node.textContent = message;
+    node.classList.toggle('error', error);
+    node.hidden = !message;
+  }
+  async function loadSdi(method) {
+    if (!sdiPanel.open && !method) return;
+    const feedbackNode = find('account-sdi-feedback');
+    try {
+      const data = await request('/api/account/sdi?state=' + find('account-sdi-filter').value, method ? { method } : undefined);
+      find('account-sdi-state').textContent = data.configured
+        ? t('Intermediario SdI configurato. Gli invii partono e gli esiti si aggiornano ogni 30 secondi.')
+        : t('Intermediario SdI non configurato: imposta OPENDENTAL_SDI_ENDPOINT e OPENDENTAL_SDI_KEY_FILE.');
+      find('account-sdi-issuer').textContent = data.issuer.ready
+        ? t('Cedente: {0}, partita IVA {1}, regime {2}.', data.issuer.name, data.issuer.vatNumber, data.issuer.taxRegime)
+        : t(data.issuer.problem);
+      find('account-sdi-run').hidden = !data.configured || !canWrite;
+      const rows = data.submissions.map(row => {
+        const item = cell('li');
+        item.append(cell('span', row.firstName + ' ' + row.lastName + ' · ' + t(row.document === 'credit' ? 'Nota di credito' : 'Fattura') + ' · '
+          + row.fileName + ' · ' + submissionSummary(row, 'invoice')));
+        return item;
+      });
+      find('account-sdi-list').replaceChildren(...(rows.length ? rows : [cell('li', t('Nessun invio in questo stato.'))]));
+      sdiMessage(feedbackNode, method ? t('Invii ed esiti aggiornati.') : '');
+      if (method) invoiceRequest();
+    } catch (error) {
+      sdiMessage(feedbackNode, error.message, true);
+    }
+  }
+  sdiPanel.addEventListener('toggle', () => loadSdi());
+  find('account-sdi-filter').addEventListener('change', () => loadSdi());
+  find('account-sdi-run').addEventListener('click', () => loadSdi('POST'));
   async function invoiceRequest(suffix = '', options, message) {
     const patient = selectedPatient;
     if (!patient) return false;
@@ -926,10 +1066,14 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     const done = await invoiceRequest('', { method: 'POST', body: { entryIds, date: find('account-invoice-date').value,
       holderName: find('account-invoice-holder').value, holderTaxCode: find('account-invoice-tax').value, note: find('account-invoice-note').value,
       holderStreet: find('account-invoice-street').value, holderPostalCode: find('account-invoice-postal').value,
-      holderCity: find('account-invoice-city').value, holderCountry: find('account-invoice-country').value } },
+      holderCity: find('account-invoice-city').value, holderCountry: find('account-invoice-country').value,
+      holderKind: find('account-invoice-kind').value, holderVatNumber: find('account-invoice-vat').value,
+      holderRecipientCode: find('account-invoice-code').value, holderPec: find('account-invoice-pec').value } },
     t('Fattura emessa.'));
     if (done) ['account-invoice-holder', 'account-invoice-tax', 'account-invoice-note', 'account-invoice-street', 'account-invoice-postal',
-      'account-invoice-city', 'account-invoice-country'].forEach(name => { find(name).value = ''; });
+      'account-invoice-city', 'account-invoice-country', 'account-invoice-vat', 'account-invoice-code', 'account-invoice-pec']
+      .forEach(name => { find(name).value = ''; });
+    if (done) find('account-invoice-kind').value = 'person';
   });
 
   function printWindow(title) {

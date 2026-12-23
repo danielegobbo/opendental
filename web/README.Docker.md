@@ -35,6 +35,20 @@ docker compose -f web/compose.public.yaml up -d --build --wait
 
 Dopo l’avvio verifica HTTPS, login con MFA, accessi per ruolo e uscita con utenti di prova. Per configurazione e stato controlla `docker compose -f web/compose.public.yaml ps` e `docker compose -f web/compose.public.yaml logs --tail 100`.
 
+## Integrazioni facoltative
+
+Entrambi i file Compose passano al server le variabili dei gateway SMS ed e-mail, del webhook dei messaggi, dei collegamenti a programmi, di HL7 in uscita, delle pratiche elettroniche e del canale SdI. Le integrazioni restano spente con i valori predefiniti. Imposta i percorsi host dei file delle chiavi tramite le variabili `*_KEY_FILE` e `AGENDA_WEBHOOK_SECRET_FILE`: Compose li monta come secret e passa al server solo i percorsi interni.
+
+Per abilitare un dispositivo aggiungi al file Compose di base la configurazione corrispondente:
+
+| File | Configurazione |
+|---|---|
+| `web/compose.dicom.yaml` | `OPENDENTAL_DICOM_CALLING_AES`, titoli AE ammessi separati da virgola. Porta predefinita 11112. |
+| `web/compose.hl7-inbound.yaml` | Riceve messaggi HL7 via MLLP sulla porta 2575 per impostazione predefinita. |
+| `web/compose.scanner.yaml` | `OPENDENTAL_SCANNER_FOLDER`, cartella host scrivibile dall’utente del container. Dopo l’importazione, i file vengono spostati in `importati/` per impostazione predefinita. |
+
+Le porte opzionali sono esposte sul loopback dell’host. Il traffico DICOM e HL7 MLLP di questi listener non è cifrato. Se il dispositivo si trova su un altro host, usa una rete privata. Verifica prima la configurazione con `docker compose -f web/compose.yaml -f web/compose.dicom.yaml config --quiet`, sostituendo il file del dispositivo secondo necessità.
+
 ## Copia di sicurezza
 
 Dalla pagina: **Tabelle → Copie di sicurezza**. Le copie restano nel volume, in `/data/backups`: scaricane una anche fuori dal server. Dopo **Ripristina** riavvia il servizio con `docker compose -f web/compose.yaml restart web`.

@@ -1,0 +1,12 @@
+# Ricezione DICOM (C-STORE e C-ECHO), da aggiungere a compose.yaml o compose.public.yaml:
+#   docker compose -f web/compose.yaml -f web/compose.dicom.yaml up -d
+# Servono i titoli AE ammessi. La porta è pubblicata sull'host solo su loopback, salvo OPENDENTAL_INTEGRATIONS_BIND.
+services:
+  web:
+    environment:
+      OPENDENTAL_DICOM_HOST: 0.0.0.0
+      OPENDENTAL_DICOM_PORT: "${OPENDENTAL_DICOM_PORT:-11112}"
+      OPENDENTAL_DICOM_AE_TITLE: "${OPENDENTAL_DICOM_AE_TITLE:-OPENDENTALWEB}"
+      OPENDENTAL_DICOM_CALLING_AES: "${OPENDENTAL_DICOM_CALLING_AES:?Indica i titoli AE dei dispositivi ammessi}"
+    ports:
+      - "${OPENDENTAL_INTEGRATIONS_BIND:-127.0.0.1}:${OPENDENTAL_DICOM_PORT:-11112}:${OPENDENTAL_DICOM_PORT:-11112}"

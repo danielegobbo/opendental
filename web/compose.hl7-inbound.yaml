@@ -1,0 +1,10 @@
+# Ascolto HL7 v2 (MLLP) in entrata, da aggiungere a compose.yaml o compose.public.yaml:
+#   docker compose -f web/compose.yaml -f web/compose.hl7-inbound.yaml up -d
+# La porta è pubblicata sull'host solo su loopback, salvo OPENDENTAL_INTEGRATIONS_BIND.
+services:
+  web:
+    environment:
+      OPENDENTAL_HL7_INBOUND_HOST: 0.0.0.0
+      OPENDENTAL_HL7_INBOUND_PORT: "${OPENDENTAL_HL7_INBOUND_PORT:-2575}"
+    ports:
+      - "${OPENDENTAL_INTEGRATIONS_BIND:-127.0.0.1}:${OPENDENTAL_HL7_INBOUND_PORT:-2575}:${OPENDENTAL_HL7_INBOUND_PORT:-2575}"

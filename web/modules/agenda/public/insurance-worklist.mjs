@@ -8,7 +8,9 @@ import { today as studioToday } from './studio-zone.mjs';
 
 export const statusLabels = { draft: 'Bozza', sent: 'Inviata', paid: 'Pagata', denied: 'Respinta', cancelled: 'Annullata' };
 export const eventLabels = { send: 'Inviata', 'undo-send': 'Invio annullato', pay: 'Pagata', reopen: 'Pagamento scollegato e pratica riaperta', deny: 'Respinta',
-  cancel: 'Annullata', resubmit: 'Ripresentata' };
+  cancel: 'Annullata', resubmit: 'Ripresentata', 'e-queue': 'In coda per l’invio elettronico',
+  'e-send': 'Consegnata all’intermediario', 'e-accept': 'Accettata dall’intermediario', 'e-reject': 'Respinta dall’intermediario',
+  'e-fail': 'Invio elettronico non riuscito', 'e-cancel': 'Invio elettronico annullato' };
 export const claimNumber = claim => claim.id.slice(0, 8).toUpperCase();
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
