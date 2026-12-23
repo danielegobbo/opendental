@@ -1,3 +1,5 @@
+import { today as studioToday } from '../agenda/public/studio-zone.mjs';
+import { letterClinic, renderLetter } from '../documents/letters.mjs';
 import { analyticsCsv } from './analytics.mjs';
 import { readDefinition, ReportBuilderError, reportRowLimit } from './builder.mjs';
 import { listReports } from './lists.mjs';
@@ -5,6 +7,8 @@ import { ReportSettingsError, standardReports } from './settings.mjs';
 
 const allProviders = 'reports:all-providers';
 const builderPath = /^\/api\/reports\/builder(?:\/(run(?:[.]csv)?)|\/([0-9a-f-]{36})(\/duplicate)?)?$/;
+// Elenchi di pazienti con etichette e lettere.
+const actionLists = new Set(['birthdays', 'treatment-finder', 'active-patients', 'new-patients']);
 const forbidden = 'Operazione non consentita per il tuo ruolo.';
 
 /** Report consentiti ai gruppi di una persona: basta un gruppo con la lettura dei report che non sia escluso. */
@@ -80,7 +84,8 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
 
   return async function handle({ request, response, url, user, access, permissions, translate }) {
     const isBuilder = builderPath.exec(url.pathname);
-    if (!isBuilder && !/^\/api\/(?:reports(?:[.]csv|\/options|\/favorites)?|tables\/(?:reports|compensation))$/.test(url.pathname)) return false;
+    const isListActions = url.pathname === '/api/reports/list-actions';
+    if (!isBuilder && !isListActions && !/^\/api\/(?:reports(?:[.]csv|\/options|\/favorites)?|tables\/(?:reports|compensation))$/.test(url.pathname)) return false;
     const { method } = request;
     const actor = user?.sub ?? 'demo';
     const scope = productionScope(permissions, access);
@@ -123,6 +128,53 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
         response.auditChanges = changesOf(compensationView(before), compensationView(after));
       }
       json(response, 200, store.reports.compensation.get());
+      return true;
+    }
+
+    // Azioni sulle righe degli elenchi: etichette, lettere da modello e auguri di compleanno. Non si invia nulla.
+    if (isListActions) {
+      only(method, 'GET', 'POST');
+      const canLetters = permissions.includes('documents:read');
+      if (method === 'GET') {
+        json(response, 200, { letterTemplates: canLetters ? store.documents.configuredLetters() : [] });
+        return true;
+      }
+      const body = await parseBody(request, 131_072);
+      const { action, report, ids } = body ?? {};
+      const result = input(() => {
+        if (!actionLists.has(report)) throw new TypeError('Azione non valida per questo report.');
+        const refused = refusal(report, granted(settings.list()));
+        if (refused) fail(403, refused);
+        if (!Array.isArray(ids) || !ids.length || ids.length > 2000 || new Set(ids).size !== ids.length || ids.some(id => typeof id !== 'string' || id.length > 64)) {
+          throw new TypeError('Scegli da 1 a 2000 righe del report.');
+        }
+        const patients = ids.map(id => store.patientRegistry.get(id) ?? fail(404, 'Paziente non trovato.'));
+        // Per i compleanni ogni azione richiede il consenso promozionale, qualunque cosa mostri la pagina.
+        if (report === 'birthdays' && patients.some(patient => patient.consentMarketing !== 'yes')) {
+          fail(403, 'Per i compleanni scegli solo pazienti con il consenso alle comunicazioni promozionali.');
+        }
+        if (action === 'labels') {
+          return { labels: patients.map(({ id, firstName, lastName, address, address2, postalCode, city, country }) => (
+            { id, firstName, lastName, address: [address, address2].filter(Boolean).join(' '), postalCode, city, country })) };
+        }
+        const profile = store.studio.profile.get();
+        const name = ({ firstName, lastName }) => firstName + ' ' + lastName;
+        if (action === 'greetings' && report === 'birthdays') {
+          return { texts: patients.map(patient => ({ patient: name(patient), title: '',
+            paragraphs: ['Gentile ' + name(patient) + ',', 'tanti auguri di buon compleanno!', profile.name || 'Lo studio'] })) };
+        }
+        if (action !== 'letter') throw new TypeError('Azione non valida per questo report.');
+        if (!canLetters) fail(403, forbidden);
+        const custom = store.documents.settings.find(body.template, 'letter');
+        const date = studioToday(store.studio.settings.get().timeZone);
+        return { texts: patients.map(patient => {
+          const { title, paragraphs } = renderLetter(body.template, { patient, date, recipient: body.recipient, note: body.note,
+            author: user?.name ?? 'Demo locale', ...letterClinic(profile), custom });
+          return { patient: name(patient), title, paragraphs };
+        }) };
+      });
+      response.auditChanges = { azione: [null, action], report: [null, report], pazienti: [null, ids.length] };
+      json(response, 200, result);
       return true;
     }
 

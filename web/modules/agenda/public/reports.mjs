@@ -1,5 +1,6 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { mountReportBuilder } from './report-builder.mjs';
+import { createReportListActions } from './report-list-actions.mjs';
 import { openReportPreview } from './report-print.mjs';
 import { renderReportClaims } from './report-claims.mjs';
 import { addDays, today as studioToday } from './studio-zone.mjs';
@@ -249,6 +250,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
   const fromLabel = $('#reports-from-label');
   const toText = $('#reports-to-text');
   const analytic = $('#reports-analytic');
+  const listActions = createReportListActions({ request, section: analytic });
   const providerFilter = $('#reports-provider');
   const compare = $('#reports-compare');
   const comparison = $('#reports-comparison');
@@ -461,6 +463,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
       if (numeric(column.kind)) cell.className = 'numeric';
       return cell;
     }), ...(opener ? [element('td')] : []));
+    listActions.update(report);
     $('#reports-analytic-note').textContent = note;
     renderReportClaims(report, { table: $('#reports-analytic-rows').closest('table'), request,
       refresh: () => loadAnalytic(currentRange), notify, onCreated: onClaimsCreated, isCurrent: () => type.value === report.type });

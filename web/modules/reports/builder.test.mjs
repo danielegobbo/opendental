@@ -58,7 +58,7 @@ test('restricts datasets by module permissions and converts appointment days wit
   const store = createAgendaStore(':memory:', { defaultTimeZone: 'Europe/Rome' });
   const { builder } = store.reports;
   const accountant = permissionsFor(['contabilita']);
-  assert.deepEqual(builder.datasets(accountant).map(dataset => dataset.id), ['patients', 'entries', 'claims']);
+  assert.deepEqual(builder.datasets(accountant).map(dataset => dataset.id), ['patients', 'entries', 'claims', 'referrals', 'coverages', 'carrierPayments']);
   assert.throws(() => readDefinition({ dataset: 'procedures', columns: ['code'] }, accountant), error => error.status === 403);
   assert.throws(() => readDefinition({ dataset: 'appointments', columns: ['date'] }, accountant), error => error.status === 403);
 
@@ -105,4 +105,66 @@ test('saves, renames, duplicates and deletes report definitions with owner and v
   builder.remove(copy.id, { version: 1 }, other, accountant);
   assert.equal(builder.list(accountant, other).length, 2);
   store.close();
+});
+
+test('adds patient address, balance, billing type, primary provider and the new module datasets', t => {
+  const store = createAgendaStore(':memory:', { defaultTimeZone: 'Europe/Rome' });
+  t.after(() => store.close());
+  const { builder } = store.reports;
+  const providerId = store.availability.addProvider('Dott. Builder').id;
+  const patient = store.patientRegistry.register({
+    firstName: 'Ada', lastName: 'Dati', birthDate: '1990-01-01', phone: '', address: 'Via Uno 1',
+    billingTypeId: 'private', primaryProviderId: providerId,
+  }, { name: 'test' }).id;
+  store.account.add(patient, { kind: 'debit', amountCents: 10_000, date: '2026-03-02', label: 'Visita' });
+  store.account.add(patient, { kind: 'payment', amountCents: 4_000, date: '2026-03-03', label: 'Acconto', method: 'cash' });
+  const run = definition => builder.run(readDefinition(definition, everything));
+
+  const patients = run({ dataset: 'patients', columns: ['lastName', 'firstName', 'address', 'balanceCents', 'billingType', 'primaryProvider'] });
+  assert.deepEqual(patients.rows, [{ lastName: 'Dati', firstName: 'Ada', address: 'Via Uno 1', balanceCents: 6000,
+    billingType: 'Privato', primaryProvider: 'Dott. Builder' }]);
+  const reception = permissionsFor(['reception']);
+  const patientDataset = builder.datasets(reception).find(set => set.id === 'patients');
+  assert.equal(patientDataset.columns.some(column => column.key === 'balanceCents'), false);
+  assert.throws(() => builder.run(readDefinition({ dataset: 'patients', columns: ['balanceCents'] }, reception)),
+    /Colonna del report non valida/);
+
+  const datasetIds = builder.datasets(everything).map(set => set.id);
+  for (const id of ['treatmentPlans', 'prescriptions', 'referrals', 'coverages', 'carrierPayments', 'shifts']) {
+    assert.ok(datasetIds.includes(id), id);
+  }
+  store.treatment.create(patient, { title: 'Piano builder', lines: [{ code: 'DEMO-VISITA', tooth: '',
+    priority: 'normal', quantity: 2, unitCents: 5000, providerId }] });
+  assert.deepEqual(run({ dataset: 'treatmentPlans', columns: ['title', 'status', 'totalCents'] }).rows,
+    [{ title: 'Piano builder', status: 'In attesa', totalCents: 10000 }]);
+
+  store.prescriptions.add(patient, { date: '2026-03-04', drug: 'Farmaco Prova', sig: '1 al giorno',
+    quantity: '5', refills: 2, note: '' }, 'Dott. Builder');
+  assert.deepEqual(run({ dataset: 'prescriptions', columns: ['drug', 'refills', 'voided'] }).rows,
+    [{ drug: 'Farmaco Prova', refills: 2, voided: 'No' }]);
+
+  store.referrals.referrers.save({ lastName: 'Referente', firstName: 'Rita', active: true, isDoctor: true });
+  const referrer = store.referrals.referrers.list().find(item => item.lastName === 'Referente');
+  store.referrals.add(patient, { referrerId: referrer.id, direction: 'from', date: '2026-03-05', status: 'open', note: '' });
+  assert.deepEqual(run({ dataset: 'referrals', columns: ['referrer', 'direction', 'status'] }).rows,
+    [{ referrer: 'Referente Rita', direction: 'Ricevuto da', status: 'Aperto' }]);
+
+  store.insurance.add(patient, { insurer: 'Compagnia', policy: 'P1', coverageBps: 8000, validFrom: '2026-01-01', annualMaxCents: 50000 });
+  assert.deepEqual(run({ dataset: 'coverages', columns: ['insurer', 'coverageBps', 'ordinal', 'annualMaxCents'] }).rows,
+    [{ insurer: 'Compagnia', coverageBps: '80%', ordinal: 'Primaria', annualMaxCents: 50000 }]);
+
+  store.insurance.payments.create({ carrierName: 'Compagnia', amountCents: 7000, receivedOn: '2026-03-10',
+    method: 'transfer', reference: 'RIF-1', note: '' }, 'test');
+  assert.deepEqual(run({ dataset: 'carrierPayments', columns: ['carrierName', 'amountCents', 'claimCount', 'differenceCents'] }).rows,
+    [{ carrierName: 'Compagnia', amountCents: 7000, claimCount: 0, differenceCents: 7000 }]);
+
+  store.availability.addWindow({ kind: 'shift', providerId, operatoryId: null,
+    startMinute: Date.parse('2026-03-02T08:00:00Z') / 60_000, endMinute: Date.parse('2026-03-02T12:00:00Z') / 60_000,
+    reason: '', blocking: 1 });
+  const staff = store.staff.save({ name: 'Laura Staff', job: 'Segreteria', active: true });
+  store.staff.addShift({ staffId: staff.id, startMinute: Date.parse('2026-03-03T09:00:00Z') / 60_000,
+    endMinute: Date.parse('2026-03-03T13:00:00Z') / 60_000, note: 'Front office' });
+  const shifts = run({ dataset: 'shifts', columns: ['person', 'kind', 'minutes', 'note'], sort: [{ column: 'person' }] });
+  assert.deepEqual(shifts.rows.map(row => [row.person, row.kind, row.minutes]),
+    [['Dott. Builder', 'Operatore', 240], ['Laura Staff', 'Personale', 240]]);
 });

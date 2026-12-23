@@ -179,3 +179,9 @@
   .print-root[data-kind="report-portrait"] { page: report-portrait; }
   .print-root[data-kind="report-landscape"] { page: report-landscape; }
 }
+.report-list-actions { display: grid; gap: .6rem; margin-top: 1rem; }
+.report-list-actions p { margin: 0; }
+.report-list-actions__row { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
+.report-list-actions__row label { display: grid; gap: .2rem; }
+.report-list-actions summary { cursor: pointer; }
+.report-letter + .report-letter { break-before: page; }

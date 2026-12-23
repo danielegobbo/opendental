@@ -109,7 +109,7 @@ test('runs, saves and duplicates custom reports within the permissions of each d
   store.account.add(id, { kind: 'debit', amountCents: 15000, date: '2026-02-03', label: 'Igiene sintetica' });
   const accountant = { roles: ['contabilita'], sub: 'local:conti' };
   const catalog = await ok('/api/reports/builder', accountant);
-  assert.deepEqual(catalog.datasets.map(dataset => dataset.id), ['patients', 'entries', 'claims']);
+  assert.deepEqual(catalog.datasets.map(dataset => dataset.id), ['patients', 'entries', 'claims', 'referrals', 'coverages', 'carrierPayments']);
   assert.equal(catalog.rowLimit, 5000);
   const definition = { dataset: 'entries', columns: ['patient', 'amountCents'], filters: [{ column: 'kind', op: 'in', value: ['debit'] }] };
   const result = await ok('/api/reports/builder/run', { ...accountant, method: 'POST', body: { definition } });

@@ -29,7 +29,7 @@ function serialize({ receivedCents, billedCents, ...metrics }) {
   return { ...metrics, receivedCents: receivedCents.toString(), billedCents: billedCents.toString() };
 }
 
-export function attachReportStore(db, { paymentPlans } = {}) {
+export function attachReportStore(db, { paymentPlans, estimateLines } = {}) {
   const clock = studioClock(db);
   // Appuntamenti contati per giorno locale dello studio: i limiti dei giorni sono in minuti UTC.
   const countAppointments = db.prepare(`
@@ -116,7 +116,7 @@ export function attachReportStore(db, { paymentPlans } = {}) {
   const settings = attachReportSettings(db);
   const compensation = attachCompensation(db, { conflict: message => { throw new ReportSettingsError(409, message); } });
   const income = attachIncomeReports(db, { readRange, compensation: compensation.rates });
-  const lists = attachReportLists(db, { readRange, facts: income.facts, analytics, paymentPlans });
+  const lists = attachReportLists(db, { readRange, facts: income.facts, analytics, paymentPlans, estimateLines });
   return { get, outstandingClaims, builder, settings, compensation, run: (type, params) => type === 'custom' ? customReport(get, params)
     : incomeTypes.includes(type) ? income.run(type, params) : listReports.has(type) ? lists(type, params)
     : type === 'outstanding-claims' ? outstandingClaims(params) : type === 'unclaimed-procedures' ? unclaimedProcedures(params) : analytics.run(type, params) };

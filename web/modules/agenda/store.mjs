@@ -201,7 +201,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
   const waitlist = attachWaitlist(db, write);
   const savedViews = attachSavedViews(db, write);
 
-  const reports = attachReportStore(db, { paymentPlans: account.paymentPlans });
+  const reports = attachReportStore(db, { paymentPlans: account.paymentPlans, estimateLines: insurance.planLineEstimates });
   const documents = attachDocumentStore(db, { withAppointments: true, providers: () => availability.providers() });
   const documentForms = attachDocumentForms(db, write, { documents });
   const tasks = attachTasks(db, write, { definitions: studio.definitions });

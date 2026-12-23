@@ -37,8 +37,15 @@ const datasets = {
         { female: 'Femmina', male: 'Maschio', other: 'Altro', unknown: 'Non indicato', '': 'Non registrato' }],
       ['phone', 'Telefono', 'text', 'p.phone'], ['email', 'E-mail', 'text', "COALESCE(r.email, '')"],
       ['city', 'Città', 'text', "COALESCE(r.city, '')"], ['postalCode', 'CAP', 'text', "COALESCE(r.postal_code, '')"],
+      ['address', 'Indirizzo', 'text', "COALESCE(r.address, '')"],
       ['reference', 'Numero scheda', 'text', "COALESCE(r.reference, '')"],
       ['referral', 'Provenienza', 'text', "COALESCE(r.referral_source, '')"],
+      ['billingType', 'Tipo di fatturazione', 'text',
+        "COALESCE((SELECT d.name FROM studio_definitions d WHERE d.category = 'billing-type' AND d.id = r.billing_type_id), COALESCE(r.billing_type_id, ''))"],
+      ['primaryProvider', 'Operatore primario', 'text',
+        "COALESCE((SELECT pr.name FROM agenda_providers pr WHERE pr.id = r.primary_provider_id), '')", undefined, 'agenda:read'],
+      ['balanceCents', 'Saldo', 'cents',
+        "COALESCE((SELECT SUM(CASE e.kind WHEN 'payment' THEN -e.amount_cents ELSE e.amount_cents END) FROM account_entries e WHERE e.patient_id = p.id), 0)", undefined, 'account:read'],
       ['state', 'Stato della scheda', 'enum',
         "CASE WHEN r.archived_at IS NOT NULL THEN 'archived' WHEN COALESCE(r.deceased_on, '') <> '' THEN 'deceased' ELSE 'active' END",
         { active: 'Attivo', archived: 'Archiviato', deceased: 'Deceduto' }],
@@ -104,10 +111,94 @@ const datasets = {
       ['intervalMonths', 'Intervallo (mesi)', 'count', 'COALESCE(rc.interval_months, 0)'],
     ],
   },
+  treatmentPlans: {
+    patient: 'tp.patient_id', label: 'Piani di cura', permissions: ['treatment:read', 'patients:read'], table: 'treatment_plans',
+    from: 'treatment_plans tp JOIN patients p ON p.id = tp.patient_id LEFT JOIN patient_registration r ON r.patient_id = p.id',
+    where: 'r.merged_at IS NULL',
+    columns: [
+      ['createdDate', 'Creato il', 'date', 'tp.created_at', 'iso'], ...patientColumns('p'),
+      ['title', 'Piano di cura', 'text', 'tp.title'],
+      ['status', 'Stato', 'enum', "CASE WHEN tp.declined_at IS NOT NULL THEN 'declined' WHEN tp.status = 'accepted' THEN 'accepted' ELSE 'proposed' END",
+        { accepted: 'Accettato', proposed: 'In attesa', declined: 'Rifiutato' }],
+      ['acceptedDate', 'Accettato il', 'date', 'tp.accepted_at', 'iso'],
+      ['declinedDate', 'Rifiutato il', 'date', 'tp.declined_at', 'iso'],
+      ['totalCents', 'Totale', 'cents', "(SELECT COALESCE(SUM(l.quantity * l.unit_cents), 0) FROM treatment_plan_lines l WHERE l.plan_id = tp.id)"],
+    ],
+  },
+  prescriptions: {
+    patient: 'pr.patient_id', label: 'Prescrizioni', permissions: ['clinical:read', 'patients:read'], table: 'clinical_prescriptions',
+    from: 'clinical_prescriptions pr JOIN patients p ON p.id = pr.patient_id LEFT JOIN patient_registration r ON r.patient_id = p.id',
+    where: 'r.merged_at IS NULL',
+    columns: [
+      ['date', 'Data', 'date', 'pr.date'], ...patientColumns('p'), ['drug', 'Farmaco', 'text', 'pr.drug'],
+      ['sig', 'Posologia', 'text', 'pr.sig'], ['quantity', 'Quantità', 'text', 'pr.quantity'],
+      ['refills', 'Ripetizioni', 'count', 'pr.refills'], ['prescriber', 'Prescrittore', 'text', 'pr.prescriber'],
+      ['voided', 'Annullata', 'enum', "CASE WHEN pr.voided_at IS NULL THEN 'no' ELSE 'yes' END", yesNo],
+    ],
+  },
+  referrals: {
+    patient: 'rf.patient_id', label: 'Referenti', permissions: ['patients:read'], table: 'patient_referrals',
+    from: `patient_referrals rf JOIN patients p ON p.id = rf.patient_id JOIN referrers f ON f.id = rf.referrer_id
+      LEFT JOIN patient_registration r ON r.patient_id = p.id`,
+    where: 'r.merged_at IS NULL',
+    columns: [
+      ['date', 'Data', 'date', 'rf.referred_on'], ...patientColumns('p'),
+      ['referrer', 'Referente', 'text', "TRIM(f.last_name || ' ' || f.first_name)"],
+      ['specialty', 'Specialità', 'text', 'f.specialty'],
+      ['direction', 'Direzione', 'enum', 'rf.direction', { from: 'Ricevuto da', to: 'Inviato a', custom: 'Personalizzato' }],
+      ['status', 'Stato', 'enum', 'rf.status', { open: 'Aperto', 'in-progress': 'In corso', closed: 'Chiuso' }],
+      ['note', 'Note', 'text', 'rf.note'],
+    ],
+  },
+  coverages: {
+    patient: 'i.patient_id', label: 'Coperture', permissions: ['insurance:read', 'patients:read'], table: 'patient_insurance',
+    from: `patient_insurance i JOIN patients p ON p.id = i.patient_id LEFT JOIN patient_registration r ON r.patient_id = p.id
+      LEFT JOIN insurance_plans pl ON pl.id = i.shared_plan_id`,
+    where: 'r.merged_at IS NULL',
+    columns: [
+      ...patientColumns('p'), ['insurer', 'Compagnia', 'text', 'i.insurer'],
+      ['plan', 'Piano', 'text', 'COALESCE(pl.name, i.policy)'], ['policy', 'Polizza', 'text', 'i.policy'],
+      ['ordinal', 'Ordine', 'enum', 'i.ordinal', { 1: 'Primaria', 2: 'Secondaria' }],
+      ['coverageBps', 'Copertura %', 'text', "REPLACE(RTRIM(RTRIM(PRINTF('%.2f', i.coverage_bps / 100.0), '0'), '.'), '.', ',') || '%'"],
+      ['annualMaxCents', 'Massimale annuo', 'cents', 'i.annual_max_cents'],
+      ['deductibleCents', 'Franchigia annua', 'cents', 'i.deductible_cents'],
+      ['limitCents', 'Massimale per prestazione', 'cents', 'i.limit_cents'],
+      ['validFrom', 'Valida dal', 'date', 'i.valid_from'], ['validTo', 'Valida fino al', 'date', 'i.valid_to'],
+    ],
+  },
+  carrierPayments: {
+    patient: 'NULL', label: 'Pagamenti delle compagnie', permissions: ['insurance:read'], table: 'carrier_payments',
+    from: 'carrier_payments cp',
+    columns: [
+      ['receivedOn', 'Ricevuto il', 'date', 'cp.received_on'], ['issuedOn', 'Emesso il', 'date', 'cp.issued_on'],
+      ['carrierName', 'Compagnia', 'text', 'cp.carrier_name'], ['amountCents', 'Importo', 'cents', 'cp.amount_cents'],
+      ['method', 'Metodo', 'text', "COALESCE((SELECT d.name FROM studio_definitions d WHERE d.category = 'payment-method' AND d.id = cp.method), cp.method, '')"], ['reference', 'Riferimento', 'text', 'cp.reference'],
+      ['bankBranch', 'Sportello', 'text', 'cp.bank_branch'], ['note', 'Note', 'text', 'cp.note'],
+      ['claimCount', 'Pratiche collegate', 'count', '(SELECT COUNT(*) FROM insurance_claims c WHERE c.carrier_payment_id = cp.id)'],
+      ['attachedCents', 'Importo collegato', 'cents',
+        '(SELECT COALESCE(SUM(c.paid_cents), 0) FROM insurance_claims c WHERE c.carrier_payment_id = cp.id)'],
+      ['differenceCents', 'Differenza da quadrare', 'cents',
+        'cp.amount_cents - (SELECT COALESCE(SUM(c.paid_cents), 0) FROM insurance_claims c WHERE c.carrier_payment_id = cp.id)'],
+    ],
+  },
+  shifts: {
+    patient: 'NULL', label: 'Turni', permissions: ['agenda:read'], table: 'agenda_windows',
+    from: `(SELECT w.id, COALESCE(pr.name, '') AS person, 'provider' AS kind, w.start_minute AS startMinute, w.end_minute AS endMinute,
+          COALESCE(w.reason, '') AS note FROM agenda_windows w LEFT JOIN agenda_providers pr ON pr.id = w.provider_id WHERE w.kind = 'shift'
+        UNION ALL SELECT s.id, st.name, 'staff', s.start_minute, s.end_minute, COALESCE(s.note, '')
+          FROM staff_shifts s JOIN studio_staff st ON st.id = s.staff_id) w`,
+    columns: [
+      ['date', 'Data', 'date', 'w.startMinute', 'minute'], ['endDate', 'Fine', 'date', 'w.endMinute', 'minute'],
+      ['person', 'Persona', 'text', 'w.person'],
+      ['kind', 'Ruolo', 'enum', 'w.kind', { provider: 'Operatore', staff: 'Personale' }],
+      ['minutes', 'Durata (minuti)', 'count', 'w.endMinute - w.startMinute'], ['note', 'Note', 'text', 'w.note'],
+    ],
+  },
 };
 for (const dataset of Object.values(datasets)) {
-  dataset.columns = new Map(dataset.columns.map(([key, label, kind, sql, extra]) => [key, {
+  dataset.columns = new Map(dataset.columns.map(([key, label, kind, sql, extra, permission]) => [key, {
     key, label, kind, sql, ...(kind === 'enum' && { options: extra }), ...(kind === 'date' && { source: extra ?? 'text' }),
+    ...(permission && { permission }),
   }]));
 }
 
@@ -135,10 +226,12 @@ const allowed = (dataset, permissions) => dataset.permissions.every(name => perm
 /** Insiemi di dati consultabili con i permessi indicati, con colonne e operatori per il costruttore. */
 export function reportDatasets(permissions) {
   return Object.entries(datasets).filter(([, dataset]) => allowed(dataset, permissions))
-    .map(([id, { label, columns }]) => ({ id, label, columns: [...columns.values()].map(({ key, label, kind, options }) => ({
-      key, label, kind, operators: reportOperators[kind],
-      ...(options && { options: Object.entries(options).map(([value, name]) => ({ value, label: name })) }),
-    })) }));
+    .map(([id, { label, columns }]) => ({ id, label, columns: [...columns.values()]
+      .filter(column => !column.permission || permissions.includes(column.permission))
+      .map(({ key, label, kind, options }) => ({
+        key, label, kind, operators: reportOperators[kind],
+        ...(options && { options: Object.entries(options).map(([value, name]) => ({ value, label: name })) }),
+      })) }));
 }
 
 /** Controlla e normalizza la definizione: solo colonne, operatori e ordinamenti degli elenchi ammessi. */
@@ -148,8 +241,9 @@ export function readDefinition(input, permissions) {
   const dataset = datasets[input.dataset];
   if (!allowed(dataset, permissions)) throw new ReportBuilderError(403, 'Il tuo ruolo non consente di leggere questo insieme di dati.');
   const column = key => {
-    if (typeof key !== 'string' || !dataset.columns.has(key)) throw new TypeError('Colonna del report non valida.');
-    return dataset.columns.get(key);
+    const col = typeof key === 'string' ? dataset.columns.get(key) : undefined;
+    if (!col || (col.permission && !permissions.includes(col.permission))) throw new TypeError('Colonna del report non valida.');
+    return col;
   };
   const { columns = [], filters = [], groupBy = null, sort = [], limit = 500 } = input;
   if (!Array.isArray(columns) || columns.length < 1 || columns.length > 20 || new Set(columns).size !== columns.length) {

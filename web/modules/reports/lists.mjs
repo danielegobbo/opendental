@@ -35,7 +35,7 @@ function readValue(filter, raw) {
   return value.length <= 100 && !/\p{Cc}/u.test(value) ? value.trim() : invalid();
 }
 
-export function attachReportLists(db, { readRange, facts, analytics, paymentPlans }) {
+export function attachReportLists(db, { readRange, facts, analytics, paymentPlans, estimateLines }) {
   const clock = studioClock(db);
   const statements = new Map();
   const query = sql => statements.get(sql) ?? statements.set(sql, db.prepare(sql)).get(sql);
@@ -50,7 +50,7 @@ export function attachReportLists(db, { readRange, facts, analytics, paymentPlan
     db.exec('SAVEPOINT read_report_list');
     try {
       const names = new Map(has('agenda_providers') ? query('SELECT id, name FROM agenda_providers ORDER BY name COLLATE NOCASE, id').all().map(row => [row.id, row.name]) : []);
-      const ctx = { db, clock, today, ...range, providers: providers && new Set(providers), names, query, has, analytics, paymentPlans,
+      const ctx = { db, clock, today, ...range, providers: providers && new Set(providers), names, query, has, analytics, paymentPlans, estimateLines,
         facts: keep => facts(range.from, range.to, keep),
         definitions: category => has('studio_definitions')
           ? query('SELECT id, name, active FROM studio_definitions WHERE category = ? ORDER BY position, name COLLATE NOCASE').all(category) : [] };

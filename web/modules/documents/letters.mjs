@@ -99,3 +99,11 @@ export function textPdf(title, paragraphs) {
   chunks.push(Buffer.from(xref + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${length}\n%%EOF\n`, 'latin1'));
   return Buffer.concat(chunks);
 }
+
+/** Intestazione delle lettere dai dati dello studio, se compilati. */
+export function letterClinic(profile) {
+  const address = [profile.street, [profile.postalCode, profile.city].filter(Boolean).join(' '), profile.province && '(' + profile.province + ')']
+    .filter(Boolean).join(' ');
+  const contacts = [profile.phone, profile.email].filter(Boolean).join(' · ');
+  return profile.name ? { clinic: [profile.name, address, contacts].filter(Boolean).join(' · ') } : {};
+}

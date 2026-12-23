@@ -64,7 +64,7 @@ import { drugsCsv } from '../clinical/drugs.mjs';
 import { ClinicalProcedureError } from '../clinical/store.mjs';
 import { ExchangeError } from '../exchange/store.mjs';
 import { planCampaign } from '../recalls/campaign.mjs';
-import { renderLetter, textPdf } from '../documents/letters.mjs';
+import { letterClinic, renderLetter, textPdf } from '../documents/letters.mjs';
 import { fhirBundle, hl7Adt, hl7Siu, icalendar, parseCsv, patientsCsv, patientsFromFhir, patientsFromHl7 } from '../exchange/formats.mjs';
 import { createReportRoutes, productionScope, scopedProduction } from '../reports/routes.mjs';
 import { ReportSettingsError } from '../reports/settings.mjs';
@@ -224,6 +224,7 @@ const staticFiles = new Map([
   ['/hl7-interface.mjs', ['hl7-interface.mjs', 'text/javascript; charset=utf-8']],
   ['/drug-tables.mjs', ['drug-tables.mjs', 'text/javascript; charset=utf-8']],
   ['/report-builder.mjs', ['report-builder.mjs', 'text/javascript; charset=utf-8']],
+  ['/report-list-actions.mjs', ['report-list-actions.mjs', 'text/javascript; charset=utf-8']],
   ['/program-links.mjs', ['program-links.mjs', 'text/javascript; charset=utf-8']],
 ]);
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
@@ -564,13 +565,6 @@ function listChanges(before, after) {
   const entries = changed.flatMap(([key, changes]) => Object.entries(changes).filter(([field]) => field !== 'id')
     .map(([field, values]) => [(recordId.test(key) ? key.slice(0, 8) : key) + '.' + field, values]));
   return Object.fromEntries(entries.length <= 40 ? entries : [['altriCampi', [null, entries.length - 39]], ...entries.slice(0, 39)]);
-}
-
-function letterClinic(profile) {
-  const address = [profile.street, [profile.postalCode, profile.city].filter(Boolean).join(' '), profile.province && '(' + profile.province + ')']
-    .filter(Boolean).join(' ');
-  const contacts = [profile.phone, profile.email].filter(Boolean).join(' · ');
-  return profile.name ? { clinic: [profile.name, address, contacts].filter(Boolean).join(' · ') } : {};
 }
 
 // Tipo di appuntamento facoltativo: deve esistere ed essere attivo; null lo rimuove.
