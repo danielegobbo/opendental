@@ -40,6 +40,9 @@ test('punches in and out, then the manager corrects, adjusts, sets the rules and
   await state('Fuori servizio');
   assert.equal(await mine.getByRole('button', { name: 'Personale', exact: true }).isVisible(), false);
   assert.equal(await mine.getByRole('button', { name: 'Regole e periodi' }).isVisible(), false);
+  // Le ore si contano a minuti interi: con l'orologio fermo il totale di oggi resta zero anche se scatta il minuto.
+  const now = Date.now();
+  const clock = context.mock.method(Date, 'now', () => now);
   await punch('Entrata');
   await state('In servizio');
   await mine.getByText('Timbratura registrata.').waitFor();
@@ -55,6 +58,7 @@ test('punches in and out, then the manager corrects, adjusts, sets the rules and
   await punch('Uscita per pranzo');
   await state('A pranzo');
   assert.equal(await bea.locator('#timeclock-open').textContent(), 'Timbrature: a pranzo');
+  clock.mock.restore();
   await shot(bea, 'timeclock-mine');
 
   // Chi gestisce il personale cerca la persona e aggiunge ieri una timbratura dimenticata.
