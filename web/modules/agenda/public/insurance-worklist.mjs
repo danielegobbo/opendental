@@ -1,5 +1,6 @@
 import { can } from './access.mjs';
 import { printSheet, renderLabel } from './agenda-print.mjs';
+import { definitionEntries, definitionLabel } from './definitions.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { mountCarrierPayments } from './insurance-payments.mjs';
 import { button, element, printWindow, selection } from './list-tools.mjs';
@@ -72,6 +73,11 @@ export function mountWorklist(container, { request, onPatient, onChanged }) {
         <button type="button" data-print>Stampa pratiche</button>
         <button type="button" data-labels>Etichette compagnie</button>
       </div>
+      <div class="insurance-remittance" data-work hidden>
+        <label>Assegnatario <select data-assignee></select></label>
+        <label>Stato di lavorazione <select data-work-status></select></label>
+        <button type="button" data-work-apply>Aggiorna lavorazione</button>
+      </div>
       <form id="insurance-remittance" class="insurance-remittance">
         <label>Data della rimessa <input type="date" name="date" required></label>
         <button type="submit" class="primary">Registra pagamenti</button>
@@ -94,6 +100,17 @@ export function mountWorklist(container, { request, onPatient, onChanged }) {
   const apply = actions.querySelector('[data-apply]');
   const canWrite = can('insurance:write');
   const canCollect = canWrite && can('insurance:collect') && can('account:write');
+  const work = $('[data-work]');
+  const assignee = $('[data-assignee]');
+  const workStatus = $('[data-work-status]');
+  const workApply = $('[data-work-apply]');
+  const canWork = claim => ['draft', 'sent', 'denied'].includes(claim.status) && !claim.resubmittedAs;
+  const workOptions = (empty, entries) => [new Option(t('Lascia invariato'), ''), new Option(t(empty), 'none'),
+    ...entries.map(({ id, name }) => new Option(name, id))];
+  let updatingWork = false;
+  const enableWork = () => { workApply.disabled = updatingWork || (!assignee.value && !workStatus.value); };
+  assignee.addEventListener('change', enableWork);
+  workStatus.addEventListener('change', enableWork);
   for (const node of actions.querySelectorAll('[data-write]')) node.hidden = !canWrite;
 
   const saved = new URLSearchParams(location.search);
@@ -128,6 +145,7 @@ export function mountWorklist(container, { request, onPatient, onChanged }) {
   const selected = selection(size => {
     actions.hidden = !size;
     apply.textContent = t('Applica alle selezionate ({0})', size);
+    work.hidden = !canWrite || !size || !chosen().every(canWork);
   });
   const chosen = () => claims.filter(claim => selected.keys.has(claim.id));
   statusSelect.addEventListener('change', () => { actions.querySelector('[data-force]').hidden = !canWrite || statusSelect.value !== 'send'; });
@@ -145,6 +163,11 @@ export function mountWorklist(container, { request, onPatient, onChanged }) {
       const data = await request('/api/insurance/claims?' + query);
       if (token !== generation) return;
       claims = data.claims;
+      const users = new Map((data.workUsers ?? []).map(({ id, name }) => [id, name]));
+      assignee.replaceChildren(...workOptions('Senza assegnatario', data.workUsers ?? []));
+      workStatus.replaceChildren(...workOptions('Senza stato di lavorazione', definitionEntries('claim-work-status')
+        .filter(item => item.active).map(item => ({ ...item, name: t(item.name) }))));
+      enableWork();
       $('[data-all]').replaceChildren(selected.reset());
       rows.replaceChildren(...claims.map(claim => {
         const person = claim.firstName + ' ' + claim.lastName;
@@ -156,6 +179,8 @@ export function mountWorklist(container, { request, onPatient, onChanged }) {
         const first = element('td');
         first.append(name, element('small', t('n. {0}', claimNumber(claim))));
         const status = element('td', t(statusLabels[claim.status]));
+        const workNames = [definitionLabel('claim-work-status', claim.workStatusId, claim.workStatusId ?? ''), users.get(claim.assigneeId)].filter(Boolean);
+        if (workNames.length) status.append(element('small', workNames.join(' · ')));
         if (claim.missing?.length) status.append(element('small', t('Dati da completare: {0}', claim.missing.map(label => t(label)).join(', ')), 'insurance-missing'));
         const paid = element('td');
         if (claim.status === 'sent' && canCollect) {
@@ -197,6 +222,23 @@ export function mountWorklist(container, { request, onPatient, onChanged }) {
     notify(t('Pratiche aggiornate: {0}. Non cambiate: {1}.', changed.length, failed.length), !changed.length);
     failedList.replaceChildren(...failed.map(item => element('li', item.name + ': ' + item.error + (item.missing ? ' ' + item.missing.map(label => t(label)).join(', ') : ''))));
     onChanged?.();
+  }));
+  workApply.addEventListener('click', () => attempt(async () => {
+    if (updatingWork) return;
+    const body = { items: chosen().map(({ id, version }) => ({ id, version })) };
+    if (assignee.value) body.assigneeId = assignee.value === 'none' ? null : assignee.value;
+    if (workStatus.value) body.statusId = workStatus.value === 'none' ? null : workStatus.value;
+    updatingWork = true;
+    enableWork();
+    try {
+      const { changed } = await request('/api/insurance/claims/work', { method: 'PUT', body });
+      await load({ preserveAmounts: true });
+      notify(t('Pratiche aggiornate: {0}', changed.length));
+      onChanged?.();
+    } finally {
+      updatingWork = false;
+      enableWork();
+    }
   }));
   const post = path => request('/api/insurance/claims/' + path, { method: 'POST', body: { ids: [...selected.keys] } });
   function openPrint(title) {

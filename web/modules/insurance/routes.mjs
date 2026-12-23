@@ -1,13 +1,13 @@
 import { ClaimError } from './store.mjs';
 
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
-const pattern = new RegExp(`^/api/insurance/(?:claims/(status|print|labels)|payments(?:/(candidates)|/(${uuid})(?:/(attach|detach|files)(?:/(${uuid}))?)?)?)$`);
+const pattern = new RegExp(`^/api/insurance/(?:claims/(status|print|labels|work|batch)|payments(?:/(candidates)|/(${uuid})(?:/(attach|detach|files)(?:/(${uuid}))?)?)?)$`);
 // Documento di 10 MiB in Base64 con il suo nome.
 const maxFileBody = 14 * 1024 * 1024 + 4096;
 
 /** Pagamenti delle compagnie e operazioni su più pratiche. I permessi sono già controllati dal server. */
 export function createInsuranceRoutes({ store, json, parseBody }) {
-  const { payments, tools } = store.insurance;
+  const { payments, tools, claimWork } = store.insurance;
   const fail = (status, message) => { throw new ClaimError(status, message); };
   return async function handle(context) {
     try {
@@ -19,7 +19,7 @@ export function createInsuranceRoutes({ store, json, parseBody }) {
     }
   };
 
-  async function run({ request, response, url, user, permissions, translateError }) {
+  async function run({ request, response, url, user, permissions, translateError, auditClaim }) {
     const match = pattern.exec(url.pathname);
     if (!match) return false;
     const [, claimsAction, candidates, id, action, fileId] = match;
@@ -32,11 +32,22 @@ export function createInsuranceRoutes({ store, json, parseBody }) {
     const requireAccount = () => { if (!permissions.includes('account:write')) fail(403, 'Operazione non consentita per il tuo ruolo.'); };
 
     if (claimsAction) {
-      only('POST');
-      const body = await parseBody(request, 65_536);
+      only(claimsAction === 'work' ? 'PUT' : 'POST');
+      const body = await parseBody(request, claimsAction === 'batch' ? 350_000 : 65_536);
       if (claimsAction === 'print') json(response, 200, { claims: tools.printable(body?.ids) });
       else if (claimsAction === 'labels') json(response, 200, tools.labels(body?.ids));
-      else {
+      else if (claimsAction === 'work') {
+        const changed = claimWork.update(body, (before, after) => {
+          auditClaim(after.id, Object.fromEntries(['assigneeId', 'statusId'].filter(key => before[key] !== after[key])
+            .map(key => [key, [before[key], after[key]]])));
+        });
+        audit({ pratiche: changed.length });
+        json(response, 200, { changed });
+      } else if (claimsAction === 'batch') {
+        const results = claimWork.createBatch(body, (id, patientId) => auditClaim(id, { paziente: [null, patientId] }));
+        audit({ pazienti: results.length, pratiche: results.reduce((sum, result) => sum + (result.claimIds?.length ?? 0), 0) });
+        json(response, 200, { results: results.map(result => result.error ? { ...result, error: translateError(result.error) } : result) });
+      } else {
         const { changed, failed } = tools.changeMany(body, actor);
         audit({ operazione: body.action, pratiche: changed.length, nonCambiate: failed.length });
         json(response, 200, { changed, failed: failed.map(item => ({ ...item, error: translateError(item.error) })) });

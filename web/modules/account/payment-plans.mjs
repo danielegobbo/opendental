@@ -216,6 +216,13 @@ export function attachPaymentPlans(db, write, { today: studioToday = studioClock
     });
   }
 
+  function listAll(today = studioToday()) {
+    return prepared('report', () => `SELECT ${planFields} FROM account_payment_plans pp
+      JOIN patients p ON p.id = pp.patient_id LEFT JOIN patients g ON g.id = pp.guarantor_id
+      ORDER BY p.last_name COLLATE NOCASE, p.first_name COLLATE NOCASE, pp.created_at DESC, pp.id`)
+      .all().map(plan => describe(plan, today));
+  }
+
   // Opzioni del modulo: garanti possibili (paziente e membri del nucleo) e piani di cura con valore.
   function options(patientId) {
     const household = householdOf(patientId);
@@ -275,5 +282,5 @@ export function attachPaymentPlans(db, write, { today: studioToday = studioClock
     return close.run(planId, version).changes ? 'closed' : 'stale';
   }
 
-  return { list, options, create, close: closePlan };
+  return { list, listAll, options, create, close: closePlan };
 }

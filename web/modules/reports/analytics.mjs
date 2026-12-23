@@ -87,15 +87,21 @@ export function attachAnalytics(db) {
   const debitsUntil = lazy(`
     SELECT e.id, e.patient_id AS patientId, e.date, e.amount_cents - COALESCE((
       SELECT SUM(a.amount_cents) FROM account_allocations a JOIN account_entries pay ON pay.id = a.payment_id
-      WHERE a.debit_id = e.id AND pay.date <= ?), 0) AS open
-    FROM account_entries e WHERE e.kind = 'debit' AND e.date <= ? ORDER BY e.patient_id, e.date, e.created_at, e.rowid
+      WHERE a.debit_id = e.id AND pay.date <= ?1 AND pay.reverses_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = pay.id AND r.date <= ?1)), 0) AS open
+    FROM account_entries e WHERE e.kind = 'debit' AND e.date <= ?1 AND e.reverses_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = e.id AND r.date <= ?1)
+      ORDER BY e.patient_id, e.date, e.created_at, e.rowid
   `);
   // Credito alla data: le imputazioni a addebiti successivi non lo riducono ancora.
   const unallocatedCredit = lazy(`
-    SELECT pay.patient_id AS patientId, SUM(pay.amount_cents - COALESCE((
+    SELECT pay.id, pay.patient_id AS patientId, pay.date, pay.method, pay.prepayment, pay.amount_cents - COALESCE((
       SELECT SUM(a.amount_cents) FROM account_allocations a JOIN account_entries d ON d.id = a.debit_id
-      WHERE a.payment_id = pay.id AND d.date <= ?), 0)) AS credit
-    FROM account_entries pay WHERE pay.kind = 'payment' AND pay.date <= ? GROUP BY pay.patient_id
+      WHERE a.payment_id = pay.id AND d.date <= ?1 AND d.reverses_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = d.id AND r.date <= ?1)), 0) AS credit
+    FROM account_entries pay WHERE pay.kind = 'payment' AND pay.date <= ?1 AND pay.reverses_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM account_entries r WHERE r.reverses_id = pay.id AND r.date <= ?1)
+    ORDER BY pay.date, pay.created_at, pay.rowid
   `);
   const recallRows = lazy(`
     SELECT status, due_date AS dueDate FROM patient_recalls WHERE due_date BETWEEN ? AND ?
@@ -209,17 +215,21 @@ export function attachAnalytics(db) {
   const patientName = lazy("SELECT last_name || ' ' || first_name AS name FROM patients WHERE id = ?");
   // Anzianità dei crediti alla data: residui per addebito, poi credito non imputato applicato dal più vecchio.
   // Con `names` la riga ha il nome e l'identificativo completo, per aprire la scheda; altrimenti solo l'inizio dell'identificativo.
-  function aging({ asOf, names = false }) {
+  function aging({ asOf, names = false, includeCredits = false }) {
     const reference = utcDay(asOf);
-    const credits = new Map(unallocatedCredit.all(asOf, asOf).map(row => [row.patientId, row.credit]));
+    const credits = new Map();
+    for (const { patientId, credit } of unallocatedCredit.all(asOf)) {
+      credits.set(patientId, (credits.get(patientId) ?? 0) + credit);
+    }
     const patients = new Map();
-    for (const debit of debitsUntil.all(asOf, asOf)) {
+    for (const debit of debitsUntil.all(asOf)) {
       if (debit.open <= 0) continue;
       if (!patients.has(debit.patientId)) patients.set(debit.patientId, []);
       patients.get(debit.patientId).push(debit);
     }
     const buckets = ['days0to30', 'days31to60', 'days61to90', 'days90plus'];
     const rows = [];
+    if (includeCredits) for (const id of credits.keys()) if (!patients.has(id)) patients.set(id, []);
     for (const [patientId, debits] of patients) {
       let credit = Math.max(0, credits.get(patientId) ?? 0);
       const row = { patient: names ? patientName.get(patientId).name : shortId(patientId), ...(names && { patientId }), days0to30: 0, days31to60: 0, days61to90: 0, days90plus: 0, totalCents: 0 };
@@ -233,7 +243,8 @@ export function attachAnalytics(db) {
         row[bucket] += open;
         row.totalCents += open;
       }
-      if (row.totalCents > 0) rows.push(row);
+      if (includeCredits) row.totalCents -= credit;
+      if (row.totalCents !== 0) rows.push(row);
     }
     rows.sort((a, b) => b.days90plus - a.days90plus || b.totalCents - a.totalCents || a.patient.localeCompare(b.patient));
     const totals = Object.fromEntries([...buckets, 'totalCents'].map(key => [key, rows.reduce((sum, row) => sum + row[key], 0)]));
@@ -404,6 +415,7 @@ export function attachAnalytics(db) {
   }
 
   return {
+    unallocated: asOf => unallocatedCredit.all(asOf),
     run(type, params) {
       db.exec('SAVEPOINT read_analytics');
       try {

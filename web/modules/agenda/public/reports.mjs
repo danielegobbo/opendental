@@ -1,6 +1,7 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { mountReportBuilder } from './report-builder.mjs';
 import { openReportPreview } from './report-print.mjs';
+import { renderReportClaims } from './report-claims.mjs';
 import { addDays, today as studioToday } from './studio-zone.mjs';
 
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -97,7 +98,7 @@ function element(tag, text, className) {
   return node;
 }
 
-export function mountReports({ request, container, userName = '', onClaim, onPatient }) {
+export function mountReports({ request, container, userName = '', onClaim, onClaimsCreated, onPatient }) {
   container.classList.add('reports-panel');
   container.setAttribute('aria-labelledby', 'reports-title');
   container.innerHTML = translateMarkup(`
@@ -269,7 +270,7 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
     payroll: 'Base di calcolo e compenso per operatore e giorno, con la percentuale attuale di Tabelle › Compensi degli operatori. È un prospetto interno, non un documento fiscale.',
     'payroll-detail': 'Base di calcolo e compenso per operatore, giorno e paziente, con la percentuale attuale di Tabelle › Compensi degli operatori. È un prospetto interno, non un documento fiscale.',
     'outstanding-claims': 'Pratiche non ancora pagate né chiuse, per anzianità dall’invio (le bozze dalla creazione) alla data di oggi. Le fasce sommano l’importo atteso dalla compagnia. Apri la pratica dalla riga per registrare esito o sollecito.',
-    'unclaimed-procedures': 'Addebiti del periodo di pazienti con una copertura primaria valida in quella data e nessuna pratica. Apri il paziente dalla riga per creare la pratica in Assicurazioni.',
+    'unclaimed-procedures': 'Addebiti del periodo di pazienti con una copertura primaria valida in quella data e nessuna pratica. Scegli gli addebiti per creare le bozze, oppure apri il paziente dalla riga.',
     custom: 'I totali includono solo i giorni selezionati, anche quando il report raggruppa per settimana o mese.',
   };
   const reportQuery = (params, type, format) => {
@@ -461,10 +462,12 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
       return cell;
     }), ...(opener ? [element('td')] : []));
     $('#reports-analytic-note').textContent = note;
+    renderReportClaims(report, { table: $('#reports-analytic-rows').closest('table'), request,
+      refresh: () => loadAnalytic(currentRange), notify, onCreated: onClaimsCreated, isCurrent: () => type.value === report.type });
     renderBars(report);
     printable = () => ({ title: option, period: periodText(report), filters: activeFilters(params), notes: [note],
       sections: [{ columns: report.columns.map(column => ({ label: t(column.label), numeric: numeric(column.kind) })),
-        rows: report.rows.map(entry => report.columns.map(column => formatValue(column.kind, entry[column.key]))),
+        rows: report.rows.map(entry => report.columns.map(column => formatValue(column.kind, column.kind === 'enum' ? t(entry[column.key]) : entry[column.key]))),
         totals: report.columns.map((column, index) => numeric(column.kind) ? formatValue(column.kind, report.totals[column.key]) : index ? '' : t('Totale')) }] });
     $('#reports-print').hidden = false;
     const emptyResult = $('#reports-analytic-empty');

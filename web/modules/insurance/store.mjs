@@ -5,6 +5,7 @@ import { attachInsurancePlans } from './plans.mjs';
 import { attachPreauthorizations } from './preauths.mjs';
 import { attachCarrierPayments } from './payments.mjs';
 import { attachClaimTools } from './claim-tools.mjs';
+import { attachClaimWork } from './claim-work.mjs';
 
 const claimStatuses = ['draft', 'sent', 'paid', 'denied', 'cancelled'];
 const claimTransitions = new Map([
@@ -887,6 +888,7 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
   }
 
   // Elenco di lavoro: filtri applicati prima del limite e ordinamento dalla pratica più vecchia.
+  const claimWork = attachClaimWork(db, { write, createClaim, fail: (status, message) => { throw new ClaimError(status, message); } });
   let worklistQuery;
   function worklist({ status = 'open', followup = 'any', minAgeDays = '0', carrier = '', name = '', number = '', sentFrom = '', sentTo = '', checks = false } = {}) {
     const statuses = status === 'all' ? claimStatuses : status === 'open' ? ['draft', 'sent'] : [status];
@@ -898,9 +900,11 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
     worklistQuery ??= db.prepare(`
       SELECT c.id, c.patient_id AS patientId, p.first_name AS firstName, p.last_name AS lastName, i.insurer, i.ordinal,
         c.status, c.service_date AS serviceDate, c.fee_cents AS feeCents, c.estimate_cents AS estimateCents,
-        c.created_at AS createdAt, c.sent_at AS sentAt, c.version, f.due_date AS followupDueDate
+        c.created_at AS createdAt, c.sent_at AS sentAt, c.version, f.due_date AS followupDueDate,
+        w.assignee_id AS assigneeId, w.status_id AS workStatusId, c.resubmitted_as AS resubmittedAs
       FROM insurance_claims c JOIN patients p ON p.id = c.patient_id JOIN patient_insurance i ON i.id = c.coverage_id
       LEFT JOIN insurance_claim_followups f ON f.claim_id = c.id AND f.closed_at IS NULL
+      LEFT JOIN insurance_claim_work w ON w.claim_id = c.id
       WHERE c.status IN (SELECT value FROM json_each(:statuses))
         AND (:oldest IS NULL OR COALESCE(c.sent_at, c.created_at) <= :oldest)
         AND (:followup = 'any' OR (:followup = 'none' AND f.due_date IS NULL)
@@ -972,7 +976,7 @@ export function attachInsuranceStore(db, { account, findProcedure, appointmentCo
   }
   const preauths = attachPreauthorizations(db, write, { estimateLines: planLineEstimates, ClaimError });
 
-  return { plans, preauths, payments, tools, worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, planLineEstimates, appointmentWarnings, claimable, listClaims, createClaim,
+  return { plans, preauths, payments, tools, claimWork, worklist, remit, resubmitClaim, list, add, edit, estimate, estimateCoordinated, planLineEstimates, appointmentWarnings, claimable, listClaims, createClaim,
     changeClaimStatus, claimStatuses, activeCoverages: (patientId, date) => active.all(patientId, date, date),
     recordVerification, verificationHistory: coverageId => readVerifications.all(coverageId) };
 }

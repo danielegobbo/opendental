@@ -747,5 +747,5 @@ export function mountInsurance({ request, container, onPatient }) {
     },
   });
 
-  return { select, focusClaim(id) { pendingClaim = /^[0-9a-f-]{36}$/.test(id) ? id : null; } };
+  return { select, refreshClaims: () => loadWorklist({ preserveAmounts: true }), focusClaim(id) { pendingClaim = /^[0-9a-f-]{36}$/.test(id) ? id : null; } };
 }

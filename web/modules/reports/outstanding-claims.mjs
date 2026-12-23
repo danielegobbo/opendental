@@ -9,6 +9,10 @@ const statusLabels = { sent: 'Inviata', denied: 'Respinta da ripresentare', draf
 const buckets = [['days0to30', 30], ['days31to60', 60], ['days61to90', 90], ['days90plus', Infinity]];
 export const outstandingRowLimit = 2000;
 
+export const claimDays = (clock, today, timestamp) => Math.max(0,
+  Math.round((Date.parse(today) - Date.parse(clock.dateOfTime(Date.parse(timestamp)))) / dayMs));
+export const claimAgeBucket = age => buckets.find(([, limit]) => age <= limit)[0];
+
 export function attachOutstandingClaims(db) {
   const clock = studioClock(db);
   const hasTables = () => ['insurance_claims', 'insurance_claim_followups', 'account_entries']
@@ -71,8 +75,8 @@ export function attachOutstandingClaims(db) {
         const providerIds = statements.providers.all(claim.id).map(row => row.providerId);
         if (provider === 'unassigned' ? !providerIds.includes(null) : provider && !providerIds.includes(provider)) continue;
         const start = clock.dateOfTime(Date.parse(claim.sentAt ?? claim.createdAt));
-        const ageDays = Math.max(0, Math.round((Date.parse(today + 'T00:00:00Z') - Date.parse(start + 'T00:00:00Z')) / dayMs));
-        const [bucket] = buckets.find(([, limit]) => ageDays <= limit);
+        const ageDays = claimDays(clock, today, claim.sentAt ?? claim.createdAt);
+        const bucket = claimAgeBucket(ageDays);
         matched++;
         totals.feeCents += claim.feeCents;
         totals.estimateCents += claim.estimateCents;

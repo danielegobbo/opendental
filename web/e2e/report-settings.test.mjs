@@ -22,11 +22,11 @@ test('configures the reports, prints them, keeps favourites and opens the patien
   await page.locator('#tables-module').click();
   const settings = page.locator('#report-settings');
   await settings.locator('summary').click();
-  await settings.getByLabel('Nome dello studio per Anzianità dei crediti').fill('Crediti aperti');
+  await settings.getByLabel('Nome dello studio per Anzianità dei crediti', { exact: true }).fill('Crediti aperti');
   await settings.getByLabel('Nascondi Richiami per mese').check();
   await settings.getByRole('button', { name: 'Sposta su: Produzione per prestazione' }).click();
   assert.equal(await settings.locator('tbody tr').first().getAttribute('data-report'), 'production');
-  await settings.getByLabel('Mostra i nomi dei pazienti in Anzianità dei crediti').check();
+  await settings.getByLabel('Mostra i nomi dei pazienti in Anzianità dei crediti', { exact: true }).check();
   await settings.getByLabel('Orientamento di stampa').selectOption('landscape');
   await settings.getByRole('button', { name: 'Salva impostazioni dei report' }).click();
   await settings.getByText('Impostazioni dei report salvate.').waitFor();

@@ -15,7 +15,13 @@ test('every list opens on an empty archive, with typed columns, totals and trans
     if (list.note) translated(list.note);
     for (const providers of [null, ['11111111-1111-4111-8111-111111111111']]) {
       const report = store.reports.run(id, { ...march, providers });
-      assert.deepEqual([report.rows, report.truncated], [[], false], id);
+      if (id === 'receivables-breakdown') {
+        assert.equal(report.rows.length, 31);
+        assert.ok(report.rows.every(row => row.balanceCents === 0));
+        assert.equal(report.truncated, false);
+      } else {
+        assert.deepEqual([report.rows, report.truncated], [[], false], id);
+      }
       for (const { key, label, kind } of report.columns) {
         translated(label);
         assert.ok(['text', 'date', 'month', 'cents', 'count', 'percent', 'enum'].includes(kind), id + ' ' + key);

@@ -421,6 +421,19 @@ In **Report operativi**, scegli il tipo e un intervallo inclusivo di giorni dell
 - **Prestazioni pagate più del dovuto** e **Quota del paziente da incassare**: addebiti del periodo con un’eccedenza, o con una parte a carico del paziente non ancora pagata.
 - **Pagamenti delle compagnie da completare**: pratiche pagate senza un pagamento registrato e pagamenti che non quadrano con le pratiche. Riguarda tutto lo studio e richiede `reports:all-providers`; gli altri elenchi, senza quel permesso, riportano solo il proprio operatore.
 
+**Crediti, assicurazioni e piani.**
+
+- **Anzianità dei crediti verso le compagnie**: una riga per compagnia, stesse fasce e totali delle pratiche in sospeso inviate.
+- **Anzianità dei crediti per nominativo**: a una data, con filtri per tipo di fatturazione, operatore primario, fascia minima, saldi a credito, archiviati e indirizzo.
+- **Lavorazione delle pratiche**: giorni, ultimo sollecito, stato di lavorazione e persona assegnata. Si assegnano in serie da **Assicurazioni → Pratiche di tutti i pazienti → Aggiorna lavorazione**; gli stati si definiscono in **Tabelle → Definizioni** (`claim-work-status`). API: `PUT /api/insurance/claims/work`.
+- **Prestazioni senza pratica assicurativa**: con `insurance:write` si scelgono gli addebiti e **Crea bozze dagli addebiti selezionati** prepara le pratiche, fino a 30 addebiti per pratica. Se un addebito di un paziente non è valido, per quel paziente non si crea nulla. API: `POST /api/insurance/claims/batch`.
+- **Piani di rateizzazione**: pagato, scaduto, residuo e prossima scadenza di tutti i piani.
+- **Composizione dei crediti**: per giorno, dal saldo iniziale al saldo progressivo, con produzione, rettifiche, incassi, rimborsi e storni.
+- **Credito non imputato** e **Pagamenti della compagnia oltre il dovuto**.
+- **Produzione dai piani presentati** e **Statistiche di presentazione**: per chi ha presentato il piano; la quota eseguita e quella prenotata sono in percentuale del valore dei piani.
+
+L’anzianità dei crediti a una data passata considera uno storno solo dal giorno in cui è stato registrato.
+
 **Produzione di tutti o solo la propria.** Senza il permesso `reports:all-providers` una persona vede solo la produzione dell’operatore collegato al suo utente in **Utenti e gruppi**: vale per Produzione per prestazione, Poltrone e operatori, tutti i report di Produzione e incassi e dei compensi, Prestazioni nel Costruttore e Produzione del giorno in Agenda. Se l’utente non è collegato a un operatore, questi report non si aprono. Riepilogo giornaliero, Incassi per metodo, Report personalizzato e i Movimenti contabili del Costruttore riassumono tutto lo studio e richiedono il permesso. Al primo avvio i gruppi che leggevano già i report ricevono `reports:all-providers` e `reports:build`; per limitare una persona, togli il primo al suo gruppo.
 
 **Tabelle → Report: elenco, permessi e impostazioni** cambia nome e ordine dei report, li nasconde e sceglie quali gruppi li aprono (serve `users:manage`; nessuno può ampliare i propri accessi). Con più gruppi basta che uno lo consenta. Un report nascosto manca dall’elenco ma non è vietato: per impedirne l’apertura togli il gruppo. Qui si scelgono anche report, periodo e orientamento iniziali e i nomi dei pazienti nell’anzianità dei crediti.

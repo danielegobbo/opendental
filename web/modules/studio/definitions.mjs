@@ -14,6 +14,10 @@ export const definitionCategories = {
     label: 'Gruppi dei pagamenti delle compagnie',
     seed: [['default', 'Pagamenti ordinari']],
   },
+  'claim-work-status': {
+    label: 'Stati di lavorazione delle pratiche',
+    seed: [['review', 'Da verificare'], ['waiting', 'In attesa di risposta']],
+  },
   // Categorie degli articoli di magazzino (Supply Categories del desktop).
   'supply-category': {
     label: 'Categorie del magazzino',
@@ -147,6 +151,7 @@ const colorPattern = /^#[0-9a-f]{6}$/;
 const usageQueries = {
   'payment-method': [['account_entries', 'SELECT 1 FROM account_entries WHERE method = $id LIMIT 1'], ['carrier_payments', 'SELECT 1 FROM carrier_payments WHERE method = $id LIMIT 1']],
   'claim-payment-group': [['carrier_payments', 'SELECT 1 FROM carrier_payments WHERE group_id = $id LIMIT 1']],
+  'claim-work-status': [['insurance_claim_work', 'SELECT 1 FROM insurance_claim_work WHERE status_id = $id LIMIT 1']],
   'supply-category': [['supplies', 'SELECT 1 FROM supplies WHERE category_id = $id LIMIT 1']],
   'adjustment-type': [['account_entries', 'SELECT 1 FROM account_entries WHERE adjustment_type = $id LIMIT 1']],
   'procedure-category': [

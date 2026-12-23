@@ -216,6 +216,7 @@ const staticFiles = new Map([
   ['/insurance-plans.mjs', ['insurance-plans.mjs', 'text/javascript; charset=utf-8']],
   ['/insurance.css', ['insurance.css', 'text/css; charset=utf-8']],
   ['/reports.mjs', ['reports.mjs', 'text/javascript; charset=utf-8']],
+  ['/report-claims.mjs', ['report-claims.mjs', 'text/javascript; charset=utf-8']],
   ['/report-print.mjs', ['report-print.mjs', 'text/javascript; charset=utf-8']],
   ['/report-settings.mjs', ['report-settings.mjs', 'text/javascript; charset=utf-8']],
   ['/reports.css', ['reports.css', 'text/css; charset=utf-8']],
@@ -2776,7 +2777,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           followup: url.searchParams.get('followup') ?? 'any',
           minAgeDays: url.searchParams.get('minAgeDays') ?? '0',
           ...Object.fromEntries(['carrier', 'name', 'number', 'sentFrom', 'sentTo'].map(key => [key, url.searchParams.get(key) ?? ''])), checks: true,
-        })) });
+        })), ...(permissions.includes('insurance:write') && { workUsers: store.insurance.claimWork.users() }) });
         return;
       }
       if (url.pathname === '/api/insurance/remittance') {
@@ -4001,7 +4002,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       if (await inventoryRoutes({ request, response, url, user })) return;
       if (await mailRoutes({ request, response, url, user })) return;
       if (await backupRoutes({ request, response, url, user })) return;
-      if (await insuranceRoutes({ request, response, url, user, permissions, translateError: message => translateError(language, message) })) return;
+      if (await insuranceRoutes({ request, response, url, user, permissions, translateError: message => translateError(language, message),
+        auditClaim: (targetId, changes) => store.audit.add({ actor: authenticated ? user?.sub ?? null : 'demo', operation: 'insurance:write', targetId, status: 200, changes }) })) return;
       if (await timeclockRoutes({ request, response, url, user, permissions, today: studioToday(timeZone), timeZone, translate: label => translate(language, label) })) return;
 
       // Produzione del giorno: programmata, eseguita e obiettivo per operatore (permesso Report).

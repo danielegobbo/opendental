@@ -137,6 +137,7 @@ const resourceRules = [
   [/^\/api\/insurance\/(?:claims|remittance|carriers|plans|tariffs)$/, 'insurance'],
   // Stampa ed etichette delle pratiche scelte: solo lettura, con gli identificativi nel corpo.
   [/^\/api\/insurance\/claims\/(?:print|labels)$/, 'insurance', 'read'],
+  [/^\/api\/insurance\/claims\/(?:work|batch)$/, 'insurance', 'write'],
   [new RegExp('^/api/insurance/(?:claims/status|payments(?:/candidates|/' + id + '(?:/(?:attach|detach|files(?:/' + id + ')?))?)?)$'), 'insurance'],
   [new RegExp(patient + '/insurance(?:/estimate|/coordinated-estimate|/claims(?:/' + id + ')?|/preauths(?:/' + id + ')?|/' + id + ')?$'), 'insurance'],
   [/^\/api\/reports(?:\.csv|\/options)?$/, 'reports'],

@@ -1662,7 +1662,7 @@ const modules = {
   insurance: { button: document.querySelector('#insurance-module'), section: document.querySelector('#insurance-section'), mount: mountInsurance },
   reports: { button: document.querySelector('#reports-module'), section: document.querySelector('#reports-section'), global: true,
     // Le pratiche in sospeso mostrano pazienti e compagnie: si aprono dalla riga nel modulo Assicurazioni.
-    mount: options => mountReports({ ...options, userName, onPatient: allowed.has('patients:read') ? openReportPatient : undefined,
+    mount: options => mountReports({ ...options, userName, onClaimsCreated: () => modules.insurance.panel?.refreshClaims(), onPatient: allowed.has('patients:read') ? openReportPatient : undefined,
       onClaim: allowed.has('insurance:read') && allowed.has('patients:read') ? openClaim : undefined }) },
   inventory: { button: document.querySelector('#inventory-module'), section: document.querySelector('#inventory-section'), global: true, mount: mountInventory },
   exchange: { button: document.querySelector('#exchange-module'), section: document.querySelector('#exchange-section'),
