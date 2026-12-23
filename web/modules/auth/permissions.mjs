@@ -142,7 +142,7 @@ const resourceRules = [
   [/^\/api\/reports(?:\.csv|\/options)?$/, 'reports'],
   // I preferiti sono della persona: basta la lettura.
   [/^\/api\/reports\/favorites$/, 'reports', 'read'],
-  [/^\/api\/tables\/reports$/, 'tables'],
+  [/^\/api\/tables\/(?:reports|compensation)$/, 'tables'],
   // Segnare come letta e seguire un elenco riguardano solo l'utente: basta la lettura.
   [new RegExp('^/api/tasks/(?:' + id + '/read|lists/' + id + '/subscription)$'), 'tasks', 'read'],
   [new RegExp('^/api/tasks/lists(?:/' + id + ')?$'), 'tasks', 'manage'],

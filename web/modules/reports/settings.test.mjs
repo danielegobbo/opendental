@@ -68,7 +68,7 @@ test('the studio renames, orders, hides and restricts reports; the administrator
   const { store, call } = await start(context);
   const admin = 'capo|amministratore';
   const view = (await call(admin, '/api/tables/reports')).data;
-  assert.deepEqual([view.reports.length, view.reports[0].id, view.canGroups], [13, 'daily', true]);
+  assert.deepEqual([view.reports.length, view.reports[0].id, view.canGroups], [19, 'daily', true]);
   assert.deepEqual(view.groups.map(group => group.id), ['contabilita']);
   const change = edit => {
     const reports = structuredClone(view.reports).map(({ label, ...item }) => item);

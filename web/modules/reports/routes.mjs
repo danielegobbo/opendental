@@ -55,6 +55,9 @@ const auditView = ({ reports, defaults }) => Object.fromEntries([
   ...Object.entries({ 'report iniziale': defaults.report, 'periodo iniziale': defaults.period, orientamento: defaults.orientation, 'nomi nei crediti': defaults.agingNames }),
 ]);
 
+const compensationView = ({ providers }) => Object.fromEntries(providers.map(({ id, name, bps, basis }) => ['compenso ' + name + ' (' + id.slice(0, 8) + ')',
+  bps === null ? '' : csvEuro(bps) + '% ' + (basis === 'income' ? 'su incassato' : 'su produzione netta')]));
+
 /** Report operativi, costruttore, preferiti e Tabelle › Report. */
 export function createReportRoutes({ store, json, parseBody, changesOf }) {
   const { settings, builder } = store.reports;
@@ -76,7 +79,7 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
 
   return async function handle({ request, response, url, user, access, permissions, translate }) {
     const isBuilder = builderPath.exec(url.pathname);
-    if (!isBuilder && !/^\/api\/(?:reports(?:[.]csv|\/options|\/favorites)?|tables\/reports)$/.test(url.pathname)) return false;
+    if (!isBuilder && !/^\/api\/(?:reports(?:[.]csv|\/options|\/favorites)?|tables\/(?:reports|compensation))$/.test(url.pathname)) return false;
     const { method } = request;
     const actor = user?.sub ?? 'demo';
     const scope = productionScope(permissions, access);
@@ -108,6 +111,17 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
       const { version, ...defaults } = settings.defaults();
       json(response, 200, { reports: settings.list(), defaults, version, canGroups,
         groups: store.access.groups.list().filter(group => group.permissions.includes('reports:read')).map(({ id, name }) => ({ id, name })) });
+      return true;
+    }
+
+    if (url.pathname === '/api/tables/compensation') {
+      only(method, 'GET', 'PUT');
+      if (method === 'PUT') {
+        const body = await parseBody(request, 65_536);
+        const { before, after } = input(() => store.reports.compensation.save(body));
+        response.auditChanges = changesOf(compensationView(before), compensationView(after));
+      }
+      json(response, 200, store.reports.compensation.get());
       return true;
     }
 
@@ -218,7 +232,7 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
       ? { asOf: query.get('asOf'), names: settings.defaults().agingNames && permissions.includes('patients:read') }
       : type === 'outstanding-claims' ? { status: query.get('status') ?? 'sent', insurer: query.get('insurer') ?? '', provider: query.get('provider') ?? '' }
         : { from: query.get('from'), to: query.get('to'), procedure: query.get('procedure') ?? '', provider: own ?? query.get('provider') ?? '',
-          includeProviders: query.get('include') === 'providers', ownProvider: own, group: query.get('group'), metrics: query.getAll('metric') }));
+          includeProviders: query.get('include') === 'providers', providers: own ? [own] : query.getAll('provider'), group: query.get('group'), metrics: query.getAll('metric') }));
     if (own && report.providers) report.providers = report.providers.filter(({ id }) => id === own);
     if (asCsv) csv(response, `report-${type}.csv`, analyticsCsv(report, { spreadsheet, translate }));
     else json(response, 200, report);

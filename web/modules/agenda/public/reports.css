@@ -32,6 +32,8 @@
 .reports-filter .reports-check { display: inline-flex; align-items: center; min-height: 2.4rem; }
 .reports-filter .reports-check input { min-width: auto; }
 .reports-filter label[hidden] { display: none; }
+.reports-choices:not([hidden]) { flex-basis: 100%; min-width: 0; }
+.reports-choices [data-choices] { display: flex; flex-wrap: wrap; gap: .1rem .9rem; max-height: 9rem; overflow-y: auto; }
 #reports-custom:not([hidden]) {
   display: flex;
   flex-wrap: wrap;

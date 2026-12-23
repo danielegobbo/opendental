@@ -90,5 +90,16 @@ export function attachProduction(db) {
     return { date, providers: ordered.map(entry => ({ ...entry, productionCents: entry.scheduledCents + entry.completedCents })), totals };
   }
 
-  return { day };
+  // Programmato e obiettivo di un giorno per operatore, per i report di produzione e incassi.
+  function plan({ start, end }) {
+    const rows = scheduled.all({ start, end }).map(item => ({ providerId: item.providerId, scheduledCents: item.cents ?? 0 }));
+    const minutes = shiftMinutes(start, end);
+    if (minutes.size) for (const { id, hourlyGoalCents } of providers.all()) {
+      const goalCents = Math.round(hourlyGoalCents * (minutes.get(id) ?? 0) / 60);
+      if (goalCents) rows.push({ providerId: id, goalCents });
+    }
+    return rows;
+  }
+
+  return { day, plan };
 }

@@ -281,6 +281,7 @@ test('draws, measures and edits over a turned image and over a mount', async con
   await button('Chiudi anteprima').click();
   await page.getByRole('button', { name: 'Anteprima di lastra.png' }).click();
   const words = dialog.locator('[data-entry] text', { hasText: 'Canale' });
+  await words.waitFor();
   const shown = await words.boundingBox();
   assert.ok(shown.width > shown.height * 2, JSON.stringify(shown));
   assert.ok(await words.evaluate(node => { const matrix = node.getScreenCTM(); return matrix.a > 0 && Math.abs(matrix.b) < 1e-6 && matrix.d > 0; }));

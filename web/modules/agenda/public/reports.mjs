@@ -7,7 +7,11 @@ const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UT
 const integer = new Intl.NumberFormat(locale);
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const formatDate = value => day.format(new Date(value + 'T00:00:00Z'));
+const month = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const dayMs = 86_400_000;
+// Report di produzione e incassi: si filtrano per uno o più operatori. Quelli dei compensi e della produzione non hanno incassi non imputati.
+const providerReports = ['income-daily', 'income-monthly', 'income-annual', 'providers', 'net-production', 'payroll', 'payroll-detail'];
+const lineReports = ['income-daily', 'net-production', 'payroll-detail'];
 
 export const periodLabels = {
   'month-to-date': 'Dal primo del mese a oggi', today: 'Oggi', yesterday: 'Ieri', week: 'Settimana in corso', 'last-week': 'Settimana scorsa',
@@ -145,6 +149,10 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
           <label>Operatore della pratica <select id="reports-claims-provider"><option value="">Tutti gli operatori</option>
             <option value="unassigned">Senza operatore assegnato</option></select></label>
         </fieldset>
+        <fieldset id="reports-providers" class="reports-choices" hidden>
+          <legend>Operatori (nessuna spunta: tutti)</legend>
+          <div data-choices></div>
+        </fieldset>
         <fieldset id="reports-custom" hidden>
           <legend>Impostazioni del report personalizzato</legend>
           <label>Raggruppa per <select id="reports-group">
@@ -219,7 +227,9 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
   let options = { reports: [], favorites: [], defaults: { report: null, period: 'month-to-date', orientation: 'portrait' }, studio: '', scope: { all: true } };
   // Ultimo report mostrato, pronto per l'anteprima di stampa.
   let printable = null;
-  const preview = model => openReportPreview({ studio: options.studio, userName, ...model }, { orientation: options.defaults.orientation });
+  const preview = model => openReportPreview({ studio: options.studio, userName, ...model }, {
+    // Una tabella con molte colonne non sta su un foglio verticale.
+    orientation: model.sections.some(section => section.columns.length > 8) ? 'landscape' : options.defaults.orientation });
   const builder = mountReportBuilder({ request, container: $('#reports-builder'), onPrint: preview, onPatient,
     favorites: { has: id => options.favorites.some(item => item.id === id), toggle: toggleFavorite }, onSaved: () => loadOptions().catch(() => {}) });
   const form = $('#reports-filter');
@@ -240,7 +250,7 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
   const providerFilter = $('#reports-provider');
   const compare = $('#reports-compare');
   const comparison = $('#reports-comparison');
-  const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   const notes = {
     production: 'Prestazioni registrate in cartella e addebiti in contabilità per codice. Gli addebiti senza codice sono raggruppati.',
     operatories: 'Appuntamenti per poltrona e operatore con data di inizio nel periodo. I minuti contano solo gli appuntamenti non disdetti.',
@@ -250,19 +260,26 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
     claims: 'Pratiche assicurative con data delle prestazioni nel periodo, per stato.',
     treatment: 'Piani di cura per mese di proposta: accettati, rifiutati e in attesa, con valori e percentuale di accettazione sui piani decisi.',
     payments: 'Incassi del periodo per metodo di pagamento; i rimborsi riducono il netto, rettifiche e movimenti stornati sono esclusi.',
-    providers: 'Produzione: addebiti del periodo attribuiti all’operatore della visita o della prestazione. Incassato: pagamenti del periodo imputati a quegli addebiti; la parte non imputata è indicata a parte.',
+    'income-daily': 'Una riga per movimento. Un pagamento imputato ad addebiti di più operatori ha una riga per ciascuno; i rimborsi riducono gli incassi. I movimenti stornati e i trasferimenti nel nucleo sono esclusi.',
+    'income-monthly': 'Totale previsto: produzione netta più le voci da eseguire dei piani collegati alle visite aperte. L’obiettivo viene dall’obiettivo orario degli operatori per le ore di turno.',
+    'income-annual': 'Totale previsto: produzione netta più le voci da eseguire dei piani collegati alle visite aperte. Contano solo i giorni del periodo scelto.',
+    providers: 'Produzione: addebiti del periodo attribuiti all’operatore del movimento, altrimenti della visita o della prestazione. Incassato: pagamenti del periodo imputati a quegli addebiti, al netto dei rimborsi; la parte non imputata è indicata a parte.',
+    'net-production': 'Una riga per addebito con le rettifiche del periodo riferite a lui. Le rettifiche senza addebito o su addebiti di altri periodi hanno una riga propria.',
+    payroll: 'Base di calcolo e compenso per operatore e giorno, con la percentuale attuale di Tabelle › Compensi degli operatori. È un prospetto interno, non un documento fiscale.',
+    'payroll-detail': 'Base di calcolo e compenso per operatore, giorno e paziente, con la percentuale attuale di Tabelle › Compensi degli operatori. È un prospetto interno, non un documento fiscale.',
     'outstanding-claims': 'Pratiche non ancora pagate né chiuse, per anzianità dall’invio (le bozze dalla creazione) alla data di oggi. Le fasce sommano l’importo atteso dalla compagnia. Apri la pratica dalla riga per registrare esito o sollecito.',
     'unclaimed-procedures': 'Addebiti del periodo di pazienti con una copertura primaria valida in quella data e nessuna pratica. Apri il paziente dalla riga per creare la pratica in Assicurazioni.',
     custom: 'I totali includono solo i giorni selezionati, anche quando il report raggruppa per settimana o mese.',
   };
   const reportQuery = (params, type, format) => {
-    const { metrics, ...filters } = params;
+    const { metrics, providers, ...filters } = params;
     const query = new URLSearchParams({ ...filters, type, ...(format && { format }) });
     for (const metric of metrics ?? []) query.append('metric', metric);
+    for (const provider of providers ?? []) query.append('provider', provider);
     return query;
   };
   const formatValue = (kind, value) => value === null || value === undefined || value === '' ? '—'
-    : kind === 'date' ? formatDate(value) : kind === 'cents' ? formatCents(value) : kind === 'count' ? integer.format(value)
+    : kind === 'date' ? formatDate(value) : kind === 'month' ? month.format(new Date(value + '-01T00:00:00Z')) : kind === 'cents' ? formatCents(value) : kind === 'count' ? integer.format(value)
       : kind === 'percent' ? decimal.format(value) + '%' : t(String(value));
   let currentRange = periodRange('month-to-date', today);
   let comparedReports;
@@ -330,6 +347,7 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
       type.value === 'outstanding-claims' && t('Stato: {0}', chosen($('#reports-claims-status'))),
       params.insurer && t('Compagnia: {0}', params.insurer),
       params.provider && t('Operatore: {0}', chosen(type.value === 'outstanding-claims' ? $('#reports-claims-provider') : providerFilter)),
+      params.providers?.length && t('Operatori: {0}', [...$('#reports-providers').querySelectorAll('input:checked')].map(input => input.parentElement.textContent.trim()).join(', ')),
       !options.scope.all && options.scope.provider && t('Operatore: {0}', options.scope.provider)].filter(Boolean);
   }
 
@@ -350,11 +368,11 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
   // Barre orizzontali sulla misura principale (importi, altrimenti conteggi), nell'ordine naturale delle righe.
   function renderBars(report) {
     const figure = $('#reports-analytic-chart');
-    const label = report.columns.find(column => column.kind === 'text');
+    const label = report.columns.find(column => column.kind === 'text') ?? report.columns[0];
     const measure = report.columns.find(column => column.kind === 'cents') ?? report.columns.find(column => column.kind === 'count');
-    const rows = report.rows.slice(0, 25);
+    const rows = report.rows.slice(0, 31);
     const max = Math.max(0, ...rows.map(row => Number(row[measure?.key]) || 0));
-    figure.hidden = !label || !measure || max <= 0 || rows.length < 2;
+    figure.hidden = lineReports.includes(report.type) || report.type === 'payroll' || !label || !measure || max <= 0 || rows.length < 2;
     if (figure.hidden) return;
     figure.querySelector('figcaption').textContent = t(measure.label) + (report.rows.length > rows.length ? ' · ' + t('prime {0} righe', rows.length) : '');
     const list = figure.querySelector('.reports-bars-list');
@@ -364,8 +382,8 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
       const line = element('div', undefined, 'reports-bar-row');
       const bar = element('span', undefined, 'reports-bar');
       bar.style.width = (Math.max(0, value) / max * 100).toFixed(2) + '%';
-      line.title = row[label.key] + ': ' + formatValue(measure.kind, value);
-      line.append(element('span', String(row[label.key]), 'reports-bar-label'),
+      line.title = formatValue(label.kind, row[label.key]) + ': ' + formatValue(measure.kind, value);
+      line.append(element('span', formatValue(label.kind, row[label.key]), 'reports-bar-label'),
         Object.assign(element('span', undefined, 'reports-bar-track'), { ariaHidden: 'true' }),
         element('span', formatValue(measure.kind, value), 'reports-bar-value'));
       line.children[1].append(bar);
@@ -395,6 +413,11 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
       note += ' ' + t('Pratiche: {0}', report.claims ?? report.rows.length) + ' · ' + report.columns.filter(column => column.key.startsWith('days'))
         .map(column => t(column.label) + ': ' + integer.format(report.counts[column.key])).join(' · ');
       if (report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe, anche nel CSV; i totali comprendono tutte le pratiche.', report.rows.length);
+    }
+    if (providerReports.includes(report.type) && report.truncated) note += ' ' + t('Sono mostrate le prime {0} righe, anche nel CSV; i totali comprendono tutte le voci.', report.rows.length);
+    if (report.compensation) {
+      note += ' ' + (report.compensation.length ? t('Compensi: {0}', report.compensation.map(row => row.provider + ' ' + formatCents(row.compensationCents)).join(' · '))
+        : t('Nessuna percentuale impostata per gli operatori del periodo.'));
     }
     const numeric = kind => ['cents', 'count', 'percent'].includes(kind);
     $('#reports-analytic-columns').replaceChildren(...report.columns.map(column => {
@@ -444,6 +467,21 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
     analytic.hidden = false;
   }
 
+  function renderProviderChoices(report, chosen) {
+    const income = report.type.startsWith('income') || report.type === 'providers';
+    const choices = [...report.providers.map(({ id, name }) => [id, name]), ...(report.type.startsWith('payroll') ? [] : [['unassigned', t('Senza operatore')]]),
+      ...(income ? [['unallocated', t('Incassi non imputati')]] : [])];
+    const list = $('#reports-providers [data-choices]');
+    const focused = list.contains(document.activeElement) ? document.activeElement.value : null;
+    list.replaceChildren(...choices.map(([value, name]) => {
+      const label = element('label', undefined, 'reports-check');
+      const input = Object.assign(element('input'), { type: 'checkbox', value, checked: chosen.includes(value) });
+      label.append(input, ' ' + name);
+      return label;
+    }));
+    if (focused) list.querySelector(`input[value="${focused}"]`)?.focus();
+  }
+
   async function loadAnalytic(range) {
     const token = ++generation;
     const params = type.value === 'aging' ? { asOf: range.to } : { ...range };
@@ -454,6 +492,10 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
     if (type.value === 'operatories' || type.value === 'production') {
       if (providerFilter.value) params.provider = providerFilter.value;
       params.include = 'providers';
+    }
+    if (providerReports.includes(type.value)) {
+      params.include = 'providers';
+      if (options.scope.all) params.providers = [...$('#reports-providers').querySelectorAll('input:checked')].map(input => input.value);
     }
     if (type.value === 'outstanding-claims') {
       delete params.from;
@@ -477,6 +519,8 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
           select.replaceChildren(new Option(first, ''), ...entries.map(([value, name]) => new Option(name, value)));
           select.value = params[key] ?? '';
         }
+      } else if (providerReports.includes(report.type)) {
+        renderProviderChoices(report, params.providers ?? []);
       } else if (report.providers) {
         const production = report.type === 'production';
         const choices = [
@@ -612,6 +656,10 @@ export function mountReports({ request, container, userName = '', onClaim, onPat
     $('#reports-compare-label').hidden = type.value !== 'daily';
     $('#reports-custom').hidden = type.value !== 'custom';
     $('#reports-claims').hidden = type.value !== 'outstanding-claims';
+    $('#reports-providers').hidden = !providerReports.includes(type.value) || !options.scope.all;
+    // Scelte che il nuovo report non prevede: tolte prima di interrogare il server.
+    const excluded = type.value.startsWith('payroll') ? ['unassigned', 'unallocated'] : type.value === 'net-production' ? ['unallocated'] : [];
+    for (const input of $('#reports-providers').querySelectorAll('input:checked')) if (excluded.includes(input.value)) input.checked = false;
     fromLabel.hidden = aging || type.value === 'outstanding-claims';
     to.closest('label').hidden = type.value === 'outstanding-claims';
     $('#reports-procedure-label').hidden = type.value !== 'production';

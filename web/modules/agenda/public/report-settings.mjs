@@ -27,6 +27,7 @@ export function mountReportSettings({ request, container }) {
       <div class="account-operation-actions"><button type="submit" class="primary">Salva impostazioni dei report</button></div>
     </form>`);
   container.append(details);
+  mountCompensation({ request, container, canWrite });
   const $ = selector => details.querySelector(selector);
   const form = $('form');
   let data;
@@ -107,6 +108,81 @@ export function mountReportSettings({ request, container }) {
         defaults: { report: form.elements.report.value, period: form.elements.period.value, orientation: form.elements.orientation.value, agingNames: form.elements.agingNames.checked } } });
       render();
       notify(t('Impostazioni dei report salvate.'));
+    } catch (error) {
+      notify(error.message, true);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
+/** Tabelle › Compensi degli operatori: percentuale facoltativa sulla produzione netta o sugli incassi. */
+function mountCompensation({ request, container, canWrite }) {
+  const url = '/api/tables/compensation';
+  const details = element('details', undefined, 'price-tools');
+  details.id = 'compensation-settings';
+  details.innerHTML = translateMarkup(`
+    <summary>Compensi degli operatori</summary>
+    <form class="billing-tools">
+      <p class="muted">Percentuale usata dai report dei compensi. Lascia vuoto per mostrare solo la base di calcolo. Una modifica vale anche per i periodi passati.</p>
+      <div data-list></div>
+      <p class="feedback" role="status" data-status></p>
+      <div class="account-operation-actions"><button type="submit" class="primary">Salva compensi</button></div>
+    </form>`);
+  container.append(details);
+  const form = details.querySelector('form');
+  const submit = form.querySelector('[type="submit"]');
+  let data;
+  const notify = (message, error = false) => {
+    const status = details.querySelector('[data-status]');
+    status.textContent = message;
+    status.classList.toggle('error', error);
+  };
+  function render() {
+    details.querySelector('[data-list]').replaceChildren(data.providers.length ? table([t('Operatore'), t('Percentuale'), t('Base del compenso')], data.providers.map(provider => {
+      const row = element('tr');
+      row.dataset.provider = provider.id;
+      const percent = Object.assign(element('input'), { name: 'percent', inputMode: 'decimal', maxLength: 6, disabled: !canWrite,
+        value: provider.bps === null ? '' : String(provider.bps / 100).replace('.', ',') });
+      percent.setAttribute('aria-label', t('Percentuale di {0}', provider.name));
+      const basis = Object.assign(element('select'), { name: 'basis', disabled: !canWrite });
+      basis.setAttribute('aria-label', t('Base del compenso di {0}', provider.name));
+      basis.append(new Option(t('Produzione netta'), 'production'), new Option(t('Incassato'), 'income'));
+      basis.value = provider.basis;
+      row.append(element('td', provider.name), ...[percent, basis].map(node => {
+        const cell = element('td');
+        cell.append(node);
+        return cell;
+      }));
+      return row;
+    })) : element('p', t('Nessun operatore.')));
+    submit.hidden = !canWrite || !data.providers.length;
+  }
+  details.addEventListener('toggle', async () => {
+    if (!details.open) return;
+    try {
+      data = await request(url);
+      render();
+      notify('');
+    } catch (error) {
+      notify(error.message, true);
+    }
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const providers = [...details.querySelectorAll('tr[data-provider]')].map(row => {
+      const value = row.querySelector('[name="percent"]').value.trim();
+      const bps = value === '' ? null : /^\d{1,3}(?:[.,]\d{1,2})?$/.test(value) ? Math.round(Number(value.replace(',', '.')) * 100) : NaN;
+      return { id: row.dataset.provider, bps, basis: row.querySelector('[name="basis"]').value };
+    });
+    if (providers.some(({ bps }) => bps !== null && !(bps >= 1 && bps <= 10_000))) {
+      return notify(t('La percentuale va da 0,01 a 100, oppure resta vuota.'), true);
+    }
+    submit.disabled = true;
+    try {
+      data = await request(url, { method: 'PUT', body: { version: data.version, providers } });
+      render();
+      notify(t('Compensi salvati.'));
     } catch (error) {
       notify(error.message, true);
     } finally {
