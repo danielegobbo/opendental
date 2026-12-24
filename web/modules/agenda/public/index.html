@@ -410,9 +410,11 @@
     </main>
     <aside id="context-panel" class="context-panel" aria-labelledby="context-title" hidden>
       <div class="context-panel__head">
-        <h2 id="context-title">Azioni del paziente</h2>
+        <h2 id="context-title">Azioni</h2>
         <button type="button" id="context-close">Chiudi</button>
       </div>
+      <div id="context-module"></div>
+      <h3 id="context-patient-title" hidden>Paziente</h3>
       <p id="context-empty" class="muted">Seleziona un paziente per vedere le azioni.</p>
       <div class="patient-actions" id="patient-context" hidden>
         <button type="button" id="patient-recall"></button>
@@ -425,7 +427,10 @@
         <button type="button" id="status-patient">Archivia paziente</button>
         <button type="button" id="inactive-patient">Segna inattivo</button>
       </div>
-      <nav id="context-sections" class="context-sections" aria-label="Sezioni della scheda" hidden></nav>
+      <details id="context-profile" hidden>
+        <summary>Sezioni della scheda</summary>
+        <nav id="context-sections" class="context-sections" aria-label="Sezioni della scheda"></nav>
+      </details>
     </aside>
   </div>
 

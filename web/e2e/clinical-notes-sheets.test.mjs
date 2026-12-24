@@ -63,7 +63,7 @@ test('chart: group note, multiple visits, lab fee and exam sheets', async contex
   await feedback.getByText('Spesa di laboratorio scollegata.').waitFor();
 
   // Schede di visita: modello, compilazione, campi obbligatori, firma, storico e registro.
-  await page.locator('#clinical-summary').getByRole('button', { name: 'Schede di visita' }).click();
+  await page.locator('#context-panel').getByRole('button', { name: 'Schede di visita' }).click();
   const dialog = page.getByRole('dialog', { name: 'Schede di visita' });
   await dialog.getByLabel('Nome del modello').fill('Prima visita');
   const field = async (index, label, kind) => {

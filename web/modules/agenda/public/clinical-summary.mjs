@@ -116,6 +116,8 @@ export function mountClinicalSummary({ request, container, canWrite, links = {},
   const communicationForm = communication.querySelector('form');
   const large = find('.clinical-image-large');
   const folder = find('[name="folder"]');
+  // I primi comandi passano nella colonna delle azioni: si tengono i riferimenti ai pulsanti, ovunque siano.
+  const linkButtons = [...container.querySelectorAll('[data-link]')];
   const area = name => find(`[data-area="${name}"]`);
   const fields = mountPatientFields({ request, canWrite: can('patients:write'), location: 'clinical', container: find('[data-fields]'),
     onChange: links.patientChanged });
@@ -249,7 +251,7 @@ export function mountClinicalSummary({ request, container, canWrite, links = {},
     renderList('planned', summary.planned, plannedRow);
     renderList('plans', summary.plans, planRow);
     renderImages();
-    for (const button of container.querySelectorAll('[data-link]')) {
+    for (const button of linkButtons) {
       const { link } = button.dataset;
       button.hidden = link === 'exam' ? !onExamSheets : link === 'communication' ? !can('recalls:write') : !links.available?.(link);
     }
@@ -316,9 +318,9 @@ export function mountClinicalSummary({ request, container, canWrite, links = {},
     }
   });
 
-  container.addEventListener('click', async event => {
-    const link = event.target.closest('[data-link]')?.dataset.link;
-    if (!link || !patient) return;
+  for (const button of linkButtons) button.addEventListener('click', async () => {
+    const { link } = button.dataset;
+    if (!patient) return;
     say(feedback);
     if (link === 'exam') return void onExamSheets();
     if (link === 'communication') {
@@ -331,6 +333,7 @@ export function mountClinicalSummary({ request, container, canWrite, links = {},
       await links.open(link, patient);
     } catch (error) {
       say(feedback, error.message, true);
+      feedback.scrollIntoView({ block: 'center' });
     }
   });
 

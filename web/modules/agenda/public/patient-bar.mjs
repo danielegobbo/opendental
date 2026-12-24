@@ -1,4 +1,5 @@
 import { t } from './i18n.mjs';
+import { mountModuleActions } from './module-actions.mjs';
 import { patientSummary } from './patients.mjs';
 
 // Moduli larghi o senza un paziente: la colonna delle azioni parte chiusa e si apre dal pulsante «Azioni».
@@ -6,7 +7,7 @@ const closedAtStart = new Set(['agenda', 'messages', 'reports', 'inventory', 'ex
 const shownResults = 8;
 
 /** Barra del paziente, visibile in ogni modulo: ricerca rapida, scheda aperta e comando della colonna destra. */
-export function mountPatientBar({ request, userId, onSelect, onOpen, onSearchAll }) {
+export function mountPatientBar({ request, userId, onSelect, onOpen, onSearchAll, moduleActions = {} }) {
   const bar = document.querySelector('#patient-bar');
   const name = bar.querySelector('#patient-bar-name');
   const detail = bar.querySelector('#patient-bar-detail');
@@ -20,6 +21,10 @@ export function mountPatientBar({ request, userId, onSelect, onOpen, onSearchAll
   const empty = panel.querySelector('#context-empty');
   const sections = panel.querySelector('#context-sections');
   const profile = document.querySelector('#patient-profile');
+  const profileSections = panel.querySelector('#context-profile');
+  const patientTitle = panel.querySelector('#context-patient-title');
+  const groups = new Map(Object.entries(moduleActions).map(([key, options]) =>
+    [key, mountModuleActions({ host: panel.querySelector('#context-module'), ...options })]));
   const wide = matchMedia('(min-width: 80rem)');
   const storageKey = 'opendental-actions:' + userId;
   let module;
@@ -108,7 +113,7 @@ export function mountPatientBar({ request, userId, onSelect, onOpen, onSearchAll
       return button;
     }));
     if (focused) [...sections.children].find(button => button.dataset.section === focused)?.focus();
-    sections.hidden = !available.length;
+    profileSections.hidden = !available.length;
   }
   new MutationObserver(records => {
     // Solo sezioni e titoli: il contenuto delle sezioni cambia spesso e non serve qui.
@@ -174,11 +179,18 @@ export function mountPatientBar({ request, userId, onSelect, onOpen, onSearchAll
     detail.classList.toggle('patient-bar__state', Boolean(patient && (patient.deceasedOn || patient.archivedAt || patient.inactive)));
     empty.hidden = Boolean(patient);
   }
+  // La barra resta in alto: i collegamenti alle sezioni si fermano sotto la sua altezza effettiva.
+  new ResizeObserver(() => document.documentElement.style.setProperty('--patient-bar-height', bar.offsetHeight + 'px')).observe(bar);
   show(null);
   renderSections();
   bar.hidden = false;
   return { show, setModule(next) {
+    if (next !== module) panel.scrollTop = 0;
     module = next;
+    for (const [key, group] of groups) group.show(key === next);
+    // Dove la colonna ha già le azioni del modulo, le sezioni della scheda partono raccolte.
+    patientTitle.hidden = !groups.has(next);
+    profileSections.open = !groups.has(next);
     showPanel(isOpen());
   } };
 }

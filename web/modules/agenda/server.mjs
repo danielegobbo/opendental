@@ -176,6 +176,7 @@ const staticFiles = new Map([
   ['/mail-settings.mjs', ['mail-settings.mjs', 'text/javascript; charset=utf-8']],
   ['/mail.css', ['mail.css', 'text/css; charset=utf-8']],
   ['/patient-bar.mjs', ['patient-bar.mjs', 'text/javascript; charset=utf-8']],
+  ['/module-actions.mjs', ['module-actions.mjs', 'text/javascript; charset=utf-8']],
   ['/patient-bar.css', ['patient-bar.css', 'text/css; charset=utf-8']],
   ['/backups.mjs', ['backups.mjs', 'text/javascript; charset=utf-8']],
   ['/inventory.mjs', ['inventory.mjs', 'text/javascript; charset=utf-8']],

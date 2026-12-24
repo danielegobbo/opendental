@@ -17,6 +17,7 @@
 .account-state { padding: clamp(1rem, 3vw, 1.6rem); }
 
 .account-content {
+  container-type: inline-size;
   display: grid;
   gap: 1.1rem;
   padding: clamp(1rem, 3vw, 1.6rem);
@@ -113,6 +114,9 @@
 .account-ledger tbody th { font-weight: 600; overflow-wrap: anywhere; min-width: 8rem; }
 .account-ledger thead th:last-child, .account-entry-amount { text-align: right; }
 .account-entry-amount, .account-entry-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Conta lo spazio del conto, che si riduce anche con la colonna delle azioni aperta. */
+@container (max-width: 52rem) { .account-overview { grid-template-columns: minmax(0, 1fr); } }
 
 @media (max-width: 52rem) {
   .account-overview { grid-template-columns: 1fr; }

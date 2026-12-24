@@ -6,6 +6,7 @@ export const portuguese = {
   "Azioni del paziente": "Ações do paciente",
   "Seleziona un paziente per vedere le azioni.": "Selecione um paciente para ver as ações.",
   "Sezioni della scheda": "Secções da ficha",
+  "Dello studio": "Da clínica",
   "Cerca in Pazienti": "Pesquisar em Pacientes",
   "Nessun paziente attivo trovato.": "Nenhum paciente ativo encontrado.",
   "Avvisi non disponibili: riapri la scheda.": "Avisos indisponíveis: reabra a ficha.",

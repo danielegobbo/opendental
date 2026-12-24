@@ -49,13 +49,13 @@ test('chart summary: patient data, notes, commands, planned visits, plans and im
   await page.waitForFunction(() => document.querySelector('#clinical-treatment-note').value === 'Cambiata altrove');
 
   // Comunicazione registrata senza lasciare la Cartella: compare nel registro.
-  await card.getByRole('button', { name: 'Nuova comunicazione' }).click();
+  await page.locator('#context-panel').getByRole('button', { name: 'Nuova comunicazione' }).click();
   const contact = page.getByRole('dialog', { name: 'Nuova comunicazione' });
   await contact.getByLabel('Nota del contatto').fill('Conferma telefonica');
   await contact.getByRole('button', { name: 'Registra contatto' }).click();
   await page.locator('#clinical-log').getByText('Conferma telefonica').waitFor();
 
-  await card.getByRole('button', { name: 'Scheda ortodontica' }).click();
+  await page.locator('#context-panel').getByRole('button', { name: 'Scheda ortodontica' }).click();
   const ortho = page.locator('#ortho-chart dialog');
   await ortho.getByText('Sara Riepilogo').waitFor();
   await ortho.getByRole('button', { name: 'Chiudi' }).click();
@@ -83,7 +83,7 @@ test('chart summary: patient data, notes, commands, planned visits, plans and im
   if (process.env.SHOT) await card.screenshot({ path: process.env.SHOT + '-scheda.png' });
 
   // Verso gli altri moduli: consenso e nuovo piano.
-  await card.getByRole('button', { name: 'Raccogli consenso' }).click();
+  await page.locator('#context-panel').getByRole('button', { name: 'Raccogli consenso' }).click();
   await page.waitForFunction(() => document.activeElement?.id === 'documents-consent-template');
   await page.locator('#clinical-module').click();
   await card.getByText('Piano sintetico').waitFor();

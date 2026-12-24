@@ -24,6 +24,7 @@ import { mountAppointmentTreatment } from './appointment-treatment.mjs';
 import { mountAppointmentInsurance, mountInsuranceVerification } from './agenda-insurance.mjs';
 import { mountAppointmentHistory } from './appointment-history.mjs';
 import { bindDefinitions, loadDefinitions, onDefinitions } from './definitions.mjs';
+import { accountActions, clinicalActions } from './module-actions.mjs';
 import { mountPatientBar } from './patient-bar.mjs';
 import { mountPatients } from './patients.mjs';
 import { mountPatientTables } from './patient-tables.mjs';
@@ -1943,6 +1944,10 @@ async function startAgenda(session) {
   });
   if (allowed.has('patients:read')) patientBar = mountPatientBar({
     request, userId: session.user.id, onSelect: id => patientPanel.select(id), onOpen: () => showModule('patients'),
+    moduleActions: {
+      ...modules.clinical.panel && { clinical: { container: modules.clinical.section, ...clinicalActions } },
+      ...modules.account.panel && { account: { container: modules.account.section, ...accountActions } },
+    },
     onSearchAll(text) {
       showModule('patients');
       patientPanel.find(text);

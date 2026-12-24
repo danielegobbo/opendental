@@ -33,6 +33,7 @@ test('patients have their own page while the bar and the right column follow the
   assert.equal(await bar.locator('#patient-bar-alerts button').count(), 0);
   await panel.getByRole('button', { name: 'Modifica anagrafica' }).waitFor();
   await shot(page, 'cartella');
+  await panel.getByText('Sezioni della scheda').click();
   await panel.getByRole('button', { name: 'Nucleo familiare' }).click();
   await page.locator('#patient-household[open]').waitFor();
   assert.equal(await page.locator('#patients-module').getAttribute('aria-pressed'), 'true');
