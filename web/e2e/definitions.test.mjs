@@ -8,7 +8,7 @@ import { selectPatient, startDemo, today } from './harness.mjs';
 async function signIn(context) {
   const password = randomBytes(18).toString('base64url');
   const localAuth = createLocalAuth([{
-    username: 'e2e-tabelle', name: 'Tabelle E2E', roles: ['amministratore', 'reception', 'clinico', 'contabilita'],
+    username: 'e2e-tabelle', name: 'Gestione E2E', roles: ['amministratore', 'reception', 'clinico', 'contabilita'],
     passwordHash: await hashLocalPassword(password),
   }], { requireMfa: false });
   const demo = await startDemo(context, { localAuth });
@@ -22,7 +22,7 @@ async function signIn(context) {
   return demo;
 }
 
-test('definitions from Tabelle feed alerts, notes, folders, confirmations and procedure categories', async context => {
+test('definitions from Gestione feed alerts, notes, folders, confirmations and procedure categories', async context => {
   const { page, api, errors } = await signIn(context);
   const { patient } = await api('/api/patients', { method: 'POST', body: { firstName: 'Dora', lastName: 'Prova', birthDate: '1985-05-05' } });
   const day = await api('/api/agenda?date=' + today());
@@ -104,7 +104,7 @@ test('definitions from Tabelle feed alerts, notes, folders, confirmations and pr
   // Lo spostamento riporta la visita da confermare: anche questo passaggio resta nello storico.
   assert.equal(entries.length, 4, entries.join('\n'));
   assert.ok(entries.slice(0, 2).some(entry => /Conferma: Messaggio lasciato → Da confermare/.test(entry)));
-  assert.match(entries.slice(0, 2).find(entry => entry.includes('Orario')), /Appuntamento modificato.*Tabelle E2E.*Orario: .*10:00 → .*11:30.*Note: — → Porta le radiografie/s);
+  assert.match(entries.slice(0, 2).find(entry => entry.includes('Orario')), /Appuntamento modificato.*Gestione E2E.*Orario: .*10:00 → .*11:30.*Note: — → Porta le radiografie/s);
   assert.match(entries[2], /Esito della conferma.*Conferma: Da confermare → Messaggio lasciato/s);
   assert.match(entries[3], /Appuntamento creato.*Orario: .*10:00.*Durata: 30 min/s);
   assert.equal(await page.locator('#save-appointment').isVisible(), false);
@@ -113,7 +113,7 @@ test('definitions from Tabelle feed alerts, notes, folders, confirmations and pr
   assert.deepEqual(errors, []);
 });
 
-test('fee schedules from Tabelle: copy, prices, percentage, CSV, patient and provider assignment, resolved charge', async context => {
+test('fee schedules from Gestione: copy, prices, percentage, CSV, patient and provider assignment, resolved charge', async context => {
   const { page, api, errors, store } = await signIn(context);
   store.availability.addProvider('Dott. Prova');
   await api('/api/patients', { method: 'POST', body: { firstName: 'Fede', lastName: 'Listino', birthDate: '1985-05-05' } });

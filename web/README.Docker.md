@@ -14,7 +14,7 @@ docker compose -f web/compose.yaml ps
 
 Apri **http://127.0.0.1:3085/**. Imposta `OPENDENTAL_WEB_PORT` prima dell’avvio per cambiare la porta. Il database è montato in `/data/agenda.sqlite` e rimane nel volume `opendental-web-app_web-data` dopo un riavvio del container. Gli account locali sono per il collaudo con dati fittizi.
 
-Il fuso si imposta in **Tabelle → Impostazioni dello studio**. Le date predefinite, i raggruppamenti dei report e gli intervalli delle esportazioni Agenda seguono quel fuso. `OPENDENTAL_TIMEZONE` imposta il valore iniziale quando si crea l’archivio.
+Il fuso si imposta in **Gestione → Impostazioni dello studio**. Le date predefinite, i raggruppamenti dei report e gli intervalli delle esportazioni Agenda seguono quel fuso. `OPENDENTAL_TIMEZONE` imposta il valore iniziale quando si crea l’archivio.
 
 ## Pubblicazione con HTTPS
 
@@ -51,7 +51,7 @@ Le porte opzionali sono esposte sul loopback dell’host. Il traffico DICOM e HL
 
 ## Copia di sicurezza
 
-Dalla pagina: **Tabelle → Copie di sicurezza**. Le copie restano nel volume, in `/data/backups`: scaricane una anche fuori dal server. Dopo **Ripristina** riavvia il servizio con `docker compose -f web/compose.yaml restart web`.
+Dalla pagina: **Gestione → Copie di sicurezza**. Le copie restano nel volume, in `/data/backups`: scaricane una anche fuori dal server. Dopo **Ripristina** riavvia il servizio con `docker compose -f web/compose.yaml restart web`.
 
 Da riga di comando, dalla radice del clone, per l’istanza locale:
 

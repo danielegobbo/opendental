@@ -181,7 +181,7 @@ export function mountAcquisition({ container, request, endpoint, session, onRece
       if (devices.some(item => item.id === chosen)) device.value = chosen;
       if (!devices.length) {
         device.append(new Option(t('Nessun dispositivo disponibile'), ''));
-        feedback(t('Configura i dispositivi in Tabelle › Dispositivi di acquisizione e attiva DICOM o la cartella dello scanner sul server.'));
+        feedback(t('Configura i dispositivi in Gestione › Dispositivi di acquisizione e attiva DICOM o la cartella dello scanner sul server.'));
       } else if (!active) feedback();
       chooseFolder();
     } catch (error) {

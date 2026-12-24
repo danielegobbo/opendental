@@ -52,7 +52,7 @@ test('seeds every definition category and protects reserved or used entries', as
     'confirmation-status', 'alert-category', 'block-type', 'clinical-note-type', 'prognosis', 'diagnosis', 'billing-type', 'referral-source',
     'household-position', 'patient-language', 'patient-class', 'task-priority', 'staff-recipient', 'staff-message', 'staff-extra', 'leave-type', 'credit-type', 'studio-site', 'relationship-degree']);
   assert.deepEqual(definitions['confirmation-status'].map(item => item.id), ['pending', 'confirmed', 'no-answer']);
-  // Lettura delle voci per ogni ruolo, gestione solo per chi gestisce le Tabelle.
+  // Lettura delle voci per ogni ruolo, gestione solo per chi gestisce Gestione.
   assert.equal((await request('/api/definitions', { roles: ['reception'] })).status, 200);
   assert.equal((await request('/api/tables/definitions/document-folder', { method: 'PUT', roles: ['reception'],
     body: { name: 'X', position: 1 } })).status, 403);

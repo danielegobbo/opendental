@@ -3,7 +3,7 @@ import { t, translateMarkup } from './i18n.mjs';
 
 const path = '/api/tables/document-forms';
 
-/** Tabelle: file standard dello studio da copiare nella scheda di un paziente. readFile prepara un file per l'invio. */
+/** Gestione: file standard dello studio da copiare nella scheda di un paziente. readFile prepara un file per l'invio. */
 export function mountDocumentForms({ request, container, writable, readFile, accept }) {
   container.innerHTML = translateMarkup(`
     <details class="price-tools" id="studio-document-forms">

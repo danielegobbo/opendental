@@ -14,7 +14,7 @@ const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' 
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const kinds = { debit: t('Addebito'), payment: t('Pagamento simulato'), adjustment: t('Rettifica a credito'), refund: t('Rimborso'),
   'adjustment-charge': t('Rettifica in aumento'), transfer: t('Trasferimento') };
-// Etichette predefinite; le voci configurate in Tabelle le sostituiscono al caricamento.
+// Etichette predefinite; le voci configurate in Gestione le sostituiscono al caricamento.
 const methods = { cash: t('Contanti'), card: t('Carta'), transfer: t('Bonifico'), check: t('Assegno'), other: t('Altro') };
 const adjustmentTypes = {};
 // Voci delle definizioni con stato e direzione, per i menu dei movimenti e la finestra di modifica.

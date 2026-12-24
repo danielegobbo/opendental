@@ -327,7 +327,7 @@ export function attachDefinitions(db, transaction) {
 
   const definitions = {
     categories: () => Object.keys(definitionCategories),
-    // Descrizione delle categorie per l'interfaccia delle Tabelle.
+    // Descrizione delle categorie per l'interfaccia di Gestione.
     meta: () => Object.entries(definitionCategories).map(([id, { label, locked = [], color = false, blockOptions = false, adjustmentOptions = false,
       quickOptions = false, fixed = false }]) => ({ id, label, locked, color, blockOptions, adjustmentOptions, quickOptions, fixed })),
     list(category, { includeInactive = false } = {}) {

@@ -5,7 +5,7 @@ const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const mailPattern = new RegExp(`^/api/mail(?:/(options)|/(${uuid})(?:/files/(${uuid})(?:/(document))?)?)?$`);
 const settingsPattern = new RegExp(`^/api/tables/mail(?:/(addresses|texts)(?:/(${uuid}))?)?$`);
 
-/** Posta: elenco, lettura, composizione, allegati e, nelle Tabelle, indirizzi, firme e modelli. */
+/** Posta: elenco, lettura, composizione, allegati e, in Gestione, indirizzi, firme e modelli. */
 export function createMailRoutes({ store, gateways, json, parseBody, changesOf }) {
   const { mailbox } = store;
   const fail = (status, message) => { throw new CommunicationError(status, message); };

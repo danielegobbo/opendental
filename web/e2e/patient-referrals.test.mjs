@@ -5,7 +5,7 @@ import { createLocalAuth, hashLocalPassword } from '../modules/auth/local.mjs';
 import { startDemo, today } from './harness.mjs';
 
 test('referrals, discount plan, summary fields, deletion and bulk status from the patient module', async context => {
-  // Amministratore e reception: eliminazione delle schede, cambio di stato in blocco e Tabelle.
+  // Amministratore e reception: eliminazione delle schede, cambio di stato in blocco e Gestione.
   const password = randomBytes(18).toString('base64url');
   const localAuth = createLocalAuth([{
     username: 'e2e-referrals', name: 'Invii E2E', roles: ['amministratore', 'reception'], passwordHash: await hashLocalPassword(password),
@@ -47,7 +47,7 @@ test('referrals, discount plan, summary fields, deletion and bulk status from th
   await page.locator('#patient-discount button[type="submit"]').click();
   await page.locator('#patient-discount [data-current]').getByText('Piano attivo: Dipendenti · sconto 15%').waitFor();
 
-  // Tabelle › Sintesi del paziente: solo il cellulare.
+  // Gestione › Sintesi del paziente: solo il cellulare.
   await page.locator('#tables-module').click();
   await page.locator('#referrer-table summary').click();
   await page.locator('#referrer-table li').getByText(/Bianchi Lia · Ortodonzia/).waitFor();

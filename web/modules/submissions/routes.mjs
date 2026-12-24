@@ -39,7 +39,7 @@ export function createSubmissionRoutes({ store, json, parseBody, connectors = {}
       ...(kind === 'invoice' && { issuer: issuerStatus() }) };
   };
 
-  // Dati fiscali del cedente per l'invio allo SdI: profilo dello studio (Tabelle) o variabili d'ambiente, mai i valori dimostrativi.
+  // Dati fiscali del cedente per l'invio allo SdI: profilo dello studio (Gestione) o variabili d'ambiente, mai i valori dimostrativi.
   function issuerStatus() {
     try {
       const studio = requireSdiIssuer(issuer());

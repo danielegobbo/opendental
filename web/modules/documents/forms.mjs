@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { MountError } from './mount-layouts.mjs';
 import { readFileInput } from './store.mjs';
 
-// Moduli standard dello studio (Tabelle): file pronti da copiare nella scheda di un paziente, come la cartella «Forms» del desktop.
+// Moduli standard dello studio (Gestione): file pronti da copiare nella scheda di un paziente, come la cartella «Forms» del desktop.
 const maxForms = 100;
 
 export function attachDocumentForms(db, write, { documents }) {

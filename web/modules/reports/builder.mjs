@@ -460,7 +460,7 @@ export function attachReportBuilder(db) {
   }
   const visible = (row, permissions) => Object.hasOwn(datasets, row.dataset) && allowed(datasets[row.dataset], permissions);
   const actorId = actor => actor?.sub ?? 'demo';
-  // Modifica ed eliminazione: l'autore del report oppure chi gestisce le Tabelle.
+  // Modifica ed eliminazione: l'autore del report oppure chi gestisce Gestione.
   const editable = (row, actor, permissions) => row.owner === actorId(actor) || permissions.includes('tables:write');
   function found(id, permissions) {
     const row = typeof id === 'string' ? byId.get(id) : undefined;

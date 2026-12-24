@@ -204,13 +204,13 @@ test('agenda, reports and the modules without a patient keep their commands in t
   assert.equal(await page.evaluate(() => document.activeElement.id), 'exchange-agenda-title');
   await fits('scambio-azioni');
 
-  // Tabelle: un collegamento per ogni strumento, quanti ne mostra il modulo.
+  // Gestione: un collegamento per ogni strumento, quanti ne mostra il modulo.
   await page.locator('#tables-module').click();
-  await button('Tabelle', 'Poltrone').waitFor();
+  await button('Gestione', 'Poltrone').waitFor();
   await fits('tabelle-azioni');
   const tools = await page.locator('#tables-section details.price-tools:not([hidden]) > summary').count();
-  assert.equal(await region('Tabelle').getByRole('navigation', { name: 'Tabelle · Strumenti e impostazioni' }).getByRole('button').count(), tools);
-  await button('Tabelle', 'Poltrone').click();
+  assert.equal(await region('Gestione').getByRole('navigation', { name: 'Gestione · Strumenti e impostazioni' }).getByRole('button').count(), tools);
+  await button('Gestione', 'Poltrone').click();
   await page.locator('#studio-operatories[open]').waitFor();
 
   await page.locator('#audit-module').click();

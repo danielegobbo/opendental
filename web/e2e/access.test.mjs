@@ -121,7 +121,7 @@ test('users and groups: the administrator creates a group and a user, who change
   await page.getByRole('button', { name: 'Cambia password' }).click();
   await page.waitForURL(url => url.pathname === '/');
   await page.getByText('Lettura E2E').first().waitFor();
-  // Comandi senza permesso nascosti: niente nuovo appuntamento né Tabelle.
+  // Comandi senza permesso nascosti: niente nuovo appuntamento né Gestione.
   await page.locator('#agenda-module').waitFor();
   assert.equal(await page.locator('#new-appointment').isVisible(), false);
   assert.equal(await page.locator('#tables-module').isVisible(), false);

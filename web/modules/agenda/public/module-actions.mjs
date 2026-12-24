@@ -105,7 +105,7 @@ export const auditActions = {
 };
 
 export const tablesActions = {
-  title: 'Tabelle',
+  title: 'Gestione',
   status: '#tables-feedback',
   commands: ['#tables-new', '#tables-availability', '#tables-refresh'],
   groups: [{ targets: ['#tables-title'] }, { title: 'Strumenti e impostazioni', each: 'details.price-tools > summary' }],

@@ -48,7 +48,7 @@ export function createSmsGateway({ endpoint, key, fetchImpl = fetch } = {}) {
 }
 
 // Gateway e-mail: POST { from, to, subject, text }, con fromName, cc, bcc e attachments solo se presenti; `to` è un elenco con più
-// destinatari. Il mittente è l'e-mail dello studio (Tabelle › Dati dello studio),
+// destinatari. Il mittente è l'e-mail dello studio (Gestione › Dati dello studio),
 // letta a ogni invio: senza mittente l'invio non parte.
 export function createEmailGateway({ endpoint, key, from, fetchImpl = fetch } = {}) {
   if (!endpoint && !key) return undefined;
@@ -60,7 +60,7 @@ export function createEmailGateway({ endpoint, key, from, fetchImpl = fetch } = 
     sender: () => sender() || '',
     async send({ from: chosen, fromName, to, cc, bcc, subject, text, attachments, key: idempotencyKey }) {
       const address = chosen || sender();
-      if (!address) throw new GatewayError('sender-missing', 'Indica l’e-mail dello studio in Tabelle › Dati dello studio.');
+      if (!address) throw new GatewayError('sender-missing', 'Indica l’e-mail dello studio in Gestione › Dati dello studio.');
       await post(fetchImpl, url, key, idempotencyKey, { from: address, to, subject, text,
         ...(fromName && { fromName }), ...(cc?.length && { cc }), ...(bcc?.length && { bcc }), ...(attachments?.length && { attachments }) }, attachments?.length ? 60_000 : undefined);
     },

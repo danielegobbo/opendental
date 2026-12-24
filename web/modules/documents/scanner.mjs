@@ -143,7 +143,7 @@ export function createScannerFolder({ directory, after = 'move', onFile, settleM
   };
 }
 
-// Cartella principale e sottocartelle dei dispositivi configurati in Tabelle, controllate insieme. folders() elenca le sottocartelle attive.
+// Cartella principale e sottocartelle dei dispositivi configurati in Gestione, controllate insieme. folders() elenca le sottocartelle attive.
 export function createScannerGroup({ directory, folders, onFile, ...options }) {
   const open = new Map();
   let running;

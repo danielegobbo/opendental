@@ -5,7 +5,7 @@ import { readResponse, SubmissionError } from '../submissions/queue.mjs';
 import { ClaimError } from './store.mjs';
 
 // Pratiche elettroniche e verifica della copertura tramite l'intermediario assicurativo.
-// Solo compagnie con identificativo per l'invio elettronico (Tabelle › Compagnie assicurative). Dati inviati ridotti al minimo:
+// Solo compagnie con identificativo per l'invio elettronico (Gestione › Compagnie assicurative). Dati inviati ridotti al minimo:
 // identificativo del pagatore, polizza, nome e data di nascita dell'assicurato, righe con codice, data e importo.
 export const eligibilityStates = ['pending', 'active', 'inactive', 'unknown', 'error'];
 const staleMs = 2 * 60_000;
@@ -73,7 +73,7 @@ export function attachElectronicClaims(db, write, { submissions, insurance }) {
     const coverage = coverageRow.get(coverageId);
     if (!coverage) return { reason: 'Copertura non trovata per questo paziente.' };
     const carrier = coverage.planId ? carrierOfPlan.get(coverage.planId) : carrierByName.get(coverage.insurer);
-    if (!carrier || carrier.archived) return { coverage, reason: 'La compagnia non è in anagrafica: aggiungila in Tabelle › Compagnie assicurative.' };
+    if (!carrier || carrier.archived) return { coverage, reason: 'La compagnia non è in anagrafica: aggiungila in Gestione › Compagnie assicurative.' };
     if (!carrier.payerId) return { coverage, carrier, reason: 'La compagnia non ha un identificativo per l’invio elettronico.' };
     return { coverage, carrier, payerId: carrier.payerId };
   }

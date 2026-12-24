@@ -210,7 +210,7 @@ export function mountRecalls({ request, container, onPatient, onBook, canReadMes
     deceased: 'paziente deceduto', 'no-consent': 'consenso al canale negato', 'opted-out': 'ha rifiutato i richiami',
     'invalid-address': 'recapito non valido per il gateway', queued: 'messaggio già in coda o da riprovare',
   };
-  // I modelli attivi di Tabelle arrivano con l'anteprima della campagna.
+  // I modelli attivi di Gestione arrivano con l'anteprima della campagna.
   function renderTemplates(templates = []) {
     const select = $('#recall-campaign-template');
     const chosen = select.value;

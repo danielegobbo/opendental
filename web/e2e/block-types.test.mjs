@@ -5,7 +5,7 @@ import { createLocalAuth, hashLocalPassword } from '../modules/auth/local.mjs';
 import { addDays, zonedMinute } from '../modules/agenda/public/studio-zone.mjs';
 import { openActions, startDemo, today } from './harness.mjs';
 
-// Fase 5 dell'Agenda: tipo di blocco configurato in Tabelle, blocco tipizzato, copia e incolla in serie, svuota.
+// Fase 5 dell'Agenda: tipo di blocco configurato in Gestione, blocco tipizzato, copia e incolla in serie, svuota.
 async function signIn(context) {
   const password = randomBytes(18).toString('base64url');
   const localAuth = createLocalAuth([{
@@ -30,7 +30,7 @@ test('configures a block type, books against it, copies, pastes in series and cl
   const day = today();
   const at = (date, minuteOfDay) => zonedMinute(date, minuteOfDay, 'Europe/Rome');
 
-  // Tabelle › Definizioni › Tipi di blocco: nuovo tipo che ammette solo l'igiene.
+  // Gestione › Definizioni › Tipi di blocco: nuovo tipo che ammette solo l'igiene.
   await page.locator('#tables-module').click();
   await page.locator('#definitions summary').click();
   await page.locator('#definitions-category').selectOption('block-type');

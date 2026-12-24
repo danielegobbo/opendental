@@ -182,7 +182,7 @@ export function attachPrescriptionStore(db, { readAllergies }) {
   function drugs() {
     const configured = templates.list().filter(row => !row.archived)
       .map(({ version, archived, allergyKeywords, ...draft }) => draft);
-    // Dai farmaci attivi delle Tabelle: nome completo di dosaggio e forma, posologia, quantità e note predefinite.
+    // Dai farmaci attivi di Gestione: nome completo di dosaggio e forma, posologia, quantità e note predefinite.
     const listed = drugTable.list().filter(drug => drug.active)
       .map(drug => ({ id: drug.id, name: prescriptionName(drug), sig: drug.sig, quantity: drug.quantity, note: drug.note }));
     return [...listed, ...configured];

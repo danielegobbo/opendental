@@ -197,7 +197,7 @@ export function mountMail({ request, container, onPatient, selectedPatient }) {
   });
   const compose = extra => attempt(async () => {
     options = await request(path + '/options');
-    if (!options.senders.length) throw new Error(t('Indica l’e-mail dello studio in Tabelle › Dati dello studio.'));
+    if (!options.senders.length) throw new Error(t('Indica l’e-mail dello studio in Gestione › Dati dello studio.'));
     await openCompose({ request, container: $('[data-editor]'), options, selectedPatient, ...extra, onSent: async () => {
       await load();
       message(t('Messaggio in coda: parte entro un minuto.'));

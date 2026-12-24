@@ -17,7 +17,7 @@ test('additional fields and required fields from Tables, filled in the patient r
   await page.getByRole('button', { name: 'Accedi' }).click();
   await page.waitForURL(url => url.pathname === '/');
 
-  // Tabelle › Campi aggiuntivi del paziente: elenco con scelte.
+  // Gestione › Campi aggiuntivi del paziente: elenco con scelte.
   await page.locator('#tables-module').click();
   const table = page.locator('#patient-field-table');
   await table.locator('summary').click();
@@ -27,7 +27,7 @@ test('additional fields and required fields from Tables, filled in the patient r
   await table.locator('button[type="submit"]').click();
   await table.locator('li').getByText(/1\. Scuola · Elenco · Primaria, Media · Scheda del paziente/).waitFor();
 
-  // Tabelle › Campi obbligatori: cellulare sempre.
+  // Gestione › Campi obbligatori: cellulare sempre.
   const required = page.locator('#patient-required-table');
   await required.locator('summary').click();
   await required.locator('[name="field"]').selectOption('phone');

@@ -1,6 +1,6 @@
 import { t } from './i18n.mjs';
 
-// Voci delle Definizioni e nomi dei listini condivisi dalle schermate: caricati all'avvio e dopo ogni modifica in Tabelle.
+// Voci delle Definizioni e nomi dei listini condivisi dalle schermate: caricati all'avvio e dopo ogni modifica in Gestione.
 let definitions = {};
 let feeSchedules = [];
 const listeners = new Set();

@@ -88,7 +88,7 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
   function requireSender(channel) {
     if (!gateways[channel]) fail(409, channel === 'sms' ? 'Gateway SMS non configurato.' : 'Gateway e-mail non configurato.');
     if (channel === 'email' && !store.studio.profile.get().email) {
-      fail(409, 'Indica l’e-mail dello studio in Tabelle › Dati dello studio.');
+      fail(409, 'Indica l’e-mail dello studio in Gestione › Dati dello studio.');
     }
   }
 
@@ -596,7 +596,7 @@ export function createCommunicationRoutes({ store, gateways = {}, reminderSender
     if (channel !== null && (patient.messageOptOuts ?? '').split(',').includes('booking')) {
       fail(409, 'Il paziente ha rifiutato i link di prenotazione in anagrafica.');
     }
-    if (!store.communicationSettings.get().bookingEnabled) fail(409, 'Attiva la prenotazione online in Tabelle.');
+    if (!store.communicationSettings.get().bookingEnabled) fail(409, 'Attiva la prenotazione online in Gestione.');
     let address;
     if (channel !== null) {
       if (!publicOrigin) fail(409, 'Per inviare il link serve l’origine pubblica (OPENDENTAL_PUBLIC_ORIGIN).');

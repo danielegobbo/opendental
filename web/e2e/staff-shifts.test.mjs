@@ -7,7 +7,7 @@ import { openActions, startDemo, today } from './harness.mjs';
 
 // A11 e G03: personale non operatore con turno nel giorno dell'agenda e modello di turno applicato a un operatore.
 test('adds staff with a shift shown in the day and applies a weekly shift template to a provider', async context => {
-  // «Disponibilità agenda» richiede la scrittura delle Tabelle: accesso come amministratore.
+  // «Disponibilità agenda» richiede la scrittura di Gestione: accesso come amministratore.
   const password = randomBytes(18).toString('base64url');
   const localAuth = createLocalAuth([{
     username: 'e2e-personale', name: 'Personale E2E', roles: ['amministratore', 'reception', 'clinico'],

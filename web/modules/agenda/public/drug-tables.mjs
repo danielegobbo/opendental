@@ -18,7 +18,7 @@ function action(label, accessibleLabel, handle) {
   return button;
 }
 
-// Tabelle → Farmaci: elenco, modifica, attivazione, importazione ed esportazione CSV.
+// Gestione → Farmaci: elenco, modifica, attivazione, importazione ed esportazione CSV.
 export function mountDrugTables({ request, container }) {
   container.innerHTML = translateMarkup(`
     <details class="price-tools" id="prescription-drugs">

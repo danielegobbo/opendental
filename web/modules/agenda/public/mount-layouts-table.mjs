@@ -5,7 +5,7 @@ import { darkColors, imageItems } from './mount-layouts.mjs';
 
 const path = '/api/tables/mount-layouts';
 
-/** Tabelle: schemi dei montaggi dello studio. Ogni montaggio ne copia uno alla creazione, quindi le modifiche valgono per i nuovi. */
+/** Gestione: schemi dei montaggi dello studio. Ogni montaggio ne copia uno alla creazione, quindi le modifiche valgono per i nuovi. */
 export function mountMountLayouts({ request, container, writable }) {
   container.innerHTML = translateMarkup(`
     <details class="price-tools" id="studio-mount-layouts">

@@ -25,7 +25,7 @@ function entries(input, key, read) {
 }
 
 export function attachInsurancePlans(db, write, findProcedure) {
-  // La stessa anagrafica è esposta anche nelle Tabelle.
+  // La stessa anagrafica è esposta anche in Gestione.
   createCarrierTable(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS insurance_plans (

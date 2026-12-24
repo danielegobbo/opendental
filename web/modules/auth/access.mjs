@@ -4,7 +4,7 @@ import {
 } from './permissions.mjs';
 import { AuthHttpError } from './session.mjs';
 
-// Utenti, gruppi e corrispondenze con i gruppi del provider, nell'archivio dell'applicazione (Tabelle › Utenti e gruppi).
+// Utenti, gruppi e corrispondenze con i gruppi del provider, nell'archivio dell'applicazione (Gestione › Utenti e gruppi).
 // Permessi e stato si rileggono a ogni richiesta: una modifica vale subito anche per le sessioni aperte.
 export class AccessError extends Error {
   constructor(status, message) {
@@ -217,7 +217,7 @@ export function attachAccess(db, write, { sessions } = {}) {
       throw new TypeError('Il limite va da 1 a 3650 giorni.');
     }
     if (permissions.includes(managerPermission) && !permissions.includes('tables:read')) {
-      throw new TypeError('Per gestire utenti e gruppi serve anche la consultazione delle Tabelle.');
+      throw new TypeError('Per gestire utenti e gruppi serve anche la consultazione di Gestione.');
     }
     if (lockedPermissions.get(id)?.some(permission => !permissions.includes(permission))) {
       throw new AccessError(409, 'Il gruppo Amministratore deve poter gestire utenti e gruppi.');
@@ -454,7 +454,7 @@ export function attachAccess(db, write, { sessions } = {}) {
     });
   }
 
-  // Persona autenticata dal provider: entra nell'elenco; se è stata bloccata in Tabelle non riceve una sessione.
+  // Persona autenticata dal provider: entra nell'elenco; se è stata bloccata in Gestione non riceve una sessione.
   function recordPerson({ sub, name, roles }) {
     const now = new Date().toISOString();
     write(() => seen.run(randomUUID(), sub, name, JSON.stringify(roles), now, now));

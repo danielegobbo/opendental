@@ -5,7 +5,7 @@ import { periodLabels } from './reports.mjs';
 
 const path = '/api/tables/reports';
 
-/** Tabelle › Report: nomi, ordine, report nascosti, gruppi che li aprono e impostazioni predefinite (Report Setup del desktop). */
+/** Gestione › Report: nomi, ordine, report nascosti, gruppi che li aprono e impostazioni predefinite (Report Setup del desktop). */
 export function mountReportSettings({ request, container }) {
   const canWrite = can('tables:write');
   const details = element('details', undefined, 'price-tools');
@@ -116,7 +116,7 @@ export function mountReportSettings({ request, container }) {
   });
 }
 
-/** Tabelle › Compensi degli operatori: percentuale facoltativa sulla produzione netta o sugli incassi. */
+/** Gestione › Compensi degli operatori: percentuale facoltativa sulla produzione netta o sugli incassi. */
 function mountCompensation({ request, container, canWrite }) {
   const url = '/api/tables/compensation';
   const details = element('details', undefined, 'price-tools');

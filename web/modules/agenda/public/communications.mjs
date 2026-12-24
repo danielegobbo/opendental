@@ -415,7 +415,7 @@ export function mountOnlineRequests({ dialog, opener, request, canWrite, canRegi
   request('/api/agenda/online-requests').then(data => count(data.pending)).catch(() => {});
 }
 
-// Tabelle › Promemoria automatici e Prenotazione online: una sola risorsa con controllo di versione.
+// Gestione › Promemoria automatici e Prenotazione online: una sola risorsa con controllo di versione.
 export function mountCommunicationSettings({ container, request }) {
   container.innerHTML = translateMarkup(`
     <details class="price-tools" id="automatic-reminders">

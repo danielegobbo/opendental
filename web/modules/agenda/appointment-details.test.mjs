@@ -25,7 +25,7 @@ async function setup(context) {
   const person = async (name, role) => {
     const { id } = store.availability.addProvider(name);
     const current = store.availability.providers().find(provider => provider.id === id);
-    // La demo senza accessi non ha i permessi delle Tabelle: il ruolo si imposta dallo store.
+    // La demo senza accessi non ha i permessi di Gestione: il ruolo si imposta dallo store.
     return store.availability.saveProvider({ ...current, role });
   };
   const dentist = await person('Dott. Radice', 'dentist');

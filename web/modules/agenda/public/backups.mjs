@@ -7,7 +7,7 @@ import { zonedFormat } from './studio-zone.mjs';
 const path = '/api/maintenance/backups';
 const when = value => zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
 
-/** Tabelle › Copie di sicurezza (Backup del desktop): copia con esito, controllo, scaricamento e ripristino al riavvio. */
+/** Gestione › Copie di sicurezza (Backup del desktop): copia con esito, controllo, scaricamento e ripristino al riavvio. */
 export function mountBackups({ request, container }) {
   const canRestore = can('backup:restore');
   const details = element('details', undefined, 'price-tools');

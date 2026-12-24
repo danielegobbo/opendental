@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readRows } from '../account/procedure-import.mjs';
 
-// Farmaci iniziali dello studio: si inseriscono una sola volta, poi l'elenco si gestisce in Tabelle → Farmaci.
+// Farmaci iniziali dello studio: si inseriscono una sola volta, poi l'elenco si gestisce in Gestione → Farmaci.
 export const demoDrugs = [
   { id: 'amoxicillina-1g', name: 'Amoxicillina 1 g compresse', activeIngredient: 'amoxicillina', form: 'compresse', strength: '1 g',
     sig: '1 compressa ogni 12 ore per 6 giorni', quantity: '12 compresse',

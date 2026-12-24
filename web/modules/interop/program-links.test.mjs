@@ -47,7 +47,7 @@ test('encodes patient data for URLs and neutralizes it in command, text and XML 
   assert.throws(() => renderProgramLink({ ...validateProgramLink(url), enabled: false }, patient), /non è attivo/);
 });
 
-test('configures links in Tabelle, launches them with permission and audits each step', async context => {
+test('configures links in Gestione, launches them with permission and audits each step', async context => {
   const password = 'Prova-interop-1234';
   const passwordHash = await hashLocalPassword(password);
   const store = createAgendaStore(':memory:', { programLinkSchemes: allowedSchemes });

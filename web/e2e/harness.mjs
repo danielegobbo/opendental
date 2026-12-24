@@ -6,7 +6,7 @@ import { today as studioToday } from '../modules/agenda/public/studio-zone.mjs';
 
 // Avvia la demo in memoria e un Chrome senza interfaccia. Usa il Chrome installato (canale 'chrome')
 // oppure l'eseguibile indicato in OPENDENTAL_E2E_BROWSER. serverOptions può anche essere una funzione dell'archivio,
-// per usare gli utenti di Tabelle › Utenti e gruppi (store.access.directory).
+// per usare gli utenti di Gestione › Utenti e gruppi (store.access.directory).
 // Le opzioni del browser consentono di usare fotocamera e autorizzazioni simulate nei test.
 export async function startDemo(context, serverOptions = {}, { args = [], permissions = [], file = ':memory:' } = {}) {
   // Ogni risorsa registra subito la propria chiusura: se un passaggio successivo fallisce (per esempio Chrome non si

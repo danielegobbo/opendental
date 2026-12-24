@@ -42,7 +42,7 @@ test('salva viste ordinate e preferenze con controllo di versione', context => {
   assert.throws(() => agendaPreferences.save(defaults), { status: 409 });
 });
 
-test('protegge Tabelle e pubblica solo le viste attive e personali dell’utente in Agenda', async context => {
+test('protegge Gestione e pubblica solo le viste attive e personali dell’utente in Agenda', async context => {
   const store = createAgendaStore(':memory:');
   const view = input(store);
   const actors = {

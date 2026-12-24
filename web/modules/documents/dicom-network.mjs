@@ -176,7 +176,7 @@ export function createDicomListener({ aeTitle, callingAes = [], allows, onStore,
   idleTimeoutMs = 60_000, associationTimeoutMs = 10_000, maxConnections = 8 }) {
   const ownTitle = readAeTitle(aeTitle, 'OPENDENTAL_DICOM_AE_TITLE');
   const allowed = new Set(callingAes.map(value => readAeTitle(value, 'OPENDENTAL_DICOM_CALLING_AES')));
-  // allows aggiunge o toglie dispositivi mentre il servizio è attivo (Tabelle).
+  // allows aggiunge o toglie dispositivi mentre il servizio è attivo (Gestione).
   const admitted = title => allows ? allows(title, allowed.has(title)) : allowed.has(title);
   if (!allowed.size && !allows) throw new TypeError('Indica in OPENDENTAL_DICOM_CALLING_AES i titoli AE dei dispositivi ammessi.');
   const sockets = new Set();

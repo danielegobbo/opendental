@@ -1,4 +1,4 @@
-/* Posta: elenco, messaggio aperto e composizione. Tabelle: copie di sicurezza. */
+/* Posta: elenco, messaggio aperto e composizione. Gestione: copie di sicurezza. */
 .mail { padding: .4rem 1.25rem 1.25rem; }
 .mail .timeclock-tabs { margin-bottom: 0; }
 .mail .account-form-grid { align-items: end; }

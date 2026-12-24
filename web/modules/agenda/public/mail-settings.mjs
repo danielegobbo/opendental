@@ -5,7 +5,7 @@ import { button, element, table } from './list-tools.mjs';
 
 const path = '/api/tables/mail';
 
-/** Tabelle › Posta: indirizzi dello studio, firme e modelli (Email Addresses, Autographs e Templates del desktop). */
+/** Gestione › Posta: indirizzi dello studio, firme e modelli (Email Addresses, Autographs e Templates del desktop). */
 export function mountMailSettings({ request, container }) {
   const canWrite = can('tables:write');
   const details = element('details', undefined, 'price-tools');

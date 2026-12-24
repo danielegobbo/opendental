@@ -68,7 +68,7 @@ const auditView = ({ reports, defaults }) => Object.fromEntries([
 const compensationView = ({ providers }) => Object.fromEntries(providers.flatMap(({ id, name, history }) => history.map(({ effectiveFrom, bps, basis }) => ['compenso ' + name + ' (' + id.slice(0, 8) + ') ' + (effectiveFrom ? 'dal ' + effectiveFrom : 'da sempre'),
   bps === null ? 'nessuno' : csvEuro(bps) + '% ' + (basis === 'income' ? 'su incassato' : 'su produzione netta')])));
 
-/** Report operativi, costruttore, grafici, preferiti e Tabelle › Report. */
+/** Report operativi, costruttore, grafici, preferiti e Gestione › Report. */
 export function createReportRoutes({ store, json, parseBody, changesOf }) {
   const { settings, builder, charts } = store.reports;
   const fail = (status, message) => { throw new ReportSettingsError(status, message); };
@@ -138,7 +138,7 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
       return true;
     }
 
-    // Conteggi dei compensi: li legge chi apre il report dei compensi; li approva e li annulla chi gestisce le Tabelle e vede tutti gli operatori.
+    // Conteggi dei compensi: li legge chi apre il report dei compensi; li approva e li annulla chi gestisce Gestione e vede tutti gli operatori.
     const compensationPath = /^\/api\/reports\/compensation(?:\/(.+))?$/.exec(url.pathname);
     if (compensationPath) {
       const [, approvalId] = compensationPath;

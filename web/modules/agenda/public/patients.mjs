@@ -388,7 +388,7 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
         ['guardians', profile.guardians?.length && t('Tutori: {0}', profile.guardians
           .map(item => item.name + (item.degree ? ' (' + degreeName(item.degree) + ')' : '')).join(', '))],
       ];
-      // Campi della sintesi scelti in Tabelle, nell'ordine configurato; gli stati della scheda restano sempre visibili.
+      // Campi della sintesi scelti in Gestione, nell'ordine configurato; gli stati della scheda restano sempre visibili.
       const chosen = profile.summaryFields ?? summaryEntries.map(([key]) => key).filter(Boolean);
       const values = new Map(summaryEntries.filter(([key]) => key));
       details.textContent = [...summaryEntries.filter(([key]) => !key).map(([, value]) => value),
@@ -575,7 +575,7 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
     form.elements.namedItem('schedulingRestricted').checked = patient?.schedulingRestricted === 'yes';
     const optOuts = (patient?.messageOptOuts ?? '').split(',');
     for (const box of form.querySelectorAll('[name="messageOptOuts"]')) box.checked = optOuts.includes(box.value);
-    // Campi sempre obbligatori (Tabelle › Campi obbligatori): segnati nel modulo; quelli con condizione li controlla il server.
+    // Campi sempre obbligatori (Gestione › Campi obbligatori): segnati nel modulo; quelli con condizione li controlla il server.
     const always = new Set(requiredRules.filter(rule => rule.condition === 'always').map(rule => rule.field));
     for (const key of Object.keys(fieldLabels)) {
       const control = form.elements.namedItem(key);

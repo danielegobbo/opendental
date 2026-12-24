@@ -1,7 +1,7 @@
 import { definitionLabel, definitionOptions, feeScheduleName, fillFeeSchedules, loadDefinitions } from './definitions.mjs';
 import { t, translateMarkup } from './i18n.mjs';
 
-// Etichette dei campi della sintesi del paziente (Tabelle › Sintesi del paziente).
+// Etichette dei campi della sintesi del paziente (Gestione › Sintesi del paziente).
 export const summaryFieldLabels = {
   patientNumber: 'Numero paziente', reference: 'Numero scheda', middleName: 'Secondo nome', preferredName: 'Nome preferito',
   title: 'Titolo', salutation: 'Saluto', birthDate: 'Data di nascita', sex: 'Sesso', preferredPronoun: 'Pronome preferito',

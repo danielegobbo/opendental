@@ -2,7 +2,7 @@ import { locale, t, translateMarkup } from './i18n.mjs';
 import { fieldsLine } from './patient-fields.mjs';
 
 // Scheda ortodontica (C07) dal menu della visita: una riga per data con le colonne dello studio. La riga del giorno
-// della visita si compila o si aggiorna con la versione letta; con la scrittura delle Tabelle si gestiscono le colonne.
+// della visita si compila o si aggiorna con la versione letta; con la scrittura di Gestione si gestiscono le colonne.
 const calendarDay = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const kindLabels = { text: 'Testo', number: 'Numero', boolean: 'Sì/no' };
 

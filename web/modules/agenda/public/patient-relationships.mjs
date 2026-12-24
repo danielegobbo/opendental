@@ -18,7 +18,7 @@ export const degreeLabels = {
   sibling: 'Fratello o sorella', child: 'Figlio o figlia', spouse: 'Coniuge', other: 'Altro',
 };
 export const positionLabels = { single: 'Celibe o nubile', married: 'Coniugato', child: 'Figlio', widowed: 'Vedovo', divorced: 'Divorziato' };
-// Voci di Tabelle › Definizioni (gradi e posizioni dello studio); senza Definizioni caricate, quelle predefinite.
+// Voci di Gestione › Definizioni (gradi e posizioni dello studio); senza Definizioni caricate, quelle predefinite.
 export const degreeName = key => definitionLabel('relationship-degree', key, t(degreeLabels[key] ?? key));
 export const positionName = key => definitionLabel('household-position', key, t(positionLabels[key] ?? key));
 function listOptions(category, labels, current) {

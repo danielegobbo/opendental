@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readAeTitle } from './dicom-network.mjs';
 import { MountError } from './mount-layouts.mjs';
 
-// Dispositivi di acquisizione dello studio (Tabelle): sensori e apparecchi DICOM, riconosciuti dal titolo AE, e sottocartelle dello scanner.
+// Dispositivi di acquisizione dello studio (Gestione): sensori e apparecchi DICOM, riconosciuti dal titolo AE, e sottocartelle dello scanner.
 // Porta DICOM e cartella principale restano nella configurazione del server.
 export const deviceKinds = ['dicom', 'folder'];
 const maxDevices = 40;
@@ -88,14 +88,14 @@ export function attachImagingDevices(db, { isFolder = () => true } = {}) {
     }
   }
 
-  // Dispositivo da cui arriva un file. Quelli ammessi solo dalla configurazione del server valgono senza passare da Tabelle.
+  // Dispositivo da cui arriva un file. Quelli ammessi solo dalla configurazione del server valgono senza passare da Gestione.
   function match(kind, source) {
     const row = bySource.get(kind, source);
     // I titoli AE distinguono maiuscole e minuscole, le cartelle no.
     return row && (kind === 'folder' || row.source === source) ? device(row) : null;
   }
 
-  // Dispositivi utilizzabili: quelli attivi in Tabelle e quelli della configurazione del server non presenti in Tabelle.
+  // Dispositivi utilizzabili: quelli attivi in Gestione e quelli della configurazione del server non presenti in Gestione.
   function usable({ callingAes = [], scanner = false } = {}) {
     const extra = [...callingAes.map(source => ['dicom', source]), ...(scanner ? [['folder', '']] : [])].filter(([kind, source]) => !match(kind, source))
       .map(([kind, source]) => ({ id: kind + ':' + source, name: kind === 'dicom' ? source : 'Cartella dello scanner', kind, source, active: true,

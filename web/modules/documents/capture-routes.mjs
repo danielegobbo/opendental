@@ -85,7 +85,7 @@ export function createCaptureRoutes({ store, json, parseBody, writeDocument, aud
     try {
       if (method === 'POST') {
         const device = usable().find(item => item.id === body.deviceId);
-        if (!device) fail(409, 'Il dispositivo non è disponibile. Controlla Tabelle e la configurazione del server.');
+        if (!device) fail(409, 'Il dispositivo non è disponibile. Controlla Gestione e la configurazione del server.');
         // I file già presenti nella cartella vengono visti prima dell'avvio e restano alla coda.
         await scanner?.pending();
         await scanner?.scan();
@@ -160,7 +160,7 @@ export function createCaptureRoutes({ store, json, parseBody, writeDocument, aud
 
   return {
     handleStaff, receiveDicom, receiveScan, connected,
-    // Titoli AE ammessi: quelli della configurazione del server e quelli attivi in Tabelle; uno disattivato in Tabelle è rifiutato.
+    // Titoli AE ammessi: quelli della configurazione del server e quelli attivi in Gestione; uno disattivato in Gestione è rifiutato.
     allows: (title, configured) => store.imagingDevices.match('dicom', title)?.active ?? configured,
     folders: () => store.imagingDevices.list().filter(item => item.active && item.kind === 'folder' && item.source).map(item => item.source),
     connect(devices) {

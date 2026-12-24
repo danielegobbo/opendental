@@ -1,6 +1,6 @@
 import { locale, t, translateMarkup } from './i18n.mjs';
 
-// Tabelle › Utenti e gruppi: account locali (o persone del provider OIDC), gruppi con i permessi per funzione
+// Gestione › Utenti e gruppi: account locali (o persone del provider OIDC), gruppi con i permessi per funzione
 // e, con OIDC, corrispondenza tra gruppi del provider e gruppi dell'applicazione. Il server ripete ogni controllo.
 const endpoint = '/api/tables/users';
 const dates = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' });

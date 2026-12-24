@@ -8,7 +8,7 @@ import { hl7Ack, parseHl7Header } from '../modules/interop/hl7-interface.mjs';
 import { createMllpListener } from '../modules/interop/mllp.mjs';
 import { selectPatient, startDemo } from './harness.mjs';
 
-test('program links from Tabelle to the patient screens, and the HL7 interface log', async context => {
+test('program links from Gestione to the patient screens, and the HL7 interface log', async context => {
   const received = [];
   const listener = createMllpListener({ onMessage(message) {
     received.push(message);

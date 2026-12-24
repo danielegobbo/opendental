@@ -10,7 +10,7 @@ export class PatientError extends Error {
 
 const fold = value => value.normalize('NFKD').replace(/\p{M}/gu, '').toUpperCase().replace(/\s+/gu, ' ').trim();
 const digits = value => value.replace(/\D/g, '');
-// Lingue di contatto: codici BCP 47; quelle offerte si scelgono in Tabelle › Definizioni › Lingue di contatto.
+// Lingue di contatto: codici BCP 47; quelle offerte si scelgono in Gestione › Definizioni › Lingue di contatto.
 const languagePattern = /^(?:[a-z]{2,3}(?:-[A-Z]{2})?)?$/;
 // Categorie di messaggi che il paziente può rifiutare (CommOptOut): richiami, promemoria degli appuntamenti,
 // link di prenotazione e offerte di posti liberi.

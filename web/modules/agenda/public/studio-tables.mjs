@@ -25,7 +25,7 @@ function feedbackFor(target) {
   };
 }
 
-// Tabelle › Definizioni: una scheda per tutte le categorie, con ordine, colore, disattivazione ed eliminazione.
+// Gestione › Definizioni: una scheda per tutte le categorie, con ordine, colore, disattivazione ed eliminazione.
 export function mountDefinitionTables({ request, container, onOpenConflicts }) {
   container.innerHTML = translateMarkup(`<details class="price-tools" id="definitions">
     <summary>Definizioni</summary>
@@ -180,7 +180,7 @@ export function mountDefinitionTables({ request, container, onOpenConflicts }) {
   });
 }
 
-// Tabelle › Listini: listini con prezzi propri, copia, variazione percentuale, importazione ed esportazione CSV.
+// Gestione › Listini: listini con prezzi propri, copia, variazione percentuale, importazione ed esportazione CSV.
 export function mountFeeSchedules({ request, container, onChanged }) {
   container.innerHTML = translateMarkup(`<details class="price-tools" id="fee-schedules">
     <summary>Listini</summary>

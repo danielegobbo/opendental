@@ -95,7 +95,7 @@ export function mountProgramLinks({ request, targets }) {
   return { refresh, select(selected) { patient = selected; render(); } };
 }
 
-// Tabelle › Collegamenti a programmi: elenco e modulo di configurazione.
+// Gestione › Collegamenti a programmi: elenco e modulo di configurazione.
 export function mountProgramLinkTable({ request, container, onChanged = () => {} }) {
   const details = element('details', undefined, 'price-tools');
   details.id = 'program-links';

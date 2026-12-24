@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PatientError } from './registry.mjs';
 
 // Invii del paziente (FrmReferralsPatient): da chi è stato inviato, a chi lo si invia o un invio personalizzato,
-// con referente dell'anagrafica Tabelle › Referenti, stato, note, ordine e prestazione collegata facoltativa.
+// con referente dell'anagrafica Gestione › Referenti, stato, note, ordine e prestazione collegata facoltativa.
 export const referralDirections = ['from', 'to', 'custom'];
 export const referralStatuses = ['open', 'in-progress', 'closed'];
 

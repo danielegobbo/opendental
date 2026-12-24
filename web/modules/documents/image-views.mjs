@@ -59,7 +59,7 @@ export function attachImageViews(db) {
     else write.run(documentId, JSON.stringify(view));
   }
 
-  // Regolazioni predefinite delle nuove radiografie e scala delle misure per le immagini che non ne hanno una (Tabelle).
+  // Regolazioni predefinite delle nuove radiografie e scala delle misure per le immagini che non ne hanno una (Gestione).
   const defaults = {
     get() {
       const { data, version } = readSettings.get();

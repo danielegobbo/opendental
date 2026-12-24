@@ -108,7 +108,7 @@ test('the studio renames, orders, hides and restricts reports; the administrator
   for (const edit of [reports => reports.pop(), reports => { find(reports, 'aging').hidden = true; }, reports => { reports[0].name = 'x'.repeat(81); },
     reports => { reports[0].denied = ['a', 'a']; }]) assert.equal((await call(admin, '/api/tables/reports', { method: 'PUT', body: { ...change(edit), version: 2 } })).status, 400);
   assert.equal((await call(accountant, '/api/tables/reports')).status, 403);
-  // Chi modifica le Tabelle e legge i report non si riapre un report vietato al proprio gruppo.
+  // Chi modifica Gestione e legge i report non si riapre un report vietato al proprio gruppo.
   const both = 'doppio|amministratore,contabilita';
   const reopened = change(() => {});
   const refused = await call(both, '/api/tables/reports', { method: 'PUT', body: { ...reopened, version: 2 } });

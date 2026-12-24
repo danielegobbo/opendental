@@ -3,7 +3,7 @@ import test from 'node:test';
 import { today as studioToday } from '../modules/agenda/public/studio-zone.mjs';
 import { openActions, startDemo } from './harness.mjs';
 
-// Dati sintetici: compensi in Tabelle, scelta degli operatori, totali, apertura del conto e stampa.
+// Dati sintetici: compensi in Gestione, scelta degli operatori, totali, apertura del conto e stampa.
 const shot = async (locator, name) => process.env.SHOT_DIR && locator.screenshot({ path: process.env.SHOT_DIR + '/' + name + '.png' });
 const today = studioToday('Europe/Rome');
 

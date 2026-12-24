@@ -1062,7 +1062,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     },
   });
 
-  // Moduli standard dello studio, configurati in Tabelle.
+  // Moduli standard dello studio, configurati in Gestione.
   const formChoice = $('#documents-form-choice');
   const formInsert = $('#documents-form-insert');
   const mayAdd = canEdit && can('documents:create');
@@ -1071,7 +1071,7 @@ export function mountDocuments({ request, container, canEdit, canLink, onImagesC
     const { forms } = await request(endpoint() + '/forms');
     if (token !== generation) return;
     studioForms.replaceChildren(...forms.map(item => new Option(item.name, item.id)));
-    if (!forms.length) studioForms.append(new Option(t('Nessun modulo in Tabelle'), ''));
+    if (!forms.length) studioForms.append(new Option(t('Nessun modulo in Gestione'), ''));
     studioForms.disabled = !forms.length;
     formInsert.hidden = !forms.length;
   }

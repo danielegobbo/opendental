@@ -260,7 +260,7 @@ export function attachMailbox(db, write, { studio, documents }) {
     const patientId = body.patientId ?? null;
     if (patientId !== null && !(isId(patientId) && activePatient.get(patientId))) fail(404, 'Paziente non trovato.');
     const own = senders();
-    if (!own.length) fail(409, 'Indica l’e-mail dello studio in Tabelle › Dati dello studio.');
+    if (!own.length) fail(409, 'Indica l’e-mail dello studio in Gestione › Dati dello studio.');
     const sender = body.from === undefined ? own[0] : own.find(item => item.address === body.from) ?? fail(400, 'Scegli un indirizzo dello studio come mittente.');
     const to = parseAddresses(body.to, 'A');
     const seen = new Set(to.map(item => item.toLowerCase()));

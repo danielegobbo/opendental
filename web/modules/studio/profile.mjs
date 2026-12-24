@@ -1,5 +1,5 @@
 // Dati anagrafici dello studio: intestazione di documenti e dati del cedente nella FatturaPA.
-// Campi vuoti finché non vengono compilati in Tabelle; la FatturaPA usa allora le variabili d'ambiente.
+// Campi vuoti finché non vengono compilati in Gestione; la FatturaPA usa allora le variabili d'ambiente.
 const fields = {
   name: ['Denominazione', 80], street: ['Indirizzo', 80], postalCode: ['CAP', 10], city: ['Città', 60], province: ['Provincia', 2],
   phone: ['Telefono', 40], email: ['E-mail', 120], vatNumber: ['Partita IVA', 11], taxCode: ['Codice fiscale', 16],

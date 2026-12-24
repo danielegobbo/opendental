@@ -68,7 +68,10 @@ export function attachFeeSchedules(db, { write, catalog }) {
   `);
   // Migrazione: il listino unico esistente diventa il listino predefinito dello studio.
   write(() => db.prepare(`INSERT INTO fee_schedules (id, name, note) VALUES (?, 'Listino dello studio',
-    'Prezzi delle Prestazioni in Tabelle.') ON CONFLICT (id) DO NOTHING`).run(studioScheduleId));
+    'Prezzi delle Prestazioni in Gestione.') ON CONFLICT (id) DO NOTHING`).run(studioScheduleId));
+  // Il menu Tabelle ora si chiama Gestione: si aggiorna la nota iniziale, se lo studio non l'ha cambiata.
+  write(() => db.prepare(`UPDATE fee_schedules SET note = 'Prezzi delle Prestazioni in Gestione.'
+    WHERE id = ? AND note = 'Prezzi delle Prestazioni in Tabelle.'`).run(studioScheduleId));
 
   const columns = `id, name, note, active, version,
     (SELECT COUNT(*) FROM fee_schedule_prices p WHERE p.schedule_id = fee_schedules.id) AS priceCount`;
@@ -116,7 +119,7 @@ export function attachFeeSchedules(db, { write, catalog }) {
 
   function requireEditable(id, version) {
     const row = requireSchedule(id);
-    if (id === studioScheduleId) throw new FeeScheduleError(409, 'I prezzi del listino dello studio si modificano in Tabelle › Prestazioni.');
+    if (id === studioScheduleId) throw new FeeScheduleError(409, 'I prezzi del listino dello studio si modificano in Gestione › Prestazioni.');
     if (row.version !== requireVersion(version)) throw new FeeScheduleError(409, 'Il listino è cambiato. Aggiorna e riprova.');
     return row;
   }

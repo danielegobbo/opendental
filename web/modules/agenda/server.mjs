@@ -250,7 +250,7 @@ function filledFields(store, patientId, location) {
     .map(({ name, type, value }) => ({ name, type, value }));
 }
 
-// Campi obbligatori (Tabelle › Campi obbligatori): alla registrazione tutti, nella modifica quelli inviati dal modulo.
+// Campi obbligatori (Gestione › Campi obbligatori): alla registrazione tutti, nella modifica quelli inviati dal modulo.
 // Le altre scritture sull'anagrafica (nucleo, cloni, importazione) non li richiedono, come nel desktop.
 function requireFilled(store, body, before = null) {
   if (!body || typeof body !== 'object') return;
@@ -556,7 +556,7 @@ function fieldChanges(before, after) {
   return Object.keys(changes).length ? changes : null;
 }
 
-// Valori prima e dopo degli elementi di un elenco (movimenti, piani, coperture, voci delle Tabelle…).
+// Valori prima e dopo degli elementi di un elenco (movimenti, piani, coperture, voci di Gestione…).
 // Con un solo elemento cambiato i campi restano semplici e «record» ne indica il riferimento; con più elementi
 // ogni campo è preceduto dal riferimento. Oltre il limite dell'audit resta il numero dei campi non elencati.
 const recordKey = item => item.id ?? (item.carrierCode && item.code ? item.carrierCode + ':' + item.code : item.code ?? item.tooth);
@@ -899,7 +899,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       let user = bearer !== undefined ? store.apiTokens.authenticate(bearer) : auth?.session(request, { passive: url.pathname === '/api/staff-alerts' }) ?? null;
       const authenticated = Boolean(auth) || bearer !== undefined;
       // Autore delle scritture per lo storico degli appuntamenti (trigger nella stessa transazione).
-      // Gruppi e permessi attuali: una modifica in Tabelle vale dalla richiesta successiva, anche per le sessioni aperte.
+      // Gruppi e permessi attuali: una modifica in Gestione vale dalla richiesta successiva, anche per le sessioni aperte.
       const access = user && store.access.resolve(user, mode);
       if (access && !access.active) user = null;
       actorContext.getStore().user = user;
@@ -1143,7 +1143,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           groups: tokenGroups.map(({ id, name, builtin }) => ({ id, name, builtin })), ...(created && { created }) });
         return;
       }
-      // Collegamenti a programmi terzi: configurazione in Tabelle (solo con accesso autenticato), avvio dalla scheda.
+      // Collegamenti a programmi terzi: configurazione in Gestione (solo con accesso autenticato), avvio dalla scheda.
       const programLinkTableMatch = programLinkTablePath.exec(url.pathname);
       if (programLinkTableMatch) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
@@ -1250,7 +1250,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
-      // Farmaci: elenco, importazione ed esportazione CSV, in Tabelle → Farmaci.
+      // Farmaci: elenco, importazione ed esportazione CSV, in Gestione → Farmaci.
       const drugTableMatch = /^\/api\/tables\/prescription-drugs(?:([.]csv)|\/import\/(preview|apply)|\/([A-Za-z0-9-]{1,64}))?$/.exec(url.pathname);
       if (drugTableMatch) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
@@ -1359,7 +1359,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
-      // Definizioni configurabili: gestione in Tabelle (con prima e dopo nell'audit), lettura per tutte le schermate.
+      // Definizioni configurabili: gestione in Gestione (con prima e dopo nell'audit), lettura per tutte le schermate.
       const definitionTable = /^\/api\/tables\/definitions(?:\/([a-z-]+))?$/.exec(url.pathname);
       if (definitionTable) {
         if (!auth) throw new HttpError(403, 'Operazione non consentita per il tuo ruolo.');
@@ -1464,7 +1464,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         json(response, 200, { carriers: store.carriers.list({ archived: true }) });
         return;
       }
-      // Tabelle › Referenti, Piani sconto e campi della sintesi del paziente.
+      // Gestione › Referenti, Piani sconto e campi della sintesi del paziente.
       if (url.pathname === '/api/tables/referrers' || url.pathname === '/api/tables/discount-plans') {
         const referrers = url.pathname.endsWith('referrers');
         const read = referrers ? () => store.referrals.referrers.list({ includeInactive: true }) : store.discountPlans.plans.list;
@@ -1479,7 +1479,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         json(response, 200, referrers ? { referrers: read() } : { plans: read() });
         return;
       }
-      // Tabelle › Campi aggiuntivi del paziente (definizioni) e Campi obbligatori (regole con condizione).
+      // Gestione › Campi aggiuntivi del paziente (definizioni) e Campi obbligatori (regole con condizione).
       const patientFieldTable = /^\/api\/tables\/patient-(fields|required-fields)(?:\/([0-9a-f-]{36}))?$/.exec(url.pathname);
       if (patientFieldTable) {
         const [, kind, itemId] = patientFieldTable;
@@ -1832,7 +1832,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
-      // Scheda ortodontica (C07): righe per data con le colonne dello studio; colonne in Tabelle.
+      // Scheda ortodontica (C07): righe per data con le colonne dello studio; colonne in Gestione.
       const orthoMatch = orthoChartPath.exec(url.pathname);
       if (orthoMatch) {
         const [, patientId, rowId] = orthoMatch;
@@ -2707,7 +2707,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           through: url.searchParams.get('through'), channel: url.searchParams.get('channel') ?? 'sms',
           templateId: url.searchParams.get('templateId') || undefined };
         const today = studioToday(timeZone);
-        // Modello scelto in Tabelle; senza modello resta il testo predefinito nella lingua del paziente.
+        // Modello scelto in Gestione; senza modello resta il testo predefinito nella lingua del paziente.
         const template = body?.templateId ? store.messageTemplates.get(body.templateId) : null;
         if (body?.templateId && !template?.active) throw new HttpError(400, 'Scegli un modello di messaggio attivo.');
         const studioProfile = store.studio.profile.get();
@@ -4342,7 +4342,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const mfaPolicy = process.env.OPENDENTAL_LOCAL_MFA ?? 'optional';
   if (!['optional', 'required'].includes(mfaPolicy)) throw new TypeError('OPENDENTAL_LOCAL_MFA deve valere optional o required.');
   if (filename !== ':memory:') mkdirSync(dirname(resolve(filename)), { recursive: true, mode: 0o700 });
-  // OPENDENTAL_TIMEZONE imposta il fuso iniziale; poi vale quello salvato in Tabelle → Impostazioni dello studio.
+  // OPENDENTAL_TIMEZONE imposta il fuso iniziale; poi vale quello salvato in Gestione → Impostazioni dello studio.
   // Collegamenti a programmi terzi: schemi personalizzati ammessi (per esempio "myimaging,dexis").
   const programLinkSchemes = parseAllowedSchemes(process.env.OPENDENTAL_PROGRAM_LINK_SCHEMES ?? '');
   // Interfaccia HL7 v2: destinazione MLLP in uscita e ascolto MLLP in entrata (facoltativo, su loopback se non indicato).
@@ -4388,7 +4388,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     }, { idleTimeout, sessionBackend: store.sessions, onIdentity: store.access.recordPerson });
   }
   if (mode === 'local') {
-    // Il file serve alla prima apertura; dopo valgono gli utenti di Tabelle › Utenti e gruppi e un file assente o errato
+    // Il file serve alla prima apertura; dopo valgono gli utenti di Gestione › Utenti e gruppi e un file assente o errato
     // non ferma il server. Per recuperare un account dal file c'è auth/recover-account.mjs.
     const existing = store.access.hasLocalUsers();
     if (!accountsPath && !existing) throw new TypeError('Imposta OPENDENTAL_LOCAL_ACCOUNTS sul file JSON degli account locali.');

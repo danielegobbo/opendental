@@ -259,7 +259,7 @@ export function attachReminders(db, { write, getAppointment, confirmations, getP
     return null;
   }
 
-  // Regola dello studio (Tabelle › Promemoria automatici): crea i promemoria mancanti per le visite future
+  // Regola dello studio (Gestione › Promemoria automatici): crea i promemoria mancanti per le visite future
   // dei pazienti con consenso al canale. Restituisce quanti promemoria sono stati creati.
   function syncRule(rule, now, channels = []) {
     if (!rule?.reminderEnabled || !channels.length) return 0;

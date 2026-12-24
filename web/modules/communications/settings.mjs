@@ -1,4 +1,4 @@
-// Impostazioni delle comunicazioni dello studio (Tabelle): promemoria automatici e prenotazione online.
+// Impostazioni delle comunicazioni dello studio (Gestione): promemoria automatici e prenotazione online.
 // Una sola riga con controllo di versione, come i dati dello studio.
 const reminderChannels = new Set(['sms', 'email', 'preferred']);
 

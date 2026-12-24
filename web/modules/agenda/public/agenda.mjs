@@ -249,7 +249,7 @@ async function request(path, { method = 'GET', body } = {}) {
   const data = await response.json().catch(() => null);
   if (response.status === 401 && accessMode !== 'demo') window.location.replace('/login?expired=session');
   else if (accessMode !== 'demo') noteContact();
-  // Un rifiuto inatteso può dipendere da una modifica del gruppo in Tabelle: la pagina lo segnala.
+  // Un rifiuto inatteso può dipendere da una modifica del gruppo in Gestione: la pagina lo segnala.
   if (response.status === 403 && accessMode !== 'demo' && data && !data.setupRequired) {
     const current = await fetch('/api/session').then(reply => reply.ok ? reply.json() : null).catch(() => null);
     if (current && current.permissions.join() !== [...allowed].join()) data.error += ' ' + t('I permessi del tuo gruppo sono cambiati: ricarica la pagina.');
@@ -639,7 +639,7 @@ async function placePinned(item, { operatoryId, startMinute, date: day }) {
   return true;
 }
 
-// Controlli dei campi aggiuntivi attivi, ordinati come in Tabelle. I campi disattivati non si mostrano
+// Controlli dei campi aggiuntivi attivi, ordinati come in Gestione. I campi disattivati non si mostrano
 // ma i loro valori restano nell'appuntamento e vengono riportati da copia e riprogrammazione.
 function renderCustomFieldControls(values = {}, editable = true) {
   const active = appointmentFields.filter(field => field.active)

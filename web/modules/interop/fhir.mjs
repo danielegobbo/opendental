@@ -50,7 +50,7 @@ export function capabilityStatement(baseUrl, now = new Date()) {
     rest: [{
       mode: 'server',
       security: {
-        service: [{ text: 'Token API Bearer creato in Tabelle › Token API per sistemi esterni' }],
+        service: [{ text: 'Token API Bearer creato in Gestione › Token API per sistemi esterni' }],
         description: 'Authorization: Bearer odw_…; i ruoli del token limitano le risorse leggibili.',
       },
       resource: Object.entries(resources).map(([type, definition]) => ({

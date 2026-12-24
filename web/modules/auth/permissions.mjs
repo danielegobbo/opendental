@@ -37,7 +37,7 @@ export const permissionCatalog = [
     ['restore', 'Ripristinare ed eliminare le copie']]],
   ['data', 'Esportazioni', [['export', 'Esportare dati in file']]],
   ['programs', 'Programmi collegati', [['launch', 'Avviare i programmi collegati']]],
-  ['tables', 'Tabelle', [['read', 'Consultare'], ['write', 'Modificare'], ['fees', 'Modificare prestazioni e listini'],
+  ['tables', 'Gestione', [['read', 'Consultare'], ['write', 'Modificare'], ['fees', 'Modificare prestazioni e listini'],
     ['tokens', 'Gestire i token API']]],
   ['audit', 'Audit accessi', [['read', 'Consultare']]],
   ['users', 'Accesso', [['manage', 'Gestire utenti e gruppi']]],
@@ -69,7 +69,7 @@ export const defaultGroups = new Map([
 // Le Definizioni e i nomi dei listini servono a ogni schermata: lettura per chiunque abbia almeno un permesso.
 export const withDefinitions = granted => granted.length ? [...granted, 'definitions:read'] : granted;
 
-// Permessi dei soli gruppi predefiniti, senza le modifiche fatte in Tabelle (quelle sono in access.mjs).
+// Permessi dei soli gruppi predefiniti, senza le modifiche fatte in Gestione (quelle sono in access.mjs).
 export function permissionsFor(groupIds) {
   return withDefinitions([...new Set(groupIds.flatMap(id => defaultGroups.get(id)?.permissions ?? []))]);
 }

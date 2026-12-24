@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createLocalAuth, hashLocalPassword } from '../modules/auth/local.mjs';
 import { openActions, selectPatient, startDemo, today } from './harness.mjs';
 
-test('configures appointment custom fields in Tabelle and shows their values in dialog, popover, print and copies', async context => {
+test('configures appointment custom fields in Gestione and shows their values in dialog, popover, print and copies', async context => {
   const password = randomBytes(18).toString('base64url');
   const localAuth = createLocalAuth([{
     username: 'e2e-fields', name: 'Campi E2E', roles: ['amministratore', 'reception'], passwordHash: await hashLocalPassword(password),
@@ -19,7 +19,7 @@ test('configures appointment custom fields in Tabelle and shows their values in 
   await page.waitForURL(url => url.pathname === '/');
   await api('/api/patients', { method: 'POST', body: { firstName: 'Eva', lastName: 'Campi', phone: '5550400' } });
 
-  // Configurazione in Tabelle: testo, elenco e sì/no.
+  // Configurazione in Gestione: testo, elenco e sì/no.
   await page.locator('#tables-module').click();
   const fieldsSection = page.locator('#studio-appointment-fields');
   await fieldsSection.locator('summary').click();
@@ -77,7 +77,7 @@ test('configures appointment custom fields in Tabelle and shows their values in 
   const printed = await sheet.locator('[data-appointment-id="' + visit.id + '"]').textContent();
   for (const expected of ['Referente: Dott. Bianchi', 'Priorità: Alta', 'Digiuno: No']) assert.ok(printed.includes(expected), expected);
 
-  // Disattivare il campo in Tabelle conserva il valore ma lo toglie dal dialogo di modifica.
+  // Disattivare il campo in Gestione conserva il valore ma lo toglie dal dialogo di modifica.
   await page.locator('#tables-module').click();
   if (!(await fieldsSection.evaluate(element => element.open))) await fieldsSection.locator('summary').click();
   await page.locator('#studio-appointment-fields-list li').filter({ hasText: 'Priorità' })

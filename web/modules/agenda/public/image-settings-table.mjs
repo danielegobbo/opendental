@@ -2,7 +2,7 @@ import { t, translateMarkup } from './i18n.mjs';
 
 const path = '/api/tables/image-settings';
 
-/** Tabelle: luminosità, contrasto e negativo con cui nascono le nuove radiografie e scala predefinita delle misure. */
+/** Gestione: luminosità, contrasto e negativo con cui nascono le nuove radiografie e scala predefinita delle misure. */
 export function mountImageSettings({ request, container, writable }) {
   container.innerHTML = translateMarkup(`
     <details class="price-tools" id="studio-image-settings">

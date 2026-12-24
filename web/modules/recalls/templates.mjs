@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-// Modelli di messaggio dei richiami, gestiti in Tabelle. I segnaposto vengono sostituiti all'invio.
+// Modelli di messaggio dei richiami, gestiti in Gestione. I segnaposto vengono sostituiti all'invio.
 export const templatePlaceholders = ['{nome}', '{cognome}', '{richiamo}', '{scadenza}', '{studio}', '{telefono_studio}'];
 
 export class TemplateError extends Error {

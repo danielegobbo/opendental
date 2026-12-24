@@ -69,7 +69,7 @@ test('configures devices with order, versions and unique sources', context => {
   store.imagingDevices.save({ id: glass.id, version: 1, move: -1 });
   assert.deepEqual(store.imagingDevices.list().map(item => item.name), ['Piano', 'Sensore']);
   store.imagingDevices.save({ id: sensor.id, version: 1, active: false });
-  // Un titolo AE della configurazione disattivato in Tabelle non torna utilizzabile.
+  // Un titolo AE della configurazione disattivato in Gestione non torna utilizzabile.
   assert.deepEqual(store.imagingDevices.usable({ callingAes: ['RX1', 'RX9'], scanner: true }).map(item => item.name), ['Piano', 'RX9', 'Cartella dello scanner']);
   assert.equal(store.imagingDevices.match('dicom', 'rx1'), null);
   store.imagingDevices.save({ id: sensor.id, version: 2, remove: true });

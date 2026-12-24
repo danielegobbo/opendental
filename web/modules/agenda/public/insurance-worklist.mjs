@@ -266,7 +266,7 @@ export function mountWorklist(container, { request, onPatient, onChanged }) {
   });
   actions.querySelector('[data-labels]').addEventListener('click', () => attempt(async () => {
     const { labels, without } = await post('labels');
-    if (without.length) notify(t('Senza indirizzo in Tabelle › Compagnie: {0}.', without.join(', ')), true);
+    if (without.length) notify(t('Senza indirizzo in Gestione › Compagnie: {0}.', without.join(', ')), true);
     if (labels.length) printSheet('label', root => { for (const { name, address } of labels) renderLabel(root, [name, ...address.split(/\s*,\s*/)]); });
   }));
   $('#insurance-worklist-print').addEventListener('click', () => {

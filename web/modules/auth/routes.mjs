@@ -13,7 +13,7 @@ async function input(operation) {
   }
 }
 
-// API di Tabelle › Utenti e gruppi e del Profilo. Permesso, origine e audit sono già controllati dal server.
+// API di Gestione › Utenti e gruppi e del Profilo. Permesso, origine e audit sono già controllati dal server.
 export function createAccessRoutes({ store, auth, mode, json, parseBody }) {
   const { access } = store;
   const scope = auth?.sessionScope ?? '';

@@ -222,7 +222,7 @@ export function mountInventory({ request, container }) {
   $('[data-new-supply]').hidden = !canWrite;
   $('[data-new-supply]').addEventListener('click', () => {
     if (!suppliers.length) return message(t('Inserisci prima un fornitore, nella scheda Fornitori.'), true);
-    if (!definitionEntries('supply-category').some(entry => entry.active)) return message(t('Attiva prima una categoria del magazzino, in Tabelle › Definizioni.'), true);
+    if (!definitionEntries('supply-category').some(entry => entry.active)) return message(t('Attiva prima una categoria del magazzino, in Gestione › Definizioni.'), true);
     editSupply();
   });
   // L'ordine cambia solo con l'elenco completo della categoria, altrimenti lo spostamento non si vedrebbe.

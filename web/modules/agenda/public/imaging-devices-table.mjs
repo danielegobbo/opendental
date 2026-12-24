@@ -4,7 +4,7 @@ import { t, translateMarkup } from './i18n.mjs';
 const path = '/api/tables/imaging-devices';
 const kindLabels = { dicom: 'DICOM in rete', folder: 'Cartella dello scanner' };
 
-/** Tabelle: sensori, apparecchi e scanner da cui acquisire in Documenti e immagini. */
+/** Gestione: sensori, apparecchi e scanner da cui acquisire in Documenti e immagini. */
 export function mountImagingDevices({ request, container, writable }) {
   container.innerHTML = translateMarkup(`
     <details class="price-tools" id="studio-imaging-devices">

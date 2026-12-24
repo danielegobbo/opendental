@@ -5,8 +5,8 @@ import { createLocalAuth, hashLocalPassword } from '../modules/auth/local.mjs';
 import { selectPatient, startDemo, today } from './harness.mjs';
 import { localMinuteOfDay } from '../modules/agenda/public/studio-zone.mjs';
 
-test('studio configuration: chair and appointment type from Tabelle, typed booking in the studio time zone', async context => {
-  // Le Tabelle richiedono un accesso autenticato: utente locale sintetico con ruoli amministratore e reception.
+test('studio configuration: chair and appointment type from Gestione, typed booking in the studio time zone', async context => {
+  // Gestione richiede un accesso autenticato: utente locale sintetico con ruoli amministratore e reception.
   const password = randomBytes(18).toString('base64url');
   const localAuth = createLocalAuth([{
     username: 'e2e-studio', name: 'Studio E2E', roles: ['amministratore', 'reception'], passwordHash: await hashLocalPassword(password),

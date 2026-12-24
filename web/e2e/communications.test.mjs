@@ -110,7 +110,7 @@ test('messages: campaign through the queue, failed send retried, patient reply r
   assert.deepEqual(errors, []);
 });
 
-test('online booking and reminder rule: settings in Tabelle, personal link, request approved from Agenda', async context => {
+test('online booking and reminder rule: settings in Gestione, personal link, request approved from Agenda', async context => {
   const { page, api, errors, store, delivered, dispatch } = await startStudio(context);
   const { patient } = await api('/api/patients', { method: 'POST', body: { firstName: 'Ada', lastName: 'Prova', birthDate: '1980-08-08', phone: '+39 333 0000012' } });
   await api('/api/patients/' + patient.id, { method: 'PATCH', body: { version: 1, consentSms: 'yes', preferredContactChannel: 'sms' } });
