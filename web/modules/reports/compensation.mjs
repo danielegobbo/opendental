@@ -1,6 +1,8 @@
 // Compensi degli operatori: percentuali con data di decorrenza, prospetti e conteggi approvati.
-// - Il calcolo è per giorno e paziente con la percentuale in vigore quel giorno. L'arrotondamento segue il totale progressivo
-//   della stessa percentuale, così la somma delle righe è sempre uguale alla percentuale applicata al totale.
+// - Il calcolo è per giorno e paziente con la percentuale in vigore quel giorno. La liquidazione è mensile: l'arrotondamento
+//   segue il totale progressivo del mese per la stessa percentuale, anche quando il report parte a metà mese. Così giorni
+//   letti separatamente e periodo unico danno lo stesso totale, e quello di più mesi è la somma dei mesi.
+// - Si approva un mese intero concluso. I conteggi di parti di mese delle versioni precedenti restano validi e si completano.
 // - Un conteggio approvato conserva le righe com'erano: i report di quei giorni leggono quelle, non i dati attuali.
 // - Se i dati di un periodo approvato cambiano, la differenza va nel periodo seguente come «Conguaglio», nel primo giorno
 //   dopo l'ultimo conteggio approvato dell'operatore. Un conteggio che contiene quel giorno la comprende.
@@ -17,6 +19,11 @@ function readDay(value, message) {
     || new Date(value + 'T00:00:00Z').toJSON()?.slice(0, 10) !== value) throw new TypeError(message);
   return value;
 }
+
+const monthStart = day => day.slice(0, 8) + '01';
+const isMonthEnd = day => new Date(Date.parse(day + 'T00:00:00Z') + 86_400_000).getUTCDate() === 1;
+// Metà centesimo lontano da zero: un addebito e il suo storno in un altro mese si annullano.
+const roundCents = value => Math.sign(value) * Math.round(Math.abs(value));
 
 function transaction(db, operation) {
   db.exec('BEGIN IMMEDIATE');
@@ -160,7 +167,7 @@ export function attachPayroll(db, { readRange, facts, rateAt, fail }) {
     FROM compensation_approvals ORDER BY from_day, approved_at, rowid`);
   const approvals = () => readApprovals.all().map(row => ({ ...row, lines: JSON.parse(row.lines), settlement: JSON.parse(row.settlement) }));
 
-  // Righe per giorno e paziente con base e compenso, per un operatore. Le voci sono già del periodo e dell'operatore.
+  // Righe per giorno e paziente con base e compenso, per un operatore. Le voci sono dell'operatore e partono dall'inizio di un mese.
   function calculate(items, provider, rate) {
     const groups = new Map();
     for (const item of items) {
@@ -175,10 +182,11 @@ export function attachPayroll(db, { readRange, facts, rateAt, fail }) {
       if (!current) return line;
       const { netCents, collectedCents } = complete(sums);
       const baseCents = current.basis === 'income' ? collectedCents : netCents;
-      const before = progress.get(current.effectiveFrom) ?? { base: 0, reached: 0 };
+      const step = monthStart(date) + '|' + current.effectiveFrom;
+      const before = progress.get(step) ?? { base: 0, reached: 0 };
       const base = before.base + baseCents;
-      const reached = Math.round(base * current.bps / 10_000);
-      progress.set(current.effectiveFrom, { base, reached });
+      const reached = roundCents(base * current.bps / 10_000);
+      progress.set(step, { base, reached });
       return { ...line, basis: current.basis, bps: current.bps, baseCents, compensationCents: reached - before.reached };
     });
   }
@@ -191,13 +199,14 @@ export function attachPayroll(db, { readRange, facts, rateAt, fail }) {
     const providers = new Set(active.map(({ providerId }) => providerId));
     const first = active.reduce((day, item) => item.from < day ? item.from : day, active[0].from);
     const last = active.reduce((day, item) => item.to > day ? item.to : day, active[0].to);
-    const items = Map.groupBy(facts(first, last, provider => providers.has(provider)), item => item.provider);
+    const items = Map.groupBy(facts(monthStart(first), last, provider => providers.has(provider)), item => item.provider);
     const rate = rateAt();
     for (const approval of active) {
       const { providerId, from, to } = approval;
       if (!state.has(providerId)) state.set(providerId, { approvals: [], settlement: zero(), day: null });
       const entry = state.get(providerId);
-      const current = calculate((items.get(providerId) ?? []).filter(({ date }) => date >= from && date <= to), providerId, rate).reduce((sum, line) => addAmounts(sum, line), zero());
+      const current = calculate((items.get(providerId) ?? []).filter(({ date }) => date >= monthStart(from) && date <= to), providerId, rate)
+        .filter(({ date }) => date >= from).reduce((sum, line) => addAmounts(sum, line), zero());
       const difference = approval.lines.reduce((sum, line) => addAmounts(sum, line, -1), current);
       entry.approvals.push({ ...approval, differenceCents: difference.compensationCents });
       addAmounts(entry.settlement, difference);
@@ -208,12 +217,12 @@ export function attachPayroll(db, { readRange, facts, rateAt, fail }) {
     return state;
   }
 
-  // Righe di un operatore nel periodo: giorni approvati com'erano, giorni aperti dal calcolo attuale, più i conguagli.
+  // Righe di un operatore nel periodo (`items` parte dall'inizio del mese di `from`): giorni approvati com'erano, giorni aperti dal calcolo attuale, più i conguagli.
   function linesOf(provider, { from, to }, items, state, rate) {
     const inside = day => day >= from && day <= to;
     const entry = state.get(provider);
     const approved = entry?.approvals ?? [];
-    const lines = calculate(items.filter(({ date }) => !approved.some(item => date >= item.from && date <= item.to)), provider, rate).map(line => ({ ...line, status: 'open' }));
+    const lines = calculate(items, provider, rate).filter(({ date }) => inside(date) && !approved.some(item => date >= item.from && date <= item.to)).map(line => ({ ...line, status: 'open' }));
     for (const approval of approved) {
       lines.push(...approval.lines.filter(({ date }) => inside(date)).map(line => ({ ...line, status: 'approved' })));
       if (approval.settlementDay && inside(approval.settlementDay)) lines.push({ ...approval.settlement, date: approval.settlementDay, patientId: null, basis: null, bps: null, status: 'settlement', approved: true });
@@ -223,7 +232,9 @@ export function attachPayroll(db, { readRange, facts, rateAt, fail }) {
   }
 
   function report({ items, names, chosen, name, from, to, full, limited }, detailed) {
-    const own = Map.groupBy(items, item => item.provider);
+    // I giorni del mese che precedono il periodo servono solo all'arrotondamento progressivo.
+    const earlier = from > monthStart(from) ? facts(monthStart(from), clock.addDays(from, -1), id => names.has(id) && (!chosen || chosen.has(id))) : [];
+    const own = Map.groupBy([...earlier, ...items], item => item.provider);
     const state = approvedState(id => !chosen || chosen.has(id));
     const rate = rateAt();
     const patients = new Map(items.map(item => [item.patientId, item.patient]));
@@ -273,11 +284,15 @@ export function attachPayroll(db, { readRange, facts, rateAt, fail }) {
     const lines = linesOf(provider, range, items, state, rate);
     const entry = state.get(provider);
     const overlapping = entry?.approvals.some(item => item.from <= range.to && item.to >= range.from) ?? false;
+    // Mese intero, oppure il resto di un mese già approvato in parte con una versione precedente.
+    const starts = range.from === monthStart(range.from) || (entry?.approvals.some(item => clock.addDays(item.to, 1) === range.from) ?? false);
+    const monthly = starts && isMonthEnd(range.to) && monthStart(range.from) === monthStart(range.to);
     const settlement = lines.find(line => line.status === 'settlement' && !line.approved);
     const calculated = lines.filter(line => line.status === 'open').map(({ status, ...line }) => line);
     // Con giorni già approvati si mostrano gli importi del periodo com'è, senza poterlo approvare di nuovo.
     const total = (overlapping ? lines : [...calculated, ...(settlement ? [settlement] : [])]).reduce((sum, line) => addAmounts(sum, line), zero());
     const block = overlapping ? 'Il periodo comprende giorni già approvati.' : range.to >= clock.today() ? 'Si approvano solo periodi conclusi: la fine deve precedere oggi.'
+      : !monthly ? 'Si approva un mese alla volta: scegli il periodo dal primo all’ultimo giorno del mese.'
       : !settlement && !calculated.some(line => line.compensationCents !== null) ? 'Nessun compenso da approvare nel periodo.' : null;
     return { calculated, settlement, block, empty: !lines.length, baseCents: total.baseCents, settlementCents: settlement?.compensationCents ?? 0, compensationCents: total.compensationCents,
       version: createHash('sha256').update(JSON.stringify([provider, range.from, range.to, calculated, settlement ?? null])).digest('hex') };
@@ -295,7 +310,7 @@ export function attachPayroll(db, { readRange, facts, rateAt, fail }) {
     try {
       const names = providerNames();
       const state = approvedState(keep);
-      const items = Map.groupBy(facts(from, to, provider => names.has(provider) && keep(provider)), item => item.provider);
+      const items = Map.groupBy(facts(monthStart(from), to, provider => names.has(provider) && keep(provider)), item => item.provider);
       const rate = rateAt();
       const differences = new Map([...state.values()].flatMap(entry => entry.approvals.map(item => [item.id, item.differenceCents])));
       return { from, to,
@@ -315,7 +330,7 @@ export function attachPayroll(db, { readRange, facts, rateAt, fail }) {
       const names = providerNames();
       if (!names.has(providerId)) throw new TypeError('Operatore non disponibile.');
       const { calculated, settlement, block, compensationCents, version: current } = proposal(providerId, { from: range.from, to: range.to },
-        facts(range.from, range.to, provider => provider === providerId), approvedState(id => id === providerId), rateAt());
+        facts(monthStart(range.from), range.to, provider => provider === providerId), approvedState(id => id === providerId), rateAt());
       if (block) fail(409, block);
       if (version !== current) fail(409, 'Il conteggio è cambiato. Aggiorna, controlla gli importi e riprova.');
       const id = randomUUID();

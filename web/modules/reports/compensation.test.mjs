@@ -114,7 +114,7 @@ test('an approved period keeps its amounts and later changes become a settlement
 });
 
 test('an income allocated after the approval is settled later, also with a gap between periods', t => {
-  const { store, rossi, patient, entry, rate, report, paid, approve } = open(t);
+  const { store, rossi, patient, entry, rate, report, paid, proposal, approve } = open(t);
   const debit = entry('debit', 10_000, '2026-03-02', { providerId: rossi });
   const own = entry('payment', 4_000, '2026-03-03', { method: 'cash' });
   const deposit = entry('payment', 6_000, '2026-03-04', { method: 'cash' });
@@ -123,22 +123,29 @@ test('an income allocated after the approval is settled later, also with a gap b
   approve(march);
   store.account.allocations.apply(patient, { paymentId: deposit.id, debitId: debit.id, amountCents: 6_000, expectedCents: 0 });
   assert.deepEqual([paid(march), paid(april)], [2_000, 3_000]);
-  const later = entry('debit', 1_000, '2026-04-20', { providerId: rossi });
-  const last = entry('payment', 1_000, '2026-04-20', { method: 'cash' });
+  const later = entry('debit', 1_000, '2026-05-20', { providerId: rossi });
+  const last = entry('payment', 1_000, '2026-05-20', { method: 'cash' });
   store.account.allocations.apply(patient, { paymentId: last.id, debitId: later.id, amountCents: 1_000, expectedCents: 0 });
-  // Il periodo approvato non comprende il 1° aprile: il conguaglio resta aperto e passa a maggio.
-  assert.equal(approve({ from: '2026-04-15', to: '2026-04-30' }).compensationCents, 500);
-  assert.deepEqual(report(may).rows.map(row => [row.date, row.status, row.collectedCents, row.compensationCents]), [['2026-05-01', 'Conguaglio', 6_000, 3_000]]);
-  assert.equal(paid({ from: march.from, to: may.to }), 5_500);
+  // Aprile non è approvato: il conguaglio del 1° aprile resta aperto e passa a giugno.
+  assert.match(proposal({ from: '2026-05-15', to: may.to }).block, /un mese alla volta/);
+  assert.equal(approve(may).compensationCents, 500);
+  const june = { from: '2026-06-01', to: '2026-06-30' };
+  assert.deepEqual(report(june).rows.map(row => [row.date, row.status, row.collectedCents, row.compensationCents]), [['2026-06-01', 'Conguaglio', 6_000, 3_000]]);
+  assert.equal(paid({ from: march.from, to: june.to }), 5_500);
 });
 
-test('only whole past periods with a percentage can be approved', t => {
+test('only whole past months with a percentage can be approved', t => {
   const { store, rossi, entry, rate, proposal, payroll } = open(t);
   const today = store.reports.compensation.get().today;
   entry('debit', 10_000, '2026-03-02', { providerId: rossi });
   assert.match(proposal(march).block, /Nessun compenso/);
   rate('', 2_000);
   assert.equal(proposal(march).block, null);
+  for (const range of [{ from: march.from, to: '2026-03-30' }, { from: '2026-03-02', to: march.to }, { from: '2026-02-01', to: march.to }]) {
+    const { block, version } = proposal(range);
+    assert.match(block, /un mese alla volta/);
+    assert.throws(() => payroll.approve({ providerId: rossi, ...range, version }), { status: 409 });
+  }
   entry('debit', 10_000, today, { providerId: rossi });
   assert.match(proposal({ from: today, to: today }).block, /periodi conclusi/);
   assert.throws(() => payroll.approve({ providerId: 'boh', ...march }), TypeError);
@@ -184,4 +191,61 @@ test('approving needs the tables permission and every provider; others read only
   assert.equal((await call('DELETE', '/' + created.data.id, { reason: 'Prova' })).status, 200);
   assert.equal((await call('DELETE', '/' + created.data.id, { reason: 'Prova' })).status, 409);
   assert.ok(store.audit.page({}).events.some(event => event.targetId === created.data.id || event.target === created.data.id));
+});
+
+test('days, months and longer periods add up to the same monthly rounding', t => {
+  const { store, rossi, patient, entry, rate, paid, approve } = open(t);
+  const first = entry('debit', 10_001, '2026-03-10', { providerId: rossi });
+  entry('debit', 10_001, '2026-03-11', { providerId: rossi });
+  entry('debit', 10_001, '2026-04-10', { providerId: rossi });
+  rate('', 5_000);
+  const days = ['2026-03-10', '2026-03-11'].map(day => ({ from: day, to: day }));
+  for (const type of ['payroll', 'payroll-detail']) {
+    assert.deepEqual(days.map(range => paid(range, type)), [5_001, 5_000]);
+    assert.deepEqual([paid(march, type), paid(april, type), paid({ from: march.from, to: april.to }, type)], [10_001, 5_001, 15_002]);
+  }
+  // Cambio di percentuale a metà mese: ogni percentuale ha il proprio progressivo.
+  rate('2026-03-11', 3_000);
+  assert.deepEqual([...days, march].map(range => paid(range)), [5_001, 3_000, 8_001]);
+  approve(march);
+  // Uno storno in un altro mese annulla esattamente il compenso del suo addebito.
+  rate('2026-04-01', 5_000);
+  store.account.reverse(patient, first.id, { date: '2026-05-04', note: 'Errore' });
+  assert.deepEqual([paid(march), paid(april), paid(may)], [8_001, 5_001, -5_001]);
+});
+
+test('periods approved by an earlier version keep their amounts and settle the rounding', async context => {
+  const directory = await mkdtemp(join(tmpdir(), 'agenda-compensi-'));
+  const file = join(directory, 'agenda.sqlite');
+  let store = createAgendaStore(file, { defaultTimeZone: 'Europe/Rome' });
+  const rossi = store.availability.addProvider('Dott. Rossi').id;
+  const patient = store.patients.create({ firstName: 'Ada', lastName: 'Sintetica' }).id;
+  const days = ['2026-03-10', '2026-03-11'];
+  for (const date of [...days, '2026-03-20']) store.account.add(patient, { kind: 'debit', amountCents: 10_001, date, label: 'Voce', providerId: rossi });
+  store.reports.compensation.save({ version: 1, effectiveFrom: '', providers: [{ id: rossi, bps: 5_000, basis: 'production' }] });
+  store.close();
+  // Due giorni approvati separatamente, ciascuno arrotondato per conto proprio.
+  const db = new DatabaseSync(file);
+  for (const date of days) {
+    db.prepare(`INSERT INTO compensation_approvals (id, provider_id, from_day, to_day, lines, settlement, compensation_cents, approved_at, approved_by)
+      VALUES (?, ?, ?, ?, ?, '{}', 5001, '2026-03-12T10:00:00.000Z', 'Prova')`).run('conteggio-' + date, rossi, date, date, JSON.stringify([{ date, patientId: patient,
+      billedCents: 10_001, adjustmentCents: 0, patientCents: 0, insuranceCents: 0, basis: 'production', bps: 5_000, baseCents: 10_001, compensationCents: 5_001 }]));
+  }
+  db.close();
+  store = createAgendaStore(file, { defaultTimeZone: 'Europe/Rome' });
+  context.after(async () => {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const { payroll } = store.reports;
+  const report = store.reports.run('payroll', { ...march, providers: [rossi] });
+  assert.deepEqual(report.rows.map(row => [row.date, row.status, row.compensationCents]), [['2026-03-10', 'Approvato', 5_001], ['2026-03-11', 'Approvato', 5_001],
+    ['2026-03-12', 'Conguaglio', -1], ['2026-03-20', 'Aperto', 5_001]]);
+  assert.equal(report.totals.compensationCents, 15_002);
+  const rest = { from: '2026-03-12', to: march.to };
+  const [{ version, block }] = payroll.get(rest).proposals;
+  assert.equal(block, null);
+  const approved = payroll.approve({ providerId: rossi, ...rest, version });
+  assert.deepEqual([approved.compensationCents, approved.settlementCents], [5_000, -1]);
+  assert.equal(store.reports.run('payroll', { ...march, providers: [rossi] }).totals.compensationCents, 15_002);
 });

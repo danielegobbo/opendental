@@ -125,6 +125,11 @@ test('approves a past period, shows the later difference as a settlement and can
   await show('2026-03-01', '2026-03-31');
   const approvals = panel.locator('#compensation-approvals');
   await approvals.locator('summary').click();
+  // Si approva solo un mese intero.
+  await show('2026-03-01', '2026-03-15');
+  await approvals.getByText('Si approva un mese alla volta', { exact: false }).waitFor();
+  assert.equal(await approvals.getByRole('button', { name: 'Approva il conteggio di Dott. Rossi' }).count(), 0);
+  await show('2026-03-01', '2026-03-31');
   await approvals.getByRole('button', { name: 'Approva il conteggio di Dott. Rossi' }).click();
   await approvals.getByText('Conteggio approvato.', { exact: true }).waitFor();
   await approvals.getByText('Il periodo comprende giorni già approvati.').waitFor();

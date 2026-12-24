@@ -16,7 +16,7 @@ export function mountCompensationApprovals({ request, container, mayApprove, onC
   details.innerHTML = translateMarkup(`
     <summary>Conteggi approvati</summary>
     <div class="billing-tools">
-      <p class="muted">Un conteggio approvato conserva gli importi pagati. Se i dati di quei giorni cambiano, la differenza va nel periodo seguente come conguaglio.</p>
+      <p class="muted">I compensi si liquidano per mese intero. Un conteggio approvato conserva gli importi pagati; se i dati di quei giorni cambiano, la differenza va nel mese seguente come conguaglio.</p>
       <h4 data-period></h4>
       <div data-proposals class="reports-table-wrap"></div>
       <h4>Conteggi registrati</h4>
