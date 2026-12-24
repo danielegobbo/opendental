@@ -8,7 +8,7 @@
   --accent: #145a47;
   --accent-dark: #104738;
   --danger: #8e302a;
-  --workspace-width: 90rem;
+  --workspace-width: 104rem;
 }
 
 * { box-sizing: border-box; }
@@ -73,7 +73,7 @@ a.button[hidden] { display: none; }
   align-items: start;
   gap: 1.15rem;
   width: min(100% - 3rem, var(--workspace-width));
-  margin: clamp(2rem, 5vw, 4.5rem) auto 4rem;
+  margin: 1.25rem auto 4rem;
 }
 
 .app-shell > main { min-width: 0; }
@@ -183,7 +183,7 @@ dialog .feedback { margin-top: .8rem; }
 .patient-panel { margin-bottom: 1.25rem; }
 .patient-panel-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: 1.25rem;
   padding: 1rem 1.25rem;
 }

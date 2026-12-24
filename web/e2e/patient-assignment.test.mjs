@@ -5,6 +5,7 @@ import { startDemo } from './harness.mjs';
 test('assignment, restriction and message opt-outs from the registration form; search by site', async context => {
   const { page, api, errors } = await startDemo(context);
   await page.goto('/');
+  await page.locator('#patients-module').click();
   await page.locator('#new-patient').click();
   const dialog = page.locator('#patient-dialog');
   await dialog.locator('[name="firstName"]').fill('Rita');

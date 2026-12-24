@@ -36,6 +36,7 @@ test('program links from Tabelle to the patient screens, and the HL7 interface l
   await page.locator('#patient-form [name="birthDate"]').fill('1988-03-04');
   await page.locator('#patient-form [name="sex"]').selectOption('female');
   await page.locator('#save-patient').click();
+  await page.locator('#patients-module').click();
   await page.locator('#patient-details').getByText('Sesso: Femmina').waitFor();
 
   await page.locator('#tables-module').click();
@@ -60,6 +61,7 @@ test('program links from Tabelle to the patient screens, and the HL7 interface l
   if (process.env.OPENDENTAL_E2E_SHOTS) await page.locator('#program-links').screenshot({ path: process.env.OPENDENTAL_E2E_SHOTS + '/tabelle.png' });
 
   await selectPatient(page, 'Ponte');
+  await page.locator('#patients-module').click();
   const toolbar = page.locator('#patient-program-links');
   const opened = page.context().waitForEvent('request', request => request.url().includes('/healthz?'));
   await toolbar.getByRole('button', { name: 'Imaging' }).click();

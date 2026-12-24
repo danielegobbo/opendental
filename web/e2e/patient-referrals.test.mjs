@@ -28,6 +28,7 @@ test('referrals, discount plan, summary fields, deletion and bulk status from th
   await api('/api/tables/discount-plans', { method: 'PUT', body: { name: 'Dipendenti', kind: 'percent', percent: 15 } });
 
   await page.goto('/');
+  await page.locator('#patients-module').click();
   await page.locator('#patient-query').fill('Inviata');
   await page.locator('button[data-patient="' + ada.id + '"]').click();
   await page.locator('#patient-details').getByText('Numero paziente: ' + ada.patientNumber).waitFor();
@@ -61,6 +62,7 @@ test('referrals, discount plan, summary fields, deletion and bulk status from th
   await page.locator('#patient-summary-table [data-save]').click();
   await page.locator('#patient-summary-table .feedback').getByText('Campi della sintesi salvati.').waitFor();
   await page.goto('/');
+  await page.locator('#patients-module').click();
   await page.locator('#patient-query').fill('Inviata');
   await page.locator('button[data-patient="' + ada.id + '"]').click();
   await page.locator('#patient-details').getByText('Cellulare: 5550101').waitFor();

@@ -1,0 +1,43 @@
+/* Barra del paziente e colonna destra delle azioni. */
+html { scroll-padding-top: 6rem; }
+.patient-bar {
+  position: sticky; top: 0; z-index: 6; margin-bottom: 1.25rem; padding: .6rem .8rem;
+  background: var(--surface); border: 1px solid var(--border); border-radius: .85rem; box-shadow: 0 6px 18px #172e2a14;
+}
+.patient-bar__line { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; }
+.patient-bar__identity { flex: 1 1 13rem; min-width: 0; }
+.patient-bar__identity button { min-height: auto; max-width: 100%; padding: .1rem .25rem; border: 0; background: none; font-size: 1.05rem; text-align: start; overflow-wrap: anywhere; }
+.patient-bar__identity button:not(:disabled) { color: var(--accent); text-decoration: underline; text-underline-offset: .2em; }
+.patient-bar__identity button:disabled { opacity: 1; color: var(--muted); }
+.patient-bar__identity p { padding-inline: .25rem; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.patient-bar__identity .patient-bar__state { color: var(--danger); font-weight: 650; }
+.patient-bar__search { position: relative; display: flex; flex: 1 1 14rem; gap: .4rem; }
+.patient-bar__search input { flex: 1; min-width: 0; }
+.patient-bar__popup {
+  position: absolute; z-index: 1; inset-inline: 0; top: calc(100% + .35rem); max-height: min(24rem, 60dvh); overflow: auto; padding: .5rem;
+  background: var(--surface); border: 1px solid #c9d6ce; border-radius: .6rem; box-shadow: 0 .8rem 2.2rem #12272333;
+}
+.patient-bar__popup ul { display: grid; gap: .3rem; margin: 0; padding: 0; list-style: none; }
+.patient-bar__popup li button { width: 100%; text-align: start; overflow-wrap: anywhere; }
+.patient-bar__alerts ul { max-height: 6.5rem; margin: .5rem 0 0; overflow: auto; }
+
+.context-panel { min-width: 0; padding: .75rem; border: 1px solid var(--border); border-radius: .85rem; background: var(--surface); }
+.context-panel__head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.context-panel h2 { font-size: 1rem; }
+.context-panel__head button { min-height: 2.1rem; padding: .2rem .55rem; font-size: .85rem; }
+.context-panel .patient-actions, .context-sections { display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; margin: .7rem 0 0; }
+.context-panel .patient-actions > button, .context-panel .patient-actions > a, .context-sections button { text-align: start; font-size: .88rem; overflow-wrap: anywhere; }
+.context-sections { padding-top: .7rem; border-top: 1px solid var(--border); }
+
+@media (max-width: 79.99rem) {
+  .context-panel {
+    position: fixed; z-index: 20; inset-block: 0; inset-inline-end: 0; width: min(19rem, 100% - 2rem); overflow-y: auto;
+    border-radius: .85rem 0 0 .85rem; box-shadow: 0 0 3rem #12272355;
+  }
+}
+@media (min-width: 80rem) {
+  .app-shell:has(.module-nav:not([hidden])):has(> .context-panel:not([hidden])) { grid-template-columns: clamp(11.5rem, 15vw, 14rem) minmax(0, 1fr) 13.5rem; gap: 1.25rem; }
+  .app-shell:has(> .context-panel:not([hidden])) { grid-template-columns: minmax(0, 1fr) 13.5rem; }
+  .context-panel { position: sticky; top: 1rem; max-height: calc(100dvh - 2rem); overflow-y: auto; }
+}
+@media (max-width: 40rem) { .patient-bar { position: static; } html { scroll-padding-top: 1rem; } }

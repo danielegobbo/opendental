@@ -76,11 +76,14 @@ const mergeLabels = {
   patient_photos: 'Foto del paziente',
 };
 
-function summary(patient) {
-  return [fullName(patient), patient.birthDate && formatBirthDate(patient.birthDate), patient.phone,
+/** Riga di riepilogo: nome, nascita, recapito e stati della scheda. */
+export function patientSummary(patient, { name = true } = {}) {
+  return [name && fullName(patient), patient.birthDate && formatBirthDate(patient.birthDate), patient.phone,
     patient.reference, patient.deceasedOn && t('Deceduto'), patient.archivedAt && t('Archiviato'),
     patient.inactive && t('Inattivo')].filter(Boolean).join(' · ');
 }
+
+const summary = patient => patientSummary(patient);
 
 function message(element, value = '') {
   element.textContent = value;
@@ -819,5 +822,10 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
     }
   });
 
-  return { select, refresh: () => selectedId ? select(selectedId) : undefined };
+  return { select, refresh: () => selectedId ? select(selectedId) : undefined, find(text) {
+    query.value = text;
+    filter.value = 'all';
+    loadResults();
+    query.focus();
+  } };
 }

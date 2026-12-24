@@ -89,6 +89,7 @@ test('messages: campaign through the queue, failed send retried, patient reply r
   await page.locator('#message-inbox-unread').getByRole('button', { name: /Clio Prova · 1 non letti/ }).waitFor();
   await page.reload();
   await selectPatient(page, 'Clio');
+  await page.locator('#patients-module').click();
   await page.locator('#patient-messages summary').getByText('Messaggi (1 non letti)').click();
   const thread = page.locator('.message-thread');
   await thread.getByText('Posso venire di pomeriggio?').waitFor();
@@ -133,6 +134,7 @@ test('online booking and reminder rule: settings in Tabelle, personal link, requ
   await booking.getByText('Prenotazione online salvata.').waitFor();
 
   await selectPatient(page, 'Ada');
+  await page.locator('#patients-module').click();
   await page.locator('#patient-messages summary').click();
   await page.getByRole('button', { name: 'Crea link' }).click();
   await page.locator('.message-link').waitFor();

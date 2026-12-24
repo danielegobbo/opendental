@@ -10,6 +10,7 @@ test('extends the patient card with contacts, administrative fields, billing typ
   store.studio.definitions.save('billing-type', { name: 'Convenzione E2E', position: 3 });
 
   await page.goto('/');
+  await page.locator('#patients-module').click();
   await page.locator('#new-patient').click();
   const form = page.locator('#patient-form');
   await form.locator('[name="firstName"]').fill('Elena');

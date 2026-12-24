@@ -49,8 +49,9 @@ export function today() {
   return studioToday('Europe/Rome');
 }
 
+// Ricerca rapida della barra del paziente: si resta nel modulo aperto.
 export async function selectPatient(page, query) {
-  await page.locator('#patient-query').fill(query);
-  await page.locator('#patient-search button[type="submit"], #patient-search button').first().click();
-  await page.locator('button[data-patient]').first().click();
+  await page.locator('#patient-quick-query').fill(query);
+  await page.locator('#patient-quick-search button[type="submit"]').click();
+  await page.locator('button[data-quick-patient]').first().click();
 }

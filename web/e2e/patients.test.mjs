@@ -10,6 +10,7 @@ test('duplicate merge: preview the moved data from the duplicate review and merg
   await api('/api/patients/' + copy.id + '/account', { method: 'POST', body: { kind: 'debit', amountCents: 4000, date: today(), label: 'Visita' } });
 
   await page.goto('/');
+  await page.locator('#patients-module').click();
   await page.locator('#patient-query').fill('Dora');
   await page.locator('#patient-search button').first().click();
   await page.locator('button[data-patient="' + copy.id + '"]').click();
@@ -38,6 +39,7 @@ test('patient alerts: each severity shows an icon and a text label, not colour a
   }
 
   await page.goto('/');
+  await page.locator('#patients-module').click();
   await page.locator('#patient-query').fill('Elsa');
   await page.locator('#patient-search button').first().click();
   await page.locator('button[data-patient="' + patient.id + '"]').click();

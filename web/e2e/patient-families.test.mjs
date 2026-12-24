@@ -12,6 +12,7 @@ test('family members, default guardians, super family and clones from the patien
   await api('/api/patients/' + bruno.id + '/household', { method: 'POST' });
 
   await page.goto('/');
+  await page.locator('#patients-module').click();
   await page.locator('#patient-query').fill('Famiglia');
   await page.locator('button[data-patient="' + paolo.id + '"]').click();
   await page.locator('#patient-details').getByText('Numero paziente: ' + paolo.patientNumber).waitFor();

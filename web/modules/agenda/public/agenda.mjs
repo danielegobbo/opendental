@@ -24,6 +24,7 @@ import { mountAppointmentTreatment } from './appointment-treatment.mjs';
 import { mountAppointmentInsurance, mountInsuranceVerification } from './agenda-insurance.mjs';
 import { mountAppointmentHistory } from './appointment-history.mjs';
 import { bindDefinitions, loadDefinitions, onDefinitions } from './definitions.mjs';
+import { mountPatientBar } from './patient-bar.mjs';
 import { mountPatients } from './patients.mjs';
 import { mountPatientTables } from './patient-tables.mjs';
 import { mountClinical } from './clinical.mjs';
@@ -199,6 +200,7 @@ const appointmentInsurance = mountAppointmentInsurance({ request, allowed: insur
 const insuranceVerification = mountInsuranceVerification({ request, allowed: insurancePermissions, onSaved: () => loadAgenda(lastDate) });
 let accessMode = 'demo';
 let patientPanel;
+let patientBar;
 let operatories = [];
 let providers = [];
 let appointmentTypes = [];
@@ -1517,7 +1519,10 @@ const orthoChart = mountOrthoChart({ container: document.querySelector('#ortho-c
 const tasks = mountAgendaTasks({
   container: document.querySelector('#agenda-tasks'), detailContainer: document.querySelector('#task-detail'), request, can: permission => allowed.has(permission),
   getPatient: () => selectedPatient, onCounts: counts => counts ? showTaskCounts(counts) : staffAlerts?.refresh(),
-  onOpenPatient: id => patientPanel?.select(id),
+  onOpenPatient(id) {
+    patientPanel?.select(id);
+    if (allowed.has('patients:read')) showModule('patients');
+  },
   onOpenDay(minute) {
     view = 'grid';
     showModule('agenda');
@@ -1634,6 +1639,7 @@ const clinicalLinks = {
 };
 const modules = {
   agenda: { button: document.querySelector('#agenda-module'), section: document.querySelector('#agenda-section') },
+  patients: { button: document.querySelector('#patients-module'), section: document.querySelector('#patient-panel'), global: true },
   clinical: { button: document.querySelector('#clinical-module'), section: document.querySelector('#clinical-section'),
     mount: options => mountClinical({ ...options, canWrite: allowed.has('clinical:write'), onBillingChange: () => stalePatientModules.add('account'),
       canSaveImage: allowed.has('documents:write') && allowed.has('documents:create'), onDocumentsChange: () => stalePatientModules.add('documents'),
@@ -1846,14 +1852,15 @@ async function openClaim(patientId, claimId) {
 async function openReportPatient(patientId, module) {
   await patientPanel?.select(patientId);
   const target = [module, 'clinical', 'account', 'insurance', 'treatment', 'recalls'].find(name => name && allowed.has(name + ':read'));
-  if (target) showModule(target);
-  document.querySelector('#patient-panel').scrollIntoView({ block: 'start' });
+  showModule(target ?? 'patients');
+  window.scrollTo({ top: 0 });
 }
 
 function showModule(module) {
   const refreshPatientModule = (module === 'insurance' && activeModule !== module)
     || stalePatientModules.delete(module);
   activeModule = module;
+  patientBar?.setModule(module);
   for (const [name, { button, section }] of Object.entries(modules)) {
     const active = name === module;
     section.hidden = !active;
@@ -1862,7 +1869,7 @@ function showModule(module) {
   document.querySelector('#workspace-head').hidden = module !== 'agenda';
   if (module === 'agenda') renderAgenda();
   else if (module === 'audit') showAudit();
-  else if (module && modules[module].global) modules[module].panel.select();
+  else if (module && modules[module].global) modules[module].panel?.select();
   else if (module) return modules[module].panel.select(selectedPatient ?? null, { force: refreshPatientModule });
 }
 
@@ -1893,7 +1900,6 @@ async function startAgenda(session) {
   bindDefinitions(statusFilter, 'confirmation-status', { includeInactive: true });
   if (definitionsError) showMessage(feedback, definitionsError.message, true);
   document.querySelector('.demo').hidden = session.mode === 'oidc';
-  document.querySelector('#patient-panel').hidden = !allowed.has('patients:read');
   document.querySelector('#new-patient').hidden = !allowed.has('patients:write');
   createButton.hidden = !allowed.has('agenda:write') || !allowed.has('agenda:create');
   tasksButton.hidden = !allowed.has('tasks:read');
@@ -1935,6 +1941,13 @@ async function startAgenda(session) {
     document.querySelector('#audit-filters').elements.targetId.value = selectedPatient.id;
     showAudit();
   });
+  if (allowed.has('patients:read')) patientBar = mountPatientBar({
+    request, userId: session.user.id, onSelect: id => patientPanel.select(id), onOpen: () => showModule('patients'),
+    onSearchAll(text) {
+      showModule('patients');
+      patientPanel.find(text);
+    },
+  });
   document.querySelector('.module-nav').hidden = available.length === 0;
   document.querySelector('#no-modules').hidden = available.length > 0;
   const insuranceLink = new URLSearchParams(location.search).has('insuranceStatus') && available.includes('insurance');
@@ -1970,6 +1983,7 @@ async function startAgenda(session) {
     },
     onSelect(patient) {
       selectedPatient = patient;
+      patientBar.show(patient);
       modules.documents.panel?.patientChanged(patient);
       programLinks?.select(patient);
       auditSelectedPatient.disabled = !patient;

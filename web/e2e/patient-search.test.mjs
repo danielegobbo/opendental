@@ -22,6 +22,7 @@ test('advanced patient search works while typing, filters guarantors and marks a
     body: { action: 'add', memberId: relative.id, version: household.household.version } });
 
   await page.goto('/');
+  await page.locator('#patients-module').click();
   assert.equal(await page.locator('#patient-search-live').isChecked(), true);
   await page.locator('#patient-advanced-search summary').click();
   await page.locator('#patient-search [name="lastName"]').fill('Rossi');

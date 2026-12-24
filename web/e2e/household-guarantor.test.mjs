@@ -20,6 +20,7 @@ test('assigns a household guarantor and prints the patient statement addressed t
   });
   await page.goto('/');
   await selectPatient(page, 'Ada Nucleo');
+  await page.locator('#patients-module').click();
   const details = page.locator('#patient-household');
   await details.locator('summary').first().click();
   await details.getByLabel('Garante dei pagamenti').selectOption(bruno.id);

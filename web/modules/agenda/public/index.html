@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="./timeclock.css">
   <link rel="stylesheet" href="./inventory.css">
   <link rel="stylesheet" href="./mail.css">
+  <link rel="stylesheet" href="./patient-bar.css">
   <script type="module" src="./agenda.mjs"></script>
 </head>
 <body>
@@ -45,6 +46,7 @@
   <div class="app-shell">
     <nav class="module-nav" aria-label="Moduli OpenDental Web">
       <button id="agenda-module" type="button" aria-pressed="true" aria-controls="agenda-section">Agenda</button>
+      <button id="patients-module" type="button" aria-pressed="false" aria-controls="patient-panel">Pazienti</button>
       <button id="clinical-module" type="button" aria-pressed="false" aria-controls="clinical-section">Cartella clinica</button>
       <button id="treatment-module" type="button" aria-pressed="false" aria-controls="treatment-section">Piani di cura</button>
       <button id="account-module" type="button" aria-pressed="false" aria-controls="account-section">Contabilità</button>
@@ -59,16 +61,34 @@
       <button id="tables-module" type="button" aria-pressed="false" aria-controls="tables-section" hidden>Tabelle</button>
     </nav>
     <main>
+    <div id="patient-bar" class="patient-bar" role="region" aria-label="Paziente aperto" hidden>
+      <div class="patient-bar__line">
+        <div class="patient-bar__identity" aria-live="polite">
+          <button type="button" id="patient-bar-name" title="Apri scheda" disabled></button>
+          <p id="patient-bar-detail"></p>
+        </div>
+        <form id="patient-quick-search" class="patient-bar__search" role="search">
+          <input id="patient-quick-query" type="search" maxlength="120" autocomplete="off" aria-label="Ricerca rapida del paziente" placeholder="Nome, telefono o data di nascita">
+          <button type="submit">Cerca</button>
+          <div id="patient-quick-popup" class="patient-bar__popup" hidden>
+            <p id="patient-quick-status" class="muted" role="status"></p>
+            <ul id="patient-quick-results" aria-label="Pazienti trovati"></ul>
+          </div>
+        </form>
+        <button id="new-patient" type="button">Registra paziente</button>
+        <button id="context-toggle" type="button" aria-expanded="false" aria-controls="context-panel">Azioni</button>
+      </div>
+      <div class="patient-alerts patient-bar__alerts"><ul id="patient-bar-alerts" aria-label="Avvisi del paziente aperto" hidden></ul></div>
+    </div>
     <div class="page-head" id="workspace-head">
       <h1>Agenda</h1>
       <button class="primary" id="new-appointment" type="button" disabled><span aria-hidden="true">+</span> Nuovo appuntamento</button>
       <a class="button" id="quick-call" hidden>Chiama</a>
     </div>
 
-    <section id="patient-panel" class="schedule patient-panel" aria-labelledby="patients-title">
+    <section id="patient-panel" class="schedule patient-panel" aria-labelledby="patients-title" hidden>
       <header class="schedule-head">
         <h2 id="patients-title">Pazienti</h2>
-        <button id="new-patient" type="button">Registra paziente</button>
       </header>
       <div class="patient-panel-body">
         <div>
@@ -149,17 +169,6 @@
               <button type="submit">Aggiungi avviso</button>
             </form>
             <p class="feedback" role="status" hidden></p>
-          </div>
-          <div class="patient-actions" id="patient-context" hidden>
-            <button type="button" id="patient-recall"></button>
-            <button type="button" id="patient-insurance"></button>
-            <button type="button" id="patient-balance"></button>
-          </div>
-          <div class="patient-actions program-links" id="patient-program-links" role="toolbar" aria-label="Collegamenti a programmi" hidden></div>
-          <div class="patient-actions" id="patient-profile-actions" hidden>
-            <button type="button" id="edit-patient">Modifica anagrafica</button>
-            <button type="button" id="status-patient">Archivia paziente</button>
-            <button type="button" id="inactive-patient">Segna inattivo</button>
           </div>
           <div class="patient-actions" id="patient-primary" hidden>
             <button type="button" id="patient-primary-open">Apri scheda principale</button>
@@ -399,6 +408,25 @@
     </section>
     <p id="no-modules" role="status" hidden>Nessun modulo assegnato al tuo account.</p>
     </main>
+    <aside id="context-panel" class="context-panel" aria-labelledby="context-title" hidden>
+      <div class="context-panel__head">
+        <h2 id="context-title">Azioni del paziente</h2>
+        <button type="button" id="context-close">Chiudi</button>
+      </div>
+      <p id="context-empty" class="muted">Seleziona un paziente per vedere le azioni.</p>
+      <div class="patient-actions" id="patient-context" hidden>
+        <button type="button" id="patient-recall"></button>
+        <button type="button" id="patient-insurance"></button>
+        <button type="button" id="patient-balance"></button>
+      </div>
+      <div class="patient-actions program-links" id="patient-program-links" role="toolbar" aria-label="Collegamenti a programmi" hidden></div>
+      <div class="patient-actions" id="patient-profile-actions" hidden>
+        <button type="button" id="edit-patient">Modifica anagrafica</button>
+        <button type="button" id="status-patient">Archivia paziente</button>
+        <button type="button" id="inactive-patient">Segna inattivo</button>
+      </div>
+      <nav id="context-sections" class="context-sections" aria-label="Sezioni della scheda" hidden></nav>
+    </aside>
   </div>
 
   <div id="agenda-planning"></div>

@@ -23,10 +23,12 @@ function severityIcon(severity) {
   return svg;
 }
 
-// Avvisi della scheda: elenco evidenziato sotto i dati anagrafici, con aggiunta e archiviazione.
+// Avvisi della scheda: elenco evidenziato sotto i dati anagrafici, con aggiunta e archiviazione. La barra del paziente li
+// ripete in sola lettura, così restano visibili in ogni modulo.
 export function mountPatientAlerts({ request, canWrite }) {
   const box = document.querySelector('#patient-alerts');
   const list = box.querySelector('ul');
+  const mirror = document.querySelector('#patient-bar-alerts');
   const form = box.querySelector('form');
   const feedback = box.querySelector('.feedback');
   form.hidden = !canWrite;
@@ -74,6 +76,12 @@ export function mountPatientAlerts({ request, canWrite }) {
       return item;
     }));
     list.hidden = alerts.length === 0;
+    mirror.replaceChildren(...[...list.children].map(item => {
+      const copy = item.cloneNode(true);
+      copy.querySelector('button')?.remove();
+      return copy;
+    }));
+    mirror.hidden = list.hidden;
   }
 
   async function send(suffix, options, message) {
@@ -104,13 +112,22 @@ export function mountPatientAlerts({ request, canWrite }) {
       show();
       resetForm();
       list.replaceChildren();
+      mirror.replaceChildren();
+      mirror.hidden = true;
       box.hidden = !id;
       if (!id) return;
       try {
         const { alerts } = await request('/api/patients/' + encodeURIComponent(id) + '/alerts');
         if (current === token) render(alerts);
       } catch {
-        if (current === token) box.hidden = true;
+        if (current !== token) return;
+        box.hidden = true;
+        // Un avviso medico non letto non deve sembrare assente.
+        const item = document.createElement('li');
+        item.dataset.severity = 'warning';
+        item.textContent = t('Avvisi non disponibili: riapri la scheda.');
+        mirror.replaceChildren(item);
+        mirror.hidden = false;
       }
     },
   };

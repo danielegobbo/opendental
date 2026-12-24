@@ -36,6 +36,7 @@ test('additional fields and required fields from Tables, filled in the patient r
 
   // Registrazione senza cellulare respinta dal server con il campo indicato.
   await page.goto('/');
+  await page.locator('#patients-module').click();
   await page.locator('#new-patient').click();
   const dialog = page.locator('#patient-dialog');
   await dialog.locator('[name="firstName"]').fill('Nora');

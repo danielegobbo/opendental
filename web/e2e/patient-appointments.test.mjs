@@ -14,6 +14,7 @@ test('acts on a visit from the patient card and sees the patient communications 
 
   await page.goto('/');
   await selectPatient(page, 'Scheda');
+  await page.locator('#patients-module').click();
   const menu = page.locator('.row-menu').first();
   await menu.locator('summary').click();
   await menu.getByRole('button', { name: 'Contatta' }).click();

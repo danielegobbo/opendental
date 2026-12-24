@@ -61,6 +61,7 @@ test('definitions from Tabelle feed alerts, notes, folders, confirmations and pr
   await page.locator('#tables-rows tr').filter({ hasText: 'DEMO-RESTAURO' }).filter({ hasText: 'Estetica' }).waitFor();
 
   await selectPatient(page, 'Dora');
+  await page.locator('#patients-module').click();
   await page.locator('#patient-alerts input[name="text"]').fill('Chiamare al mattino');
   await page.locator('#patient-alerts select[name="severity"]').selectOption({ label: 'Amministrazione' });
   await page.locator('#patient-alerts button[type="submit"]').click();
@@ -157,7 +158,9 @@ test('fee schedules from Tabelle: copy, prices, percentage, CSV, patient and pro
   await page.locator('#edit-patient').click();
   await page.locator('#patient-form select[name="feeScheduleId"]').selectOption({ label: 'Convenzione sintetica' });
   await page.locator('#save-patient').click();
+  await page.locator('#patients-module').click();
   await page.locator('#patient-details').getByText(/Listino: Convenzione sintetica/).waitFor();
+  await page.locator('#account-module').click();
   await page.locator('#account-fee-schedule').getByText('Listino applicato: Convenzione sintetica').waitFor();
   await page.locator('#account-procedure').selectOption('procedure:DEMO-RESTAURO');
   assert.equal(await page.locator('#account-amount').inputValue(), '77,50');
