@@ -2,8 +2,8 @@ import { t } from './i18n.mjs';
 import { mountModuleActions } from './module-actions.mjs';
 import { patientSummary } from './patients.mjs';
 
-// Moduli che usano tutta la larghezza: la colonna delle azioni parte chiusa e si apre dal pulsante «Azioni».
-const closedAtStart = new Set(['agenda', 'reports']);
+// Moduli che usano tutta la larghezza: la colonna delle azioni parte aperta solo sugli schermi larghi.
+const wideModules = new Set(['agenda', 'reports']);
 const shownResults = 8;
 
 /** Barra del paziente, visibile in ogni modulo: ricerca rapida, scheda aperta e comando della colonna destra. */
@@ -26,6 +26,7 @@ export function mountPatientBar({ request, userId, onSelect, onOpen, onSearchAll
   const groups = new Map(Object.entries(moduleActions).map(([key, options]) =>
     [key, mountModuleActions({ host: panel.querySelector('#context-module'), ...options })]));
   const wide = matchMedia('(min-width: 80rem)');
+  const roomy = matchMedia('(min-width: 100rem)');
   const storageKey = 'opendental-actions:' + userId;
   let module;
   let sequence = 0;
@@ -123,7 +124,7 @@ export function mountPatientBar({ request, userId, onSelect, onOpen, onSearchAll
     queueMicrotask(renderSections);
   }).observe(profile, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
 
-  const isOpen = () => wide.matches ? choices[module] ?? !closedAtStart.has(module) : false;
+  const isOpen = () => wide.matches ? choices[module] ?? (roomy.matches || !wideModules.has(module)) : false;
   function showPanel(open) {
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
@@ -148,7 +149,7 @@ export function mountPatientBar({ request, userId, onSelect, onOpen, onSearchAll
     showPanel(false);
     toggle.focus();
   });
-  wide.addEventListener('change', () => showPanel(isOpen()));
+  for (const width of [wide, roomy]) width.addEventListener('change', () => showPanel(isOpen()));
 
   form.addEventListener('submit', event => {
     event.preventDefault();

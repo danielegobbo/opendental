@@ -155,7 +155,21 @@ test('agenda, reports and the modules without a patient keep their commands in t
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, name);
   };
 
-  // Agenda e Report partono con la colonna chiusa; le richieste online restano visibili in Agenda.
+  // Sugli schermi larghi Agenda e Report partono con la colonna aperta; una scelta esplicita prevale sulla larghezza.
+  await page.setViewportSize({ width: 1680, height: 900 });
+  await page.locator('#agenda-module').click();
+  await button('Agenda', 'Sala d’attesa').waitFor();
+  await fits('agenda-larga');
+  await page.locator('#reports-module').click();
+  await panel.waitFor();
+  await panel.getByRole('button', { name: 'Chiudi' }).click();
+  await page.locator('#agenda-module').click();
+  await panel.waitFor();
+  await page.locator('#reports-module').click();
+  assert.equal(await panel.isVisible(), false);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  // Su quelli più stretti Agenda e Report partono con la colonna chiusa; le richieste online restano visibili in Agenda.
   await page.locator('#agenda-module').click();
   assert.equal(await panel.isVisible(), false);
   await page.locator('#agenda-section #online-requests-open').waitFor();
