@@ -24,9 +24,31 @@ export const accountActions = {
   ],
 };
 
+export const treatmentActions = {
+  title: 'Piani di cura',
+  content: '#treatment-workspace',
+  commands: ['#treatment-new'],
+  groups: [
+    { targets: ['#treatment-active-title', '#treatment-templates > summary'] },
+    { title: 'Piani del paziente', each: '#treatment-plans > .treatment-plan > .treatment-plan-head h3' },
+  ],
+};
+
+export const documentsActions = {
+  title: 'Documenti e immagini',
+  content: '#documents-workspace',
+  commands: ['#documents-compare', '#documents-print-list'],
+  groups: [
+    { targets: ['#documents-form > h3', '#documents-camera > summary', '#documents-acquisition > summary', '#documents-list-title',
+      '#documents-mounts > summary', '#documents-letters-title', '#documents-consents-title'] },
+    { title: 'Dello studio', targets: ['#documents-captures > summary'] },
+  ],
+};
+
 /**
  * Azioni di un modulo nella colonna destra. I comandi sono i pulsanti del modulo, spostati con il loro stato;
  * i collegamenti aprono le sezioni e compaiono solo quando la sezione è disponibile.
+ * Un gruppo elenca sezioni fisse (`targets`) oppure una voce per ogni elemento presente (`each`).
  */
 export function mountModuleActions({ host, container, title, content, commands, groups }) {
   const section = document.createElement('section');
@@ -49,11 +71,11 @@ export function mountModuleActions({ host, container, title, content, commands, 
   };
   function open(target) {
     for (let details = target.closest('details'); details && container.contains(details); details = details.parentElement.closest('details')) details.open = true;
-    (target.closest('details, section') ?? target).scrollIntoView({ block: 'start' });
+    target.closest('details, section, article, form').scrollIntoView({ block: 'start' });
     if (target.tagName !== 'SUMMARY') target.tabIndex = -1;
     target.focus({ preventScroll: true });
   }
-  const lists = groups.map(({ title: groupTitle, targets }) => {
+  const lists = groups.map(({ title: groupTitle, targets = [], each }) => {
     const nav = document.createElement('nav');
     nav.className = 'context-sections';
     nav.setAttribute('aria-label', groupTitle ? t(title) + ' · ' + t(groupTitle) : t(title));
@@ -62,16 +84,19 @@ export function mountModuleActions({ host, container, title, content, commands, 
       label.textContent = t(groupTitle);
       nav.append(label);
     }
-    const links = targets.map(selector => {
+    const link = find => {
       const button = document.createElement('button');
       button.type = 'button';
-      button.dataset.target = selector;
-      button.addEventListener('click', () => open(container.querySelector(selector)));
+      button.addEventListener('click', () => open(find()));
       nav.append(button);
-      return button;
-    });
+      return { button, find };
+    };
+    const links = targets.map(selector => link(() => container.querySelector(selector)));
     section.append(nav);
-    return { nav, links };
+    return { nav, links, each, addLink: () => links.push(link(at(links.length))) };
+    function at(index) {
+      return () => container.querySelectorAll(each)[index];
+    }
   });
 
   // Riscrivere lo stesso valore genera comunque una modifica osservata: si scrive solo quando cambia.
@@ -80,14 +105,15 @@ export function mountModuleActions({ host, container, title, content, commands, 
   function update() {
     scheduled = false;
     setHidden(toolbar, body.hidden || ![...toolbar.children].some(button => !button.hidden));
-    for (const { nav, links } of lists) {
-      for (const button of links) {
-        const target = container.querySelector(button.dataset.target);
+    for (const { nav, links, each, addLink } of lists) {
+      if (each) while (links.length < container.querySelectorAll(each).length) addLink();
+      for (const { button, find } of links) {
+        const target = find();
         setHidden(button, !available(target));
-        const text = target?.textContent.trim() ?? '';
+        const text = target?.textContent.replace(/\s+/g, ' ').trim() ?? '';
         if (button.textContent !== text) button.textContent = text;
       }
-      setHidden(nav, links.every(button => button.hidden));
+      setHidden(nav, links.every(({ button }) => button.hidden));
     }
     section.classList.toggle('context-module--empty', toolbar.hidden && lists.every(({ nav }) => nav.hidden));
   }

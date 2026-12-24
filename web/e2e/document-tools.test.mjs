@@ -146,7 +146,7 @@ test('adds files by paste, drop and studio form, then edits, signs, links, print
   await section.getByRole('button', { name: 'Incolla dagli Appunti' }).click();
   await entries.first().waitFor();
   await entries.first().getByRole('button').click();
-  await section.getByRole('button', { name: 'Stampa immagini in elenco' }).click();
+  await page.locator('#context-panel').getByRole('button', { name: 'Stampa immagini in elenco' }).click();
   await section.getByText('Documenti non compresi nella stampa: 1.').waitFor();
   assert.equal(await page.locator('#print-root section canvas').count(), 3);
   const sheet = await page.pdf({ preferCSSPageSize: true, ...(shot && { path: shot + '/stampa.pdf' }) });

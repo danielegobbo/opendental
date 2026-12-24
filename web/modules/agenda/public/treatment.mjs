@@ -266,6 +266,12 @@ export function mountTreatment({ request, container, onBook }) {
   const state = $('#treatment-state');
   const feedback = $('#treatment-feedback');
   const newPlan = $('#treatment-new');
+  // Il pulsante sta nella colonna delle azioni: se è chiusa, la tastiera riparte dal titolo del modulo.
+  const focusNewPlan = () => {
+    const target = newPlan.checkVisibility() ? newPlan : $('#treatment-title');
+    if (target !== newPlan) target.tabIndex = -1;
+    target.focus();
+  };
   const retry = $('#treatment-retry');
   const workspace = $('#treatment-workspace');
   const editor = $('#treatment-form');
@@ -1425,7 +1431,7 @@ export function mountTreatment({ request, container, onBook }) {
   editor.addEventListener('input', updateDraft);
   $('#treatment-abandon').addEventListener('click', () => {
     clearDraft();
-    newPlan.focus();
+    focusNewPlan();
   });
   editor.addEventListener('submit', async event => {
     event.preventDefault();
@@ -1463,7 +1469,7 @@ export function mountTreatment({ request, container, onBook }) {
       if (bookablePlanIds) bookablePlans = new Set(bookablePlanIds);
       render(plans ?? [plan, ...visiblePlans]);
       setBusy(false);
-      newPlan.focus();
+      focusNewPlan();
     } catch (error) {
       if (token === generation) notify(editor.hidden ? feedback : formFeedback, error.message, true);
     } finally {
@@ -1634,7 +1640,7 @@ export function mountTreatment({ request, container, onBook }) {
     } finally {
       if (token === generation) {
         setBusy(false);
-        if (!confirm.open) newPlan.focus();
+        if (!confirm.open) focusNewPlan();
       }
     }
   });

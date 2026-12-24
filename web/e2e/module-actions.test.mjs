@@ -11,6 +11,9 @@ test('the right column carries the clinical commands and the sections of the cha
   await register({ firstName: 'Bea', lastName: 'Vuota' });
   await api('/api/patients/' + ada.id + '/alerts', { method: 'POST', body: { text: 'Avviso sintetico', severity: 'medical' } });
   await api('/api/patients/' + ada.id + '/account', { method: 'POST', body: { date: today(), kind: 'debit', label: 'Visita di prova', amountCents: 5000 } });
+  for (const title of ['Igiene di prova', 'Impianto di prova']) {
+    await api('/api/patients/' + ada.id + '/treatment', { method: 'POST', body: { title, lines: [{ code: 'DEMO-IGIENE', priority: 'high', quantity: 1, unitCents: 5000 }] } });
+  }
   await page.goto('/');
   const panel = page.locator('#context-panel');
   const clinical = panel.getByRole('region', { name: 'Cartella clinica' });
@@ -60,9 +63,38 @@ test('the right column carries the clinical commands and the sections of the cha
   await account.getByRole('button', { name: 'Nuovo movimento' }).waitFor();
   assert.equal(await account.getByRole('button', { name: 'Rettifiche multiple' }).isVisible(), false);
 
-  // Negli altri moduli la colonna torna alle sole azioni del paziente.
+  // Piani di cura: Nuovo piano e un collegamento per ogni piano del paziente aperto.
+  await selectPatient(page, 'Ada');
   await page.locator('#treatment-module').click();
-  await account.waitFor({ state: 'hidden' });
+  const treatment = panel.getByRole('region', { name: 'Piani di cura' });
+  await treatment.getByRole('button', { name: 'Nuovo piano' }).click();
+  await page.locator('#treatment-name:focus').waitFor();
+  await page.locator('#treatment-abandon').click();
+  await treatment.getByRole('button', { name: 'Impianto di prova' }).waitFor();
+  await treatment.getByRole('button', { name: 'Igiene di prova' }).click();
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Igiene di prova');
+  await shot(page, 'piani-azioni');
+  await selectPatient(page, 'Bea');
+  await page.locator('#treatment-empty').waitFor();
+  assert.equal(await treatment.getByRole('button', { name: 'Igiene di prova' }).isVisible(), false);
+
+  // Documenti: senza immagini il confronto e la stampa non si possono usare; i collegamenti aprono le sezioni.
+  await page.locator('#documents-module').click();
+  const documents = panel.getByRole('region', { name: 'Documenti e immagini' });
+  await documents.getByRole('button', { name: 'Montaggi radiografici' }).waitFor();
+  assert.equal(await documents.getByRole('button', { name: 'Confronta immagini selezionate' }).isDisabled(), true);
+  assert.equal(await documents.getByRole('button', { name: 'Stampa immagini in elenco' }).isDisabled(), true);
+  await shot(page, 'documenti-azioni');
+  await documents.getByRole('button', { name: 'Montaggi radiografici' }).click();
+  await page.locator('#documents-mounts[open]').waitFor();
+  await documents.getByRole('button', { name: 'Acquisisci allegati' }).click();
+  const upload = await page.evaluate(() => ({ bar: document.querySelector('#patient-bar').getBoundingClientRect().bottom,
+    top: document.querySelector('#documents-form').getBoundingClientRect().top }));
+  assert.ok(upload.top >= upload.bar - 1 && upload.top < 400, JSON.stringify(upload));
+
+  // Negli altri moduli la colonna torna alle sole azioni del paziente.
+  await page.locator('#insurance-module').click();
+  await documents.waitFor({ state: 'hidden' });
   await panel.getByRole('button', { name: 'Nucleo familiare' }).waitFor();
 
   await page.setViewportSize({ width: 390, height: 800 });
