@@ -4,11 +4,13 @@ import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { holdSubmissions } from '../submissions/queue.mjs';
 import { backupDatabase } from './backup.mjs';
 
 // Ripristino di una copia SQLite a servizio fermo: controlla la copia e prova ad aprirla con il programma, conserva il
 // database attuale accanto con un suffisso e sostituisce il file in un solo passaggio. I file -wal, -shm e -journal del
-// database attuale vengono messi da parte; se la sostituzione non riesce tornano al loro posto.
+// database attuale vengono messi da parte; se la sostituzione non riesce tornano al loro posto. Nel database ripristinato gli
+// invii elettronici restano sospesi finché un operatore non li confronta con l'intermediario.
 const trialProgram = fileURLToPath(new URL('open-trial.mjs', import.meta.url));
 const sideFiles = ['-wal', '-shm', '-journal'];
 
@@ -68,6 +70,17 @@ function settle(file) {
   } catch { /* si conserva il file com'è */ }
 }
 
+function suspendSubmissions(file, now) {
+  const db = new DatabaseSync(file);
+  try {
+    holdSubmissions(db, now.toISOString());
+    // Un solo file da sostituire: le scritture non devono restare nel -wal.
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  } finally {
+    db.close();
+  }
+}
+
 const exists = file => stat(file).then(() => true, error => {
   if (error.code === 'ENOENT') return false;
   throw error;
@@ -88,6 +101,7 @@ export async function restoreDatabase(source, target, { now = new Date(), replac
   await backupDatabase(input, staging);
   const moved = [];
   try {
+    suspendSubmissions(staging, now);
     if (previous) {
       settle(output);
       await copyFile(output, previous);
@@ -119,6 +133,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (extra !== undefined) throw new TypeError('Indica soltanto la copia da ripristinare e il database di destinazione.');
     const result = await restoreDatabase(source, target);
     console.log(`Ripristino completato: ${result.target} (${result.patients} pazienti, ${result.appointments} appuntamenti).`);
+    console.log('Invii elettronici sospesi: confronta gli esiti con gli intermediari, poi riprendili da Assicurazioni e Contabilità.');
     if (result.previous) console.log('Database precedente conservato in ' + result.previous);
   } catch (error) {
     console.error(error.message);

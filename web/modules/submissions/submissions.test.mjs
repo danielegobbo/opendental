@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { createAgendaServer } from '../agenda/server.mjs';
 import { createAgendaStore } from '../agenda/store.mjs';
 import { italianVatValid, recipientInput, requireSdiIssuer, sdiBlock, studioFromEnv } from '../account/fatturapa.mjs';
+import { backupDatabase } from '../maintenance/backup.mjs';
+import { restoreDatabase } from '../maintenance/restore.mjs';
 import { claimsHelp, createIntermediary, IntermediaryError } from './connector.mjs';
 
 // Intermediario simulato: risponde secondo la funzione answer(corpo) e registra le richieste ricevute.
@@ -20,8 +25,8 @@ function fakeIntermediary(answer) {
   return { calls, fetchImpl };
 }
 
-async function app(context, intermediaries = {}) {
-  const store = createAgendaStore();
+async function app(context, intermediaries = {}, file = ':memory:') {
+  const store = createAgendaStore(file);
   const server = createAgendaServer(store, { intermediaries });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -446,4 +451,122 @@ test('an electronic claim waits for procedures over several visits and needs pol
   const { translateError } = await import('../agenda/public/i18n.mjs');
   assert.equal(translateError('pt-PT', 'Per l’invio elettronico completa: data di nascita, numero di polizza.'),
     'Para o envio eletrónico, preencha: data de nascimento, número da apólice.');
+});
+
+test('a restored archive holds the submissions and repeats them with the same Idempotency-Key', async context => {
+  const directory = await mkdtemp(join(tmpdir(), 'agenda-submissions-'));
+  const live = join(directory, 'agenda.sqlite');
+  const copy = join(directory, 'copia.sqlite');
+  const fake = fakeIntermediary(body => body.type.endsWith('.submit') ? { status: 'received', id: 'INT-1' } : { status: 'pending' });
+  const connector = createIntermediary({ endpoint: 'https://intermediario.example/v1', key: 'k', help: claimsHelp, fetchImpl: fake.fetchImpl });
+  const intermediaries = { claim: connector, invoice: connector };
+  const issuer = () => ({ name: 'Studio Prova', street: 'Via Studio 1', postalCode: '00100', city: 'Roma', province: 'RM', country: 'IT',
+    vatNumber: '12345678903', taxCode: '12345678903', taxRegime: 'RF01' });
+
+  let store = createAgendaStore(live);
+  const { patient, coverage, coded } = insured(store);
+  store.insurance.createClaim(patient.id, { coverageId: coverage.id, entryIds: [coded.id] });
+  const [claim] = store.insurance.listClaims(patient.id);
+  const charge = store.account.add(patient.id, { kind: 'debit', amountCents: 9000, date: '2026-03-11', label: 'Visita' });
+  store.account.invoices.create(patient.id, { entryIds: [charge.id], date: '2026-03-12', holderKind: 'company', holderName: 'Azienda Demo Srl',
+    holderVatNumber: '12345678903', holderRecipientCode: 'ABC1234', holderStreet: 'Via Industria 9', holderPostalCode: '20100',
+    holderCity: 'Milano', holderCountry: 'IT' });
+  const [invoice] = store.account.invoices.list(patient.id).invoices;
+  store.close();
+  await backupDatabase(live, copy);
+
+  const send = () => {
+    store.electronicClaims.submit(patient.id, claim.id, { version: claim.version }, 'Prova');
+    store.sdi.submit(patient.id, invoice.id, { version: invoice.version }, { issuer, actor: 'Prova' });
+  };
+  store = createAgendaStore(live);
+  send();
+  await store.submissions.run({ connectors: intermediaries });
+  store.close();
+  assert.equal(fake.calls.length, 2);
+
+  await restoreDatabase(copy, live, { now: new Date('2026-12-24T10:00:00Z') });
+  const { store: restored, server, call } = await app(context, intermediaries, live);
+  // Dopo la chiusura del database: su Windows un file aperto non si elimina.
+  context.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  store = restored;
+  assert.throws(send, { status: 409, message: /sospesi dopo il ripristino/ });
+  for (const path of ['/api/insurance/submissions', '/api/account/sdi']) {
+    const { data } = await call(path);
+    assert.equal(data.heldSince, '2026-12-24T10:00:00.000Z');
+    assert.equal((await call(path, { method: 'PATCH', body: { action: 'release', since: 'altro' } })).status, 409);
+    assert.equal((await call(path, { role: 'clinico', method: 'PATCH', body: { action: 'release', since: data.heldSince } })).status, 403);
+    const released = await call(path, { method: 'PATCH', body: { action: 'release', since: data.heldSince } });
+    assert.equal(released.data.heldSince, null);
+  }
+  send();
+  await server.runSubmissions();
+  assert.equal(fake.calls.length, 4);
+  const keys = fake.calls.map(item => item.headers['Idempotency-Key']);
+  assert.deepEqual(keys.slice(2), keys.slice(0, 2));
+  assert.notEqual(keys[0], keys[1]);
+});
+
+test('queued submissions of a restored copy wait while outcomes are still checked', async context => {
+  const directory = await mkdtemp(join(tmpdir(), 'agenda-submissions-'));
+  const live = join(directory, 'agenda.sqlite');
+  const copy = join(directory, 'copia.sqlite');
+  const fake = fakeIntermediary(body => body.type === 'invoice.submit' ? { status: 'received', id: 'INT-1' } : { status: 'delivered' });
+  const invoice = createIntermediary({ endpoint: 'https://intermediario.example/v1', key: 'k', help: claimsHelp, fetchImpl: fake.fetchImpl });
+  const store = createAgendaStore(copy);
+  const { patient } = insured(store);
+  const add = subjectId => store.submissions.enqueueWithin({ kind: 'invoice', patientId: patient.id, subjectId, document: 'invoice',
+    payload: { fileName: 'prova.xml', xmlBase64: 'eA==' }, actor: 'Prova' }).id;
+  const delivered = add('consegnata');
+  await store.submissions.run({ connectors: { invoice } });
+  const waiting = add('in-coda');
+  store.close();
+  await restoreDatabase(copy, live);
+  const restored = createAgendaStore(live);
+  context.after(() => restored.close());
+  context.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  await restored.submissions.run({ connectors: { invoice }, now: Date.now() + 120_000 });
+  assert.equal(restored.submissions.get(delivered).state, 'accepted');
+  assert.equal(restored.submissions.get(waiting).state, 'pending');
+  restored.submissions.release('invoice', restored.submissions.heldSince('invoice'));
+  await restored.submissions.run({ connectors: { invoice } });
+  assert.equal(fake.calls.at(-1).headers['Idempotency-Key'], waiting);
+});
+
+test('a resend after a rejection gets a new identifier', async context => {
+  const { store } = await app(context);
+  const { patient } = insured(store);
+  const add = () => store.submissions.enqueueWithin({ kind: 'invoice', patientId: patient.id, subjectId: 'f', document: 'invoice', payload: {}, actor: 'Prova' });
+  const first = add();
+  assert.throws(add, { status: 409 });
+  store.submissions.cancel(first.id, first.version, 'invoice', 'Prova');
+  assert.notEqual(add().id, first.id);
+});
+
+test('a blocked outcome check is visible and resumes on the same remote reference without resending', async context => {
+  let answer = [401, {}];
+  const fake = fakeIntermediary(body => body.type === 'claim.submit' ? { status: 'received', id: 'INT-7' } : answer);
+  const claim = createIntermediary({ endpoint: 'https://pratiche.example/v1', key: 'k', help: claimsHelp, fetchImpl: fake.fetchImpl });
+  const { store, server, call } = await app(context, { claim });
+  const { patient, coverage, coded } = insured(store);
+  const base = '/api/patients/' + patient.id + '/insurance/claims';
+  const [draft] = (await call(base, { method: 'POST', body: { coverageId: coverage.id, entryIds: [coded.id] } })).data.claims;
+  const path = base + '/' + draft.id + '/submission';
+  const { submission } = (await call(path, { method: 'POST', body: { version: draft.version } })).data;
+  await server.runSubmissions();
+  await store.submissions.run({ connectors: { claim }, now: Date.now() + 120_000 });
+  const { data } = await call('/api/insurance/submissions?state=open');
+  assert.equal(data.blockedChecks, 1);
+  assert.deepEqual([data.submissions[0].state, data.submissions[0].lastError, data.submissions[0].checkBlocked], ['submitted', 'http:401', true]);
+  const check = version => call(path, { method: 'POST', body: { action: 'check', submissionId: submission.id, version } });
+  assert.equal((await check(data.submissions[0].version - 1)).status, 409);
+  // Configurazione ancora errata: il blocco resta visibile.
+  const still = await check(data.submissions[0].version);
+  assert.deepEqual([still.status, still.data.submission.state, still.data.submission.checkBlocked], [200, 'submitted', true]);
+  answer = { status: 'accepted' };
+  const resumed = await check(still.data.submission.version);
+  assert.equal(resumed.data.submission.state, 'accepted');
+  assert.equal((await call('/api/insurance/submissions')).data.blockedChecks, 0);
+  assert.equal(fake.calls.filter(item => item.body.type === 'claim.submit').length, 1);
+  assert.ok(fake.calls.filter(item => item.body.type === 'claim.status').every(item => item.body.id === 'INT-7'));
 });

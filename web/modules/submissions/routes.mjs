@@ -35,6 +35,7 @@ export function createSubmissionRoutes({ store, json, parseBody, connectors = {}
   const view = (kind, state) => {
     if (state && state !== 'open' && !submissionStates.includes(state)) fail(400, 'Stato dell’invio non valido.');
     return { configured: Boolean(connectors[kind]), submissions: store.submissions.list({ kind, state }), counts: store.submissions.counts(kind),
+      heldSince: store.submissions.heldSince(kind), blockedChecks: store.submissions.blockedChecks(kind),
       ...(kind === 'invoice' && { issuer: issuerStatus() }) };
   };
 
@@ -48,6 +49,15 @@ export function createSubmissionRoutes({ store, json, parseBody, connectors = {}
       throw error;
     }
   }
+
+  // «Riprendi verifica»: chiede subito l'esito dell'invio indicato e restituisce la riga aggiornata.
+  async function checkNow(kind, row) {
+    await running;
+    await run({ kind });
+    return store.submissions.get(row.id);
+  }
+  const requireConnector = kind => connectors[kind]
+    ?? fail(409, kind === 'claim' ? 'Intermediario delle pratiche non configurato.' : 'Intermediario SdI non configurato.');
 
   const patientOf = id => store.patients.get(id) ?? fail(404, 'Paziente non trovato.');
 
@@ -67,8 +77,13 @@ export function createSubmissionRoutes({ store, json, parseBody, connectors = {}
     const listPath = { '/api/insurance/submissions': 'claim', '/api/account/sdi': 'invoice' }[url.pathname];
     if (listPath) {
       if (method === 'POST') {
-        if (!connectors[listPath]) fail(409, listPath === 'claim' ? 'Intermediario delle pratiche non configurato.' : 'Intermediario SdI non configurato.');
+        requireConnector(listPath);
         await run({ kind: listPath });
+      } else if (method === 'PATCH') {
+        const body = await parseBody(request);
+        if (body.action !== 'release') fail(400, 'Azione non valida.');
+        store.submissions.release(listPath, body.since);
+        response.auditChanges = changesOf({ sospesiDal: body.since }, { sospesiDal: null });
       } else if (method !== 'GET') fail(405, 'Metodo non supportato.');
       json(response, 200, view(listPath, url.searchParams.get('state') ?? ''));
       return true;
@@ -84,9 +99,13 @@ export function createSubmissionRoutes({ store, json, parseBody, connectors = {}
       const before = store.submissions.history('claim', claimId)[0] ?? null;
       let row;
       if (action === 'submit') {
-        if (!connectors.claim) fail(409, 'Intermediario delle pratiche non configurato.');
+        requireConnector('claim');
         row = store.electronicClaims.submit(patientId, claimId, body, actor);
-      } else row = store.electronicClaims.change(patientId, claimId, body, actor);
+      } else {
+        if (action === 'check') requireConnector('claim');
+        row = store.electronicClaims.change(patientId, claimId, body, actor);
+        if (action === 'check') row = await checkNow('claim', row);
+      }
       response.auditChanges = changesOf({ invio: before?.state ?? null }, { invio: row.state });
       json(response, action === 'submit' ? 201 : 200, {
         submission: row, claims: decorateClaims(store.insurance.listClaims(patientId, { details: true })),
@@ -127,9 +146,13 @@ export function createSubmissionRoutes({ store, json, parseBody, connectors = {}
         const before = store.sdi.latest(invoiceId, body?.document ?? 'invoice');
         let row;
         if (action === 'submit') {
-          if (!connectors.invoice) fail(409, 'Intermediario SdI non configurato.');
+          requireConnector('invoice');
           row = store.sdi.submit(patientId, invoiceId, body, { issuer, actor });
-        } else row = store.sdi.change(patientId, invoiceId, body, actor);
+        } else {
+          if (action === 'check') requireConnector('invoice');
+          row = store.sdi.change(patientId, invoiceId, body, actor);
+          if (action === 'check') row = await checkNow('invoice', row);
+        }
         response.auditChanges = changesOf({ invio: before?.state ?? null, documento: null }, { invio: row.state, documento: row.document });
       }
       json(response, action === 'submit' ? 201 : 200, invoiceList(patientId));

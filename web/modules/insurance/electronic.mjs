@@ -126,7 +126,8 @@ export function attachElectronicClaims(db, write, { submissions, insurance }) {
     if (!row || row.id !== body?.submissionId) throw new ClaimError(404, 'Invio elettronico non trovato.');
     if (body.action === 'retry') return submissions.retry(row.id, body.version, 'claim');
     if (body.action === 'cancel') return submissions.cancel(row.id, body.version, 'claim', actor);
-    throw new TypeError('Scegli se ritentare o annullare l’invio.');
+    if (body.action === 'check') return submissions.check(row.id, body.version, 'claim');
+    throw new TypeError('Scegli se ritentare, annullare o verificare l’invio.');
   }
 
   // Operazioni manuali bloccate mentre l'esito elettronico è atteso; una pratica accettata non torna in bozza.

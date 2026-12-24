@@ -35,8 +35,33 @@ export function submissionSummary(row, kind) {
   if (row.attempts > 1 || row.lastError) parts.push(t('Tentativi: {0}', row.attempts));
   if (row.lastError) parts.push(t('Ultimo errore: {0}', errorLabel(row.lastError)));
   if (row.state === 'pending' && row.nextAt && Date.parse(row.nextAt) > Date.now()) parts.push(t('Prossimo tentativo {0}', formatTime(row.nextAt)));
+  if (row.checkBlocked) parts.push(t('Verifica dell’esito bloccata: controlla la configurazione dell’intermediario'));
+  if (row.state === 'submitted' && row.lastError && row.nextAt) parts.push(t('Prossima verifica {0}', formatTime(row.nextAt)));
   if (row.message) parts.push(row.message);
   return parts.join(' · ');
+}
+
+// Avvisi della coda: verifiche bloccate e invii sospesi dopo un ripristino, con il comando per riprenderli.
+export function submissionWarnings(data, { canWrite = true, onRelease }) {
+  const nodes = [];
+  const warning = text => {
+    const node = document.createElement('p');
+    node.className = 'feedback error';
+    node.textContent = text;
+    nodes.push(node);
+  };
+  if (data.blockedChecks) warning(t('Verifiche dell’esito bloccate: {0}. Correggi la configurazione, poi usa «Riprendi verifica».', data.blockedChecks));
+  if (data.heldSince) {
+    warning(t('Invii sospesi dal {0} per il ripristino di una copia. Controlla presso l’intermediario che cosa ha già ricevuto e annulla gli invii in coda già trasmessi, poi riprendi.', formatTime(data.heldSince)));
+    if (canWrite) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = t('Confronto fatto: riprendi gli invii');
+      button.addEventListener('click', () => { button.disabled = true; onRelease(data.heldSince); });
+      nodes.push(button);
+    }
+  }
+  return nodes;
 }
 
 export function submissionErrors(row) {

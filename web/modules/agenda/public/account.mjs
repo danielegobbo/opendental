@@ -8,7 +8,7 @@ import { mountLedger } from './account-ledger.mjs';
 import { mountAccountFamily } from './account-family.mjs';
 import { mountAccountTools } from './account-tools.mjs';
 import { mountAccountOrtho } from './account-ortho.mjs';
-import { submissionErrors, submissionSummary } from './submissions.mjs';
+import { submissionErrors, submissionSummary, submissionWarnings } from './submissions.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -227,6 +227,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
         <details id="account-sdi" class="account-sdi">
           <summary>Canale SdI</summary>
           <p id="account-sdi-state" class="muted"></p>
+          <div id="account-sdi-warnings"></div>
           <p id="account-sdi-issuer" class="muted"></p>
           <div class="account-form-grid">
             <label for="account-sdi-filter">Stato
@@ -959,6 +960,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       const title = document === 'credit' ? t('Nota di credito SdI: {0}', submissionSummary(row, 'invoice')) : t('SdI: {0}', submissionSummary(row, 'invoice'));
       box.append(cell('p', title));
       if (row.errors?.length) box.append(submissionErrors(row));
+      if (row.state === 'submitted' && row.lastError) button('Riprendi verifica', 'Riprendi la verifica di {0}', () => change(row, 'check', t('Verifica eseguita: controlla lo stato dell’invio.')));
       if (row.state === 'failed') button('Ritenta invio', 'Ritenta l’invio di {0}', () => change(row, 'retry', t('Invio rimesso in coda.')));
       if (['pending', 'failed'].includes(row.state)) button('Annulla invio', 'Annulla l’invio di {0}', () => change(row, 'cancel', t('Invio annullato.')));
     }
@@ -1014,17 +1016,20 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     node.classList.toggle('error', error);
     node.hidden = !message;
   }
-  async function loadSdi(method) {
+  async function loadSdi(method, body) {
     if (!sdiPanel.open && !method) return;
     const feedbackNode = find('account-sdi-feedback');
     try {
-      const data = await request('/api/account/sdi?state=' + find('account-sdi-filter').value, method ? { method } : undefined);
+      const data = await request('/api/account/sdi?state=' + find('account-sdi-filter').value, method ? { method, body } : undefined);
       find('account-sdi-state').textContent = data.configured
         ? t('Intermediario SdI configurato. Gli invii partono e gli esiti si aggiornano ogni 30 secondi.')
         : t('Intermediario SdI non configurato: imposta OPENDENTAL_SDI_ENDPOINT e OPENDENTAL_SDI_KEY_FILE.');
       find('account-sdi-issuer').textContent = data.issuer.ready
         ? t('Cedente: {0}, partita IVA {1}, regime {2}.', data.issuer.name, data.issuer.vatNumber, data.issuer.taxRegime)
         : t(data.issuer.problem);
+      find('account-sdi-warnings').replaceChildren(...submissionWarnings(data, {
+        canWrite, onRelease: since => loadSdi('PATCH', { action: 'release', since }),
+      }));
       find('account-sdi-run').hidden = !data.configured || !canWrite;
       const rows = data.submissions.map(row => {
         const item = cell('li');

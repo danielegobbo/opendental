@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { claimsHelp, createIntermediary, sdiHelp } from '../modules/submissions/connector.mjs';
+import { createAgendaStore } from '../modules/agenda/store.mjs';
+import { holdSubmissions } from '../modules/submissions/queue.mjs';
 import { selectPatient, startDemo, today } from './harness.mjs';
 
 const shot = async (page, name) => process.env.SHOT_DIR && page.screenshot({ path: process.env.SHOT_DIR + '/' + name + '.png', fullPage: true });
@@ -120,5 +126,59 @@ test('blocks SDI for invoices to natural persons and sends a company invoice to 
   assert.ok(xml.includes('<CodiceDestinatario>ABC1234</CodiceDestinatario>'));
   assert.equal(xml.includes('Visita') || xml.includes('Igiene'), false);
   await shot(page, 'sdi');
+  assert.deepEqual(errors, []);
+});
+
+test('resumes held submissions after a restore and a blocked outcome check', async context => {
+  const directory = await mkdtemp(join(tmpdir(), 'agenda-e2e-'));
+  const file = join(directory, 'agenda.sqlite');
+  let store = createAgendaStore(file);
+  store.carriers.save({ code: 'FONDO', name: 'Fondo Demo', payerId: 'FDEMO01' });
+  const patient = store.patientRegistry.register({ firstName: 'Ada', lastName: 'Ripresa', birthDate: '1985-05-05' });
+  const coverage = store.insurance.add(patient.id, { insurer: 'Fondo Demo', policy: 'POL-9', coverageBps: 8000, validFrom: '2026-01-01' });
+  const charge = store.account.add(patient.id, { kind: 'debit', amountCents: 20000, date: today(), label: 'Corona provvisoria' });
+  store.insurance.createClaim(patient.id, { coverageId: coverage.id, entryIds: [charge.id] });
+  store.close();
+  const db = new DatabaseSync(file);
+  holdSubmissions(db, new Date().toISOString());
+  db.close();
+
+  let authorized = false;
+  const calls = [];
+  const claim = createIntermediary({ endpoint: 'https://pratiche.example/v1', key: 'k', help: claimsHelp, fetchImpl: async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body.type);
+    const answer = body.type === 'claim.submit' ? { status: 'received', id: 'INT-1' } : { status: 'accepted' };
+    return new Response(JSON.stringify(answer), { status: body.type === 'claim.submit' || authorized ? 200 : 401 });
+  } });
+  const demo = await startDemo(context, { intermediaries: { claim } }, { file });
+  context.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const { page, errors } = demo;
+  store = demo.store;
+  await page.goto('/');
+  await selectPatient(page, 'Ada Ripresa');
+  await page.locator('#insurance-module').click();
+  const row = page.locator('#insurance-claim-list > li').first();
+  await row.getByRole('button', { name: 'Invia elettronicamente' }).click();
+  await page.locator('#insurance-claim-feedback').getByText('sospesi dopo il ripristino', { exact: false }).waitFor();
+  const panel = page.locator('#insurance-submissions');
+  await panel.locator('summary').click();
+  await panel.getByText('Invii sospesi dal', { exact: false }).waitFor();
+  await shot(page, 'invii-sospesi');
+  await panel.getByRole('button', { name: 'Confronto fatto: riprendi gli invii' }).click();
+  await panel.getByText('Invii sospesi dal', { exact: false }).waitFor({ state: 'detached' });
+
+  await row.getByRole('button', { name: 'Invia elettronicamente' }).click();
+  await row.getByText('Invio elettronico: In coda', { exact: false }).waitFor();
+  await store.submissions.run({ connectors: { claim } });
+  await store.submissions.run({ connectors: { claim }, now: Date.now() + 120_000 });
+  await panel.getByRole('button', { name: 'Verifica ora' }).click();
+  await row.getByText('Verifica dell’esito bloccata', { exact: false }).waitFor();
+  await panel.getByText('Verifiche dell’esito bloccate: 1.', { exact: false }).waitFor();
+  await shot(page, 'verifica-bloccata');
+  authorized = true;
+  await row.getByRole('button', { name: 'Riprendi verifica' }).click();
+  await row.getByText('Invio elettronico: Accettata', { exact: false }).waitFor();
+  assert.deepEqual(calls, ['claim.submit', 'claim.status', 'claim.status']);
   assert.deepEqual(errors, []);
 });

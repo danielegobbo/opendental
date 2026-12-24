@@ -4,7 +4,7 @@ import { priceInputValue } from './account.mjs';
 import { mountInsurancePlans } from './insurance-plans.mjs';
 import { claimNumber, eventLabels, mountWorklist, renderClaim, statusLabels } from './insurance-worklist.mjs';
 import { printWindow } from './list-tools.mjs';
-import { errorLabel, formatTime, stateLabel, submissionSummary } from './submissions.mjs';
+import { errorLabel, formatTime, stateLabel, submissionSummary, submissionWarnings } from './submissions.mjs';
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
 const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 });
@@ -169,6 +169,7 @@ export function mountInsurance({ request, container, onPatient }) {
     <details id="insurance-submissions" class="insurance-card insurance-followups">
       <summary>Invii elettronici delle pratiche</summary>
       <p id="insurance-submissions-state" class="muted"></p>
+      <div id="insurance-submissions-warnings"></div>
       <div class="insurance-remittance">
         <label>Stato
           <select id="insurance-submissions-filter">
@@ -496,6 +497,7 @@ export function mountInsurance({ request, container, onPatient }) {
         notify(claimFeedback, message);
         refreshSubmissions();
       });
+      if (submission.state === 'submitted' && submission.lastError) button('Riprendi verifica', () => change('check', t('Verifica eseguita: controlla lo stato dell’invio.')));
       if (submission.state === 'failed') button('Ritenta invio', () => change('retry', t('Invio rimesso in coda.')));
       if (['pending', 'failed'].includes(submission.state)) button('Annulla invio elettronico', () => change('cancel', t('Invio elettronico annullato.')));
     }
@@ -675,13 +677,16 @@ export function mountInsurance({ request, container, onPatient }) {
   const submissionsPanel = $('#insurance-submissions');
   const submissionsFilter = $('#insurance-submissions-filter');
   const submissionsFeedback = $('#insurance-submissions-feedback');
-  async function loadSubmissions(method) {
+  async function loadSubmissions(method, body) {
     if (!submissionsPanel.open && !method) return;
     try {
-      const data = await request('/api/insurance/submissions?state=' + submissionsFilter.value, method ? { method } : undefined);
+      const data = await request('/api/insurance/submissions?state=' + submissionsFilter.value, method ? { method, body } : undefined);
       $('#insurance-submissions-state').textContent = data.configured
         ? t('Intermediario configurato. Gli invii partono e gli esiti si aggiornano ogni 30 secondi.')
         : t('Intermediario delle pratiche non configurato: imposta OPENDENTAL_CLAIMS_ENDPOINT e OPENDENTAL_CLAIMS_KEY_FILE.');
+      $('#insurance-submissions-warnings').replaceChildren(...submissionWarnings(data, {
+        onRelease: since => loadSubmissions('PATCH', { action: 'release', since }),
+      }));
       $('#insurance-submissions-run').hidden = !data.configured;
       $('#insurance-submissions-list').replaceChildren(...data.submissions.map(row => {
         const item = element('li');

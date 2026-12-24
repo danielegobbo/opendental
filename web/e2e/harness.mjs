@@ -8,7 +8,7 @@ import { today as studioToday } from '../modules/agenda/public/studio-zone.mjs';
 // oppure l'eseguibile indicato in OPENDENTAL_E2E_BROWSER. serverOptions può anche essere una funzione dell'archivio,
 // per usare gli utenti di Tabelle › Utenti e gruppi (store.access.directory).
 // Le opzioni del browser consentono di usare fotocamera e autorizzazioni simulate nei test.
-export async function startDemo(context, serverOptions = {}, { args = [], permissions = [] } = {}) {
+export async function startDemo(context, serverOptions = {}, { args = [], permissions = [], file = ':memory:' } = {}) {
   // Ogni risorsa registra subito la propria chiusura: se un passaggio successivo fallisce (per esempio Chrome non si
   // avvia) il processo dei test termina comunque. Si chiude nell'ordine inverso.
   const cleanup = [];
@@ -17,7 +17,7 @@ export async function startDemo(context, serverOptions = {}, { args = [], permis
     for (const close of cleanup.reverse()) await Promise.resolve().then(close).catch(error => failures.push(error));
     if (failures.length) throw failures[0];
   });
-  const store = createAgendaStore();
+  const store = createAgendaStore(file);
   cleanup.push(() => store.close());
   const server = createAgendaServer(store, typeof serverOptions === 'function' ? await serverOptions(store) : serverOptions);
   cleanup.push(() => new Promise(resolve => {

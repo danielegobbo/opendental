@@ -71,7 +71,8 @@ export function attachSdi(db, write, { invoices, submissions }) {
     if (!row) throw new InvoiceError(404, 'Invio elettronico non trovato.');
     if (body.action === 'retry') return submissions.retry(row.id, body.version, 'invoice');
     if (body.action === 'cancel') return submissions.cancel(row.id, body.version, 'invoice', actor);
-    throw new TypeError('Scegli se ritentare o annullare l’invio.');
+    if (body.action === 'check') return submissions.check(row.id, body.version, 'invoice');
+    throw new TypeError('Scegli se ritentare, annullare o verificare l’invio.');
   }
 
   // Correzione dei dati del destinatario: solo per società ed enti, prima della trasmissione o dopo uno scarto.
