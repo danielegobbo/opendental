@@ -13,7 +13,7 @@ test('configures a shared insurance plan and carrier tariff, assigns the plan an
   await page.goto('/');
   await selectPatient(page, 'Ada');
   await page.locator('#insurance-module').click();
-  await page.getByText('Piani assicurativi e listini per compagnia', { exact: true }).click();
+  await page.locator('#insurance-configuration > summary').click();
   const plan = page.locator('[data-plan-form]');
   await plan.getByLabel('Compagnia assicurativa').selectOption('FONDO');
   await plan.getByLabel('Nome del piano assicurativo').fill('Piano prevenzione');

@@ -23,6 +23,13 @@ test('the right column carries the clinical commands and the sections of the cha
   await page.locator('#account-module').click();
   await account.getByRole('button', { name: 'Distinte di versamento' }).waitFor();
   assert.equal(await account.getByRole('button', { name: 'Fatture', exact: true }).isVisible(), false);
+  // Lo stesso vale per i richiami e le pratiche: le sezioni del paziente compaiono con la scheda.
+  await page.locator('#recalls-module').click();
+  await panel.getByRole('button', { name: 'Richiami in scadenza' }).waitFor();
+  assert.equal(await panel.getByRole('button', { name: 'Richiami del paziente' }).isVisible(), false);
+  await page.locator('#insurance-module').click();
+  await panel.getByRole('button', { name: 'Pratiche di tutti i pazienti' }).waitFor();
+  assert.equal(await panel.getByRole('button', { name: 'Coperture del paziente' }).isVisible(), false);
   await page.locator('#clinical-module').click();
   await account.waitFor({ state: 'hidden' });
   assert.equal(await clinical.isVisible(), false);
@@ -92,9 +99,30 @@ test('the right column carries the clinical commands and the sections of the cha
     top: document.querySelector('#documents-form').getBoundingClientRect().top }));
   assert.ok(upload.top >= upload.bar - 1 && upload.top < 400, JSON.stringify(upload));
 
-  // Negli altri moduli la colonna torna alle sole azioni del paziente.
+  // Assicurazioni: sezioni del paziente e, sotto, quelle dello studio.
   await page.locator('#insurance-module').click();
-  await documents.waitFor({ state: 'hidden' });
+  const insurance = panel.getByRole('region', { name: 'Assicurazioni' });
+  await insurance.getByRole('button', { name: 'Coperture del paziente' }).waitFor();
+  await shot(page, 'assicurazioni-azioni');
+  await insurance.getByRole('button', { name: 'Verifiche della copertura' }).click();
+  await page.locator('#insurance-eligibility[open]').waitFor();
+  await insurance.getByRole('button', { name: 'Pagamenti delle compagnie' }).click();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'insurance-payments-title');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+  await page.locator('#recalls-module').click();
+  const recalls = panel.getByRole('region', { name: 'Richiami e comunicazioni' });
+  await recalls.getByRole('button', { name: 'Richiami del paziente' }).waitFor();
+  await shot(page, 'richiami-azioni');
+  await recalls.getByRole('button', { name: 'Campagna automatica' }).click();
+  await page.locator('.recalls-card > .recall-campaign[open]').waitFor();
+  await recalls.getByRole('button', { name: 'Comunicazioni', exact: true }).click();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'communication-title');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+  // Nel modulo Pazienti la colonna mostra le sole azioni del paziente.
+  await page.locator('#patients-module').click();
+  await recalls.waitFor({ state: 'hidden' });
   await panel.getByRole('button', { name: 'Nucleo familiare' }).waitFor();
 
   await page.setViewportSize({ width: 390, height: 800 });

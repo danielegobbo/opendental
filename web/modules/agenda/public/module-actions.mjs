@@ -45,6 +45,27 @@ export const documentsActions = {
   ],
 };
 
+export const recallsActions = {
+  title: 'Richiami e comunicazioni',
+  content: '#recall-patient-content',
+  commands: [],
+  groups: [
+    { targets: ['#recall-items-title', '#communication-title'] },
+    { title: 'Dello studio', targets: ['#recall-queue-title', '.recalls-card > .recall-campaign > summary', '#message-queue > summary', '#message-inbox > summary'] },
+  ],
+};
+
+export const insuranceActions = {
+  title: 'Assicurazioni',
+  content: '#insurance-workspace',
+  commands: [],
+  groups: [
+    { targets: ['#insurance-coverages-title', '#insurance-eligibility > summary', '#insurance-estimate-title', '#insurance-claims-title'] },
+    { title: 'Dello studio', targets: ['#insurance-worklist-title', '#insurance-payments-title', '#insurance-submissions > summary',
+      '#insurance-configuration > summary'] },
+  ],
+};
+
 /**
  * Azioni di un modulo nella colonna destra. I comandi sono i pulsanti del modulo, spostati con il loro stato;
  * i collegamenti aprono le sezioni e compaiono solo quando la sezione è disponibile.
