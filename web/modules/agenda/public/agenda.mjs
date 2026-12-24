@@ -24,7 +24,8 @@ import { mountAppointmentTreatment } from './appointment-treatment.mjs';
 import { mountAppointmentInsurance, mountInsuranceVerification } from './agenda-insurance.mjs';
 import { mountAppointmentHistory } from './appointment-history.mjs';
 import { bindDefinitions, loadDefinitions, onDefinitions } from './definitions.mjs';
-import { accountActions, clinicalActions, documentsActions, insuranceActions, recallsActions, treatmentActions } from './module-actions.mjs';
+import { accountActions, agendaActions, auditActions, clinicalActions, documentsActions, exchangeActions, insuranceActions, inventoryActions, mailActions,
+  recallsActions, reportsActions, tablesActions, treatmentActions } from './module-actions.mjs';
 import { mountPatientBar } from './patient-bar.mjs';
 import { mountPatients } from './patients.mjs';
 import { mountPatientTables } from './patient-tables.mjs';
@@ -1944,14 +1945,11 @@ async function startAgenda(session) {
   });
   if (allowed.has('patients:read')) patientBar = mountPatientBar({
     request, userId: session.user.id, onSelect: id => patientPanel.select(id), onOpen: () => showModule('patients'),
-    moduleActions: {
-      ...modules.clinical.panel && { clinical: { container: modules.clinical.section, ...clinicalActions } },
-      ...modules.treatment.panel && { treatment: { container: modules.treatment.section, ...treatmentActions } },
-      ...modules.account.panel && { account: { container: modules.account.section, ...accountActions } },
-      ...modules.documents.panel && { documents: { container: modules.documents.section, ...documentsActions } },
-      ...modules.recalls.panel && { recalls: { container: modules.recalls.section, ...recallsActions } },
-      ...modules.insurance.panel && { insurance: { container: modules.insurance.section, ...insuranceActions } },
-    },
+    moduleActions: Object.fromEntries(Object.entries({
+      agenda: agendaActions, clinical: clinicalActions, treatment: treatmentActions, account: accountActions, documents: documentsActions,
+      recalls: recallsActions, messages: mailActions, insurance: insuranceActions, reports: reportsActions, inventory: inventoryActions,
+      exchange: exchangeActions, tables: tablesActions, audit: auditActions,
+    }).filter(([name]) => available.includes(name)).map(([name, actions]) => [name, { container: modules[name].section, ...actions }])),
     onSearchAll(text) {
       showModule('patients');
       patientPanel.find(text);

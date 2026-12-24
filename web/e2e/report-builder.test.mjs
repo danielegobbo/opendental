@@ -11,7 +11,7 @@ test('builds a grouped report, saves and duplicates its definition, and download
 
   await page.goto('/');
   await page.locator('#reports-module').click();
-  await page.getByText('Costruttore di report', { exact: true }).click();
+  await page.locator('#reports-builder summary').first().click();
   const builder = page.locator('#report-builder');
   await builder.locator('#report-builder-dataset').selectOption('entries');
   await builder.locator('input[name=column][value=amountCents]').check();

@@ -245,6 +245,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
   const to = $('#reports-to');
   const feedback = $('#reports-feedback');
   const download = $('#reports-download');
+  const printButton = $('#reports-print');
   const summary = $('#reports-summary');
   const rows = $('#reports-days');
   const content = $('#reports-content');
@@ -329,7 +330,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
     table.hidden = report.days.length === 0;
     renderChart(report.days);
     printable = () => dailySheet(report);
-    $('#reports-print').hidden = false;
+    printButton.hidden = false;
     empty.hidden = report.days.length > 0;
     currentRange = { from: report.from, to: report.to };
     download.href = '/api/reports.csv?' + new URLSearchParams({ ...currentRange, format: 'spreadsheet', include: 'outstanding' });
@@ -479,7 +480,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
       sections: [{ columns: report.columns.map(column => ({ label: t(column.label), numeric: numeric(column.kind) })),
         rows: report.rows.map(entry => report.columns.map(column => formatValue(column.kind, column.kind === 'enum' ? t(entry[column.key]) : entry[column.key]))),
         totals: report.columns.map((column, index) => numeric(column.kind) ? formatValue(column.kind, report.totals[column.key]) : index ? '' : t('Totale')) }] });
-    $('#reports-print').hidden = false;
+    printButton.hidden = false;
     const emptyResult = $('#reports-analytic-empty');
     const emptyMessage = report.type === 'production' && (params.procedure || params.provider) ? 'Nessuna prestazione corrisponde al filtro.'
       : params.provider ? 'Nessun appuntamento corrisponde al filtro.' : 'Nessun dato nel periodo selezionato.';
@@ -722,7 +723,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
   // Un report nuovo o una scelta diversa: quello precedente non si stampa né si scarica più.
   function clearOutput() {
     printable = null;
-    $('#reports-print').hidden = true;
+    printButton.hidden = true;
     download.hidden = true;
   }
   function applyType() {
@@ -808,7 +809,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
     }
   }
   $('#reports-favorite').addEventListener('click', () => toggleFavorite(type.value));
-  $('#reports-print').addEventListener('click', () => printable && preview(printable()));
+  printButton.addEventListener('click', () => printable && preview(printable()));
 
   // Elenco dei report consentiti, con nomi e ordine dello studio.
   async function loadOptions() {

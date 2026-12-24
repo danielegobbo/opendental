@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { addDays } from '../modules/agenda/public/studio-zone.mjs';
-import { startDemo, today } from './harness.mjs';
+import { openActions, startDemo, today } from './harness.mjs';
 
 test('prenota un piano accettato e due richiami consecutivi dall’interfaccia', async t => {
   const { page, store, errors } = await startDemo(t);
@@ -21,6 +21,7 @@ test('prenota un piano accettato e due richiami consecutivi dall’interfaccia',
   while (new Date(date).getUTCDay() % 6 === 0) date = addDays(date, 1);
 
   await page.goto('/');
+  await openActions(page);
   await page.locator('#planned-open').click();
   await page.locator('#planned-dialog').getByRole('button', { name: 'Prenota', exact: true }).click();
   await page.getByText(/Piano di cura: Piano sintetico/).waitFor();

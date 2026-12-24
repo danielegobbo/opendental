@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { createLocalAuth, hashLocalPassword } from '../modules/auth/local.mjs';
-import { selectPatient, startDemo, today } from './harness.mjs';
+import { openActions, selectPatient, startDemo, today } from './harness.mjs';
 
 test('configures appointment custom fields in Tabelle and shows their values in dialog, popover, print and copies', async context => {
   const password = randomBytes(18).toString('base64url');
@@ -68,6 +68,7 @@ test('configures appointment custom fields in Tabelle and shows their values in 
   await popover.getByText(/Referente: Dott\. Bianchi/).waitFor();
   assert.match(await popover.innerText(), /Priorità: Alta · Digiuno: No/);
   await popover.locator('.agenda-grid__popover-close').click();
+  await openActions(page);
   await page.getByRole('button', { name: 'Stampa agenda' }).click();
   const printDialog = page.locator('#agenda-print-dialog');
   await printDialog.getByRole('button', { name: 'Stampa', exact: true }).click();

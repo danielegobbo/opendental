@@ -40,15 +40,15 @@ test('keeps the stock from the shopping list to the received order and registers
   await panel('needs').getByLabel('Che cosa sta finendo').fill('Aghi corti');
   await panel('needs').getByRole('button', { name: 'Segnala', exact: true }).click();
   await panel('needs').getByRole('cell', { name: 'Aghi corti', exact: true }).waitFor();
-  assert.match(await printed(page, () => panel('needs').getByRole('button', { name: 'Stampa segnalazioni' }).click()), /Aghi corti/);
+  assert.match(await printed(page, () => page.locator('#context-panel').getByRole('button', { name: 'Stampa segnalazioni' }).click()), /Aghi corti/);
   await panel('needs').getByRole('button', { name: 'Togli la segnalazione Aghi corti' }).click();
   await panel('needs').getByText('Nessuna segnalazione.').waitFor();
 
   await tab('Articoli');
-  await panel('supplies').getByRole('button', { name: 'Nuovo articolo' }).click();
+  await page.locator('#context-panel').getByRole('button', { name: 'Nuovo articolo' }).click();
   await status.getByText('Inserisci prima un fornitore', { exact: false }).waitFor();
   await tab('Fornitori');
-  await panel('suppliers').getByRole('button', { name: 'Nuovo fornitore' }).click();
+  await page.locator('#context-panel').getByRole('button', { name: 'Nuovo fornitore' }).click();
   await dialog.getByLabel('Nome del fornitore').fill('Alfa Dentale');
   await dialog.getByLabel('Codice cliente').fill('C-77');
   await dialog.getByLabel('Sito web').fill('alfa.example.test');
@@ -57,7 +57,7 @@ test('keeps the stock from the shopping list to the received order and registers
 
   await tab('Articoli');
   for (const [description, code, price, level] of [['Guanti misura M', 'G-10', '12,50', '5'], ['Mascherine', 'M-20', '8', '']]) {
-    await panel('supplies').getByRole('button', { name: 'Nuovo articolo' }).click();
+    await page.locator('#context-panel').getByRole('button', { name: 'Nuovo articolo' }).click();
     await dialog.getByLabel('Descrizione').fill(description);
     await dialog.getByLabel('Codice del catalogo').fill(code);
     await dialog.getByLabel('Prezzo (EUR)').fill(price);
@@ -88,7 +88,7 @@ test('keeps the stock from the shopping list to the received order and registers
   await status.getByText('Articoli con una quantità proposta: 1.').waitFor();
   assert.equal(await panel('supplies').getByLabel('Da ordinare · Guanti misura M').inputValue(), '4');
   await shot(area, 'inventory-supplies');
-  assert.match(await printed(page, () => panel('supplies').getByRole('button', { name: 'Stampa articoli' }).click()), /Guanti misura M/);
+  assert.match(await printed(page, () => page.locator('#context-panel').getByRole('button', { name: 'Stampa articoli' }).click()), /Guanti misura M/);
   await panel('supplies').getByRole('button', { name: 'Crea ordini dalle quantità' }).click();
   await status.getByText('Ordini in preparazione: 1 Alfa Dentale.', { exact: false }).waitFor();
   await panel('supplies').getByText('in ordine: 4', { exact: false }).waitFor();
@@ -119,10 +119,10 @@ test('keeps the stock from the shopping list to the received order and registers
   assert.match(paper, /G-10/);
   assert.deepEqual(store.inventory.supplies.list().supplies.map(item => [item.description, item.onHand, item.onOrder]), [['Mascherine', 3, 0], ['Guanti misura M', 5.5, 0]]);
   // Nuovo ordine a mano, con gli articoli del fornitore.
-  await orders.getByRole('button', { name: 'Nuovo ordine' }).click();
+  await page.locator('#context-panel').getByRole('button', { name: 'Nuovo ordine' }).click();
   await status.getByText('Scegli prima il fornitore dell’ordine.').waitFor();
   await orders.getByLabel('Fornitore degli ordini').selectOption({ label: 'Alfa Dentale' });
-  await orders.getByRole('button', { name: 'Nuovo ordine' }).click();
+  await page.locator('#context-panel').getByRole('button', { name: 'Nuovo ordine' }).click();
   await orders.getByRole('button', { name: 'Aggiungi articoli' }).click();
   await orders.getByLabel('Seleziona Mascherine').check();
   await orders.getByRole('button', { name: 'Aggiungi all’ordine' }).click();
@@ -134,7 +134,7 @@ test('keeps the stock from the shopping list to the received order and registers
 
   await tab('Attrezzature');
   const equipment = panel('equipment');
-  await equipment.getByRole('button', { name: 'Nuova attrezzatura' }).click();
+  await page.locator('#context-panel').getByRole('button', { name: 'Nuova attrezzatura' }).click();
   assert.match(await dialog.getByLabel('Matricola', { exact: true }).inputValue(), /^[1-9A-Z]{4}$/);
   await dialog.getByLabel('Descrizione').fill('Riunito demo');
   await dialog.getByLabel('Matricola', { exact: true }).fill('AB12');
@@ -142,7 +142,7 @@ test('keeps the stock from the shopping list to the received order and registers
   await dialog.getByLabel('Luogo').fill('Sala 1');
   await shot(dialog, 'inventory-equipment');
   await save();
-  await equipment.getByRole('button', { name: 'Nuova attrezzatura' }).click();
+  await page.locator('#context-panel').getByRole('button', { name: 'Nuova attrezzatura' }).click();
   await dialog.getByLabel('Descrizione').fill('Copia');
   await dialog.getByLabel('Matricola', { exact: true }).fill('ab12');
   await dialog.getByRole('button', { name: 'Salva' }).click();
@@ -152,7 +152,7 @@ test('keeps the stock from the shopping list to the received order and registers
   await equipment.getByLabel('Matricola, descrizione o luogo').fill('sala');
   await equipment.getByRole('button', { name: 'Mostra attrezzature' }).click();
   await equipment.getByRole('cell', { name: 'Sala 1', exact: true }).waitFor();
-  assert.match(await printed(page, () => equipment.getByRole('button', { name: 'Stampa attrezzature' }).click()), /Valore stimato totale 5\.?000,00/);
+  assert.match(await printed(page, () => page.locator('#context-panel').getByRole('button', { name: 'Stampa attrezzature' }).click()), /Valore stimato totale 5\.?000,00/);
   assert.equal(store.inventory.equipment.list().equipment[0].purchasedOn, today());
   assert.deepEqual(errors, []);
 });

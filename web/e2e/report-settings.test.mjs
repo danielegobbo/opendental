@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { today as studioToday } from '../modules/agenda/public/studio-zone.mjs';
-import { startDemo } from './harness.mjs';
+import { openActions, startDemo } from './harness.mjs';
 
 // Dati sintetici: impostazioni dei report, preferiti, stampa, apertura della scheda e produzione del solo operatore.
 const shot = async (locator, name) => process.env.SHOT_DIR && locator.screenshot({ path: process.env.SHOT_DIR + '/' + name + '.png' });
@@ -52,7 +52,8 @@ test('configures the reports, prints them, keeps favourites and opens the patien
 
   // Anteprima e foglio di stampa: studio, titolo, data, nomi e totale.
   await page.evaluate(() => { window.print = () => { window.printed = { kind: document.querySelector('#print-root').dataset.kind, text: document.querySelector('#print-root').innerText || document.querySelector('#print-root').textContent }; }; });
-  await panel.locator('#reports-print').click();
+  await openActions(page);
+  await page.locator('#reports-print').click();
   const preview = page.getByRole('dialog', { name: 'Anteprima di stampa' });
   assert.equal(await preview.getByLabel('Orientamento').inputValue(), 'landscape');
   for (const text of ['Studio Prova', 'Crediti aperti', 'Sintetica Ada']) await preview.locator('.report-sheet').getByText(text, { exact: true }).waitFor();

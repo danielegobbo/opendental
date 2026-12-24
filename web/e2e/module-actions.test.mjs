@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import test from 'node:test';
-import { selectPatient, startDemo, today } from './harness.mjs';
+import { createLocalAuth, hashLocalPassword } from '../modules/auth/local.mjs';
+import { openActions, selectPatient, startDemo, today } from './harness.mjs';
 
 const shot = async (page, name) => process.env.SHOT_DIR && page.screenshot({ path: process.env.SHOT_DIR + '/' + name + '.png' });
 
@@ -132,5 +134,82 @@ test('the right column carries the clinical commands and the sections of the cha
   await panel.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => document.activeElement.id), 'account-invoices-title');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.deepEqual(errors, []);
+});
+
+test('agenda, reports and the modules without a patient keep their commands in the right column', async context => {
+  const password = randomBytes(18).toString('base64url');
+  const localAuth = createLocalAuth([{ username: 'e2e-colonna', name: 'Operatore E2E',
+    roles: ['amministratore', 'reception', 'clinico', 'contabilita', 'esportazione'], passwordHash: await hashLocalPassword(password) }]);
+  const { page, errors } = await startDemo(context, { localAuth });
+  await page.goto('/');
+  await page.getByLabel('Nome utente').fill('e2e-colonna');
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Accedi' }).click();
+  await page.locator('#agenda-module').waitFor();
+  const panel = page.locator('#context-panel');
+  const region = name => panel.getByRole('region', { name, exact: true });
+  const button = (name, label) => region(name).getByRole('button', { name: label, exact: true });
+  const fits = async name => {
+    await shot(page, name);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, name);
+  };
+
+  // Agenda e Report partono con la colonna chiusa; le richieste online restano visibili in Agenda.
+  await page.locator('#agenda-module').click();
+  assert.equal(await panel.isVisible(), false);
+  await page.locator('#agenda-section #online-requests-open').waitFor();
+  await openActions(page);
+  await button('Agenda', 'Lista d’attesa').waitFor();
+  await fits('agenda-azioni');
+  await button('Agenda', 'Produzione del giorno').click();
+  await page.locator('#day-production[open]').waitFor();
+  await page.locator('#reports-module').click();
+  assert.equal(await panel.isVisible(), false);
+  await openActions(page);
+  await button('Report operativi', 'Stampa').waitFor();
+  await fits('report-azioni');
+  await button('Report operativi', 'Costruttore di report').click();
+  await page.locator('#reports-builder details[open]').first().waitFor();
+
+  await page.locator('#messages-module').click();
+  await button('Posta', 'Aggiorna posta').waitFor();
+  await fits('posta-azioni');
+
+  // In Magazzino i comandi seguono la scheda aperta.
+  await page.locator('#inventory-module').click();
+  await button('Magazzino', 'Stampa segnalazioni').waitFor();
+  assert.equal(await button('Magazzino', 'Nuovo articolo').isVisible(), false);
+  await page.locator('[data-tab="supplies"]').click();
+  await button('Magazzino', 'Nuovo articolo').waitFor();
+  assert.equal(await button('Magazzino', 'Stampa segnalazioni').isVisible(), false);
+  await fits('magazzino-azioni');
+
+  await page.locator('#exchange-module').click();
+  await button('Scambio dati', 'Esporta l’agenda').click();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'exchange-agenda-title');
+  await fits('scambio-azioni');
+
+  // Tabelle: un collegamento per ogni strumento, quanti ne mostra il modulo.
+  await page.locator('#tables-module').click();
+  await button('Tabelle', 'Poltrone').waitFor();
+  await fits('tabelle-azioni');
+  const tools = await page.locator('#tables-section details.price-tools:not([hidden]) > summary').count();
+  assert.equal(await region('Tabelle').getByRole('navigation', { name: 'Tabelle · Strumenti e impostazioni' }).getByRole('button').count(), tools);
+  await button('Tabelle', 'Poltrone').click();
+  await page.locator('#studio-operatories[open]').waitFor();
+
+  await page.locator('#audit-module').click();
+  // L'esito si porta in vista anche se la pagina è scorsa in fondo.
+  await button('Audit accessi', 'Segnalazioni').click();
+  await button('Audit accessi', 'Verifica integrità').click();
+  await page.locator('#audit-integrity').getByText(/Catena integra/).waitFor();
+  const outcome = await page.evaluate(() => ({ bar: document.querySelector('#patient-bar').getBoundingClientRect().bottom,
+    top: document.querySelector('#audit-integrity').getBoundingClientRect().top }));
+  assert.ok(outcome.top >= outcome.bar && outcome.top < 720, JSON.stringify(outcome));
+  await region('Audit accessi').getByRole('link', { name: 'Scarica CSV' }).waitFor();
+  await fits('audit-azioni');
+  await button('Audit accessi', 'Segnalazioni').click();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'audit-alerts-title');
   assert.deepEqual(errors, []);
 });

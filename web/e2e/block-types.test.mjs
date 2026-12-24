@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { createLocalAuth, hashLocalPassword } from '../modules/auth/local.mjs';
 import { addDays, zonedMinute } from '../modules/agenda/public/studio-zone.mjs';
-import { startDemo, today } from './harness.mjs';
+import { openActions, startDemo, today } from './harness.mjs';
 
 // Fase 5 dell'Agenda: tipo di blocco configurato in Tabelle, blocco tipizzato, copia e incolla in serie, svuota.
 async function signIn(context) {
@@ -43,6 +43,7 @@ test('configures a block type, books against it, copies, pastes in series and cl
 
   // Disponibilità agenda: blocco «Solo igiene» sulla Poltrona 1 dalle 10 alle 11.
   await page.locator('#agenda-module').click();
+  await openActions(page);
   await page.locator('#availability-open').click();
   const dialog = page.locator('dialog[open][aria-labelledby="availability-title"]');
   const windowForm = dialog.locator('#availability-window');

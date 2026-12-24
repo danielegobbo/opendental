@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { zonedMinute } from '../modules/agenda/public/studio-zone.mjs';
-import { startDemo, today } from './harness.mjs';
+import { openActions, startDemo, today } from './harness.mjs';
 
 test('cambia la copertura dalla scheda e aggiorna la sigla dopo la verifica', async context => {
   const { page, api, errors, store } = await startDemo(context);
@@ -25,6 +25,7 @@ test('cambia la copertura dalla scheda e aggiorna la sigla dopo la verifica', as
   assert.equal(await sheet.getByLabel('Copertura secondaria').inputValue(), '');
   await sheet.locator('#save-appointment').click();
   await sheet.waitFor({ state: 'hidden' });
+  await openActions(page);
   await page.getByRole('button', { name: 'Verifica assicurazioni' }).click();
   const verification = page.locator('#insurance-verification-dialog');
   await verification.getByLabel('Nota').fill('Verificata con la compagnia');

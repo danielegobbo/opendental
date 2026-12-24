@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { selectPatient, startDemo, today } from './harness.mjs';
+import { openActions, selectPatient, startDemo, today } from './harness.mjs';
 
 // E01: una visita salvata come pianificata (senza giorno né ora) passa nel pinboard e si posa in agenda.
 test('saves a planned visit, sends it to the pinboard from the planned list and places it in the agenda', async context => {
@@ -22,6 +22,7 @@ test('saves a planned visit, sends it to the pinboard from the planned list and 
   assert.deepEqual([planned.pattern, planned.note], ['XXXXXXXX', 'Seconda seduta']);
   assert.equal(store.listByPatient(planned.patientId).length, 0, 'no appointment until it is placed');
 
+  await openActions(page);
   await page.locator('#planned-open').click();
   const list = page.locator('#planned-visits-list');
   await list.getByText('Paola Pianificata · 40 min').waitFor();
@@ -40,6 +41,7 @@ test('saves a planned visit, sends it to the pinboard from the planned list and 
   assert.equal(store.plannedVisits.get(planned.id).appointmentId, visit.id);
 
   // L'elenco non la mostra più.
+  await openActions(page);
   await page.locator('#planned-open').click();
   await page.locator('#planned-visits-feedback').getByText('Nessuna visita pianificata.').waitFor();
   assert.deepEqual(errors, []);

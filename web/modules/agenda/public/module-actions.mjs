@@ -36,6 +36,7 @@ export const treatmentActions = {
 
 export const documentsActions = {
   title: 'Documenti e immagini',
+  status: '#documents-list-state',
   content: '#documents-workspace',
   commands: ['#documents-compare', '#documents-print-list'],
   groups: [
@@ -66,24 +67,76 @@ export const insuranceActions = {
   ],
 };
 
+// «Richieste online» resta in Agenda: il suo conteggio si deve vedere anche con la colonna chiusa.
+export const agendaActions = {
+  title: 'Agenda',
+  commands: ['#confirmations-open', '#arrivals-open', '#waitlist-open', '#openings-open', '#unscheduled-open', '#planned-open',
+    '#insurance-verification-open', '#conflicts-open', '#agenda-print-open', '#availability-open'],
+  groups: [{ targets: ['#agenda-presets > summary', '#pinboard-title', '#day-availability > summary', '#day-production > summary'] }],
+};
+
+export const reportsActions = {
+  title: 'Report operativi',
+  commands: ['#reports-print', '#reports-download'],
+  groups: [{ targets: ['#reports-comparison-title', '#reports-days-title', '#reports-analytic-title', '#reports-builder summary', '#reports-charts summary'] }],
+};
+
+export const mailActions = { title: 'Posta', status: '[data-status]', commands: ['[data-new]', '[data-refresh]'], groups: [] };
+
+export const inventoryActions = {
+  title: 'Magazzino',
+  status: '[data-status]',
+  commands: ['[data-print-needs]', '[data-new-supply]', '[data-print-supplies]', '[data-panel="orders"] [data-new]', '[data-new-supplier]',
+    '[data-panel="equipment"] [data-new]', '[data-panel="equipment"] [data-print]'],
+  groups: [],
+};
+
+export const exchangeActions = {
+  title: 'Scambio dati',
+  commands: [],
+  groups: [{ targets: ['#exchange-export-title', '#exchange-import-title', '#exchange-patients-title', '#exchange-agenda-title'] }],
+};
+
+export const auditActions = {
+  title: 'Audit accessi',
+  status: '#audit-integrity',
+  commands: ['#audit-verify', '#audit-csv', '#audit-refresh'],
+  groups: [{ targets: ['#audit-summary-title', '#audit-categories-panel > summary', '#audit-alerts-title'] }],
+};
+
+export const tablesActions = {
+  title: 'Tabelle',
+  status: '#tables-feedback',
+  commands: ['#tables-new', '#tables-availability', '#tables-refresh'],
+  groups: [{ targets: ['#tables-title'] }, { title: 'Strumenti e impostazioni', each: 'details.price-tools > summary' }],
+};
+
 /**
  * Azioni di un modulo nella colonna destra. I comandi sono i pulsanti del modulo, spostati con il loro stato;
- * i collegamenti aprono le sezioni e compaiono solo quando la sezione è disponibile.
+ * compaiono quando è visibile il punto da cui provengono (e `content`, se indicato).
+ * I collegamenti aprono le sezioni e compaiono solo quando la sezione è disponibile.
+ * `status` è il messaggio di esito del modulo: dopo un comando si porta in vista, perché la pagina può essere scorsa.
  * Un gruppo elenca sezioni fisse (`targets`) oppure una voce per ogni elemento presente (`each`).
  */
-export function mountModuleActions({ host, container, title, content, commands, groups }) {
+export function mountModuleActions({ host, container, title, content, status, commands, groups }) {
   const section = document.createElement('section');
   section.className = 'context-module';
   section.setAttribute('aria-label', t(title));
   const heading = document.createElement('h3');
   heading.textContent = t(title);
   section.append(heading);
-  const body = container.querySelector(content);
+  const body = content && container.querySelector(content);
 
   const toolbar = document.createElement('div');
   toolbar.className = 'patient-actions';
-  toolbar.append(...commands.map(selector => container.querySelector(selector)).filter(Boolean));
+  const moved = commands.map(selector => container.querySelector(selector)).filter(Boolean)
+    .map(button => ({ button, origin: button.parentElement }));
+  toolbar.append(...moved.map(({ button }) => button));
   if (toolbar.children.length) section.append(toolbar);
+  const outcome = status && container.querySelector(status);
+  let awaiting = false;
+  toolbar.addEventListener('click', () => { awaiting = Boolean(outcome); });
+  container.addEventListener('pointerdown', () => { awaiting = false; });
 
   // Conta solo ciò che è nascosto dentro il modulo, non il modulo intero quando se ne apre un altro.
   const available = target => {
@@ -125,7 +178,9 @@ export function mountModuleActions({ host, container, title, content, commands, 
   let scheduled = false;
   function update() {
     scheduled = false;
-    setHidden(toolbar, body.hidden || ![...toolbar.children].some(button => !button.hidden));
+    // «hidden» resta al modulo, che lo usa per i permessi e lo stato: qui si segna solo l'origine nascosta.
+    for (const { button, origin } of moved) button.classList.toggle('context-away', !available(origin));
+    setHidden(toolbar, Boolean(body?.hidden) || moved.every(({ button }) => button.hidden || button.classList.contains('context-away')));
     for (const { nav, links, each, addLink } of lists) {
       if (each) while (links.length < container.querySelectorAll(each).length) addLink();
       for (const { button, find } of links) {
@@ -138,7 +193,11 @@ export function mountModuleActions({ host, container, title, content, commands, 
     }
     section.classList.toggle('context-module--empty', toolbar.hidden && lists.every(({ nav }) => nav.hidden));
   }
-  const observer = new MutationObserver(() => {
+  const observer = new MutationObserver(records => {
+    if (awaiting && outcome.textContent && records.some(({ target }) => outcome.contains(target))) {
+      awaiting = false;
+      outcome.scrollIntoView({ block: 'nearest' });
+    }
     if (scheduled) return;
     scheduled = true;
     queueMicrotask(update);

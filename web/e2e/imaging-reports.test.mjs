@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
-import { selectPatient, startDemo, today } from './harness.mjs';
+import { openActions, selectPatient, startDemo, today } from './harness.mjs';
 
 function demoDicom(syntax = '1.2.840.10008.1.2.1') {
   const word = value => { const bytes = Buffer.alloc(2); bytes.writeUInt16LE(value); return bytes; };
@@ -100,6 +100,7 @@ test('defaults to the studio month and reports visits on the studio day around m
   assert.equal(await dailyRows.count(), 1);
   assert.equal(await dailyRows.first().locator('td').first().textContent(), '1');
 
+  await openActions(page);
   const download = page.locator('#reports-download');
   await download.waitFor();
   const csv = await page.request.get(await download.getAttribute('href'));

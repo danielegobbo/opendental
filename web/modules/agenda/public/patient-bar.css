@@ -34,7 +34,7 @@ html { scroll-padding-top: calc(var(--patient-bar-height, 5rem) + 1rem); }
 .context-panel h4 { margin: 0 0 .2rem; padding-inline: .5rem; color: var(--muted); font-size: .82rem; }
 .context-panel summary { margin-top: .7rem; font-size: .88rem; }
 .context-module:not([hidden]):not(.context-module--empty) { padding-bottom: .8rem; border-bottom: 1px solid var(--border); }
-.context-module--empty { display: none; }
+.context-module--empty, .context-away { display: none !important; }
 
 @media (max-width: 79.99rem) {
   .context-panel {

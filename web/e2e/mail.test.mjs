@@ -94,7 +94,7 @@ test('reads, answers, forwards and files the mail of the studio', async context 
   await reader.getByRole('button', { name: 'Salva nei documenti: foglio.pdf' }).click();
   await reader.getByText('nei documenti del paziente').waitFor();
   assert.equal(store.documents.list(patient.id)[0].name, 'foglio.pdf');
-  await area.getByRole('button', { name: 'Nuovo messaggio' }).click();
+  await page.locator('#context-panel').getByRole('button', { name: 'Nuovo messaggio' }).click();
   await dialog.getByLabel('Modello').selectOption({ label: 'Istruzioni' });
   assert.equal(await dialog.getByLabel('A', { exact: true }).inputValue(), 'ada@example.test');
   assert.equal(await dialog.getByLabel('Oggetto').inputValue(), 'Istruzioni da Studio Prova');

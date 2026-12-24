@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { labDueLabel } from '../modules/agenda/public/agenda-lab.mjs';
-import { startDemo, today } from './harness.mjs';
+import { openActions, startDemo, today } from './harness.mjs';
 
 // A13: indicatore LAB sulla scheda in griglia, in settimana e in stampa, con fumetto e ritardo.
 test('shows the lab badge, the delayed text, the popover details, week view and print', async context => {
@@ -55,6 +55,7 @@ test('shows the lab badge, the delayed text, the popover details, week view and 
   assert.equal(await weekEntry.getAttribute('data-late'), 'true');
 
   // Stampa del giorno: la sigla compare sulla scheda stampata.
+  await openActions(page);
   await page.getByRole('button', { name: 'Stampa agenda' }).click();
   const dialog = page.locator('#agenda-print-dialog');
   await dialog.getByRole('button', { name: 'Stampa', exact: true }).click();

@@ -55,6 +55,7 @@ export function mountMail({ request, container, onPatient, selectedPatient }) {
   const $ = selector => container.querySelector(selector);
   const filters = $('[data-filters]');
   const reader = $('[data-reader]');
+  const newMessage = $('[data-new]');
   const chosen = selection(count => { for (const node of container.querySelectorAll('[data-action]')) node.disabled = !count; });
   let box = 'in';
   let page = 0;
@@ -203,7 +204,7 @@ export function mountMail({ request, container, onPatient, selectedPatient }) {
     } });
   });
 
-  $('[data-new]').addEventListener('click', () => compose({ patient: selectedPatient() ?? null }));
+  newMessage.addEventListener('click', () => compose({ patient: selectedPatient() ?? null }));
   $('[data-refresh]').addEventListener('click', () => attempt(load));
   $('[data-actions]').hidden = !canWrite;
   for (const node of container.querySelectorAll('[data-action]')) node.addEventListener('click', () => attempt(() => changeMany([...chosen.keys], node.dataset.action)));
@@ -218,7 +219,7 @@ export function mountMail({ request, container, onPatient, selectedPatient }) {
     for (const node of container.querySelectorAll('[data-out]')) node.hidden = box !== 'out';
     return attempt(async () => {
       options = await request(path + '/options');
-      $('[data-new]').hidden = !canSend || !options.sending;
+      newMessage.hidden = !canSend || !options.sending;
       $('[data-gateway]').hidden = options.sending;
       const { mailbox } = filters.elements;
       const current = mailbox.value;

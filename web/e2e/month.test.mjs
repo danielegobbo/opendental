@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { startDemo, today } from './harness.mjs';
+import { openActions, startDemo, today } from './harness.mjs';
 
 // Fase 7 dell'Agenda: vista mensile in sola lettura con visite e minuti liberi per poltrona; il clic apre il giorno.
 test('the month view summarizes each day and opens the day grid', async context => {
@@ -25,6 +25,7 @@ test('the month view summarizes each day and opens the day grid', async context 
   assert.equal(await page.getByRole('button', { name: 'Mese', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('#agenda-grid').isHidden(), true);
   assert.equal(await page.locator('#agenda-provider').isDisabled(), true);
+  await openActions(page);
   assert.equal(await page.getByRole('button', { name: 'Stampa agenda' }).isHidden(), true);
 
   // Casella di oggi: visite e minuti liberi per poltrona; giorni chiusi secondo gli orari dello studio.

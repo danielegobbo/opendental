@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { today as studioToday } from '../modules/agenda/public/studio-zone.mjs';
-import { startDemo } from './harness.mjs';
+import { openActions, startDemo } from './harness.mjs';
 
 // Dati sintetici: compensi in Tabelle, scelta degli operatori, totali, apertura del conto e stampa.
 const shot = async (locator, name) => process.env.SHOT_DIR && locator.screenshot({ path: process.env.SHOT_DIR + '/' + name + '.png' });
@@ -68,7 +68,8 @@ test('sets the compensation, filters the income reports by provider and prints t
     const root = document.querySelector('#print-root');
     window.printed = { kind: root.dataset.kind, columns: root.querySelectorAll('thead th').length };
   }; });
-  await panel.locator('#reports-print').click();
+  await openActions(page);
+  await page.locator('#reports-print').click();
   const month = page.getByRole('dialog', { name: 'Anteprima di stampa' });
   await month.getByRole('button', { name: 'Stampa', exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.printed), { kind: 'report-landscape', columns: 11 });
@@ -87,7 +88,8 @@ test('sets the compensation, filters the income reports by provider and prints t
   await shot(panel, 'payroll');
 
   await page.evaluate(() => { window.print = () => {}; });
-  await panel.locator('#reports-print').click();
+  await openActions(page);
+  await page.locator('#reports-print').click();
   const preview = page.getByRole('dialog', { name: 'Anteprima di stampa' });
   await preview.getByText('Filtri: Operatori: Dott. Rossi').waitFor();
   assert.equal(await preview.getByLabel('Orientamento').inputValue(), 'landscape');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { selectPatient, startDemo, today } from './harness.mjs';
+import { openActions, selectPatient, startDemo, today } from './harness.mjs';
 import { localMinuteOfDay, timeOfDay } from '../modules/agenda/public/studio-zone.mjs';
 
 test('visit without a plan, chart procedure void and broken visit rescheduling from the unscheduled list', async context => {
@@ -43,6 +43,7 @@ test('visit without a plan, chart procedure void and broken visit rescheduling f
   assert.equal(await page.getByRole('button', { name: /^Addebita / }).count(), 1, 'only the completed visit procedure is pending');
 
   await page.locator('#agenda-module').click();
+  await openActions(page);
   await page.locator('#unscheduled-open').click();
   const list = page.locator('#unscheduled-dialog');
   await list.locator('li').filter({ hasText: 'Ana Prova' }).getByRole('button', { name: 'Riprogramma' }).click();

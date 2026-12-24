@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { startDemo, today } from './harness.mjs';
+import { openActions, startDemo, today } from './harness.mjs';
 
 test('filters and exports outstanding claims and opens the selected claim', async context => {
   const { page, store, errors } = await startDemo(context);
@@ -18,6 +18,7 @@ test('filters and exports outstanding claims and opens the selected claim', asyn
   assert.match(await row.innerText(), /Sospesa Ada.*160,00/s);
 
   await page.locator('#reports-claims-insurer').selectOption('Fondo sintetico');
+  await openActions(page);
   const download = page.locator('#reports-download');
   await page.waitForFunction(() => new URL(document.querySelector('#reports-download').href).searchParams.has('insurer'));
   const csv = await page.request.get(await download.getAttribute('href'));

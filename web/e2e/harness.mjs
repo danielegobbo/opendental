@@ -49,6 +49,11 @@ export function today() {
   return studioToday('Europe/Rome');
 }
 
+// Colonna delle azioni: in Agenda e Report parte chiusa.
+export async function openActions(page) {
+  if (await page.locator('#context-panel').isHidden()) await page.locator('#context-toggle').click();
+}
+
 // Ricerca rapida della barra del paziente: si resta nel modulo aperto.
 export async function selectPatient(page, query) {
   await page.locator('#patient-quick-query').fill(query);

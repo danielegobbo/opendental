@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { startDemo, today } from './harness.mjs';
+import { openActions, startDemo, today } from './harness.mjs';
 
 // Fase 4 dell'Agenda: copia nel pinboard dal menu della scheda, posa con il modulo o trascinando sulla griglia,
 // visita disdetta riprogrammata dal pinboard.
@@ -62,6 +62,7 @@ test('copies to the pinboard and places items with the form or by dragging onto 
   await api('/api/agenda/' + source.id, { method: 'PATCH', body: { version: current.version, status: 'broken', brokenKind: 'cancelled', brokenOutcome: 'unscheduled' } });
   await page.reload();
   await page.locator('#date').fill(day);
+  await openActions(page);
   await page.locator('#unscheduled-open').click();
   await page.locator('#unscheduled-list').getByRole('button', { name: 'Nel pinboard' }).click();
   await pinboard.getByText('Da riprogrammare · 20 min').waitFor();

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { addDays, zonedMinute } from '../modules/agenda/public/studio-zone.mjs';
-import { startDemo, today } from './harness.mjs';
+import { openActions, startDemo, today } from './harness.mjs';
 
 // G09: la fascia liberata si offre con un link personale; il primo che accetta vince, gli altri vedono il posto assegnato.
 test('released slot is offered with personal links, the first acceptance wins and history can be cancelled', async context => {
@@ -73,6 +73,7 @@ test('released slot is offered with personal links, the first acceptance wins an
   assert.equal(store.get(brunoVisit.id).startMinute, at(later, 11));
 
   // Storico dalla Lista d'attesa.
+  await openActions(page);
   await page.locator('#waitlist-open').click();
   await planning.getByRole('button', { name: 'Offerte inviate' }).click();
   await planning.getByText(/Wanda Attesa/).waitFor();
@@ -82,6 +83,7 @@ test('released slot is offered with personal links, the first acceptance wins an
 
   // Una seconda offerta da una fascia libera si annulla dallo storico.
   await planning.locator('[data-close]').click();
+  await openActions(page);
   await page.locator('#waitlist-open').click();
   await planning.getByRole('button', { name: 'Offri una fascia libera' }).click();
   const offerForm = planning.locator('[data-panel="offer"]');
@@ -92,6 +94,7 @@ test('released slot is offered with personal links, the first acceptance wins an
   await offerForm.getByRole('button', { name: 'Offri ai pazienti in attesa' }).click();
   await planning.getByText(/Offerta inviata a: Bruno Attesa/).waitFor();
   await planning.locator('[data-close]').click();
+  await openActions(page);
   await page.locator('#waitlist-open').click();
   await planning.getByRole('button', { name: 'Offerte inviate' }).click();
   await planning.getByText(/Aperta/).waitFor();

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { startDemo, today } from './harness.mjs';
+import { openActions, startDemo, today } from './harness.mjs';
 
 // Fase 6 dell'Agenda: stampa del giorno con poltrone, fascia, nota e telefono; foglio di percorso ed etichette dal menu della scheda.
 test('prints the day agenda, the route sheet and the address labels', async context => {
@@ -26,6 +26,7 @@ test('prints the day agenda, the route sheet and the address labels', async cont
   const printed = () => page.evaluate(() => window.printed ?? 0);
 
   // Stampa del giorno: Poltrone 1 e 2, dalle 08:00 alle 12:00, con nota e telefono.
+  await openActions(page);
   await page.getByRole('button', { name: 'Stampa agenda' }).click();
   const dialog = page.locator('#agenda-print-dialog');
   await dialog.getByLabel('Poltrona 3').uncheck();
@@ -73,6 +74,7 @@ test('prints the day agenda, the route sheet and the address labels', async cont
   assert.equal(await printed(), 3);
 
   // Fogli di percorso di tutto il giorno: solo poltrone e fascia scelte, in ordine di orario, uno per pagina.
+  await openActions(page);
   await page.getByRole('button', { name: 'Stampa agenda' }).click();
   await dialog.getByLabel('Poltrona 3').uncheck();
   await dialog.getByLabel('Dalle', { exact: true }).fill('08:00');

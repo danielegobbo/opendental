@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSmsGateway } from '../modules/communications/gateways.mjs';
 import { addDays } from '../modules/agenda/public/studio-zone.mjs';
-import { startDemo, today } from './harness.mjs';
+import { openActions, startDemo, today } from './harness.mjs';
 
 // Interventi piccoli dopo la seconda verifica 1 a 1: colore dell'operatore (A06), ricerca per tipo (A15), SMS alla lista d'attesa (D06).
 test('provider colour on the cards, free-slot search by type and SMS offer of a freed slot', async context => {
@@ -36,6 +36,7 @@ test('provider colour on the cards, free-slot search by type and SMS offer of a 
     ['#7a3e9d', '#7a3e9d']);
 
   // A15: il tipo nella ricerca del primo posto libero propone la sua durata.
+  await openActions(page);
   await page.getByRole('button', { name: 'Cerca primo posto libero' }).click();
   const planning = page.locator('#agenda-planning dialog');
   await planning.locator('[name="typeId"]').selectOption({ label: 'Igiene breve · 45 min' });

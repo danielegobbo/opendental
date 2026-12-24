@@ -2,8 +2,8 @@ import { t } from './i18n.mjs';
 import { mountModuleActions } from './module-actions.mjs';
 import { patientSummary } from './patients.mjs';
 
-// Moduli larghi o senza un paziente: la colonna delle azioni parte chiusa e si apre dal pulsante «Azioni».
-const closedAtStart = new Set(['agenda', 'messages', 'reports', 'inventory', 'exchange', 'audit', 'tables']);
+// Moduli che usano tutta la larghezza: la colonna delle azioni parte chiusa e si apre dal pulsante «Azioni».
+const closedAtStart = new Set(['agenda', 'reports']);
 const shownResults = 8;
 
 /** Barra del paziente, visibile in ogni modulo: ricerca rapida, scheda aperta e comando della colonna destra. */

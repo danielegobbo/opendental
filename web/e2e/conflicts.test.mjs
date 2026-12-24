@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { addDays, zonedMinute } from '../modules/agenda/public/studio-zone.mjs';
 import { createLocalAuth, hashLocalPassword } from '../modules/auth/local.mjs';
-import { startDemo, today } from './harness.mjs';
+import { openActions, startDemo, today } from './harness.mjs';
 
 test('avvisa dopo il cambio di orario e apre la scheda in conflitto nella griglia', async context => {
   const password = randomBytes(18).toString('base64url');
@@ -43,6 +43,7 @@ test('avvisa dopo il cambio di orario e apre la scheda in conflitto nella grigli
   assert.equal(await page.locator('#date').inputValue(), day);
   assert.equal(await card.evaluate(node => document.activeElement === node), true);
 
+  await openActions(page);
   await page.locator('#conflicts-open').click();
   await dialog.getByRole('heading', { name: 'Conflitti dell’agenda' }).waitFor();
   await dialog.getByRole('button', { name: 'Chiudi' }).click();

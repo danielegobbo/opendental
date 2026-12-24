@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { createLocalAuth, hashLocalPassword } from '../modules/auth/local.mjs';
 import { addDays } from '../modules/agenda/public/studio-zone.mjs';
-import { startDemo, today } from './harness.mjs';
+import { openActions, startDemo, today } from './harness.mjs';
 
 // A11 e G03: personale non operatore con turno nel giorno dell'agenda e modello di turno applicato a un operatore.
 test('adds staff with a shift shown in the day and applies a weekly shift template to a provider', async context => {
@@ -24,6 +24,7 @@ test('adds staff with a shift shown in the day and applies a weekly shift templa
   await page.getByRole('button', { name: 'Accedi' }).click();
   await page.waitForURL(url => url.pathname === '/');
   await page.locator('#date').fill(day);
+  await openActions(page);
   await page.locator('#availability-open').click();
   const section = page.locator('#availability-staff');
   await section.getByLabel('Nome', { exact: true }).fill('Laura Banco');
