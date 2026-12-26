@@ -209,11 +209,12 @@ dialog .feedback { margin-top: .8rem; }
 .patient-panel { margin-bottom: 1.25rem; }
 .patient-panel-body {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  gap: 1.25rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
   padding: 1rem 1.25rem;
 }
-.patient-profile { border-inline-start: 1px solid #dfe6ef; padding-inline-start: 1.25rem; }
+.patient-profile { border-top: 1px solid #dfe6ef; padding-top: 1rem; }
+#patient-search > .inline-fields { display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; margin-block: .6rem; }
 .patient-profile h3, .patient-profile h4 { margin: 0 0 .45rem; }
 .patient-search-line { display: flex; gap: .45rem; margin-top: .35rem; }
 .patient-search-line input { flex: 1; min-width: 0; }
@@ -252,10 +253,6 @@ dialog .feedback { margin-top: .8rem; }
   border-color: #4270a8;
   background: #e8f1fc;
   color: #173a65;
-}
-@media (max-width: 620px) {
-  .patient-panel-body { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
-  .patient-profile { border-inline-start: 0; border-top: 1px solid #dfe6ef; padding: .75rem 0 0; }
 }
 
 .module-nav { display: flex; flex-wrap: wrap; gap: .45rem; }

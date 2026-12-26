@@ -147,3 +147,21 @@ for (const language of ['pt-PT', 'pt-AO']) {
     assert.deepEqual(errors, []);
   });
 }
+
+test('the Patients module shows one column, with the patient details under the search', async context => {
+  const { page, store, errors } = await startDemo(context);
+  seed(store);
+  for (const size of [desktop, phone]) {
+    await page.setViewportSize(size);
+    await page.goto('/');
+    await page.locator('#patients-module').click();
+    await page.locator('#patient-query').fill('Sintetica');
+    await page.locator('#patient-results button[data-patient]').first().click();
+    await page.locator('#patient-name').getByText('Ada Sintetica').waitFor();
+    const [search, results, profile] = [await box(page.locator('#patient-search')), await box(page.locator('#patient-results')), await box(page.locator('#patient-profile'))];
+    assert.ok(profile.top >= results.bottom, 'dettaglio sotto i risultati');
+    assert.ok(Math.abs(profile.left - search.left) < 1 && Math.abs(profile.width - search.width) < 1, 'stessa larghezza della ricerca');
+    assert.ok(profile.top < size.height, 'nome del paziente visibile dopo la scelta');
+  }
+  assert.deepEqual(errors, []);
+});
