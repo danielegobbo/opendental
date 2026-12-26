@@ -102,6 +102,10 @@ Il pulsante **Notes PDF** del desktop non è riprodotto: invia le note in PDF vi
 
 **Stampe.** **Stampa agenda** prepara il foglio del giorno scelto con le poltrone selezionate (all’inizio quelle del filtro), la fascia oraria (all’inizio l’orario di apertura) e, a scelta, la nota dell’appuntamento e il telefono del paziente (solo con la consultazione delle anagrafiche). Il foglio usa le corsie della griglia, segue i filtri di operatore e stato, mostra i blocchi e non riporta le visite annullate; si stampa su A4 orizzontale. Dal menu della scheda di una visita prenotata, **Foglio di percorso** stampa poltrona, tipo, operatori, nota, data di nascita e telefono, avvisi e allergie, prestazioni del piano collegato, saldo e prossimo richiamo: ogni sezione compare solo con il permesso del modulo da cui viene (anagrafiche, cartella clinica, prestazioni della visita, contabilità, richiami). **Stampa fogli di percorso**, nella finestra **Stampa agenda**, li stampa insieme per le poltrone e la fascia scelte, uno per pagina e in ordine di orario. **Etichetta paziente** ed **Etichetta del nucleo** stampano nome e indirizzo del paziente o del garante del nucleo su un’etichetta di 89 × 36 mm; senza indirizzo in anagrafica compare un messaggio. Le stampe si aprono nella pagina stessa con la finestra di stampa del browser. Le cartoline di richiamo statunitensi non sono previste. API: `GET /api/agenda/{id}/route-sheet` e `GET /api/agenda?date=…&include=phones` (con `include=lab` per l’indicatore dei casi di laboratorio).
 
+### Schermi stretti
+
+Fino a 640 px gli elenchi in tabella diventano schede: sopra ogni valore compare il nome della colonna (`public/table-labels.mjs`). Restano tabelle, con lo scorrimento orizzontale se serve, la vista mese, la cartella parodontale, la scheda ortodontica, il registro clinico, l’anzianità del saldo e i report. I grafici usano un disegno più stretto, con meno etichette; **Scarica SVG** esporta sempre quello largo. Le verifiche di impaginazione a 390 e 1366 px sono in `e2e/layout.test.mjs`.
+
 ## Attività e messaggi interni
 
 I pulsanti **Attività** e **Messaggi interni** sono nella testata, in ogni modulo.

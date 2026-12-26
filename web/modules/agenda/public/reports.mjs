@@ -2,7 +2,7 @@ import { locale, t, translateMarkup, translateValue } from './i18n.mjs';
 import { mountCompensationApprovals } from './compensation-approvals.mjs';
 import { mountReportBuilder } from './report-builder.mjs';
 import { createReportListActions } from './report-list-actions.mjs';
-import { mountReportCharts } from './report-charts.mjs';
+import { compactCharts, mountReportCharts } from './report-charts.mjs';
 import { openReportPreview } from './report-print.mjs';
 import { renderReportClaims } from './report-claims.mjs';
 import { addDays, today as studioToday } from './studio-zone.mjs';
@@ -620,7 +620,10 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
   }
 
   // Barre affiancate per giorno: addebitato e incassato. La tabella sotto resta la vista accessibile dei valori.
+  let chartDays = [];
+  compactCharts.addEventListener('change', () => { if (chartDays.length) renderChart(chartDays); });
   function renderChart(days) {
+    chartDays = days;
     const figure = $('#reports-chart');
     const plot = figure.querySelector('.reports-chart-plot');
     const tip = figure.querySelector('.reports-tooltip');
@@ -628,7 +631,8 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
     const max = Math.max(0, ...values.flat());
     figure.hidden = days.length === 0 || max === 0;
     if (figure.hidden) return;
-    const width = 720;
+    const compact = compactCharts.matches;
+    const width = compact ? 330 : 720;
     const height = 180;
     const top = 8;
     const left = 56;
@@ -672,7 +676,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
       hit.addEventListener('mouseenter', show);
       hit.addEventListener('mouseleave', () => { tip.hidden = true; });
     });
-    const labelEvery = Math.ceil(days.length / 8);
+    const labelEvery = Math.ceil(days.length / (compact ? 4 : 8));
     days.forEach((entry, index) => {
       if (index % labelEvery) return;
       add('text', { x: left + index * band + band / 2, y: height - 6, 'text-anchor': 'middle', class: 'reports-axis' }).textContent =

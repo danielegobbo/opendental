@@ -187,6 +187,7 @@ const staticFiles = new Map([
   ['/insurance-worklist.mjs', ['insurance-worklist.mjs', 'text/javascript; charset=utf-8']],
   ['/insurance-payments.mjs', ['insurance-payments.mjs', 'text/javascript; charset=utf-8']],
   ['/list-tools.mjs', ['list-tools.mjs', 'text/javascript; charset=utf-8']],
+  ['/table-labels.mjs', ['table-labels.mjs', 'text/javascript; charset=utf-8']],
   ['/account-billing.css', ['account-billing.css', 'text/css; charset=utf-8']],
   ['/account-operations.mjs', ['account-operations.mjs', 'text/javascript; charset=utf-8']],
   ['/account-entry-tools.mjs', ['account-entry-tools.mjs', 'text/javascript; charset=utf-8']],

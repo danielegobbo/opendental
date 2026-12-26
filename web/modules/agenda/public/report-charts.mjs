@@ -139,13 +139,16 @@ function seriesName(series) {
   return series.literal ? series.label : t(series.label);
 }
 
+// Sul telefono il disegno è più stretto: ridotto a tutta larghezza, le scritte sugli assi restano leggibili.
+export const compactCharts = globalThis.matchMedia?.('(max-width: 640px)') ?? { matches: false, addEventListener() {} };
+
 /** Costruisce il grafico SVG autonomo (con stili incorporati per esportazione e stampa). */
-function buildSvgChart({ chart, chartType, title, visibleSeries, seriesColors, onInspect }) {
-  const width = 760;
+function buildSvgChart({ chart, chartType, title, visibleSeries, seriesColors, onInspect, compact = false }) {
+  const width = compact ? 330 : 760;
   const height = 270;
   const top = 16;
-  const left = 78;
-  const right = 18;
+  const left = compact ? 66 : 78;
+  const right = compact ? 8 : 18;
   const bottom = 38;
   const plotW = width - left - right;
   const plotH = height - top - bottom;
@@ -270,7 +273,7 @@ function buildSvgChart({ chart, chartType, title, visibleSeries, seriesColors, o
   }
 
   // Etichette asse X diradate per leggibilità.
-  const labelEvery = Math.max(1, Math.ceil(buckets.length / 8));
+  const labelEvery = Math.max(1, Math.ceil(buckets.length / (compact ? 4 : 8)));
   buckets.forEach((bucket, index) => {
     if (index % labelEvery !== 0 && index !== buckets.length - 1) return;
     if (index !== buckets.length - 1 && buckets.length - 1 - index <= labelEvery / 2) return;
@@ -642,6 +645,9 @@ export function mountReportCharts({ request, container, studio = () => '', userN
     }
   }
 
+  const redraws = new WeakMap();
+  compactCharts.addEventListener('change', () => { for (const card of grid.children) redraws.get(card)?.(); });
+
   function renderChartCard({ spec, range, chart, index = null }) {
     const card = element('article', undefined, 'report-chart-card');
     const title = spec.title || t(chart.label);
@@ -664,7 +670,11 @@ export function mountReportCharts({ request, container, studio = () => '', userN
       if (!visibleSeries().length) return;
       printChart({ chart, chartType: spec.chartType, title, visibleSeries: visibleSeries(), seriesColors });
     });
-    const svgBtn = button(t('Scarica SVG'), () => currentSvg && downloadSvg({ svg: currentSvg, title }));
+    const svgBtn = button(t('Scarica SVG'), () => {
+      if (!currentSvg) return;
+      const svg = buildSvgChart({ chart, chartType: spec.chartType, title, visibleSeries: visibleSeries(), seriesColors, onInspect() {} });
+      downloadSvg({ svg, title });
+    });
     const csvBtn = button(t('Scarica CSV'), () => downloadCsv(spec, range));
     actions.append(printBtn, svgBtn, csvBtn);
 
@@ -710,6 +720,7 @@ export function mountReportCharts({ request, container, studio = () => '', userN
         title,
         visibleSeries: vis,
         seriesColors,
+        compact: compactCharts.matches,
         onInspect: text => {
           readout.textContent = text || t('Passa sul grafico o usa i tasti freccia per leggere i valori.');
         },
@@ -733,6 +744,7 @@ export function mountReportCharts({ request, container, studio = () => '', userN
       legend.append(item);
     }
     redraw();
+    redraws.set(card, redraw);
 
     // Tabella accessibile con gli stessi dati del grafico.
     const tableWrap = element('div', undefined, 'reports-table-wrap');

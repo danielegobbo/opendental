@@ -110,7 +110,9 @@
   border-radius: .55rem;
 }
 
-.account-ledger table { min-width: 25rem; font-size: .9rem; }
+#account-family:not(:empty), #account-tools:not(:empty) { display: grid; gap: 1.1rem; }
+.account-ledger > h3 + form { margin-top: .6rem; }
+.account-ledger table:not(.account-aging) { min-width: 25rem; font-size: .9rem; }
 .account-ledger tbody th { font-weight: 600; overflow-wrap: anywhere; min-width: 8rem; }
 .account-ledger thead th:last-child, .account-entry-amount { text-align: right; }
 .account-entry-amount, .account-entry-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -132,8 +134,9 @@
   .account-form-grid .account-label, .account-form-grid button { grid-column: auto; }
 }
 
-.account-entry-actions { white-space: nowrap; }
-.account-entry-actions :is(button, input) { margin-inline-start: .3rem; padding: .25rem .5rem; font-size: .82rem; }
+.account-ledger .table-wrap :is(th, td) { padding-inline: .5rem; }
+.account-entry-actions { min-width: 11.5rem; }
+.account-entry-actions :is(button, input) { margin: .15rem .3rem .15rem 0; padding: .25rem .5rem; font-size: .82rem; }
 .account-entry-actions input { width: 12rem; }
 .account-entry-note { display: block; font-weight: 400; color: #5b6b63; font-size: .8rem; }
 .account-reversed :is(th, td):not(.account-entry-actions) { text-decoration: line-through; color: #6b7a72; }

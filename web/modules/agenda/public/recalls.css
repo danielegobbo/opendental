@@ -134,7 +134,8 @@
 
 .recalls-list li:has(> .recall-pick) { align-items: flex-start; }
 .recall-pick { flex: none; width: 1.1rem; min-width: 0; height: 1.1rem; margin: .3rem 0 0; }
-.recalls-list li:has(> .recall-pick) > .recall-info { flex: 1; }
+.recalls-list li:has(> .recall-pick) > .recall-info { flex: 1 1 min(16rem, 100% - 2rem); }
+.recalls-list li:has(> .recall-pick) > .recall-actions { margin-inline-start: 1.75rem; }
 .recall-bulk legend { font-weight: 700; margin-bottom: .35rem; }
 .recall-overdue { font-size: .75rem; color: #9b2c2c; background: #fde8e8; border-radius: 999px; padding: .05rem .45rem; font-weight: 600; }
 .recall-bulk { margin-top: .75rem; }

@@ -10,6 +10,7 @@
 
 .documents-workspace {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: .75rem;
   padding: clamp(.85rem, 3vw, 1.35rem);
   background: #f7f9f7;
@@ -40,6 +41,11 @@
   font: inherit;
   font-weight: 650;
 }
+.documents-panel > .documents-captures { margin-inline: clamp(.85rem, 3vw, 1.35rem); }
+#documents-list-view, .documents-upload > .documents-actions { margin-top: .55rem; }
+#documents-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr)); }
+#documents-form-choice { flex: 0 1 auto !important; flex-wrap: wrap; max-width: 100%; }
+#documents-form-choice select { min-width: 0; max-width: 100%; }
 #documents-queue { min-width: 0; margin: .65rem 0; padding: 0; border: 0; }
 #documents-queue legend { margin-bottom: .35rem; font-size: .9rem; font-weight: 650; }
 .documents-queue-entry { margin-bottom: .5rem; border: 1px solid var(--documents-border); border-radius: .55rem; padding: .6rem; }
@@ -100,6 +106,7 @@ dialog.documents-preview { width: min(52rem, calc(100% - 1.5rem)); }
 
 .documents-preview-content img { display: block; max-width: 100%; max-height: 64vh; object-fit: contain; }
 
+.documents-workspace :is(label, select) { min-width: 0; max-width: 100%; }
 .documents-check { display: flex !important; flex: 0 0 auto !important; align-items: center; gap: .35rem; font-weight: 500 !important; }
 .documents-check input { width: auto !important; }
 .documents-check[hidden] { display: none !important; }

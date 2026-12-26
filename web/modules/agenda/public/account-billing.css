@@ -1,5 +1,6 @@
 /* Estratti conto dei nuclei, solleciti e crediti per nominativo. */
 .billing-tools { display: grid; gap: .75rem; min-width: 0; }
+details.billing-tools:not([open]) { gap: 0; }
 .billing-tools [hidden] { display: none !important; }
 .billing-tools .account-form-grid { grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
 .billing-tools h3 { margin-top: 1.4rem; }

@@ -163,3 +163,4 @@
 
 /* Invii elettronici e verifiche della copertura. */
 .insurance-electronic { font-size: .84rem; }
+.insurance-panel > #insurance-configuration { margin: .85rem clamp(.85rem, 3vw, 1.35rem); }

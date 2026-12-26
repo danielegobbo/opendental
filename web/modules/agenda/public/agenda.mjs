@@ -26,6 +26,7 @@ import { mountAppointmentHistory } from './appointment-history.mjs';
 import { bindDefinitions, loadDefinitions, onDefinitions } from './definitions.mjs';
 import { accountActions, agendaActions, auditActions, clinicalActions, documentsActions, exchangeActions, insuranceActions, inventoryActions, mailActions,
   recallsActions, reportsActions, tablesActions, treatmentActions } from './module-actions.mjs';
+import { watchTableLabels } from './table-labels.mjs';
 import { mountPatientBar } from './patient-bar.mjs';
 import { mountPatients } from './patients.mjs';
 import { mountPatientTables } from './patient-tables.mjs';
@@ -49,6 +50,8 @@ import {
   addDays, clockMinute, dayRange, localDate, localMinuteOfDay, setStudioTimeZone, studioTimeZone, timeOfDay, today as studioToday,
   zonedFormat, zonedMinute,
 } from './studio-zone.mjs';
+
+watchTableLabels();
 
 const date = document.querySelector('#date');
 const previous = document.querySelector('#previous-day');
