@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createAgendaServer } from './server.mjs';
 import { createAgendaStore } from './store.mjs';
 import { translateError, translateMarkup } from './public/i18n.mjs';
+import { portuguese } from './public/messages-pt.mjs';
 
 test('negotiates the language, persists a choice and localizes pages and API messages', async context => {
   const store = createAgendaStore();
@@ -69,4 +71,33 @@ test('translates the messages of users, groups, profile and function permissions
     'Nome do grupo: introduza um texto com até 60 caracteres, sem caracteres de controlo.');
   assert.equal(translateError('pt-AO', 'Non puoi aumentare i tuoi permessi: chiedi a un altro amministratore.'),
     'Não pode aumentar as suas permissões: peça a outro administrador.');
+});
+
+// Senza traduzione il testo resta in italiano senza alcun errore: il controllo legge i sorgenti dell'interfaccia.
+test('every interface text has a Portuguese translation', () => {
+  const folder = new URL('./public/', import.meta.url);
+  const untranslated = new Set(['Authorization: Bearer &lt;token&gt;', 'apri-imaging.bat', 'DEMO-VISITA, DEMO-IGIENE']);
+  const missing = [];
+  const check = (file, text) => {
+    const key = text.trim();
+    if (/\p{L}/u.test(key) && !Object.hasOwn(portuguese, key) && !untranslated.has(key)) missing.push(file + ': ' + key);
+  };
+  for (const file of readdirSync(folder).filter(name => name.endsWith('.mjs') && !['i18n.mjs', 'messages-pt.mjs'].includes(name))) {
+    const source = readFileSync(new URL(file, folder), 'utf8');
+    for (const [, , text] of source.matchAll(/\bt\(\s*(['"])((?:\\.|(?!\1).)*)\1/g)) check(file, text.replace(/\\(.)/g, '$1'));
+    for (const [, template] of source.matchAll(/`((?:\\.|[^`\\])*)`/g)) {
+      if (!/<[a-z]/.test(template)) continue;
+      for (const [, content, attribute] of template.matchAll(/>([^<>]+)<|\s(?:aria-label|title|placeholder|alt)="([^"]*)"/g)) {
+        const text = content ?? attribute;
+        if (/\p{L}{3}/u.test(text) && !text.includes('${')) check(file, text);
+      }
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('translates the errors that carry a list of names', () => {
+  assert.equal(translateError('pt-PT', 'Per la fattura elettronica mancano: codice fiscale, indirizzo.'),
+    'Para a fatura eletrónica faltam: número de identificação fiscal, morada.');
+  assert.equal(translateError('pt-PT', 'Colonne non riconosciute: nome, foo.'), 'Colunas não reconhecidas: nome, foo.');
 });

@@ -34,8 +34,7 @@ function folderSelect(value) {
 export function mountCamera({ container, onShot, isActive }) {
   container.innerHTML = translateMarkup(`
     <summary>Fotocamera intraorale</summary>
-    <p class="muted" id="documents-camera-hint">Collega la fotocamera intraorale o usa una webcam. Gli scatti entrano tra gli allegati da acquisire
-      con cartella Foto cliniche e data di oggi: indica i denti prima di salvarli.</p>
+    <p class="muted" id="documents-camera-hint">Collega la fotocamera intraorale o usa una webcam. Gli scatti entrano tra gli allegati da acquisire con cartella Foto cliniche e data di oggi: indica i denti prima di salvarli.</p>
     <div class="documents-controls">
       <label>Dispositivo <select id="documents-camera-device"><option value="">Dispositivo predefinito</option></select></label>
     </div>
@@ -143,8 +142,7 @@ export function mountCamera({ container, onShot, isActive }) {
 export function mountCaptureQueue({ request, container, canEdit, current, onAssigned }) {
   container.innerHTML = translateMarkup(`
     <summary>Immagini da abbinare <span id="documents-captures-count" class="documents-count"></span></summary>
-    <p class="muted">Immagini ricevute dalla rete DICOM e dalla cartella dello scanner senza un paziente sicuro. Abbinale a una scheda
-      o scartale indicando il motivo: un’immagine scartata resta archiviata e si può rimettere in coda.</p>
+    <p class="muted">Immagini ricevute dalla rete DICOM e dalla cartella dello scanner senza un paziente sicuro. Abbinale a una scheda o scartale indicando il motivo: un’immagine scartata resta archiviata e si può rimettere in coda.</p>
     <div class="documents-controls">
       <label>Stato
         <select id="documents-captures-state">

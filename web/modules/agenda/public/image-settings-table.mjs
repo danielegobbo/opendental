@@ -7,8 +7,7 @@ export function mountImageSettings({ request, container, writable }) {
   container.innerHTML = translateMarkup(`
     <details class="price-tools" id="studio-image-settings">
       <summary>Regolazioni predefinite delle radiografie</summary>
-      <p class="muted">Valgono per i nuovi file PNG e JPEG nella cartella Radiografie. I file DICOM usano la finestra indicata dal dispositivo.
-        Ogni immagine si può poi regolare in Documenti e immagini.</p>
+      <p class="muted">Valgono per i nuovi file PNG e JPEG nella cartella Radiografie. I file DICOM usano la finestra indicata dal dispositivo. Ogni immagine si può poi regolare in Documenti e immagini.</p>
       <p class="muted">La scala vale per misurare le immagini e i montaggi che non ne hanno una propria. Lasciala vuota se i tuoi sensori sono diversi.</p>
       <form class="agenda-views">
         <fieldset>
