@@ -2086,12 +2086,13 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const address = communications.patientAddress(recipient, 'email');
           // Nella lingua di contatto del paziente, come gli estratti in serie.
           const translated = (text, ...values) => translate(recipient.preferredLanguage || 'it-IT', text, ...values);
+          const day = date => date.split('-').reverse().join('/');
           const euro = cents => (Number(cents) / 100).toFixed(2).replace('.', ',') + ' €';
-          const lines = [translated(body.unpaidOnly ? 'Addebiti non pagati' : 'Estratto conto') + ' ' + translated('dal {0} al {1}', statement.from, statement.to),
+          const lines = [translated(body.unpaidOnly ? 'Addebiti non pagati' : 'Estratto conto') + ' ' + translated('dal {0} al {1}', day(statement.from), day(statement.to)),
             `${patient.firstName} ${patient.lastName}`, ''];
           if (!body.unpaidOnly) lines.push(translated('Saldo iniziale') + ': ' + euro(statement.openingCents));
           for (const entry of statement.entries) {
-            lines.push(`${entry.date} · ${translateValue(entry.label, translated)} · ${entry.kind === 'debit' ? '' : '-'}${euro(body.unpaidOnly ? entry.openCents : entry.amountCents)}`);
+            lines.push(`${day(entry.date)} · ${translateValue(entry.label, translated)} · ${entry.kind === 'debit' ? '' : '-'}${euro(body.unpaidOnly ? entry.openCents : entry.amountCents)}`);
           }
           lines.push('', body.unpaidOnly ? translated('Totale da pagare') + ': ' + euro(statement.totalCents) : translated('Saldo finale') + ': ' + euro(statement.closingCents));
           if (note) lines.push('', note);

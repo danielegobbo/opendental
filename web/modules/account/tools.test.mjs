@@ -124,6 +124,8 @@ test('serves the tools and e-mails the statement through the gateway', async t =
   const thread = store.messages.thread(patient.id).messages;
   assert.equal(thread.at(-1).subject, 'Estratto conto');
   assert.match(thread.at(-1).body, /Saldo finale: 40,00 €/);
+  const day = today().split('-').reverse().join('/');
+  assert.equal(thread.at(-1).body.split('\n')[0], 'Estratto conto dal 01/01/2024 al ' + day);
 
   // L'e-mail segue la lingua di contatto del paziente, storni compresi.
   const lusa = store.patientRegistry.register({ firstName: 'Rui', lastName: 'Posta', birthDate: '1981-01-01', email: 'rui@example.test', preferredLanguage: 'pt-PT' });
@@ -133,10 +135,10 @@ test('serves the tools and e-mails the statement through the gateway', async t =
   const latest = () => store.messages.thread(lusa.id).messages.at(-1);
   assert.equal((await send('POST', '/api/patients/' + lusa.id + '/account/statement-email', body)).status, 201);
   assert.equal(latest().subject, 'Extrato de conta');
-  assert.deepEqual(latest().body.split('\n'), ['Extrato de conta de 2024-01-01 a ' + today(), 'Rui Posta', '', 'Saldo inicial: 0,00 €',
-    today() + ' · Materiale sintetico · 50,00 €', today() + ' · Acconto sintetico · -20,00 €', today() + ' · Estorno: Acconto sintetico · 20,00 €',
+  assert.deepEqual(latest().body.split('\n'), ['Extrato de conta de 01/01/2024 a ' + day, 'Rui Posta', '', 'Saldo inicial: 0,00 €',
+    day + ' · Materiale sintetico · 50,00 €', day + ' · Acconto sintetico · -20,00 €', day + ' · Estorno: Acconto sintetico · 20,00 €',
     '', 'Saldo final: 50,00 €', '', 'Grazie']);
   assert.equal((await send('POST', '/api/patients/' + lusa.id + '/account/statement-email', { ...body, unpaidOnly: true })).status, 201);
-  assert.match(latest().body, /^Débitos não pagos de 2024-01-01 a [\s\S]*Total a pagar: 50,00 €/);
+  assert.match(latest().body, /^Débitos não pagos de 01\/01\/2024 a [\s\S]*Total a pagar: 50,00 €/);
   assert.equal((await send('POST', '/api/account/repeating-charges/post')).status, 201);
 });
