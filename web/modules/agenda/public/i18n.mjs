@@ -1,3 +1,4 @@
+import { currencyText, defaultCurrency, studioCurrency } from './currency.mjs';
 import { editionText, inProduction } from './edition.mjs';
 import { portuguese } from './messages-pt.mjs';
 
@@ -51,16 +52,25 @@ function inAngolanPortuguese(text) {
   return angolanSpelling.reduce((result, [pattern, replacement]) => result.replace(pattern, replacement), text);
 }
 
-export function translate(language, message, ...values) {
+function localize(language, message, values, currency) {
   const key = message.trim();
   // Solo le lingue portoghesi hanno traduzioni; le altre lingue di contatto ricevono il testo in italiano.
   const translated = (language === 'pt-PT' || language === 'pt-AO') && Object.hasOwn(portuguese, key) ? portuguese[key] : key;
-  const localized = language === 'pt-AO' && translated !== key ? inAngolanPortuguese(translated) : translated;
+  const spelled = language === 'pt-AO' && translated !== key ? inAngolanPortuguese(translated) : translated;
+  // Solo i testi dell'applicazione cambiano valuta: ciò che scrive l'utente non è tra le chiavi e resta com'è.
+  const localized = Object.hasOwn(portuguese, key) ? currencyText(spelled, currency) : spelled;
   return message.replace(key, () => localized.replace(/\{(\d+)\}/g, (placeholder, index) => values[index] ?? placeholder));
 }
 
+export function translate(language, message, ...values) {
+  return localize(language, message, values, defaultCurrency);
+}
+
+/** Come translate, con «EUR», «€» ed «euro» dei testi dell'applicazione nella valuta dello studio. */
+export const translatorFor = (language, currency) => (message, ...values) => localize(language, message, values, currency);
+
 export function t(message, ...values) {
-  return translate(locale, editionText(message), ...values);
+  return localize(locale, editionText(message), values, studioCurrency);
 }
 
 // Valore registrato in italiano e mostrato nella lingua scelta. La descrizione di uno storno è salvata come «Storno: …»:
@@ -76,9 +86,9 @@ const escapeHtml = text => text.replace(/[&<>"']/g, char => ({
 })[char]);
 
 // Only static application markup is passed here. User content is rendered separately with textContent.
-export function translateMarkup(markup, language = locale, production = inProduction) {
+export function translateMarkup(markup, language = locale, production = inProduction, currency = studioCurrency) {
   const render = value => {
-    const translated = translate(language, editionText(value, production));
+    const translated = localize(language, editionText(value, production), [], currency);
     return translated === value ? value : escapeHtml(translated);
   };
   return markup.replace(/<!--[\s\S]*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|[^<]+/g, token => {
@@ -89,7 +99,7 @@ export function translateMarkup(markup, language = locale, production = inProduc
   });
 }
 
-export function renderLocalizedPage(markup, language, path, { production = false } = {}) {
+export function renderLocalizedPage(markup, language, path, { production = false, currency = defaultCurrency } = {}) {
   const options = [...languages].map(([value, name]) =>
     `<option value="${value}" lang="${value}"${value === language ? ' selected' : ''}>${name}</option>`).join('');
   const label = escapeHtml(translate(language, 'Lingua'));
@@ -99,12 +109,16 @@ export function renderLocalizedPage(markup, language, path, { production = false
     <select id="app-locale" name="lang">${options}</select>
     <button type="submit">${submit}</button>
   </form>`;
-  return translateMarkup(markup, language, production)
-    .replace('<html lang="it">', `<html lang="${language}"${production ? ' data-edition="production"' : ''}>`)
+  return translateMarkup(markup, language, production, currency)
+    .replace('<html lang="it">', `<html lang="${language}"${production ? ' data-edition="production"' : ''}${currency === defaultCurrency ? '' : ` data-currency="${currency}"`}>`)
     .replace('<div data-language-picker></div>', picker);
 }
 
 const dynamicErrors = [
+  [/^Inserisci un prezzo da 0,01 a (.+), oppure lascialo vuoto per usare il listino dello studio\.$/,
+    (language, [limit]) => translate(language, 'Inserisci un prezzo da 0,01 a {0}, oppure lascialo vuoto per usare il listino dello studio.', limit)],
+  [/^L’obiettivo orario è un importo tra 0 e (.+)\.$/,
+    (language, [limit]) => translate(language, 'L’obiettivo orario è un importo tra 0 e {0}.', limit)],
   [/^([^:]{1,40}): indirizzo non valido: (.+)$/s,
     (language, [label, address]) => translate(language, '{0}: indirizzo non valido: {1}', translate(language, label), address)],
   [/^([^:]{1,40}): al massimo (\d+) allegati\.$/,
@@ -191,11 +205,11 @@ const dynamicErrors = [
       translate(language, '{0}: ' + detail + ' {1} ' + unit, translate(language, field), maximum)],
 ];
 
-export function translateError(language, message) {
-  if (language === defaultLocale) return message;
+export function translateError(language, message, currency = defaultCurrency) {
+  if (language === defaultLocale) return localize(language, message, [], currency);
   for (const [pattern, render] of dynamicErrors) {
     const match = pattern.exec(message);
     if (match) return render(language, match.slice(1));
   }
-  return translate(language, message);
+  return localize(language, message, [], currency);
 }

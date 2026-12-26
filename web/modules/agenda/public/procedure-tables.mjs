@@ -1,4 +1,5 @@
 import { formatAmount, parseAmount, priceInputValue } from './account.mjs';
+import { currencies, plainMoney, roundingOptions } from './currency.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
 import { bindDefinitions, definitionEntries, definitionOptions, feeScheduleName, fillFeeSchedules } from './definitions.mjs';
@@ -65,9 +66,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       <summary>Strumenti del listino</summary>
       <form id="price-tools-form" class="agenda-views">
         <label>Variazione % <input id="price-tools-percent" type="number" min="-50" max="100" step="0.1" required value="3"></label>
-        <label>Arrotonda a <select id="price-tools-round">
-          <option value="1">0,01 €</option><option value="10">0,10 €</option><option value="50">0,50 €</option>
-          <option value="100" selected>1,00 €</option><option value="500">5,00 €</option></select></label>
+        <label>Arrotonda a <select id="price-tools-round">${roundingOptions()}</select></label>
         <button type="submit">Anteprima</button>
         <a class="reports-download" href="/api/tables/procedures.csv" download>Scarica listino CSV</a>
       </form>
@@ -207,7 +206,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
         <label>Iscrizione all’albo <input id="studio-provider-registration" maxlength="30"></label>
         <label>Codice fiscale <input id="studio-provider-tax-code" maxlength="16" autocapitalize="characters"></label>
         <label>Listino <select id="studio-provider-fee-schedule"></select></label>
-        <label>Obiettivo orario (€) <input id="studio-provider-hourly-goal" inputmode="decimal" maxlength="10" pattern="\\d{0,6}([.,]\\d{1,2})?"></label>
+        <label>Obiettivo orario (€) <input id="studio-provider-hourly-goal" inputmode="decimal" maxlength="13" pattern="\\d{0,9}([.,]\\d{1,2})?"></label>
         <button type="submit">Salva operatore</button>
         <button id="studio-provider-cancel" type="button">Annulla</button>
       </form>
@@ -276,7 +275,9 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       <form id="studio-settings-form" class="agenda-views">
         <label>Fuso orario <input id="studio-time-zone" list="studio-time-zones" maxlength="64" required></label>
         <datalist id="studio-time-zones"></datalist>
+        <label>Valuta <select id="studio-currency" aria-describedby="studio-currency-note">${[...currencies].map(([code, { label }]) => `<option value="${code}">${label}</option>`).join('')}</select></label>
         <label>Data di blocco contabile <input id="studio-lock-date" type="date" min="2000-01-01" max="2099-12-31"></label>
+        <p id="studio-currency-note" class="muted"></p>
         <fieldset id="studio-opening-hours" class="studio-hours">
           <legend>Orari di apertura</legend>
           <div class="studio-hours__row" data-day="0"><label><input type="checkbox" data-field="open"> Lunedì</label> <label>dalle <input type="time" step="300" data-field="start"></label> <label>alle <input type="time" step="300" data-field="end"></label></div>
@@ -1138,11 +1139,11 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   });
 
   let editingProvider = null;
-  // Obiettivo orario in euro (vuoto = nessun obiettivo); un valore non valido arriva al server, che lo rifiuta con il messaggio.
+  // Obiettivo orario (vuoto = nessun obiettivo); un valore non valido arriva al server, che lo rifiuta con il messaggio.
   const goalCents = value => {
     const trimmed = value.trim();
     if (!trimmed) return 0;
-    if (!/^\d{1,6}(?:[.,]\d{1,2})?$/.test(trimmed)) return -1;
+    if (!/^\d{1,9}(?:[.,]\d{1,2})?$/.test(trimmed)) return -1;
     const [whole, fraction = ''] = trimmed.split(/[.,]/);
     return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
   };
@@ -1160,7 +1161,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
         item.append(swatch, element('span', [provider.name, roleLabel(provider.role), provider.abbreviation, provider.specialty,
           provider.registration && t('Albo {0}', provider.registration),
           provider.feeScheduleId && t('Listino: {0}', feeScheduleName(provider.feeScheduleId)),
-          provider.hourlyGoalCents > 0 && t('Obiettivo {0}/h', (provider.hourlyGoalCents / 100).toFixed(2).replace('.', ',') + ' €'),
+          provider.hourlyGoalCents > 0 && t('Obiettivo {0}/h', plainMoney(provider.hourlyGoalCents)),
           !provider.active && t('Disattivato')].filter(Boolean).join(' · ')),
         action(t('Modifica'), t('Modifica operatore {0}', provider.name), () => {
           editingProvider = provider;
@@ -1367,12 +1368,18 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   let settings = null;
   const timeZone = find('studio-time-zone');
   const lockDate = find('studio-lock-date');
+  const currency = find('studio-currency');
   const settingsSection = studioSection({
     name: 'studio-settings', path: '/api/tables/studio', key: 'settings', feedbackId: 'studio-settings-feedback',
     render(value) {
       settings = value;
       timeZone.value = value.timeZone;
       lockDate.value = value.lockDate ?? '';
+      currency.value = value.currency;
+      currency.disabled = value.currencyLocked;
+      find('studio-currency-note').textContent = value.currencyLocked
+        ? t('La valuta non si può cambiare: l’archivio contiene già importi, che non vengono convertiti.')
+        : t('La valuta si sceglie prima di registrare importi. Dopo il cambio controlla listini, tariffe, piani assicurativi e obiettivi orari: i numeri restano uguali.');
       for (const row of find('studio-opening-hours').querySelectorAll('[data-day]')) {
         const open = value.openingHours?.[Number(row.dataset.day)] ?? null;
         row.querySelector('[data-field="open"]').checked = Boolean(open);
@@ -1421,8 +1428,12 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
     if (!settings) return;
     const zone = timeZone.value.trim();
     if (zone !== settings.timeZone && !window.confirm(t('Attenzione: cambiando il fuso orario gli appuntamenti già registrati restano allo stesso istante e cambia la loro ora locale. Confermi il nuovo fuso {0}?', zone))) return;
-    settingsSection.call({ method: 'PUT', body: { timeZone: timeZone.value.trim(), lockDate: lockDate.value || null, openingHours: openingHoursValue(), version: settings.version } },
-      t('Impostazioni salvate. Ricarica la pagina per applicare il nuovo fuso in tutte le schermate.'));
+    const newCurrency = currency.value !== settings.currency;
+    if (newCurrency && !window.confirm(t('Attenzione: gli importi del listino non vengono convertiti, cambia solo la valuta. Confermi {0}?', currency.selectedOptions[0].textContent))) return;
+    settingsSection.call({ method: 'PUT', body: { timeZone: timeZone.value.trim(), lockDate: lockDate.value || null, openingHours: openingHoursValue(), currency: currency.value, version: settings.version } },
+      t('Impostazioni salvate. Ricarica la pagina per applicare il nuovo fuso in tutte le schermate.'))
+      // Formati, etichette e limiti degli importi si leggono all'apertura della pagina.
+      .then(() => { if (newCurrency && settings.currency === currency.value) window.location.reload(); });
   });
 
   return { select, openAvailability };

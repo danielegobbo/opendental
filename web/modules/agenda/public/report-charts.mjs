@@ -1,3 +1,4 @@
+import { axisMargin, currencySymbol, moneyFormat } from './currency.mjs';
 import { printSheet } from './agenda-print.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { button, element } from './list-tools.mjs';
@@ -9,7 +10,7 @@ const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UT
 const shortDay = new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
 const monthFmt = new Intl.DateTimeFormat(locale, { month: 'short', year: 'numeric', timeZone: 'UTC' });
 const integer = new Intl.NumberFormat(locale);
-const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
+const money = moneyFormat(locale);
 
 // Tavolozza distinguibile anche per chi ha difficoltà a distinguere rosso e verde.
 const palette = ['#1B6CA8', '#E68600', '#7A5195', '#008B8B', '#D45087', '#2F4B7C', '#8C564B', '#5C6B73'];
@@ -84,16 +85,16 @@ function formatCents(value) {
   const cents = BigInt(Math.round(value));
   const amount = cents < 0n ? -cents : cents;
   const fraction = String(amount % 100n).padStart(2, '0');
-  const formatted = euro.formatToParts(amount / 100n)
+  const formatted = money.formatToParts(amount / 100n)
     .map(part => part.type === 'fraction' ? fraction : part.value).join('');
   return cents < 0n ? '-' + formatted : formatted;
 }
 
 function formatAxisValue(value, unit) {
   if (unit !== 'cents') return integer.format(Math.round(value));
-  if (value === 0) return '0 €';
+  if (value === 0) return '0 ' + currencySymbol();
   if (Math.abs(value) >= 100 && value % 100 === 0) {
-    return integer.format(value / 100) + ' €';
+    return integer.format(value / 100) + ' ' + currencySymbol();
   }
   return formatCents(value);
 }
@@ -147,10 +148,8 @@ function buildSvgChart({ chart, chartType, title, visibleSeries, seriesColors, o
   const width = compact ? 330 : 760;
   const height = 270;
   const top = 16;
-  const left = compact ? 66 : 78;
   const right = compact ? 8 : 18;
   const bottom = 38;
-  const plotW = width - left - right;
   const plotH = height - top - bottom;
   const buckets = chart.buckets;
 
@@ -177,6 +176,8 @@ function buildSvgChart({ chart, chartType, title, visibleSeries, seriesColors, o
   }
   if (rawMin === 0 && rawMax === 0) rawMax = chart.unit === 'cents' ? 10000 : 10;
   const scale = niceScale(rawMin, rawMax, 5);
+  const left = axisMargin(scale.ticks.map(tick => formatAxisValue(tick, chart.unit)), compact ? 66 : 78);
+  const plotW = width - left - right;
   const yOf = value => top + plotH * (1 - (value - scale.min) / (scale.max - scale.min));
   const yZero = yOf(0);
 

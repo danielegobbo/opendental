@@ -4,6 +4,7 @@ import { attachPaymentPlans } from './payment-plans.mjs';
 import { randomUUID } from 'node:crypto';
 import { demoProcedures } from './catalog.mjs';
 import { attachAllocations } from './allocations.mjs';
+import { roundingSteps } from '../agenda/public/currency.mjs';
 import { readProcedureCsv } from './procedure-import.mjs';
 import { attachProcedureRevisions } from './procedure-revisions.mjs';
 import { attachStatementBatches } from './batches.mjs';
@@ -735,7 +736,7 @@ export function attachAccountStore(db) {
   }
 
   function importProcedures(body, { apply = false, exportLabels = () => [], actor } = {}) {
-    const imported = readProcedureCsv(body?.csv, { requireProcedureCode, procedureValues });
+    const imported = readProcedureCsv(body?.csv, { requireProcedureCode, procedureValues, currency: studioClock(db).currency() });
     const operation = () => {
       const expected = {};
       const totals = { create: 0, update: 0, unchanged: 0, skipped: 0, invalid: 0 };
@@ -797,7 +798,7 @@ export function attachAccountStore(db) {
     if (!Number.isInteger(percentBps) || percentBps < -5000 || percentBps > 10000 || percentBps === 0) {
       throw new TypeError('Indica una variazione tra -50% e +100%, diversa da zero.');
     }
-    if (![1, 10, 50, 100, 500].includes(roundCents)) throw new TypeError('Scegli un arrotondamento valido.');
+    if (roundCents !== 1 && !roundingSteps(studioClock(db).currency()).includes(roundCents)) throw new TypeError('Scegli un arrotondamento valido.');
     if (codes !== undefined && (!Array.isArray(codes) || codes.some(code => typeof code !== 'string'))) {
       throw new TypeError('Seleziona prestazioni valide.');
     }

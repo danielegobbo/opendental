@@ -1,4 +1,5 @@
 import { formatAmount, parseAmount, priceInputValue } from './account.mjs';
+import { roundingOptions } from './currency.mjs';
 import { loadDefinitions } from './definitions.mjs';
 import { t, translateMarkup } from './i18n.mjs';
 import { appendConflictNotice } from './agenda-conflicts.mjs';
@@ -206,9 +207,7 @@ export function mountFeeSchedules({ request, container, onChanged }) {
       </form>
       <form id="fee-schedules-adjust" class="agenda-views">
         <label>Variazione del listino % <input id="fee-schedules-percent" type="number" min="-50" max="100" step="0.1" required value="3"></label>
-        <label>Arrotonda a <select id="fee-schedules-round">
-          <option value="1">0,01 €</option><option value="10">0,10 €</option><option value="50">0,50 €</option>
-          <option value="100" selected>1,00 €</option><option value="500">5,00 €</option></select></label>
+        <label>Arrotonda a <select id="fee-schedules-round">${roundingOptions()}</select></label>
         <button type="submit">Anteprima variazione</button>
       </form>
       <form id="fee-schedules-import" class="agenda-views">
@@ -307,7 +306,7 @@ export function mountFeeSchedules({ request, container, onChanged }) {
       const input = document.createElement('input');
       input.name = item.code;
       input.inputMode = 'decimal';
-      input.maxLength = 12;
+      input.maxLength = 13;
       input.placeholder = priceInputValue(item.studioCents);
       input.value = item.priceCents === null ? '' : priceInputValue(item.priceCents);
       input.setAttribute('aria-label', t('Prezzo di {0}', t(item.label)));

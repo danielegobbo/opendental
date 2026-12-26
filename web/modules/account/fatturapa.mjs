@@ -78,6 +78,7 @@ export function studioFromEnv(env = {}, { demoDefaults = true } = {}) {
 
 // Fuori dalla demo senza autenticazione la fattura elettronica richiede i dati reali dello studio.
 export function requireStudio(studio, { demoAllowed }) {
+  if ((studio.currency ?? 'EUR') !== 'EUR') throw new FatturaPaError('La fattura elettronica italiana si emette solo quando la valuta dello studio è Euro.');
   if (studio.demo && !demoAllowed) {
     throw new FatturaPaError('Configura i dati dello studio (OPENDENTAL_STUDIO_PIVA e seguenti) prima di generare la fattura elettronica.');
   }

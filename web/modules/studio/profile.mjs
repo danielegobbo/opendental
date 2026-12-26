@@ -1,5 +1,7 @@
 // Dati anagrafici dello studio: intestazione di documenti e dati del cedente nella FatturaPA.
 // Campi vuoti finché non vengono compilati in Gestione; la FatturaPA usa allora le variabili d'ambiente.
+import { studioClock } from './clock.mjs';
+
 const fields = {
   name: ['Denominazione', 80], street: ['Indirizzo', 80], postalCode: ['CAP', 10], city: ['Città', 60], province: ['Provincia', 2],
   phone: ['Telefono', 40], email: ['E-mail', 120], vatNumber: ['Partita IVA', 11], taxCode: ['Codice fiscale', 16],
@@ -52,9 +54,11 @@ export function attachStudioProfile(db, transaction, StudioError) {
     // Cedente della FatturaPA: i dati salvati prevalgono sulle variabili d'ambiente quando la partita IVA è compilata.
     invoiceIssuer(fallback) {
       const saved = read.get();
-      if (!saved.vatNumber) return fallback;
+      // La FatturaPA ammette importi in euro: con un'altra valuta l'emissione viene rifiutata.
+      const currency = studioClock(db).currency();
+      if (!saved.vatNumber) return { ...fallback, currency };
       return {
-        ...fallback, demo: false, vatNumber: saved.vatNumber,
+        ...fallback, currency, demo: false, vatNumber: saved.vatNumber,
         ...Object.fromEntries(['taxCode', 'name', 'taxRegime', 'street', 'postalCode', 'city', 'province']
           .filter(key => saved[key]).map(key => [key, saved[key]])),
       };

@@ -1,6 +1,7 @@
 // Grafici nel tempo e schede di grafici dello studio (OpenDentalGraph del desktop).
 // Produzione netta e incassi usano income.facts così i totali coincidono con i report tabellari.
 import { randomUUID } from 'node:crypto';
+import { currencyUnit } from '../agenda/public/currency.mjs';
 import { addDays } from '../agenda/public/studio-zone.mjs';
 import { studioClock } from '../studio/clock.mjs';
 
@@ -501,7 +502,7 @@ export function attachReportCharts(db, { facts }) {
 }
 
 /** Esportazione CSV del grafico: nel formato foglio di calcolo usa punto e virgola, virgola decimale e BOM. */
-export function chartCsv(chart, { spreadsheet = false, translate = text => text } = {}) {
+export function chartCsv(chart, { spreadsheet = false, translate = text => text, currency = 'EUR' } = {}) {
   const separator = spreadsheet ? ';' : ',';
   const quote = value => {
     const text = String(value ?? '');
@@ -515,7 +516,7 @@ export function chartCsv(chart, { spreadsheet = false, translate = text => text 
   };
   const formatVal = value => chart.unit === 'cents' && spreadsheet ? euro(value) : String(value);
   const labelOf = series => series.literal ? series.label : translate(series.label);
-  const unitSuffix = spreadsheet && chart.unit === 'cents' ? ' (EUR)' : '';
+  const unitSuffix = spreadsheet && chart.unit === 'cents' ? ` (${currencyUnit(currency)})` : '';
   const hasRowTotal = chart.series.length > 1;
 
   const heading = [

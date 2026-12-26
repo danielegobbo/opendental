@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { plainMoney } from '../agenda/public/currency.mjs';
 import { normalizeAddress } from '../communications/address.mjs';
 import { textPdf } from '../documents/letters.mjs';
 import { DepositError } from './store.mjs';
@@ -8,8 +9,8 @@ const pattern = new RegExp(`^/api/account/deposits(?:/(candidates)|/(${uuid})(?:
 const originLabels = { claim: 'pratica assicurativa', carrier: 'compagnia', refund: 'rimborso' };
 
 /** Righe di testo della distinta, uguali nel PDF e nell'e-mail. */
-export function depositLines(slip, { translate, studioName, methodName }) {
-  const euro = cents => (cents / 100).toFixed(2).replace('.', ',') + ' €';
+export function depositLines(slip, { translate, studioName, methodName, currency = 'EUR' }) {
+  const money = cents => plainMoney(cents, currency);
   const day = date => date.split('-').reverse().join('/');
   const totals = new Map();
   for (const item of slip.items) totals.set(item.method, (totals.get(item.method) ?? 0) + item.amountCents);
@@ -17,8 +18,8 @@ export function depositLines(slip, { translate, studioName, methodName }) {
     studioName, `${translate('Data')}: ${day(slip.date)}`,
     slip.bankAccount && `${translate('Conto bancario')}: ${slip.bankAccount}`, slip.batch && `${translate('Numero del lotto')}: ${slip.batch}`,
   ].filter(Boolean).concat('', slip.items.map(item => [day(item.date), item.name, originLabels[item.origin] && translate(originLabels[item.origin]),
-    methodName(item.method), item.reference, euro(item.amountCents)].filter(Boolean).join(' · ')), '',
-  [...totals].map(([method, cents]) => `${methodName(method)}: ${euro(cents)}`), `${translate('Totale del versamento')}: ${euro(slip.totalCents)}`,
+    methodName(item.method), item.reference, money(item.amountCents)].filter(Boolean).join(' · ')), '',
+  [...totals].map(([method, cents]) => `${methodName(method)}: ${money(cents)}`), `${translate('Totale del versamento')}: ${money(slip.totalCents)}`,
   slip.note ? ['', slip.note] : []).map(line => line.replace(/\s*[\r\n]+\s*/g, ' '));
 }
 
@@ -38,7 +39,7 @@ export function createDepositRoutes({ store, json, parseBody, communications, ga
     const audit = changes => { response.auditChanges = Object.fromEntries(Object.entries(changes).map(([key, value]) => [key, [null, value]])); };
     const lines = slip => {
       const names = new Map(store.studio.definitions.list('payment-method', { includeInactive: true }).map(item => [item.id, item.name]));
-      return depositLines(slip, { translate, studioName: store.studio.profile.get().name, methodName: value => value ? translate(names.get(value) ?? value) : translate('Metodo non indicato') });
+      return depositLines(slip, { currency: store.studio.settings.get().currency, translate, studioName: store.studio.profile.get().name, methodName: value => value ? translate(names.get(value) ?? value) : translate('Metodo non indicato') });
     };
     const title = slip => `${translate('Distinta di versamento')} ${slip.number}`;
 

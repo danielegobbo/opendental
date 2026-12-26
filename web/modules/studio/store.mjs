@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { defaultCurrency as standardCurrency, isCurrency } from '../agenda/public/currency.mjs';
 import { isTimeZone } from '../agenda/public/studio-zone.mjs';
 import { studioClock } from './clock.mjs';
 import { attachDefinitions } from './definitions.mjs';
@@ -68,7 +69,23 @@ export function weekdayIndex(date) {
   return (new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7;
 }
 
-export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}) {
+// Prezzi e obiettivi configurati: si rivedono a mano e non impediscono di cambiare valuta.
+const configuredAmounts = new Set(['account_procedure_prices', 'account_procedure_revisions', 'fee_schedule_prices',
+  'insurance_carrier_tariffs', 'agenda_providers']);
+
+/** Vero se l'archivio contiene già importi (movimenti, piani, pratiche, ordini…): cambiando valuta diventerebbero sbagliati. */
+export function hasAmounts(db) {
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all().map(row => row.name);
+  if (tables.includes('patient_field_values') && db.prepare(`SELECT 1 FROM patient_field_values v JOIN patient_field_defs d ON d.id = v.field_id
+    WHERE d.type = 'currency' LIMIT 1`).get()) return true;
+  return tables.filter(name => !configuredAmounts.has(name)).some(name => {
+    const columns = db.prepare('SELECT name FROM pragma_table_info(?)').all(name).map(column => column.name).filter(column => column.endsWith('_cents'));
+    return columns.length > 0 && Boolean(db.prepare(`SELECT 1 FROM ${name} WHERE ${columns.map(column => `COALESCE(${column}, 0) <> 0`).join(' OR ')} LIMIT 1`).get());
+  });
+}
+
+export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome', defaultCurrency = standardCurrency } = {}) {
+  if (!isCurrency(defaultCurrency)) throw new TypeError('La valuta iniziale dello studio non è tra quelle disponibili.');
   const transaction = write ?? (operation => {
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -121,7 +138,11 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
       const seed = db.prepare('INSERT INTO studio_operatories (id, position) VALUES (?, ?)');
       legacyOperatories.forEach((id, index) => seed.run(id, index + 1));
     }
-    db.prepare('INSERT INTO studio_settings (id, time_zone) VALUES (1, ?) ON CONFLICT (id) DO NOTHING').run(initialZone);
+    // La valuta iniziale vale solo per un archivio nuovo: quelli esistenti contengono importi in euro.
+    if (!db.prepare('PRAGMA table_info(studio_settings)').all().some(column => column.name === 'currency')) {
+      db.exec("ALTER TABLE studio_settings ADD COLUMN currency TEXT NOT NULL DEFAULT 'EUR'");
+    }
+    db.prepare('INSERT INTO studio_settings (id, time_zone, currency) VALUES (1, ?, ?) ON CONFLICT (id) DO NOTHING').run(initialZone, hasAmounts(db) ? standardCurrency : defaultCurrency);
     // Orari di apertura per giorno della settimana (lunedì-domenica), JSON; vuoto = valori predefiniti.
     // Schema del tipo (G02): minuti dell'assistente all'inizio e alla fine e prestazioni proposte al completamento (JSON).
     if (!db.prepare('PRAGMA table_info(studio_appointment_types)').all().some(column => column.name === 'procedure_codes')) {
@@ -349,9 +370,9 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
     },
   };
 
-  const readSettings = db.prepare(`SELECT time_zone AS timeZone, lock_date AS lockDate, opening_hours AS openingHours, version
+  const readSettings = db.prepare(`SELECT time_zone AS timeZone, lock_date AS lockDate, opening_hours AS openingHours, currency, version
     FROM studio_settings WHERE id = 1`);
-  const updateSettings = db.prepare(`UPDATE studio_settings SET time_zone = ?, lock_date = ?, opening_hours = ?, version = version + 1
+  const updateSettings = db.prepare(`UPDATE studio_settings SET time_zone = ?, lock_date = ?, opening_hours = ?, currency = ?, version = version + 1
     WHERE id = 1 AND version = ?`);
   const settings = {
     get() {
@@ -359,6 +380,8 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
       return { ...row, ...(lockDate !== null && { lockDate }), openingHours: storedHours(openingHours) };
     },
     lockDate: () => readSettings.get().lockDate,
+    // Con importi già registrati la valuta non si cambia: gli importi non si convertono.
+    currencyLocked: () => hasAmounts(db),
     save(body, { today = studioClock(db).today() } = {}) {
       if (!body || typeof body !== 'object') throw new TypeError('Inserisci le impostazioni dello studio.');
       if (!isTimeZone(body.timeZone)) throw new TypeError('Indica un fuso orario IANA valido, per esempio Europe/Rome.');
@@ -368,9 +391,19 @@ export function attachStudio(db, { write, defaultTimeZone = 'Europe/Rome' } = {}
         if (lockDate >= today) throw new TypeError('La data di blocco deve precedere la data odierna.');
       }
       const hours = body.openingHours === undefined ? readSettings.get().openingHours : JSON.stringify(readOpeningHours(body.openingHours));
-      if (!updateSettings.run(body.timeZone, lockDate, hours, version(body.version)).changes) {
-        throw new StudioError(409, 'Le impostazioni sono cambiate. Aggiorna e riprova.');
-      }
+      const save = () => {
+        const { currency: current } = readSettings.get();
+        const currency = body.currency ?? current;
+        if (!isCurrency(currency)) throw new TypeError('Scegli una valuta tra quelle disponibili.');
+        const expected = version(body.version);
+        if (currency !== current && hasAmounts(db)) {
+          throw new StudioError(409, 'La valuta non si può cambiare: l’archivio contiene già importi, che non vengono convertiti.');
+        }
+        if (!updateSettings.run(body.timeZone, lockDate, hours, currency, expected).changes) {
+          throw new StudioError(409, 'Le impostazioni sono cambiate. Aggiorna e riprova.');
+        }
+      };
+      transaction(save);
       return settings.get();
     },
   };

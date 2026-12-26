@@ -1,3 +1,4 @@
+import { defaultCurrency, moneyFormat, studioCurrency } from './currency.mjs';
 import { today as studioToday } from './studio-zone.mjs';
 import { locale, t, translateMarkup, translateValue } from './i18n.mjs';
 import { can } from './access.mjs';
@@ -10,7 +11,9 @@ import { mountAccountTools } from './account-tools.mjs';
 import { mountAccountOrtho } from './account-ortho.mjs';
 import { submissionErrors, submissionSummary, submissionWarnings } from './submissions.mjs';
 
-const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
+const money = moneyFormat(locale);
+// FatturaPA e SdI valgono solo per importi in euro.
+const italianInvoice = studioCurrency === defaultCurrency;
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const kinds = { debit: t('Addebito'), payment: t('Pagamento simulato'), adjustment: t('Rettifica a credito'), refund: t('Rimborso'),
   'adjustment-charge': t('Rettifica in aumento'), transfer: t('Trasferimento') };
@@ -30,7 +33,7 @@ export function formatAmount(amountCents) {
   const absolute = cents < 0n ? -cents : cents;
   const decimal = (cents < 0n ? '-' : '') + absolute / 100n
     + '.' + String(absolute % 100n).padStart(2, '0');
-  return euro.format(decimal);
+  return money.format(decimal);
 }
 
 export function parseAmount(value) {
@@ -201,7 +204,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       </section>
       <section class="account-ledger" aria-labelledby="account-invoices-title">
         <h3 id="account-invoices-title">Fatture</h3>
-        <p class="muted">Seleziona gli addebiti non ancora fatturati. La numerazione è progressiva per anno; un addebito compare in una sola fattura valida. Per l’XML FatturaPA servono codice fiscale e indirizzo completo del destinatario; se l’intestatario non è il paziente, indica il suo indirizzo. I dati dello studio si configurano sul server.</p>
+        <p id="account-invoice-help" class="muted">Seleziona gli addebiti non ancora fatturati. La numerazione è progressiva per anno; un addebito compare in una sola fattura valida. Per l’XML FatturaPA servono codice fiscale e indirizzo completo del destinatario; se l’intestatario non è il paziente, indica il suo indirizzo. I dati dello studio si configurano sul server.</p>
         <form id="account-invoice-form">
           <ul id="account-invoiceable" class="account-invoiceable" role="list"></ul>
           <div class="account-form-grid">
@@ -918,8 +921,8 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       const xml = cell('button', invoice.voidedAt ? t('Nota di credito XML') : t('FatturaPA XML'));
       xml.type = 'button';
       xml.addEventListener('click', () => downloadFatturaPa(invoice));
-      item.append(print, xml);
-      if (invoice.sdi) item.append(sdiBlock(invoice));
+      item.append(print, ...(italianInvoice ? [xml] : []));
+      if (invoice.sdi && italianInvoice) item.append(sdiBlock(invoice));
       const sending = ['pending', 'sending', 'submitted', 'failed'].includes(invoice.sdi?.invoice?.state);
       if (!invoice.voidedAt && !sending && can('account:void-invoice')) {
         const reason = cell('input');
@@ -1015,6 +1018,10 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
   }
   // Pannello del canale SdI: stato dell'intermediario e del cedente, invii da seguire.
   const sdiPanel = find('account-sdi');
+  if (!italianInvoice) {
+    find('account-invoice-help').textContent = t('Seleziona gli addebiti non ancora fatturati. La numerazione è progressiva per anno; un addebito compare in una sola fattura valida.');
+    for (const node of [sdiPanel, find('account-invoice-hint'), find('account-invoice-code').closest('label'), find('account-invoice-pec').closest('label')]) node.hidden = true;
+  }
   function sdiMessage(node, message = '', error = false) {
     node.textContent = message;
     node.classList.toggle('error', error);

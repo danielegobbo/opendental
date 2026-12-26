@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { demoProcedure } from '../account/catalog.mjs';
+import { moneyLimits } from '../agenda/public/currency.mjs';
+import { studioClock } from '../studio/clock.mjs';
 import { definitionCategories } from '../studio/definitions.mjs';
+import { widenChecks } from '../studio/widen-check.mjs';
 
 const priorities = new Set(['low', 'normal', 'high']);
 const acceptanceChannels = new Set(['in_person', 'phone', 'written']);
@@ -91,7 +94,7 @@ function readLine(line, index, findProcedure, template, context, checks = {}) {
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000) {
     throw new TypeError(`Voce ${index + 1}: inserisci una quantità valida.`);
   }
-  if (!template && (!Number.isSafeInteger(unitCents) || unitCents < 1 || unitCents > 100_000_000)) {
+  if (!template && (!Number.isSafeInteger(unitCents) || unitCents < 1 || unitCents > checks.maxCents)) {
     throw new TypeError(`Voce ${index + 1}: inserisci una quantità e un prezzo unitario validi.`);
   }
   const phase = line.phase ?? null;
@@ -147,7 +150,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
       tooth TEXT NOT NULL,
       priority TEXT NOT NULL CHECK (priority IN ('low', 'normal', 'high')),
       quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 1000),
-      unit_cents INTEGER NOT NULL CHECK (unit_cents BETWEEN 1 AND 100000000),
+      unit_cents INTEGER NOT NULL CHECK (unit_cents BETWEEN 1 AND 100000000000),
       PRIMARY KEY (plan_id, position)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS treatment_plan_revisions (
@@ -182,7 +185,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
     if (!lineColumns.includes('phase')) db.exec('ALTER TABLE treatment_plan_lines ADD COLUMN phase INTEGER CHECK (phase BETWEEN 1 AND 9)');
     for (const [name, definition] of [
       ['provider_id', 'TEXT'], ['prognosis', 'TEXT'], ['diagnosis', 'TEXT'], ['planned_date', 'TEXT'],
-      ['fee_cents', 'INTEGER CHECK (fee_cents BETWEEN 1 AND 100000000)'],
+      ['fee_cents', 'INTEGER CHECK (fee_cents BETWEEN 1 AND 100000000000)'],
       ['discount_bps', 'INTEGER NOT NULL DEFAULT 0 CHECK (discount_bps BETWEEN 0 AND 9999)'],
     ]) if (!lineColumns.includes(name)) db.exec(`ALTER TABLE treatment_plan_lines ADD COLUMN ${name} ${definition}`);
     const planColumns = db.prepare('PRAGMA table_info(treatment_plans)').all().map(column => column.name);
@@ -202,6 +205,9 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
       if (!planColumns.includes(name)) db.exec(`ALTER TABLE treatment_plans ADD COLUMN ${name} TEXT`);
     }
   });
+
+  // Limite allargato per le valute con importi più alti (kwanza); il limite effettivo dipende dalla valuta dello studio.
+  widenChecks(db, 'treatment_plan_lines', [['BETWEEN 1 AND 100000000)', 'BETWEEN 1 AND 100000000000)']]);
 
   const readRows = db.prepare(`
     SELECT
@@ -346,6 +352,7 @@ export function attachTreatmentStore(db, findProcedure = demoProcedure, { onLine
   let providerQuery;
   let definitionQuery;
   const checks = {
+    get maxCents() { return moneyLimits(studioClock(db).currency()).price; },
     provider(id) {
       if (typeof id !== 'string' || id.length > 64) return false;
       providerQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agenda_providers'").get()

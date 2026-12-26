@@ -1,3 +1,5 @@
+import { currencySymbol, defaultCurrency } from '../agenda/public/currency.mjs';
+
 const maxBytes = 48_000;
 const maxRows = 250;
 
@@ -68,16 +70,20 @@ const normalized = text => text.trim().toLowerCase().normalize('NFD').replace(/\
 const headerFields = new Map([
   ['codice', 'code'], ['codigo', 'code'],
   ['descrizione', 'label'], ['descricao', 'label'],
-  ['prezzo (eur)', 'price'], ['preco (eur)', 'price'],
   ['attiva', 'active'], ['ativa', 'active'], ['activa', 'active'],
 ]);
 
-export function readProcedureCsv(csv, { requireProcedureCode, procedureValues }) {
+// Il prezzo indica la valuta: un listino esportato in un'altra valuta non viene importato come se fosse in quella dello studio.
+export const priceHeaders = currency => [currency, currencySymbol(currency)].flatMap(unit =>
+  ['prezzo', 'preco'].map(name => [`${name} (${unit.toLowerCase()})`, 'price']));
+
+export function readProcedureCsv(csv, { requireProcedureCode, procedureValues, currency = defaultCurrency }) {
   if (typeof csv !== 'string' || Buffer.byteLength(csv) > maxBytes || csv.includes('\uFFFD')) {
     throw new TypeError(csvMessages.size);
   }
   const [header, ...rows] = readRows(csv.replace(/^\uFEFF/, ''));
-  const columns = header?.fields.map(text => headerFields.get(normalized(text))) ?? [];
+  const names = new Map([...headerFields, ...priceHeaders(currency)]);
+  const columns = header?.fields.map(text => names.get(normalized(text))) ?? [];
   if (columns.some(column => !column) || new Set(columns).size !== columns.length
     || !['code', 'label', 'price'].every(column => columns.includes(column))) {
     throw new TypeError(csvMessages.header);

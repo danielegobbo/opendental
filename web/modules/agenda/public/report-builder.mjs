@@ -1,9 +1,10 @@
+import { currencyUnit, moneyFormat } from './currency.mjs';
 import { locale, t, translateMarkup, translateValue } from './i18n.mjs';
 
 const path = '/api/reports/builder';
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const integer = new Intl.NumberFormat(locale);
-const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
+const money = moneyFormat(locale);
 const operatorLabels = {
   contains: 'contiene', notContains: 'non contiene', equals: 'è uguale a', startsWith: 'inizia con',
   empty: 'è vuoto', notEmpty: 'non è vuoto', in: 'è uno tra', notIn: 'non è tra', from: 'dal giorno', to: 'fino al giorno',
@@ -28,12 +29,12 @@ function option(value, label, selected = false) {
 export function formatBuilderValue(kind, value) {
   if (value === null || value === undefined || value === '') return '—';
   if (kind === 'date') return /^\d{4}-\d{2}-\d{2}$/.test(value) ? day.format(new Date(value + 'T00:00:00Z')) : String(value);
-  if (kind === 'cents') return euro.format(Number(value) / 100);
+  if (kind === 'cents') return money.format(Number(value) / 100);
   if (kind === 'count') return integer.format(value);
   return translateValue(value);
 }
 
-// Valore del filtro dal campo: gli importi si inseriscono in euro e viaggiano in centesimi.
+// Valore del filtro dal campo: gli importi si inseriscono nella valuta dello studio e viaggiano in centesimi.
 export function filterValue(kind, op, inputs) {
   if (op === 'empty' || op === 'notEmpty') return null;
   if (kind === 'enum') return inputs[0];
@@ -163,7 +164,7 @@ export function mountReportBuilder({ request, container, onPrint, onPatient, fav
       };
       if (op === 'between') {
         values.append(field(value?.[0], t('Valore iniziale del filtro')), element('span', t(' e ')), field(value?.[1], t('Valore finale del filtro')));
-      } else values.append(field(value, t('Valore del filtro') + (column.kind === 'cents' ? ' (EUR)' : '')));
+      } else values.append(field(value, t('Valore del filtro') + (column.kind === 'cents' ? ` (${currencyUnit()})` : '')));
     };
     const renderOperators = () => {
       const column = columnOf(columnSelect.value);

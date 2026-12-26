@@ -1,3 +1,4 @@
+import { limitText, moneyFormat, moneyLimits } from './currency.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
 import { priceInputValue } from './account.mjs';
@@ -9,7 +10,7 @@ const priorityLabels = { low: t('Bassa'), normal: t('Normale'), high: 'Alta' };
 const acceptanceLabels = { in_person: 'Di persona', phone: 'Per telefono', written: 'Conferma scritta' };
 const preauthStates = { draft: 'Da inviare', sent: 'Inviata', received: 'Risposta ricevuta', denied: 'Rifiutata', cancelled: 'Annullata' };
 const labStates = { draft: 'Da inviare', sent: 'Inviato al laboratorio', received: 'Ricevuto', completed: 'Consegnato', cancelled: 'Annullato' };
-const currency = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
+const money = moneyFormat(locale);
 const dates = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const limit = 30;
 const templatesPath = '/api/treatment/templates';
@@ -84,16 +85,16 @@ function notify(element, message = '', error = false) {
 
 function toCents(value) {
   const trimmed = value.trim();
-  if (!/^\d{1,7}(?:[.,]\d{1,2})?$/.test(trimmed)) return null;
+  if (!/^\d{1,10}(?:[.,]\d{1,2})?$/.test(trimmed)) return null;
   const [whole, fraction = ''] = trimmed.split(/[.,]/);
   const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
-  return cents > 0 && cents <= 100_000_000 ? cents : null;
+  return cents > 0 && cents <= moneyLimits().price ? cents : null;
 }
 
-// Importo in EUR che può valere anche zero (importo autorizzato dalla compagnia).
+// Importo che può valere anche zero (importo autorizzato dalla compagnia).
 function toAmount(value) {
   const trimmed = value.trim();
-  if (!/^\d{1,7}(?:[.,]\d{1,2})?$/.test(trimmed)) return null;
+  if (!/^\d{1,10}(?:[.,]\d{1,2})?$/.test(trimmed)) return null;
   const [whole, fraction = ''] = trimmed.split(/[.,]/);
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
 }
@@ -250,7 +251,7 @@ export function mountTreatment({ request, container, onBook }) {
           <label>Priorità<select name="priority" required></select></label>
           <label>Fase<select name="phase"><option value="">—</option></select></label>
           <label>Quantità<input name="quantity" type="number" min="1" max="1000" step="1" required value="1"></label>
-          <label>Prezzo unitario (EUR)<input name="price" type="text" inputmode="decimal" required maxlength="10"></label>
+          <label>Prezzo unitario (EUR)<input name="price" type="text" inputmode="decimal" required maxlength="13"></label>
           <label data-line-detail>Sconto (%)<input name="discount" type="text" inputmode="decimal" maxlength="5" autocomplete="off"></label>
           <label data-line-detail>Operatore<select name="providerId"></select></label>
           <label data-line-detail>Prognosi<select name="prognosis"></select></label>
@@ -511,17 +512,17 @@ export function mountTreatment({ request, container, onBook }) {
       }, { feeCents: 0, discountCents: 0, primaryCents: 0, secondaryCents: 0, patientCents: 0 });
       const amounts = (values, strong) => {
         const box = node('div', undefined, 'treatment-amounts');
-        if (show.fees) box.append(node(strong ? 'strong' : 'span', currency.format(values.feeCents / 100), 'treatment-amount'));
+        if (show.fees) box.append(node(strong ? 'strong' : 'span', money.format(values.feeCents / 100), 'treatment-amount'));
         if (show.discounts && values.discountCents) {
           box.append(node('span', (values.discountBps ? t('Sconto {0}%', bpsText(values.discountBps)) + ' ' : t('Sconto') + ' ')
-            + '−' + currency.format(values.discountCents / 100), 'treatment-discount'));
+            + '−' + money.format(values.discountCents / 100), 'treatment-discount'));
         }
         if (estimated) {
           const parts = [['primary', t('Primaria'), values.primaryCents]];
           if (secondary) parts.push(['secondary', t('Secondaria'), values.secondaryCents]);
           parts.push(['patient', t('Paziente'), values.patientCents]);
           for (const [kind, label, cents] of parts) {
-            const part = node('span', label + ' ' + currency.format((cents ?? 0) / 100), 'treatment-estimate');
+            const part = node('span', label + ' ' + money.format((cents ?? 0) / 100), 'treatment-estimate');
             part.dataset.estimate = kind;
             box.append(part);
           }
@@ -541,7 +542,7 @@ export function mountTreatment({ request, container, onBook }) {
               line.completed ? t('Eseguita') : '',
               line.tooth ? t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '',
               t('Priorità ') + priorityLabels[line.priority].toLowerCase(),
-              line.quantity + ' × ' + currency.format(line.unitCents / 100),
+              line.quantity + ' × ' + money.format(line.unitCents / 100),
             ].filter(Boolean).join(' · '), 'muted'),
           );
           const restriction = estimated && estimate.lines[index]?.restriction;
@@ -551,7 +552,7 @@ export function mountTreatment({ request, container, onBook }) {
           if (extra) detail.append(node('span', extra, 'muted treatment-line-details'));
           const authorized = preauths.find(item => item.planId === plan.id && item.status === 'received'
             && item.lines.some(entry => entry.position === index))?.lines.find(entry => entry.position === index);
-          if (authorized) detail.append(node('span', t('Autorizzato {0}', currency.format(authorized.authorizedCents / 100)), 'muted treatment-preauth-line'));
+          if (authorized) detail.append(node('span', t('Autorizzato {0}', money.format(authorized.authorizedCents / 100)), 'muted treatment-preauth-line'));
           const open = !declined && !line.completed && can('treatment:write');
           if (open) {
             const change = node('button', t('Modifica voce'), 'treatment-line-edit');
@@ -571,16 +572,16 @@ export function mountTreatment({ request, container, onBook }) {
       }
       const footer = node('footer', undefined, 'treatment-plan-foot');
       if (show.totals) {
-        footer.append(node('p', t('Totale ') + currency.format(plan.totalCents / 100), 'treatment-amount'));
+        footer.append(node('p', t('Totale ') + money.format(plan.totalCents / 100), 'treatment-amount'));
         if (show.discounts && plan.discountCents) {
-          footer.append(node('p', t('Sconti applicati {0}', currency.format(plan.discountCents / 100)), 'muted treatment-discount'));
+          footer.append(node('p', t('Sconti applicati {0}', money.format(plan.discountCents / 100)), 'muted treatment-discount'));
         }
         if (estimated) {
           const { primaryCents, secondaryCents, patientCents } = estimate.totals;
           const total = node('p', [
-            t('Assicurazione primaria {0}', currency.format(primaryCents / 100)),
-            secondary ? t('Assicurazione secondaria {0}', currency.format(secondaryCents / 100)) : '',
-            t('Quota paziente {0}', currency.format(patientCents / 100)),
+            t('Assicurazione primaria {0}', money.format(primaryCents / 100)),
+            secondary ? t('Assicurazione secondaria {0}', money.format(secondaryCents / 100)) : '',
+            t('Quota paziente {0}', money.format(patientCents / 100)),
           ].filter(Boolean).join(' · '), 'muted treatment-estimate-total');
           footer.append(total);
         }
@@ -589,8 +590,8 @@ export function mountTreatment({ request, container, onBook }) {
         for (const coverage of estimate.coverages) {
           footer.append(node('p', t('Residuo {0} ({1}): massimale annuo {2} · franchigia {3}', coverage.insurer,
             coverage.ordinal === 1 ? t('primaria') : t('secondaria'),
-            coverage.annualRemainingCents === undefined ? t('senza limite') : currency.format(coverage.annualRemainingCents / 100),
-            currency.format(coverage.deductibleRemainingCents / 100)), 'muted treatment-remaining'));
+            coverage.annualRemainingCents === undefined ? t('senza limite') : money.format(coverage.annualRemainingCents / 100),
+            money.format(coverage.deductibleRemainingCents / 100)), 'muted treatment-remaining'));
         }
       }
       if ((estimated || show.remaining) && estimate && !estimate.coverages.length) {
@@ -598,7 +599,7 @@ export function mountTreatment({ request, container, onBook }) {
       }
       if (plan.completedCents) {
         const done = plan.lines.filter(line => line.completed).length;
-        const progress = node('p', t('Eseguite {0} di {1} voci · {2}', done, plan.lines.length, currency.format(plan.completedCents / 100)), 'muted');
+        const progress = node('p', t('Eseguite {0} di {1} voci · {2}', done, plan.lines.length, money.format(plan.completedCents / 100)), 'muted');
         footer.append(progress);
       }
       if (declined) {
@@ -648,7 +649,7 @@ export function mountTreatment({ request, container, onBook }) {
           signer.value = '';
           clearSignature();
           notify(confirmFeedback);
-          $('#treatment-confirm-context').textContent = plan.title + ' · ' + currency.format(plan.totalCents / 100);
+          $('#treatment-confirm-context').textContent = plan.title + ' · ' + money.format(plan.totalCents / 100);
           confirm.showModal();
           cancelAcceptance.focus();
         });
@@ -783,14 +784,14 @@ export function mountTreatment({ request, container, onBook }) {
       item.append(node('span', [line.label ? t(line.label) : procedureLabels[line.code] ?? line.code,
         line.tooth ? t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '',
         line.phase ? t('Fase {0}', line.phase) : '', plan.title].filter(Boolean).join(' · ')),
-      node('span', currency.format(line.totalCents / 100), 'treatment-amount'));
+      node('span', money.format(line.totalCents / 100), 'treatment-amount'));
       return item;
     }), ...chartPlanned.map(procedure => node('li', [procedure.label ? t(procedure.label) : procedure.code,
       procedure.tooth ? t('Dente') + ' ' + procedure.tooth + (procedure.surfaces ? ' ' + procedure.surfaces : '') : '',
       t('Da Cartella, senza piano')].filter(Boolean).join(' · '), 'muted')));
     $('#treatment-active').hidden = !list.childElementCount;
     $('#treatment-active-total').textContent = entries.length
-      ? t('Da eseguire {0}', currency.format(entries.reduce((sum, { line }) => sum + line.totalCents, 0) / 100)) : '';
+      ? t('Da eseguire {0}', money.format(entries.reduce((sum, { line }) => sum + line.totalCents, 0) / 100)) : '';
   }
 
   function openHeader(plan) {
@@ -823,7 +824,7 @@ export function mountTreatment({ request, container, onBook }) {
         for (const snapshot of snapshots) {
           const entry = node('li');
           entry.append(node('span', t('Salvato il {0} da {1} · revisione {2} · {3}', dates.format(new Date(snapshot.savedAt)),
-            snapshot.savedBy, snapshot.revision, currency.format(snapshot.totalCents / 100)) + ' '));
+            snapshot.savedBy, snapshot.revision, money.format(snapshot.totalCents / 100)) + ' '));
           const reprint = node('button', t('Stampa'));
           reprint.type = 'button';
           reprint.setAttribute('aria-label', t('Stampa il piano salvato il {0}', dates.format(new Date(snapshot.savedAt))));
@@ -922,7 +923,7 @@ export function mountTreatment({ request, container, onBook }) {
       box.value = String(index);
       box.checked = true;
       label.append(box, node('span', (line.label ? t(line.label) : procedureLabels[line.code] ?? line.code)
-        + (line.tooth ? ' · ' + t('Dente') + ' ' + line.tooth : '') + ' · ' + currency.format(line.totalCents / 100)));
+        + (line.tooth ? ' · ' + t('Dente') + ' ' + line.tooth : '') + ' · ' + money.format(line.totalCents / 100)));
       choices.append(label);
     }
     const dateLabel = node('label', t('Data della stima'));
@@ -947,8 +948,8 @@ export function mountTreatment({ request, container, onBook }) {
   function preauthView(item) {
     const box = node('div', undefined, 'treatment-preauth');
     box.append(node('p', [t('Preautorizzazione {0}', item.insurer), t(preauthStates[item.status]),
-      t('richiesto {0}', currency.format(item.feeCents / 100)), t('stima {0}', currency.format(item.estimateCents / 100)),
-      item.authorizedCents !== undefined ? t('autorizzato {0}', currency.format(item.authorizedCents / 100)) : '',
+      t('richiesto {0}', money.format(item.feeCents / 100)), t('stima {0}', money.format(item.estimateCents / 100)),
+      item.authorizedCents !== undefined ? t('autorizzato {0}', money.format(item.authorizedCents / 100)) : '',
     ].filter(Boolean).join(' · '), 'treatment-preauth-summary'));
     const dates = [item.sentOn ? t('Inviata il {0}', dateText(item.sentOn)) : '',
       item.answeredOn ? t('Risposta del {0}', dateText(item.answeredOn)) : '', item.note].filter(Boolean).join(' · ');
@@ -980,7 +981,7 @@ export function mountTreatment({ request, container, onBook }) {
       const amounts = item.lines.map(line => {
         const input = field(t('Autorizzato per {0}', (line.label ? t(line.label) : line.code) + (line.tooth ? ' ' + line.tooth : '')), node('input'));
         input.inputMode = 'decimal';
-        input.maxLength = 10;
+        input.maxLength = 13;
         input.value = priceInputValue(line.estimateCents);
         return { line, input };
       });
@@ -1043,7 +1044,7 @@ export function mountTreatment({ request, container, onBook }) {
     const list = node('ul');
     for (const plan of plans) {
       const option = node('li');
-      option.append(node('strong', plan.title + ' · ' + currency.format(plan.totalCents / 100)));
+      option.append(node('strong', plan.title + ' · ' + money.format(plan.totalCents / 100)));
       const procedures = plan.lines.map(line => {
         const label = line.label ? t(line.label) : line.code;
         const location = line.tooth ? ' · ' + t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '';
@@ -1148,11 +1149,11 @@ export function mountTreatment({ request, container, onBook }) {
           for (const line of revision.lines) {
             const fields = [line.label ? t(line.label) : line.code, line.tooth ? t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '',
               line.phase ? t('Fase {0}', line.phase) : '', t('Priorità ') + priorityLabels[line.priority].toLowerCase(),
-              line.quantity + ' × ' + currency.format(line.unitCents / 100),
+              line.quantity + ' × ' + money.format(line.unitCents / 100),
               line.discountBps ? t('Sconto {0}%', bpsText(line.discountBps)) : '', detailText(line)];
             list.append(node('li', fields.filter(Boolean).join(' · ')));
           }
-          entry.append(list, node('p', t('Totale ') + currency.format(revision.totalCents / 100)));
+          entry.append(list, node('p', t('Totale ') + money.format(revision.totalCents / 100)));
           entries.append(entry);
         }
         details.append(entries);
@@ -1195,7 +1196,7 @@ export function mountTreatment({ request, container, onBook }) {
     total.textContent = values.every(line => line.unitCents && Number.isSafeInteger(line.quantity)
       && line.quantity >= 1 && line.quantity <= 1000)
       && values.every(line => line.discountBps !== null)
-      ? currency.format(values.reduce((balance, line) => balance + discounted(line.unitCents, line.discountBps ?? 0) * line.quantity, 0) / 100)
+      ? money.format(values.reduce((balance, line) => balance + discounted(line.unitCents, line.discountBps ?? 0) * line.quantity, 0) / 100)
       : '—';
   }
 
@@ -1211,7 +1212,7 @@ export function mountTreatment({ request, container, onBook }) {
     setDetails(line);
     const applyCatalogPrice = () => {
       const item = catalog.get(code.value);
-      price.value = item && item.priceCents <= 100_000_000 ? priceInputValue(item.priceCents) : '';
+      price.value = item && item.priceCents <= moneyLimits().price ? priceInputValue(item.priceCents) : '';
       updateDraft();
     };
     code.addEventListener('change', applyCatalogPrice);
@@ -1452,7 +1453,7 @@ export function mountTreatment({ request, container, onBook }) {
     }
     const invalid = body.lines.findIndex(line => line.unitCents === null);
     if (invalid >= 0) {
-      notify(formFeedback, t('Inserisci un prezzo da 0,01 a 1.000.000,00 EUR nella voce ') + (invalid + 1) + '.', true);
+      notify(formFeedback, t('Inserisci un prezzo da 0,01 a {0} nella voce {1}.', limitText(moneyLimits().price), invalid + 1), true);
       draft.children[invalid].querySelector('[name="price"]').focus();
       return;
     }
@@ -1534,11 +1535,11 @@ export function mountTreatment({ request, container, onBook }) {
         const share = estimate?.lines[position];
         for (const [index, text] of [
           line.label ? t(line.label) : line.code, line.tooth ? t('Dente') + ' ' + line.tooth + (line.surfaces ? ' ' + line.surfaces : '') : '',
-          line.quantity + ' × ' + currency.format(line.unitCents / 100)
-            + (line.discountBps ? ' (' + t('Sconto {0}%', bpsText(line.discountBps)) + ')' : ''), currency.format(line.totalCents / 100),
-          ...share ? [t('Primaria') + ' ' + currency.format(share.primaryCents / 100),
-            ...secondary ? [t('Secondaria') + ' ' + currency.format(share.secondaryCents / 100)] : [],
-            t('Paziente') + ' ' + currency.format(share.patientCents / 100)] : [],
+          line.quantity + ' × ' + money.format(line.unitCents / 100)
+            + (line.discountBps ? ' (' + t('Sconto {0}%', bpsText(line.discountBps)) + ')' : ''), money.format(line.totalCents / 100),
+          ...share ? [t('Primaria') + ' ' + money.format(share.primaryCents / 100),
+            ...secondary ? [t('Secondaria') + ' ' + money.format(share.secondaryCents / 100)] : [],
+            t('Paziente') + ' ' + money.format(share.patientCents / 100)] : [],
         ].entries()) {
           const cell = add('td', text, row);
           cell.style.padding = '.3rem';
@@ -1546,13 +1547,13 @@ export function mountTreatment({ request, container, onBook }) {
           if (index >= 2) cell.style.textAlign = 'right';
         }
       }
-      if (phases.length > 1) add('p', t('Subtotale') + ' ' + currency.format(lines.reduce((sum, line) => sum + line.totalCents, 0) / 100)).style.textAlign = 'right';
+      if (phases.length > 1) add('p', t('Subtotale') + ' ' + money.format(lines.reduce((sum, line) => sum + line.totalCents, 0) / 100)).style.textAlign = 'right';
     }
-    add('h2', t('Totale ') + currency.format(plan.totalCents / 100)).style.textAlign = 'right';
+    add('h2', t('Totale ') + money.format(plan.totalCents / 100)).style.textAlign = 'right';
     if (estimate) {
-      add('p', [t('Assicurazione primaria {0}', currency.format(estimate.totals.primaryCents / 100)),
-        secondary ? t('Assicurazione secondaria {0}', currency.format(estimate.totals.secondaryCents / 100)) : '',
-        t('Quota paziente {0}', currency.format(estimate.totals.patientCents / 100))].filter(Boolean).join(' · ')).style.textAlign = 'right';
+      add('p', [t('Assicurazione primaria {0}', money.format(estimate.totals.primaryCents / 100)),
+        secondary ? t('Assicurazione secondaria {0}', money.format(estimate.totals.secondaryCents / 100)) : '',
+        t('Quota paziente {0}', money.format(estimate.totals.patientCents / 100))].filter(Boolean).join(' · ')).style.textAlign = 'right';
       add('p', t('Le stime assicurative sono indicative e non costituiscono garanzia di rimborso.'));
     }
     add('p', t('Firma del paziente per accettazione') + ': ______________________________   ' + t('Data') + ': ____________');

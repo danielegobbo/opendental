@@ -50,7 +50,8 @@ import { createLocalAuth, readAccounts } from '../auth/local.mjs';
 import { createOidcAuth } from '../auth/oidc.mjs';
 import { AuthHttpError, idleTimeoutFrom } from '../auth/session.mjs';
 import { agendaAvailabilityPath, agendaViewsPath, agendaWaitlistPath, apiRule, missingPermission, permissionsFor, procedureCatalogPath, procedureHistoryPath } from '../auth/permissions.mjs';
-import { normalizeLocale, renderLocalizedPage, requestLocale, translate, translateError, translateValue } from './public/i18n.mjs';
+import { plainMoney } from './public/currency.mjs';
+import { normalizeLocale, renderLocalizedPage, requestLocale, translate, translateError, translateValue, translatorFor } from './public/i18n.mjs';
 import { createAgendaStore } from './store.mjs';
 import { AvailabilityError } from './availability.mjs';
 import { monthDates, monthSummary } from './month.mjs';
@@ -89,6 +90,7 @@ const bindAddress = '127.0.0.1';
 const staticFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/login', ['login.html', 'text/html; charset=utf-8']],
+  ['/currency.mjs', ['currency.mjs', 'text/javascript; charset=utf-8']],
   ['/edition.mjs', ['edition.mjs', 'text/javascript; charset=utf-8']],
   ['/i18n.mjs', ['i18n.mjs', 'text/javascript; charset=utf-8']],
   ['/messages-pt.mjs', ['messages-pt.mjs', 'text/javascript; charset=utf-8']],
@@ -848,7 +850,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   const submissions = createSubmissionRoutes({ store, json, parseBody, connectors: intermediaries, audit, auditAvailable: () => auditAvailable,
     issuer: () => {
       const profile = store.studio.profile.get();
-      return profile.vatNumber ? profile : studioFromEnv(process.env, { demoDefaults: false });
+      return { ...(profile.vatNumber ? profile : studioFromEnv(process.env, { demoDefaults: false })), currency: store.studio.settings.get().currency };
     } });
   const reminderChannels = reminderSender ? reminderSender.channels ?? ['sms'] : [];
   const attemptedUser = body => typeof body?.username === 'string'
@@ -862,6 +864,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
     response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     const { method, headers } = request;
     let language = requestLocale(headers.cookie, headers['accept-language']);
+    let currency = 'EUR';
     response.setHeader('Vary', 'Accept-Language, Cookie');
     try {
       const actualPort = server.address().port;
@@ -915,7 +918,9 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       const operatoryIds = chairs.map(chair => chair.id);
       const agendaOperatories = () => chairs.map(({ id, name, providerId, hygienistId }, index) => ({
         id, name: name || translate(language, 'Poltrona {0}', index + 1), ...(providerId && { providerId }), ...(hygienistId && { hygienistId }) }));
-      const { timeZone } = store.studio.settings.get();
+      const studioSettings = store.studio.settings.get();
+      const { timeZone } = studioSettings;
+      currency = studioSettings.currency;
       // FHIR R4: solo token API; il CapabilityStatement (/metadata) è pubblico. Errori come OperationOutcome.
       if (fhirRequest) {
         await handleFhir({ request, response, url, user, bearer, permissions: bearer !== undefined ? permissions : [],
@@ -992,7 +997,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const asset = new URL('./public/' + file, import.meta.url);
         const isPage = type.startsWith('text/html');
         const contents = isPage
-          ? renderLocalizedPage(await readFile(asset, 'utf8'), language, url.pathname, { production })
+          ? renderLocalizedPage(await readFile(asset, 'utf8'), language, url.pathname, { production, currency })
           : await readFile(asset);
         if (isPage) response.setHeader('Content-Language', language);
         response.writeHead(200, { 'Content-Type': type });
@@ -1010,7 +1015,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           permissions, limits,
           ...(localAuth?.profile && user && { profile: true }),
           ...(user?.setup && { setup: user.setup }),
-          studio: { timeZone, openingHours: store.studio.settings.get().openingHours },
+          studio: { timeZone, currency, openingHours: studioSettings.openingHours },
           ...(timing && { session: {
             idleTimeoutSeconds: timing.idleTimeout / 1000,
             expiresAt: new Date(timing.expiresAt).toISOString(),
@@ -1358,7 +1363,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         else if (table === 'imaging-devices') json(response, 200, { devices: store.imagingDevices.list(), services: captures.connected() });
         else if (table === 'image-settings') json(response, 200, { settings: store.documents.imageDefaults.get() });
         else if (table === 'studio-profile') json(response, 200, { profile: store.studio.profile.get() });
-        else json(response, 200, { settings: store.studio.settings.get(), ...conflictCount });
+        else json(response, 200, { settings: { ...store.studio.settings.get(), currencyLocked: store.studio.settings.currencyLocked() }, ...conflictCount });
         return;
       }
 
@@ -1411,7 +1416,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             const text = /^[=+\-@\t\r]/.test(raw) ? "'" + raw : raw;
             return /[";\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
           };
-          const lines = ['\uFEFF' + ['Codice', 'Descrizione', 'Prezzo (EUR)'].map(label => translate(language, label)).join(';'),
+          const lines = ['\uFEFF' + ['Codice', 'Descrizione', 'Prezzo (EUR)'].map(label => translatorFor(language, currency)(label)).join(';'),
             ...items.map(item => [cell(item.code), cell(translate(language, item.label)),
               item.priceCents === null ? '' : csvEuro(item.priceCents)].join(';'))];
           response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="listino.csv"' });
@@ -1579,7 +1584,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           const text = /^[=+\-@\t\r]/.test(raw) ? "'" + raw : raw;
           return /[";\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
         };
-        const lines = ['\uFEFF' + [translate(language, 'Codice'), translate(language, 'Descrizione'), translate(language, 'Prezzo (EUR)'), translate(language, 'Attiva')].join(';')];
+        const lines = ['\uFEFF' + [translate(language, 'Codice'), translate(language, 'Descrizione'), translatorFor(language, currency)('Prezzo (EUR)'), translate(language, 'Attiva')].join(';')];
         for (const item of store.account.listProcedures({ includeInactive: true })) {
           const cents = String(item.priceCents).padStart(3, '0');
           lines.push([quote(item.code), quote(translate(language, item.label)), cents.slice(0, -2) + ',' + cents.slice(-2), translate(language, item.active ? 'Sì' : 'No')].join(';'));
@@ -2090,14 +2095,14 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
           // Nella lingua di contatto del paziente, come gli estratti in serie.
           const translated = (text, ...values) => translate(recipient.preferredLanguage || 'it-IT', text, ...values);
           const day = date => date.split('-').reverse().join('/');
-          const euro = cents => (Number(cents) / 100).toFixed(2).replace('.', ',') + ' €';
+          const money = cents => plainMoney(cents, currency);
           const lines = [translated(body.unpaidOnly ? 'Addebiti non pagati' : 'Estratto conto') + ' ' + translated('dal {0} al {1}', day(statement.from), day(statement.to)),
             `${patient.firstName} ${patient.lastName}`, ''];
-          if (!body.unpaidOnly) lines.push(translated('Saldo iniziale') + ': ' + euro(statement.openingCents));
+          if (!body.unpaidOnly) lines.push(translated('Saldo iniziale') + ': ' + money(statement.openingCents));
           for (const entry of statement.entries) {
-            lines.push(`${day(entry.date)} · ${translateValue(entry.label, translated)} · ${entry.kind === 'debit' ? '' : '-'}${euro(body.unpaidOnly ? entry.openCents : entry.amountCents)}`);
+            lines.push(`${day(entry.date)} · ${translateValue(entry.label, translated)} · ${entry.kind === 'debit' ? '' : '-'}${money(body.unpaidOnly ? entry.openCents : entry.amountCents)}`);
           }
-          lines.push('', body.unpaidOnly ? translated('Totale da pagare') + ': ' + euro(statement.totalCents) : translated('Saldo finale') + ': ' + euro(statement.closingCents));
+          lines.push('', body.unpaidOnly ? translated('Totale da pagare') + ': ' + money(statement.totalCents) : translated('Saldo finale') + ': ' + money(statement.closingCents));
           if (note) lines.push('', note);
           store.messages.send(id, { kind: 'reply', channel: 'email', address, subject: translated('Estratto conto'), text: lines.join('\n') },
             user?.name ?? 'Demo locale');
@@ -2424,7 +2429,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             communications.requireSender('email');
             const target = patient.preferredLanguage || language;
             const studioName = store.studio.profile.get().name;
-            const text = quoteText(plan, { patientName: patient.firstName + ' ' + patient.lastName, studioName, language: target });
+            const text = quoteText(plan, { patientName: patient.firstName + ' ' + patient.lastName, studioName, language: target, currency });
             store.messages.send(id, {
               kind: 'reply', channel: 'email', address, text,
               subject: [translate(target, 'Preventivo') + ' · ' + plan.title, studioName].filter(Boolean).join(' · '),
@@ -2495,7 +2500,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             const source = store.treatment.list(patientId).find(item => item.id === body.planId && item.status !== 'declined');
             if (!source) throw new HttpError(404, 'Piano di cura non trovato.');
             plan = { id: source.id, text: [translate(target, 'Piano di cura «{0}», revisione {1}:', source.title, source.version),
-              ...quoteLines(source, target)].join('\n') };
+              ...quoteLines(source, target, currency)].join('\n') };
           }
           if (body?.action === 'preview') {
             json(response, 200, applyInput(() => store.documents.previewConsent(body, patientName, plan, target)));
@@ -4311,7 +4316,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
         || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof BillingError || error instanceof DepositError || error instanceof InventoryError || error instanceof BackupError || error instanceof ReportSettingsError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError
         || error instanceof SubmissionError || error instanceof SubmissionRouteError || error instanceof InvoiceError) {
-        json(response, error.status, { error: translateError(language, error.message), ...error.details });
+        json(response, error.status, { error: translateError(language, error.message, currency), ...error.details });
       } else {
         console.error('Agenda:', error.code ?? error.name);
         json(response, 500, { error: translate(language, 'Errore interno dell’agenda.') });
@@ -4358,6 +4363,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (!['optional', 'required'].includes(mfaPolicy)) throw new TypeError('OPENDENTAL_LOCAL_MFA deve valere optional o required.');
   if (filename !== ':memory:') mkdirSync(dirname(resolve(filename)), { recursive: true, mode: 0o700 });
   // OPENDENTAL_TIMEZONE imposta il fuso iniziale; poi vale quello salvato in Gestione → Impostazioni dello studio.
+  // OPENDENTAL_CURRENCY (EUR o AOA) imposta la valuta di un archivio nuovo; quelli esistenti la cambiano nella stessa pagina.
   // Collegamenti a programmi terzi: schemi personalizzati ammessi (per esempio "myimaging,dexis").
   const programLinkSchemes = parseAllowedSchemes(process.env.OPENDENTAL_PROGRAM_LINK_SCHEMES ?? '');
   // Interfaccia HL7 v2: destinazione MLLP in uscita e ascolto MLLP in entrata (facoltativo, su loopback se non indicato).
@@ -4378,7 +4384,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // Copie di sicurezza: cartella e soglia dell'avviso. Un ripristino chiesto dalla pagina si esegue ora, a database chiuso.
   const backupOptions = filename === ':memory:' ? null : { directory: process.env.OPENDENTAL_BACKUP_DIR || undefined };
   const restored = backupOptions && await applyRequestedRestore(filename, backupOptions);
-  const store = createAgendaStore(filename, { defaultTimeZone: process.env.OPENDENTAL_TIMEZONE || undefined, programLinkSchemes });
+  const store = createAgendaStore(filename, { defaultTimeZone: process.env.OPENDENTAL_TIMEZONE || undefined,
+    defaultCurrency: process.env.OPENDENTAL_CURRENCY || undefined, programLinkSchemes });
   const backups = backupOptions && createBackupService({ ...backupOptions, database: filename, runs: store.backupRuns,
     ...(process.env.OPENDENTAL_BACKUP_WARN_DAYS && { warnDays: Number(process.env.OPENDENTAL_BACKUP_WARN_DAYS) }) });
   if (restored) {

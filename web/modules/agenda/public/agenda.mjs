@@ -1,3 +1,4 @@
+import { moneyFormat } from './currency.mjs';
 import { noteContact, watchSession } from './session-idle.mjs';
 import { locale, t } from './i18n.mjs';
 import { inProduction } from './edition.mjs';
@@ -1002,7 +1003,7 @@ const plannedDialog = document.querySelector('#planned-dialog');
 const plannedFilters = document.querySelector('#planned-filters');
 const plannedResults = document.querySelector('#planned-results');
 const plannedFeedback = document.querySelector('#planned-feedback');
-const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
+const money = moneyFormat(locale);
 let plannedSearch = 0;
 
 // Visite pianificate senza orario (E01): nel pinboard per posarle in agenda, oppure tolte dall'elenco.
@@ -1070,7 +1071,7 @@ async function loadPlanned() {
       const summary = document.createElement('p');
       summary.textContent = t('{0} · {1} · Accettato il {2} ({3} giorni) · Residuo {4}',
         plan.patientName, plan.title, dayFormat.format(new Date(plan.acceptedDate)), plan.daysSinceAcceptance,
-        euro.format(plan.remainingCents / 100));
+        money.format(plan.remainingCents / 100));
       const contactInfo = document.createElement('p');
       contactInfo.textContent = plan.lastContactAt
         ? t('Ultimo contatto: {0}', timeFormat().format(new Date(plan.lastContactAt)) + ' · ' + zonedDay().format(new Date(plan.lastContactAt)))

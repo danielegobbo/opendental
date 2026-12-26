@@ -1,7 +1,8 @@
+import { moneyFormat } from './currency.mjs';
 import { locale, t } from './i18n.mjs';
 
-const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
-export const formatCents = cents => euro.format(cents / 100);
+const money = moneyFormat(locale);
+export const formatCents = cents => money.format(cents / 100);
 
 // Avanzamento rispetto all'obiettivo: percentuale intera, assente senza obiettivo.
 export function goalShare(productionCents, goalCents) {

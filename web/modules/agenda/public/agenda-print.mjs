@@ -1,3 +1,4 @@
+import { moneyFormat } from './currency.mjs';
 import { degreeName } from './patient-relationships.mjs';
 import { fieldText } from './patient-fields.mjs';
 import { locale, t } from './i18n.mjs';
@@ -180,8 +181,8 @@ export function renderRouteSheet(root, sheet) {
     t('Nessun piano di cura collegato alla visita.'));
   }
   if (sheet.balanceCents !== undefined) {
-    const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
-    section(t('Saldo'), [euro.format(sheet.balanceCents / 100)], '', true);
+    const money = moneyFormat(locale);
+    section(t('Saldo'), [money.format(sheet.balanceCents / 100)], '', true);
   }
   if (sheet.nextRecall !== undefined) {
     section(t('Prossimo richiamo'), sheet.nextRecall ? [calendar(sheet.nextRecall)] : [], t('Nessun richiamo in programma.'), true);

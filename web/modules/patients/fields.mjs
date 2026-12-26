@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { moneyLimits } from '../agenda/public/currency.mjs';
+import { studioClock } from '../studio/clock.mjs';
 import { PatientError } from './registry.mjs';
 
 // Campi aggiuntivi del paziente (PatFieldDefs e PatFields del desktop) e campi obbligatori con condizioni (RequiredFields).
@@ -124,7 +126,7 @@ export function attachPatientFields(db, { write, registry, today }) {
       if (raw !== true) throw new TypeError(`«${def.name}»: indica sì o no.`);
       return '1';
     }
-    if (!Number.isSafeInteger(raw) || Math.abs(raw) > 100_000_000_00) throw new TypeError(`«${def.name}»: importo in centesimi non valido.`);
+    if (!Number.isSafeInteger(raw) || Math.abs(raw) > moneyLimits(studioClock(db).currency()).amount) throw new TypeError(`«${def.name}»: importo in centesimi non valido.`);
     return String(raw);
   }
   const decode = (type, value) => type === 'bool' ? value === '1' : type === 'currency' ? Number(value) : value;

@@ -16,6 +16,8 @@ Apri **http://127.0.0.1:3085/**. Imposta `OPENDENTAL_WEB_PORT` prima dell’avvi
 
 Il fuso si imposta in **Gestione → Impostazioni dello studio**. Le date predefinite, i raggruppamenti dei report e gli intervalli delle esportazioni Agenda seguono quel fuso. `OPENDENTAL_TIMEZONE` imposta il valore iniziale quando si crea l’archivio.
 
+`OPENDENTAL_CURRENCY` vale `EUR` (predefinito) o `AOA` (kwanza angolano) e imposta la valuta di un archivio nuovo; un valore diverso ferma il server. Un archivio esistente conserva la propria: si cambia in **Gestione → Impostazioni dello studio** solo finché non contiene importi.
+
 ## Demo o produzione
 
 `OPENDENTAL_EDITION` vale `demo` (predefinito) oppure `production`, in entrambi i file Compose. In produzione spariscono le scritte dimostrative da schermate, stampe e lettere. Il servizio non parte se il valore è diverso o se manca l’accesso con account locali o OIDC. I dati dell’archivio non cambiano: dopo la modifica ricrea il container con `docker compose up -d --wait`.

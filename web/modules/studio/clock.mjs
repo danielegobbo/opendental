@@ -9,6 +9,7 @@ export function studioClock(db) {
   if (clock) return clock;
   let query;
   let lockQuery;
+  let currencyQuery;
   const timeZone = () => {
     query ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_settings'").get()
       ? db.prepare('SELECT time_zone AS timeZone FROM studio_settings WHERE id = 1')
@@ -25,6 +26,12 @@ export function studioClock(db) {
     // Limiti del giorno locale in minuti UTC.
     dayRange: date => dayRange(date, timeZone()),
     addDays,
+    // Valuta di Gestione › Impostazioni dello studio.
+    currency() {
+      currencyQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_settings'").get()
+        ? db.prepare('SELECT currency FROM studio_settings WHERE id = 1') : undefined;
+      return currencyQuery?.get()?.currency ?? 'EUR';
+    },
     // Data di blocco contabile di Gestione › Impostazioni dello studio, oppure null.
     lockDate() {
       lockQuery ??= db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'studio_settings'").get()

@@ -31,7 +31,7 @@ function readValue(filter, raw) {
   const [value] = raw;
   if (filter.kind === 'select') return filter.options.some(option => option.value === value) ? value : invalid();
   if (filter.kind === 'check') return ['0', '1'].includes(value) ? value === '1' : invalid();
-  if (filter.kind === 'number') return value === '' ? '' : /^\d{1,7}$/.test(value) ? Number(value) : invalid();
+  if (filter.kind === 'number') return value === '' ? '' : /^\d{1,10}$/.test(value) ? Number(value) : invalid();
   return value.length <= 100 && !/\p{Cc}/u.test(value) ? value.trim() : invalid();
 }
 

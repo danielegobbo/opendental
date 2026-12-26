@@ -73,6 +73,9 @@
   background: #fff;
   overflow-wrap: anywhere;
 }
+/* Importi più lunghi con le valute diverse dall'euro: riquadri più larghi, così la cifra resta su una riga. */
+[data-currency] .reports-summary { grid-template-columns: repeat(auto-fit, minmax(min(11.5rem, 100%), 1fr)); }
+[data-currency] .reports-summary dd { font-size: 1.05rem; }
 .reports-summary dt { color: #526760; font-size: .8rem; }
 .reports-summary dd {
   margin: .09rem 0 0;

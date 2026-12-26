@@ -39,6 +39,7 @@ services:
     environment:
       <<: *integrations
       OPENDENTAL_EDITION: "${OPENDENTAL_EDITION:-demo}"
+      OPENDENTAL_CURRENCY: "${OPENDENTAL_CURRENCY:-EUR}"
       AGENDA_BIND: 0.0.0.0
       AGENDA_PORT: "3080"
       AGENDA_DB: /data/agenda.sqlite

@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { limitText, moneyLimits } from './public/currency.mjs';
+import { studioClock } from '../studio/clock.mjs';
+import { widenChecks } from '../studio/widen-check.mjs';
 import { addDays, dayRange, localDate, localMinuteOfDay, zonedMinute } from './public/studio-zone.mjs';
 
 export class AvailabilityError extends Error {
@@ -68,9 +71,11 @@ export function attachAvailability(db, write) {
       // Ruolo: dentista, igienista o assistente (gli assistenti non sono l'operatore della visita).
       ['role', "TEXT NOT NULL DEFAULT 'dentist' CHECK (role IN ('dentist', 'hygienist', 'assistant'))"],
       // Obiettivo di produzione orario in centesimi (0 = nessun obiettivo): moltiplicato per le ore di turno del giorno.
-      ['hourly_goal_cents', 'INTEGER NOT NULL DEFAULT 0 CHECK (hourly_goal_cents BETWEEN 0 AND 10000000)'],
+      ['hourly_goal_cents', 'INTEGER NOT NULL DEFAULT 0 CHECK (hourly_goal_cents BETWEEN 0 AND 10000000000)'],
     ]) if (!providerColumns.includes(name)) db.exec(`ALTER TABLE agenda_providers ADD COLUMN ${name} ${definition}`);
   });
+  // Limite allargato per le valute con importi più alti (kwanza); il limite effettivo dipende dalla valuta dello studio.
+  widenChecks(db, 'agenda_providers', [['BETWEEN 0 AND 10000000)', 'BETWEEN 0 AND 10000000000)']]);
   const providerFields = `id, name, abbreviation, specialty, color, registration, tax_code AS taxCode, fee_schedule_id AS feeScheduleId, role,
     hourly_goal_cents AS hourlyGoalCents, active, version`;
   const providerRows = db.prepare(`SELECT ${providerFields} FROM agenda_providers ORDER BY name, id`);
@@ -232,8 +237,10 @@ export function attachAvailability(db, write) {
       throw new AvailabilityError(400, 'Scegli un listino attivo.');
     }
     const hourlyGoalCents = body.hourlyGoalCents ?? null;
-    if (hourlyGoalCents !== null && (!Number.isSafeInteger(hourlyGoalCents) || hourlyGoalCents < 0 || hourlyGoalCents > 10_000_000)) {
-      throw new AvailabilityError(400, 'L’obiettivo orario è un importo tra 0 e 100.000 euro.');
+    const currency = studioClock(db).currency();
+    const maxGoal = moneyLimits(currency).hourly;
+    if (hourlyGoalCents !== null && (!Number.isSafeInteger(hourlyGoalCents) || hourlyGoalCents < 0 || hourlyGoalCents > maxGoal)) {
+      throw new AvailabilityError(400, 'L’obiettivo orario è un importo tra 0 e ' + limitText(maxGoal, currency) + '.');
     }
     return write(() => {
       const current = providerById.get(body.id);

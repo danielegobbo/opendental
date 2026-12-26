@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { readRows } from './procedure-import.mjs';
+import { limitText, moneyLimits, roundingSteps } from '../agenda/public/currency.mjs';
+import { priceHeaders, readRows } from './procedure-import.mjs';
 import { studioClock } from '../studio/clock.mjs';
+import { widenChecks } from '../studio/widen-check.mjs';
 
 // Listini (Fee Schedules di Open Dental). Il listino dello studio è quello delle Prestazioni (account_procedure_prices)
 // e resta il predefinito; gli altri listini hanno prezzi propri per prestazione. Una prestazione senza prezzo
 // nel listino usa il prezzo dello studio. Precedenza: listino del paziente, poi dell'operatore, poi dello studio.
 export const studioScheduleId = 'studio';
 const maxSchedules = 40;
-const maxCents = 100_000_000;
 
 export class FeeScheduleError extends Error {
   constructor(status, message) {
@@ -36,10 +37,11 @@ function requireVersion(version) {
   return version;
 }
 
-function price(value) {
+function price(value, currency) {
+  const maxCents = moneyLimits(currency).price;
   if (value === null) return null;
   if (!Number.isSafeInteger(value) || value < 1 || value > maxCents) {
-    throw new TypeError('Inserisci un prezzo da 0,01 a 1.000.000 €, oppure lascialo vuoto per usare il listino dello studio.');
+    throw new TypeError('Inserisci un prezzo da 0,01 a ' + limitText(maxCents, currency) + ', oppure lascialo vuoto per usare il listino dello studio.');
   }
   return value;
 }
@@ -47,7 +49,6 @@ function price(value) {
 const normalized = text => text.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 const headerFields = new Map([
   ['codice', 'code'], ['codigo', 'code'], ['descrizione', 'label'], ['descricao', 'label'],
-  ['prezzo (eur)', 'price'], ['preco (eur)', 'price'],
 ]);
 
 export function attachFeeSchedules(db, { write, catalog }) {
@@ -62,10 +63,14 @@ export function attachFeeSchedules(db, { write, catalog }) {
     CREATE TABLE IF NOT EXISTS fee_schedule_prices (
       schedule_id TEXT NOT NULL REFERENCES fee_schedules(id),
       code TEXT NOT NULL,
-      price_cents INTEGER NOT NULL CHECK (price_cents BETWEEN 1 AND 100000000),
+      price_cents INTEGER NOT NULL CHECK (price_cents BETWEEN 1 AND 100000000000),
       PRIMARY KEY (schedule_id, code)
     ) STRICT;
   `);
+  // Limite allargato per le valute con importi più alti (kwanza); il limite effettivo dipende dalla valuta dello studio.
+  widenChecks(db, 'fee_schedule_prices', [['BETWEEN 1 AND 100000000)', 'BETWEEN 1 AND 100000000000)']]);
+  const currency = () => studioClock(db).currency();
+  const maxPrice = () => moneyLimits(currency()).price;
   // Migrazione: il listino unico esistente diventa il listino predefinito dello studio.
   write(() => db.prepare(`INSERT INTO fee_schedules (id, name, note) VALUES (?, 'Listino dello studio',
     'Prezzi delle Prestazioni in Gestione.') ON CONFLICT (id) DO NOTHING`).run(studioScheduleId));
@@ -148,7 +153,7 @@ export function attachFeeSchedules(db, { write, catalog }) {
         if (body.copyFrom !== undefined && body.copyFrom !== null) {
           const source = requireSchedule(body.copyFrom);
           const rows = source.id === studioScheduleId
-            ? catalog.list().map(({ code, priceCents }) => ({ code, priceCents: Math.min(priceCents, maxCents) }))
+            ? catalog.list().map(({ code, priceCents }) => ({ code, priceCents: Math.min(priceCents, maxPrice()) }))
             : pricesOf.all(source.id);
           for (const row of rows) upsertPrice.run(id, row.code, row.priceCents);
         }
@@ -172,7 +177,7 @@ export function attachFeeSchedules(db, { write, catalog }) {
     }
     const prices = body.prices.map(item => {
       if (!item || typeof item.code !== 'string' || !catalog.get(item.code)) throw new TypeError('Scegli prestazioni presenti nel listino dello studio.');
-      return { code: item.code, priceCents: price(item.priceCents) };
+      return { code: item.code, priceCents: price(item.priceCents, currency()) };
     });
     return write(() => {
       requireEditable(id, body.version);
@@ -191,13 +196,13 @@ export function attachFeeSchedules(db, { write, catalog }) {
     if (!Number.isInteger(percentBps) || percentBps < -5000 || percentBps > 10000 || percentBps === 0) {
       throw new TypeError('Indica una variazione tra -50% e +100%, diversa da zero.');
     }
-    if (![1, 10, 50, 100, 500].includes(roundCents)) throw new TypeError('Scegli un arrotondamento valido.');
+    if (roundCents !== 1 && !roundingSteps(currency()).includes(roundCents)) throw new TypeError('Scegli un arrotondamento valido.');
     const run = () => {
       const schedule = requireEditable(id, body.version);
       const items = pricesOf.all(id).map(({ code, priceCents }) => {
         const step = BigInt(roundCents) * 10_000n;
         const exact = BigInt(priceCents) * BigInt(10_000 + percentBps);
-        const next = Math.min(maxCents, Math.max(roundCents, Number((exact + step / 2n) / step) * roundCents));
+        const next = Math.min(maxPrice(), Math.max(roundCents, Number((exact + step / 2n) / step) * roundCents));
         return { code, label: catalog.get(code)?.label ?? code, oldCents: priceCents, newCents: next };
       });
       if (!items.length) throw new FeeScheduleError(409, 'Il listino non ha prezzi propri: copia i prezzi o inseriscili prima.');
@@ -217,7 +222,7 @@ export function attachFeeSchedules(db, { write, catalog }) {
       throw new TypeError('Carica un CSV UTF-8 di massimo 48 kB.');
     }
     const [header, ...rows] = readRows(csv.replace(/^﻿/, ''));
-    const fields = header?.fields.map(text => headerFields.get(normalized(text))) ?? [];
+    const fields = header?.fields.map(text => new Map([...headerFields, ...priceHeaders(currency())]).get(normalized(text))) ?? [];
     if (fields.some(field => !field) || new Set(fields).size !== fields.length || !fields.includes('code') || !fields.includes('price')) {
       throw new TypeError('Il CSV deve contenere le colonne Codice e Prezzo (EUR); Descrizione è facoltativa.');
     }
@@ -236,7 +241,7 @@ export function attachFeeSchedules(db, { write, catalog }) {
         if (cells.length !== fields.length) error = 'Numero di colonne diverso dall’intestazione.';
         else if (!catalog.get(code)) error = 'Prestazione assente dal listino dello studio.';
         else if (seen.has(code)) error = 'Codice duplicato nel CSV.';
-        else if (values.price.trim() && (!cents || cents > maxCents)) {
+        else if (values.price.trim() && (!cents || cents > maxPrice())) {
           error = 'Prezzo non valido. Usa un importo positivo con al massimo due decimali.';
         } else if (amount) priceCents = cents;
         seen.add(code);

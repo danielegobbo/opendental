@@ -94,7 +94,7 @@ function publicAppointment({ providerId, unscheduled, typeId, note, brokenKind, 
 }
 
 // programLinkSchemes: schemi dei protocolli personalizzati ammessi per i collegamenti a programmi terzi.
-export function createAgendaStore(filename = ':memory:', { defaultTimeZone, programLinkSchemes = [] } = {}) {
+export function createAgendaStore(filename = ':memory:', { defaultTimeZone, defaultCurrency, programLinkSchemes = [] } = {}) {
   const db = new DatabaseSync(filename);
   db.exec(`
     PRAGMA busy_timeout = 5000;
@@ -114,7 +114,7 @@ export function createAgendaStore(filename = ':memory:', { defaultTimeZone, prog
 
   const patients = attachPatientStore(db);
   // Prima della Contabilità: la data di blocco contabile è nelle impostazioni dello studio.
-  const studio = attachStudio(db, { defaultTimeZone });
+  const studio = attachStudio(db, { defaultTimeZone, defaultCurrency });
   const account = attachAccountStore(db);
   const clinical = attachClinicalStore(db, account.findActiveProcedure);
   const toothChart = attachToothChart(db, { write });

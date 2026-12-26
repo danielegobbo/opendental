@@ -1,3 +1,4 @@
+import { plainMoney } from '../agenda/public/currency.mjs';
 import { translateValue } from '../agenda/public/i18n.mjs';
 import { CommunicationError } from '../communications/settings.mjs';
 import { BillingError, fillTemplate } from './store.mjs';
@@ -6,17 +7,17 @@ const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const pattern = new RegExp(`^/api/account/billing(?:/(preview|generate|send|settings|collections|prepare|billing-type|dunning|statements)(?:/(${uuid}))?)?$`);
 
 /** Testo dell'e-mail: introduzione, un blocco per ogni membro, totali, sollecito e messaggio generale. */
-export function statementText(content, { translate, studioName = '', fill }) {
-  const euro = cents => (Number(cents) / 100).toFixed(2).replace('.', ',') + ' €';
+export function statementText(content, { translate, studioName = '', fill, currency = 'EUR' }) {
+  const money = cents => plainMoney(cents, currency);
   const day = date => date.split('-').reverse().join('/');
   const lines = [fill(translate(content.intro)), ''];
   for (const { patient, statement } of content.members) {
-    lines.push(patient.firstName + ' ' + patient.lastName, translate('Saldo iniziale') + ': ' + euro(statement.openingCents));
-    for (const entry of statement.entries) lines.push(`${day(entry.date)} · ${translateValue(entry.label, translate)} · ${entry.kind === 'payment' ? '-' : ''}${euro(entry.amountCents)}`);
-    lines.push(translate('Saldo finale') + ': ' + euro(statement.closingCents), '');
+    lines.push(patient.firstName + ' ' + patient.lastName, translate('Saldo iniziale') + ': ' + money(statement.openingCents));
+    for (const entry of statement.entries) lines.push(`${day(entry.date)} · ${translateValue(entry.label, translate)} · ${entry.kind === 'payment' ? '-' : ''}${money(entry.amountCents)}`);
+    lines.push(translate('Saldo finale') + ': ' + money(statement.closingCents), '');
   }
-  lines.push(translate('Saldo totale') + ': ' + euro(content.closingCents));
-  if (content.insuranceCents) lines.push(translate('Stima dell’assicurazione') + ': ' + euro(content.insuranceCents), translate('Importo dovuto') + ': ' + euro(content.dueCents));
+  lines.push(translate('Saldo totale') + ': ' + money(content.closingCents));
+  if (content.insuranceCents) lines.push(translate('Stima dell’assicurazione') + ': ' + money(content.insuranceCents), translate('Importo dovuto') + ': ' + money(content.dueCents));
   for (const extra of [content.messageBold, content.message, content.note, studioName]) if (extra) lines.push('', fill(extra));
   return lines.join('\n');
 }
@@ -32,11 +33,12 @@ export function createBillingRoutes({ store, json, parseBody, communications, tr
     const patient = store.patientRegistry.get(content.payer.id);
     const address = communications.patientAddress(patient, content.mode);
     const language = patient.preferredLanguage || 'it-IT';
-    const euro = cents => (cents / 100).toFixed(2).replace('.', ',') + ' €';
+    const { currency } = store.studio.settings.get();
+    const money = cents => plainMoney(cents, currency);
     const fill = template => fillTemplate(template, { nome: patient.firstName + ' ' + patient.lastName, data: content.to.split('-').reverse().join('/'),
-      saldo: euro(content.closingCents), dovuto: euro(content.dueCents) });
+      saldo: money(content.closingCents), dovuto: money(content.dueCents) });
     const text = content.mode === 'sms' ? fill(translate(language, content.intro))
-      : statementText(content, { fill, translate: label => translate(language, label), studioName: store.studio.profile.get().name });
+      : statementText(content, { fill, currency, translate: label => translate(language, label), studioName: store.studio.profile.get().name });
     return store.messages.sendWithin(patient.id, { kind: 'reply', channel: content.mode, address, subject: content.mode === 'email' ? fill(translate(language, content.subject)) : '', text }, actor);
   }
 

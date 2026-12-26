@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { statementRecipientReader } from '../patients/households.mjs';
+import { moneyLimits } from '../agenda/public/currency.mjs';
 import { studioClock } from '../studio/clock.mjs';
 
 // Estratti conto in serie (Billing e Collections del desktop): un estratto per nucleo, intestato al garante, scelto con
@@ -181,7 +182,7 @@ export function attachBilling(db, write, { statement, definitions }) {
     if (!['patient', ...deliveryModes].includes(value.mode)) fail(400, 'Scegli come inviare gli estratti conto.');
     return {
       billingTypeIds: [...new Set(value.billingTypeIds)], minAge: value.minAge, mode: value.mode, note: text(value.note, 'Messaggio generale', 1000),
-      minCents: whole(value.minCents, 0, 100_000_000, 'Indica un saldo minimo valido.'),
+      minCents: whole(value.minCents, 0, moneyLimits(clock.currency()).price, 'Indica un saldo minimo valido.'),
       ...Object.fromEntries(['includeChanged', 'excludeInsurancePending', 'excludeBadAddress', 'excludeInactive', 'includeCredit', 'superFamilies']
         .map(key => [key, flag(value[key], message)])),
     };

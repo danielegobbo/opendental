@@ -11,7 +11,8 @@ export class InventoryError extends Error {
   }
 }
 const fail = (status, message) => { throw new InventoryError(status, message); };
-const maxCents = 100_000_000_00;
+// Limite di sicurezza uguale per ogni valuta (un miliardo): basta anche per gli importi in kwanza.
+const maxCents = 100_000_000_000;
 const maxLevel = 1_000_000;
 const maxQuantity = 100_000;
 const listLimit = 2000;

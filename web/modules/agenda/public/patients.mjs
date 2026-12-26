@@ -1,3 +1,4 @@
+import { moneyFormat } from './currency.mjs';
 import { bindDefinitions, definitionLabel, feeScheduleName, fillFeeSchedules } from './definitions.mjs';
 import { locale, t } from './i18n.mjs';
 import { degreeName, mountPatientHouseholds, mountPatientRelationships } from './patient-relationships.mjs';
@@ -11,7 +12,7 @@ import { zonedFormat } from './studio-zone.mjs';
 // Appuntamenti nel fuso dello studio.
 const dateTime = { format: value => zonedFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(value) };
 const birthDate = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
-const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
+const money = moneyFormat(locale);
 const formatBirthDate = value => birthDate.format(new Date(value + 'T00:00:00Z'));
 
 function fullName(patient) {
@@ -413,8 +414,8 @@ export function mountPatients({ request, canWrite, canMerge = false, canDelete =
       if (!insurance.hidden) insurance.textContent = t('Coperture attive: {0}', profile.activeInsurance);
       balance.hidden = !Object.hasOwn(profile, 'balanceCents');
       if (!balance.hidden) balance.textContent = profile.balanceCents > 0
-        ? t('Saldo: {0} da incassare', euro.format(profile.balanceCents / 100))
-        : profile.balanceCents < 0 ? t('Saldo: {0} a credito', euro.format(-profile.balanceCents / 100)) : t('Saldo in pari');
+        ? t('Saldo: {0} da incassare', money.format(profile.balanceCents / 100))
+        : profile.balanceCents < 0 ? t('Saldo: {0} a credito', money.format(-profile.balanceCents / 100)) : t('Saldo in pari');
       context.hidden = recall.hidden && insurance.hidden && balance.hidden;
       actions.hidden = !canWrite;
       status.textContent = t(patient.archivedAt ? 'Riattiva paziente' : 'Archivia paziente');

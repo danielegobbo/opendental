@@ -1,3 +1,4 @@
+import { moneyFormat } from './currency.mjs';
 import { can } from './access.mjs';
 import { printSheet, renderLabel } from './agenda-print.mjs';
 import { definitionEntries, definitionLabel } from './definitions.mjs';
@@ -12,11 +13,11 @@ export const eventLabels = { send: 'Inviata', 'undo-send': 'Invio annullato', pa
   'e-send': 'Consegnata all’intermediario', 'e-accept': 'Accettata dall’intermediario', 'e-reject': 'Respinta dall’intermediario',
   'e-fail': 'Invio elettronico non riuscito', 'e-cancel': 'Invio elettronico annullato' };
 export const claimNumber = claim => claim.id.slice(0, 8).toUpperCase();
-const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
+const money = moneyFormat(locale);
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 export const formatDate = value => day.format(new Date(value + 'T00:00:00Z'));
-export const formatCents = cents => euro.format(cents / 100);
-// Importo in euro con al massimo due decimali; null se non è valido.
+export const formatCents = cents => money.format(cents / 100);
+// Importo con al massimo due decimali; null se non è valido.
 export function parseEuro(value) {
   const parts = /^(\d{1,12})(?:[,.](\d{1,2}))?$/.exec(value.trim());
   return parts ? Number(parts[1]) * 100 + Number((parts[2] ?? '').padEnd(2, '0')) : null;
@@ -188,7 +189,7 @@ export function mountWorklist(container, { request, onPatient, onChanged }) {
         if (claim.status === 'sent' && canCollect) {
           const input = element('input');
           input.inputMode = 'decimal';
-          input.maxLength = 12;
+          input.maxLength = 15;
           input.placeholder = '0,00';
           Object.assign(input.dataset, { claim: claim.id, patient: claim.patientId, version: String(claim.version) });
           input.value = amounts.get(claim.id + ':' + claim.version) ?? '';

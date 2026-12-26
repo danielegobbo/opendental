@@ -1,11 +1,12 @@
+import { moneyFormat } from './currency.mjs';
 import { can } from './access.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { button, element, table } from './list-tools.mjs';
 
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
-const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
+const money = moneyFormat(locale);
 const formatDate = value => day.format(new Date(value.slice(0, 10) + 'T00:00:00Z'));
-const formatCents = value => euro.format(value / 100);
+const formatCents = value => money.format(value / 100);
 const url = '/api/reports/compensation';
 
 /** Report dei compensi › Conteggi: approvazione del periodo mostrato e conteggi registrati. */

@@ -1,3 +1,4 @@
+import { axisMargin, moneyFormat } from './currency.mjs';
 import { locale, t, translateMarkup, translateValue } from './i18n.mjs';
 import { mountCompensationApprovals } from './compensation-approvals.mjs';
 import { mountReportBuilder } from './report-builder.mjs';
@@ -9,7 +10,7 @@ import { addDays, today as studioToday } from './studio-zone.mjs';
 
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const integer = new Intl.NumberFormat(locale);
-const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
+const money = moneyFormat(locale);
 const formatDate = value => day.format(new Date(value + 'T00:00:00Z'));
 const month = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const dayMs = 86_400_000;
@@ -56,7 +57,7 @@ function formatCents(value) {
   const cents = BigInt(value);
   const amount = cents < 0n ? -cents : cents;
   const fraction = String(amount % 100n).padStart(2, '0');
-  const formatted = euro.formatToParts(amount / 100n)
+  const formatted = money.formatToParts(amount / 100n)
     .map(part => part.type === 'fraction' ? fraction : part.value).join('');
   return cents < 0n ? '-' + formatted : formatted;
 }
@@ -531,7 +532,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
         // Una scelta da elenco si applica subito, come negli altri report.
         input.addEventListener('change', () => load({ from: from.value, to: to.value }));
       } else if (kind === 'check') Object.assign(input, { type: 'checkbox', checked: value });
-      else Object.assign(input, kind === 'number' ? { type: 'number', min: 0, max: 9_999_999, value } : { type: 'search', maxLength: 100, value });
+      else Object.assign(input, kind === 'number' ? { type: 'number', min: 0, max: 9_999_999_999, value } : { type: 'search', maxLength: 100, value });
       node.append(...(kind === 'check' ? [input, ' ' + t(label)] : [t(label) + ' ', input]));
       return { key, kind, node, label: t(label), read: () => kind === 'check' ? input.checked ? '1' : '0' : input.value.trim(),
         text: () => kind === 'select' ? input.value && input.selectedOptions[0].textContent : kind === 'check' ? input.checked && t('sì') : input.value.trim() };
@@ -635,7 +636,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
     const width = compact ? 330 : 720;
     const height = 180;
     const top = 8;
-    const left = 56;
+    const left = axisMargin([formatCents(Math.round(max)), formatCents(Math.round(max / 2))], 56);
     const bottom = 22;
     const band = (width - left) / days.length;
     const bar = Math.max(1, Math.min(18, (band - 2) / 2 - 1));

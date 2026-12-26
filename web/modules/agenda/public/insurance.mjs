@@ -1,3 +1,4 @@
+import { moneyFormat } from './currency.mjs';
 import { today as studioToday, zonedFormat } from './studio-zone.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { priceInputValue } from './account.mjs';
@@ -6,7 +7,7 @@ import { claimNumber, eventLabels, mountWorklist, renderClaim, statusLabels } fr
 import { printWindow } from './list-tools.mjs';
 import { errorLabel, formatTime, stateLabel, submissionSummary, submissionWarnings } from './submissions.mjs';
 
-const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
+const money = moneyFormat(locale);
 const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 });
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
 const formatMoment = value => zonedFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
@@ -22,7 +23,7 @@ function element(tag, text, className) {
 function formatCents(amount) {
   const cents = BigInt(amount);
   const fraction = String(cents % 100n).padStart(2, '0');
-  return euro.formatToParts(cents / 100n).map(part => part.type === 'fraction' ? fraction : part.value).join('');
+  return money.formatToParts(cents / 100n).map(part => part.type === 'fraction' ? fraction : part.value).join('');
 }
 
 function twoDecimals(value) {

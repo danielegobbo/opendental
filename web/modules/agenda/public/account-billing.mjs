@@ -25,7 +25,7 @@ export function mountBilling(container, { request, formatAmount, parseAmount, da
         <label>Al <input name="to" type="date" required></label>
         <label>Senza estratti dal <input name="lastBefore" type="date" required></label>
         <label>Anzianità del saldo <select name="minAge">${ageOptions}</select></label>
-        <label>Saldo minimo (EUR) <input name="minimum" inputmode="decimal" maxlength="12"></label>
+        <label>Saldo minimo (EUR) <input name="minimum" inputmode="decimal" maxlength="15"></label>
         <label>Tipo di fatturazione <select name="billingType"><option value="">Tutti i tipi</option></select></label>
         <label>Invio <select name="mode"><option value="patient">Secondo il paziente</option><option value="print">Stampa</option><option value="email">E-mail</option><option value="sms">SMS</option></select></label>
         <fieldset><legend>Includi ed escludi</legend>

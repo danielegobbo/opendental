@@ -1,5 +1,6 @@
 // Report analitici con forma comune: colonne tipizzate, righe e totali. Nessun nominativo dei pazienti.
 // Giorni e mesi seguono il fuso dello studio; le date inserite come testo (movimenti, prestazioni, scadenze) restano invariate.
+import { currencyUnit } from '../agenda/public/currency.mjs';
 import { translateValue } from '../agenda/public/i18n.mjs';
 import { studioClock } from '../studio/clock.mjs';
 import { movements } from './movements.mjs';
@@ -439,7 +440,7 @@ export function attachAnalytics(db) {
 }
 
 // CSV comune: per i fogli di calcolo separatore punto e virgola, virgola decimale e BOM.
-export function analyticsCsv(report, { spreadsheet = false, translate = text => text } = {}) {
+export function analyticsCsv(report, { spreadsheet = false, translate = text => text, currency = 'EUR' } = {}) {
   const separator = spreadsheet ? ';' : ',';
   const quote = value => {
     const text = String(value ?? '');
@@ -461,7 +462,7 @@ export function analyticsCsv(report, { spreadsheet = false, translate = text => 
     return /^[=+\-@\t\r]/.test(String(value)) ? "'" + value : value;
   };
   const heading = report.columns.map(column => spreadsheet
-    ? translate(column.label) + (column.kind === 'cents' ? ' (EUR)' : '')
+    ? translate(column.label) + (column.kind === 'cents' ? ` (${currencyUnit(currency)})` : '')
     : column.key);
   const text = value => /^[=+\-@\t\r]/.test(String(value)) ? "'" + value : value;
   const lines = [heading.map(quote).join(separator)];

@@ -1,4 +1,5 @@
 import { translate as translateTo } from '../agenda/public/i18n.mjs';
+import { currencyUnit } from '../agenda/public/currency.mjs';
 import { today as studioToday } from '../agenda/public/studio-zone.mjs';
 import { letterClinic, renderLetter } from '../documents/letters.mjs';
 import { analyticsCsv } from './analytics.mjs';
@@ -43,13 +44,14 @@ function csvEuro(value) {
   return (cents < 0n ? '-' : '') + digits.slice(0, -2) + ',' + digits.slice(-2);
 }
 
-function reportCsv(days, translate, spreadsheet, includeOutstanding = false) {
+function reportCsv(days, translate, spreadsheet, includeOutstanding, currency) {
+  const unit = ` (${currencyUnit(currency)})`;
   const separator = spreadsheet ? ';' : ',';
   const headings = spreadsheet
     ? ['Data', 'Prenotati', 'Disdetti', 'Prestazioni'].map(label => translate(label))
-      .concat(['Incassato', 'Addebitato'].map(label => translate(label) + ' (EUR)'))
+      .concat(['Incassato', 'Addebitato'].map(label => translate(label) + unit))
     : ['data', 'appuntamenti_attivi', 'appuntamenti_disdetti', 'prestazioni', 'incassi_centesimi', 'addebiti_centesimi'];
-  if (includeOutstanding) headings.push(spreadsheet ? translate('Residuo addebiti') + ' (EUR)' : 'residuo_addebiti_centesimi');
+  if (includeOutstanding) headings.push(spreadsheet ? translate('Residuo addebiti') + unit : 'residuo_addebiti_centesimi');
   const rows = [headings.join(separator)];
   for (const { date, scheduled, broken, procedures, receivedCents, billedCents, outstandingCents } of days) {
     const amounts = spreadsheet ? [csvEuro(receivedCents), csvEuro(billedCents)] : [receivedCents, billedCents];
@@ -72,6 +74,7 @@ const compensationView = ({ providers }) => Object.fromEntries(providers.flatMap
 /** Report operativi, costruttore, grafici, preferiti e Gestione › Report. */
 export function createReportRoutes({ store, json, parseBody, changesOf, production = false }) {
   const { settings, builder, charts } = store.reports;
+  const currency = () => store.studio.settings.get().currency;
   const fail = (status, message) => { throw new ReportSettingsError(status, message); };
   const only = (method, ...methods) => { if (!methods.includes(method)) fail(405, 'Metodo non supportato.'); };
   const input = operation => {
@@ -253,7 +256,7 @@ export function createReportRoutes({ store, json, parseBody, changesOf, producti
           return readDefinition({ ...fixed, filters: fixed.filters.map((filter, index) => ({ ...filter, value: values[index] })) }, permissions);
         });
         const report = input(() => builder.run(definition, scope));
-        if (runPath === 'run.csv') csv(response, `report-${report.dataset}.csv`, analyticsCsv(report, { spreadsheet: body?.format === 'spreadsheet', translate }));
+        if (runPath === 'run.csv') csv(response, `report-${report.dataset}.csv`, analyticsCsv(report, { spreadsheet: body?.format === 'spreadsheet', translate, currency: currency() }));
         else json(response, 200, report);
         return true;
       }
@@ -314,7 +317,7 @@ export function createReportRoutes({ store, json, parseBody, changesOf, producti
         incomeKind: query.get('incomeKind') ?? 'both',
         brokenKind: query.get('brokenKind') ?? 'both',
       }, scope));
-      if (isCharts[1]) csv(response, `grafico-${chart.metric}.csv`, chartCsv(chart, { spreadsheet: query.get('format') === 'spreadsheet', translate }));
+      if (isCharts[1]) csv(response, `grafico-${chart.metric}.csv`, chartCsv(chart, { spreadsheet: query.get('format') === 'spreadsheet', translate, currency: currency() }));
       else json(response, 200, chart);
       return true;
     }
@@ -364,7 +367,7 @@ export function createReportRoutes({ store, json, parseBody, changesOf, producti
     if (type === 'daily') {
       const includeOutstanding = query.get('include') === 'outstanding';
       const report = input(() => store.reports.get({ from: query.get('from'), to: query.get('to') }, { includeOutstanding }));
-      if (asCsv) csv(response, 'report-operativo.csv', reportCsv(report.days, translate, spreadsheet, includeOutstanding));
+      if (asCsv) csv(response, 'report-operativo.csv', reportCsv(report.days, translate, spreadsheet, includeOutstanding, currency()));
       else json(response, 200, report);
       return true;
     }
@@ -379,7 +382,7 @@ export function createReportRoutes({ store, json, parseBody, changesOf, producti
         : { from: query.get('from'), to: query.get('to'), procedure: query.get('procedure') ?? '', provider: own ?? query.get('provider') ?? '',
           includeProviders: query.get('include') === 'providers', providers: own ? [own] : query.getAll('provider'), full: asCsv, group: query.get('group'), metrics: query.getAll('metric') }));
     if (own && Array.isArray(report.providers)) report.providers = report.providers.filter(({ id }) => id === own);
-    if (asCsv) csv(response, `report-${type}.csv`, analyticsCsv(report, { spreadsheet, translate }));
+    if (asCsv) csv(response, `report-${type}.csv`, analyticsCsv(report, { spreadsheet, translate, currency: currency() }));
     else json(response, 200, report);
     return true;
   };

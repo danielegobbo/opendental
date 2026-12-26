@@ -144,7 +144,7 @@ test('keeps studio details for letters and the FatturaPA issuer', async context 
   const { store, request } = await setup(context);
   const { profile } = store.studio;
   const fallback = studioFromEnv({});
-  assert.equal(profile.invoiceIssuer(fallback), fallback, 'senza partita IVA vale la configurazione del server');
+  assert.deepEqual(profile.invoiceIssuer(fallback), { ...fallback, currency: 'EUR' }, 'senza partita IVA vale la configurazione del server');
   assert.throws(() => profile.save({ ...profile.get(), vatNumber: '123' }), TypeError);
   assert.throws(() => profile.save({ ...profile.get(), province: 'Roma' }), TypeError);
   const saved = profile.save({ ...profile.get(), name: 'Studio Fittizio Rossi', street: 'Via Immaginaria 3', postalCode: '00199',

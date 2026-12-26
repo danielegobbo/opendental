@@ -1,3 +1,4 @@
+import { moneyFormat } from './currency.mjs';
 import { locale, t, translateMarkup } from './i18n.mjs';
 import { can } from './access.mjs';
 import { definitionLabel } from './definitions.mjs';
@@ -6,7 +7,7 @@ import { today } from './studio-zone.mjs';
 import { viewedImage } from './image-view.mjs';
 
 const dayFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
-const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' });
+const money = moneyFormat(locale);
 const day = value => dayFormat.format(new Date(value.length === 10 ? value + 'T00:00:00Z' : value));
 const planStatus = { accepted: 'Accettato', declined: 'Rifiutato' };
 
@@ -218,7 +219,7 @@ export function mountClinicalSummary({ request, container, canWrite, links = {},
   function planRow(plan) {
     const item = create('li');
     item.append(create('strong', plan.title), create('p', [t(planStatus[plan.status] ?? 'Proposto'), day(plan.createdAt),
-      t('Prestazioni eseguite: {0} di {1}', plan.completed, plan.lines), euro.format(plan.totalCents / 100)].join(' · '), 'clinical-meta'));
+      t('Prestazioni eseguite: {0} di {1}', plan.completed, plan.lines), money.format(plan.totalCents / 100)].join(' · '), 'clinical-meta'));
     return item;
   }
 
