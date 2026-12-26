@@ -20,7 +20,7 @@ const procedureStatus = {
   done: 'Eseguita', planned: 'Da eseguire', existing: 'Esistente', 'existing-other': 'Eseguita altrove',
   referred: 'Riferita ad altro studio', condition: 'Condizione',
 };
-const entryKinds = { debit: 'Addebito', payment: 'Pagamento', adjustment: 'Rettifica', refund: 'Rimborso' };
+const entryKinds = { debit: 'Addebito', payment: 'Pagamento', adjustment: 'Rettifica', refund: 'Rimborso', reversal: 'Storno' };
 const claimStatus = { draft: 'Bozza', sent: 'Inviata', paid: 'Pagata', denied: 'Respinta', cancelled: 'Annullata' };
 const recallStatus = { pending: 'Da fare', completed: 'Completato', cancelled: 'Annullato' };
 const yesNo = { yes: 'Sì', no: 'No' };
@@ -82,7 +82,9 @@ const datasets = {
     from: 'account_entries e JOIN patients p ON p.id = e.patient_id',
     columns: [
       ['date', 'Data', 'date', 'e.date'], ...patientColumns('p'),
-      ['kind', 'Tipo di movimento', 'enum', 'COALESCE(e.subtype, e.kind)', entryKinds],
+      // Come nel conto: uno storno ha un tipo proprio, salvo i trasferimenti nel nucleo.
+      ['kind', 'Tipo di movimento', 'enum',
+        "CASE WHEN e.reverses_id IS NOT NULL AND e.transfer_id IS NULL THEN 'reversal' ELSE COALESCE(e.subtype, e.kind) END", entryKinds],
       ['label', 'Descrizione', 'text', 'e.label'], ['code', 'Codice prestazione', 'text', "COALESCE(e.procedure_code, '')"],
       ['method', 'Metodo di pagamento', 'text', `COALESCE((SELECT d.name FROM studio_definitions d WHERE d.category = 'payment-method' AND d.id = e.method), e.method, '')`],
       ['receipt', 'Ricevuta', 'text', "COALESCE(e.receipt_number, '')"],

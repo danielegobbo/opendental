@@ -249,7 +249,7 @@ Permessi: `account:deposit` per le distinte, `messages:send` per inviarle; `insu
 
 ### Dati per il commercialista
 
-La contabilità generale (piano dei conti, partita doppia, bilanci) è tenuta dal commercialista e non fa parte del programma. Per consegnargli i dati usa **Report operativi → Costruttore di report** con **Movimenti contabili**: data, paziente, tipo, descrizione, metodo, ricevuta e importo, filtrati per periodo ed esportati in CSV. Le distinte di versamento si stampano o si inviano in PDF.
+La contabilità generale (piano dei conti, partita doppia, bilanci) è tenuta dal commercialista e non fa parte del programma. Per consegnargli i dati usa **Report operativi → Costruttore di report** con **Movimenti contabili**: data, paziente, tipo, descrizione, metodo, ricevuta e importo, filtrati per periodo ed esportati in CSV. Gli storni hanno il tipo **Storno**, distinto da **Rimborso** e **Rettifica**. Le distinte di versamento si stampano o si inviano in PDF.
 
 La **data di blocco** in **Gestione → Impostazioni dello studio** chiude il periodo per movimenti, imputazioni, fatture, distinte di versamento e pagamenti delle compagnie.
 

@@ -112,6 +112,24 @@ test('saves, renames, duplicates and deletes report definitions with owner and v
   store.close();
 });
 
+test('names reversals apart from refunds and adjustments in the accounting entries', t => {
+  const store = createAgendaStore(':memory:', { defaultTimeZone: 'Europe/Rome' });
+  t.after(() => store.close());
+  const patient = store.patients.create({ firstName: 'Ada', lastName: 'Storni' }).id;
+  const add = entry => store.account.add(patient, { date: '2026-03-02', ...entry });
+  const debit = add({ kind: 'debit', amountCents: 10_000, label: 'Visita' });
+  const payment = add({ kind: 'payment', amountCents: 4_000, label: 'Acconto', method: 'cash' });
+  add({ kind: 'refund', amountCents: 500, label: 'Reso', method: 'cash', note: 'Reso' });
+  add({ kind: 'adjustment', amountCents: 300, label: 'Sconto', note: 'Sconto' });
+  for (const { id } of [debit, payment]) store.account.reverse(patient, id, { note: 'Errore', date: '2026-03-03' });
+  const run = filters => store.reports.builder.run(readDefinition({ dataset: 'entries', columns: ['label', 'kind'], sort: [{ column: 'label' }], filters }, everything))
+    .rows.map(row => [row.label, row.kind]);
+  assert.deepEqual(run([]), [['Acconto', 'Pagamento'], ['Reso', 'Rimborso'], ['Sconto', 'Rettifica'],
+    ['Storno: Acconto', 'Storno'], ['Storno: Visita', 'Storno'], ['Visita', 'Addebito']]);
+  assert.deepEqual(run([{ column: 'kind', op: 'in', value: ['refund'] }]), [['Reso', 'Rimborso']]);
+  assert.deepEqual(run([{ column: 'kind', op: 'in', value: ['reversal'] }]).map(([label]) => label), ['Storno: Acconto', 'Storno: Visita']);
+});
+
 test('adds patient address, balance, billing type, primary provider and the new module datasets', t => {
   const store = createAgendaStore(':memory:', { defaultTimeZone: 'Europe/Rome' });
   t.after(() => store.close());
