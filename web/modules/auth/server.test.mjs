@@ -171,7 +171,7 @@ test('tracks arrival, seating and version conflicts in the waiting room', async 
   const change = (status, version, role = 'reception') => request('/api/agenda/' + appointment.id + '/arrival', {
     role, method: 'PATCH', body: { status, version },
   });
-  assert.equal((await change('arrived', 1, 'clinico')).status, 403);
+  assert.equal((await change('arrived', 1, 'billing')).status, 403);
   assert.equal((await change('seated', 1)).status, 409);
   assert.equal((await change('arrived', 1)).data.version, 2);
   assert.equal((await change('seated', 1)).status, 409);
@@ -190,7 +190,7 @@ test('stores named agenda views per account and requires agenda write permission
   const path = '/api/agenda/views';
   const body = { name: 'Settimana Demo', view: 'week', operatoryId: 'chair-b', status: 'arrived' };
   const post = { role: 'reception', method: 'POST', body };
-  assert.equal((await request(path, { ...post, role: 'clinico' })).status, 403);
+  assert.equal((await request(path, { ...post, role: 'billing' })).status, 403);
   const created = await request(path, post);
   assert.equal(created.status, 201);
   const view = created.data.view;
@@ -700,7 +700,7 @@ test('protects the app and every API, isolates roles and audits direct denials a
   assert.equal((await request(path + '/clinical', { role: 'reception' })).status, 403);
   assert.equal((await request(path + '/clinical', { role: 'admin' })).status, 403);
   assert.equal((await request(path + '/clinical', { role: 'clinico' })).status, 200);
-  assert.equal((await request('/api/agenda', { role: 'clinico', method: 'POST', body: appointment })).status, 403);
+  assert.equal((await request('/api/agenda', { role: 'billing', method: 'POST', body: appointment })).status, 403);
   assert.equal((await request(path + '/exchange.json', { role: 'clinico' })).status, 403);
   // Il file completo contiene appuntamenti e prestazioni: il solo ruolo di esportazione non basta.
   assert.equal((await request(path + '/exchange.json', { role: 'export' })).status, 403);
@@ -858,6 +858,30 @@ test('carries agreed procedures from the shared catalog to a completed visit and
   assert.equal(final.entries[0].amountCents, 9110);
 });
 
+test('lets a clinician book from a plan and move visits, without cancelling, deleting or online requests', async context => {
+  const request = await setup(context);
+  const patient = (await request('/api/patients', { role: 'reception', method: 'POST', body: { firstName: 'Ada', lastName: 'Demo' } })).data.patient;
+  const role = 'clinico';
+  const treatment = '/api/patients/' + patient.id + '/treatment';
+  const { plan } = (await request(treatment, { role, method: 'POST', body: {
+    title: 'Piano del clinico', lines: [{ code: 'DEMO-VISITA', quantity: 1, priority: 'normal' }],
+  } })).data;
+  await request(treatment, { role, method: 'PATCH', body: { planId: plan.id, version: plan.version } });
+  const startMinute = Date.parse('2024-01-15T09:00:00Z') / 60_000;
+  const booked = await request('/api/agenda', { role, method: 'POST',
+    body: { patientId: patient.id, planId: plan.id, startMinute, operatoryId: 'chair-a', pattern: 'XXXX' } });
+  assert.equal(booked.status, 201);
+  const path = '/api/agenda/' + booked.data.appointment.id;
+  assert.equal((await request(path + '/treatment', { role })).data.planId, plan.id);
+  const moved = await request(path, { role, method: 'PATCH',
+    body: { version: booked.data.appointment.version, startMinute: startMinute + 60, operatoryId: 'chair-b' } });
+  assert.equal(moved.status, 200);
+  const { version } = moved.data.appointment;
+  assert.equal((await request(path, { role, method: 'PATCH', body: { status: 'broken', version } })).status, 403);
+  assert.equal((await request(path, { role, method: 'DELETE', body: { version } })).status, 403);
+  assert.equal((await request('/api/agenda/online-requests/' + booked.data.appointment.id, { role, method: 'PATCH', body: {} })).status, 403);
+});
+
 test('books from an eligible plan atomically and releases it after cancellation', async context => {
   const request = await setup(context);
   const role = 'planner';
@@ -885,7 +909,7 @@ test('books from an eligible plan atomically and releases it after cancellation'
   assert.deepEqual(accepted.data.bookablePlanIds, [plan.id]);
   assert.equal((await submit({ ...booking, patientId: other.id })).status, 409);
   assert.equal((await submit(booking, 'reception')).status, 403);
-  assert.equal((await submit(booking, 'clinico')).status, 403);
+  assert.equal((await submit(booking, 'billing')).status, 403);
   assert.deepEqual(await listBookings(), []);
 
   // La poltrona A è occupata da un altro paziente: lo stesso paziente non può avere visite sovrapposte.
@@ -931,7 +955,7 @@ test('filters appointment confirmations and records manual outcomes and time cha
   assert.equal((await request(list + '&status=pending&operatoryId=chair-a', reception)).data.appointments[0].id, id);
   assert.deepEqual((await request(list + '&operatoryId=chair-b', reception)).data.appointments, []);
   assert.equal((await request(list + '&status=bad', reception)).status, 400);
-  assert.equal((await update(1, 'confirmed', clinician)).status, 403);
+  assert.equal((await update(1, 'confirmed', { role: 'billing' })).status, 403);
   const noAnswer = await update(1, 'no-answer');
   assert.equal(noAnswer.data.appointment.version, 2);
   assert.equal((await update(1, 'no-answer')).status, 409);

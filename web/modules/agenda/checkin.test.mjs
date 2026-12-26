@@ -116,7 +116,7 @@ test('a new code cancels the previous one and five wrong birth dates lock the co
 const origin = 'https://studio.example.test';
 const sessions = new Map([
   ['reception', { sub: 'reception-subject', name: 'Reception demo', roles: ['reception'] }],
-  ['clinico', { sub: 'clinico-subject', name: 'Clinico demo', roles: ['clinico'] }],
+  ['contabilita', { sub: 'contabilita-subject', name: 'Contabilità demo', roles: ['contabilita'] }],
   ['admin', { sub: 'admin-subject', name: 'Amministratore demo', roles: ['amministratore'] }],
 ]);
 const oidc = {
@@ -172,7 +172,7 @@ test('the API creates the staff code, keeps the public page private and confirms
   const { data: { appointment } } = await request('/api/agenda', { ...post,
     body: { patientId: patient.id, operatoryId: 'chair-a', startMinute, pattern: 'X'.repeat(12) } });
 
-  const denied = await request('/api/agenda/' + appointment.id + '/checkin-code', { role: 'clinico', method: 'POST', body: {} });
+  const denied = await request('/api/agenda/' + appointment.id + '/checkin-code', { role: 'contabilita', method: 'POST', body: {} });
   assert.equal(denied.status, 403);
   const created = await request('/api/agenda/' + appointment.id + '/checkin-code', { ...post, body: { version: appointment.version } });
   assert.equal(created.status, 201, JSON.stringify(created.data));

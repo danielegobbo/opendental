@@ -57,7 +57,8 @@ export const defaultGroups = new Map([
   // programs:launch avvia i collegamenti a programmi terzi (imaging, telecamere intraorali) con i dati del paziente.
   ['reception', { name: 'Reception', permissions: [...modulePermissions('patients', ['patients:merge', 'patients:delete']), ...modulePermissions('agenda'),
     ...modulePermissions('recalls'), ...modulePermissions('messages'), ...modulePermissions('tasks'), ...modulePermissions('intercom'), 'timeclock:use', 'inventory:read', 'inventory:write', 'inventory:order', 'programs:launch'] }],
-  ['clinico', { name: 'Clinico', permissions: ['patients:read', 'agenda:read', ...modulePermissions('clinical'), ...modulePermissions('treatment'),
+  // Il clinico prenota e sposta le visite, anche dai piani di cura; disdette, eliminazioni e prenotazioni online restano alla reception.
+  ['clinico', { name: 'Clinico', permissions: ['patients:read', 'agenda:read', 'agenda:write', 'agenda:create', 'agenda:edit', ...modulePermissions('clinical'), ...modulePermissions('treatment'),
     ...modulePermissions('documents'), ...modulePermissions('workflow'), ...modulePermissions('tasks'), ...modulePermissions('intercom'), 'timeclock:use', 'inventory:read', 'inventory:write', 'programs:launch'] }],
   ['contabilita', { name: 'Contabilità', permissions: ['patients:read', ...modulePermissions('account'), ...modulePermissions('insurance'), ...modulePermissions('intercom'), 'timeclock:use',
     ...modulePermissions('inventory'), ...modulePermissions('reports'), 'data:export'] }],

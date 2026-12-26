@@ -35,7 +35,7 @@ test('plans a visit without a time, books it from the pinboard with its plan and
   const path = '/api/agenda/planned-visits';
   const body = { patientId, planId, pattern: '/XXX/', note: 'Seconda seduta', isHygiene: true, color: '#AA3300' };
 
-  assert.equal((await request(path, 'clinico', 'POST', body)).status, 403, 'clinico cannot create appointments');
+  assert.equal((await request(path, 'contabilita', 'POST', body)).status, 403, 'contabilita cannot create appointments');
   assert.equal((await request(path, 'reception', 'POST', body)).status, 403, 'reception cannot link a treatment plan');
   assert.equal((await request(path, 'reception+clinico', 'POST', { ...body, startMinute: start })).status, 400);
   assert.equal((await request(path, 'reception+clinico', 'POST', { ...body, pattern: 'X'.repeat(109) })).status, 400);
@@ -88,7 +88,7 @@ test('a planned visit is removed with its version and a busy plan stays with the
   assert.equal(overlap.status, 409);
   assert.equal(store.plannedVisits.get(second.id).scheduledAt, undefined);
 
-  assert.equal((await request(path + '/' + second.id, 'clinico', 'PATCH', { removed: true, version: second.version })).status, 403);
+  assert.equal((await request(path + '/' + second.id, 'contabilita', 'PATCH', { removed: true, version: second.version })).status, 403);
   assert.equal((await request(path + '/' + second.id, 'reception', 'PATCH', { removed: true, version: 9 })).status, 409);
   const removed = await request(path + '/' + second.id, 'reception', 'PATCH', { removed: true, version: second.version });
   assert.equal(removed.status, 200);

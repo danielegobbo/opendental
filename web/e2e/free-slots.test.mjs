@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { localDate, localMinuteOfDay, zonedMinute } from '../modules/agenda/public/studio-zone.mjs';
-import { createLocalAuth, hashLocalPassword } from '../modules/auth/local.mjs';
 import { selectPatient, startDemo, today } from './harness.mjs';
 
 // A16: posti liberi segnati nella griglia del giorno, interruttore locale e prenotazione dalla fascia libera.
@@ -80,22 +78,18 @@ test('marks free slots in the day grid, toggles them and opens booking without b
 });
 
 test('read-only users see free slots as text without booking controls', async context => {
-  const password = randomBytes(18).toString('base64url');
-  const localAuth = createLocalAuth([{
-    username: 'e2e-lettura', name: 'Lettura E2E', roles: ['clinico'], passwordHash: await hashLocalPassword(password),
-  }], { requireMfa: false });
-  const { page, store, errors } = await startDemo(context, { localAuth });
+  // Un gruppo dello studio con la sola consultazione dell'Agenda.
+  const { page, store, errors } = await startDemo(context, archive => {
+    const actor = { actor: { sub: 'capo', roles: ['amministratore'] }, source: 'local' };
+    const group = archive.access.groups.create({ name: 'Sola lettura', permissions: ['patients:read', 'agenda:read'] }, actor).after;
+    return { localAuth: { session: () => ({ sub: 'e2e-lettura', name: 'Lettura E2E', roles: [group.id] }) } };
+  });
   const day = today();
   store.save({
     patientName: 'Ada Sola', operatoryId: 'chair-a', status: 'scheduled', pattern: 'XXXXXXXXXXXX',
     startMinute: zonedMinute(day, 9 * 60, store.studio.settings.get().timeZone),
   });
   await page.goto('/');
-  await page.waitForURL('**/login');
-  await page.getByLabel('Nome utente').fill('e2e-lettura');
-  await page.getByLabel('Password').fill(password);
-  await page.getByRole('button', { name: 'Accedi' }).click();
-  await page.waitForURL(url => url.pathname === '/');
   await page.locator('#date').fill(day);
   const free = page.locator('.agenda-grid__column[aria-label="Poltrona 1"] .agenda-grid__free');
   await free.first().waitFor();

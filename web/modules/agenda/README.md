@@ -626,7 +626,7 @@ Il server parte in modalità demo locale quando manca una configurazione OIDC. P
 | Ruolo client | Accesso |
 |---|---|
 | `reception` | Ricerca e registrazione pazienti, gestione Agenda e Richiami, avvio dei programmi collegati. |
-| `clinico` | Ricerca pazienti, sola lettura Agenda, Cartella clinica, Piani di cura e Documenti, avvio dei programmi collegati. |
+| `clinico` | Ricerca pazienti, Agenda (prenotare, spostare, arrivi e conferme; non disdire, eliminare né gestire le prenotazioni online), Cartella clinica, Piani di cura e Documenti, avvio dei programmi collegati. |
 | `contabilita` | Ricerca pazienti, Contabilità, Assicurazioni e Report operativi. |
 | `amministratore` | Gestione (listino, token API, configurazione), **Utenti e gruppi**, unione di schede duplicate, esportazione dati e consultazione dell’audit tecnico. Password e secondo fattore restano in Keycloak. |
 | `esportazione` | Ricerca pazienti, esportazioni anagrafiche e FHIR senza appuntamenti né prestazioni. Il JSON completo del paziente richiede anche la lettura di Agenda e Cartella. Permesso assegnabile separatamente. |

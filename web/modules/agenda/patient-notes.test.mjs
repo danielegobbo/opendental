@@ -28,7 +28,7 @@ test('adds a patient note to the day, marks it done, reopens and removes it with
   const patientId = store.patients.create({ firstName: 'Nora', lastName: 'Nota' }).id;
   const body = { patientId, operatoryId: 'chair-a', startMinute: start, duration: 30, text: '  Richiamare per la radiografia  ' };
 
-  assert.equal((await request('/api/agenda/notes', 'clinico', 'POST', body)).status, 403);
+  assert.equal((await request('/api/agenda/notes', 'contabilita', 'POST', body)).status, 403);
   for (const wrong of [{ duration: 7 }, { text: ' ' }, { text: 'x'.repeat(501) }, { operatoryId: 'nessuna' }, { pattern: 'XX' }, { patientId: 'nessuno' }]) {
     assert.equal((await request('/api/agenda/notes', 'reception', 'POST', { ...body, ...wrong })).status, 400, JSON.stringify(wrong));
   }
@@ -43,7 +43,7 @@ test('adds a patient note to the day, marks it done, reopens and removes it with
   assert.ok(store.save({ patientId, operatoryId: 'chair-a', startMinute: start, status: 'scheduled', pattern: 'XXXXXX' }).appointment);
 
   const path = '/api/agenda/notes/' + note.id;
-  assert.equal((await request(path, 'clinico', 'PATCH', { version: 1, done: true })).status, 403);
+  assert.equal((await request(path, 'contabilita', 'PATCH', { version: 1, done: true })).status, 403);
   assert.equal((await request(path, 'reception', 'PATCH', { version: 1, done: 'sì' })).status, 400);
   const done = await request(path, 'reception', 'PATCH', { version: 1, done: true, text: 'Radiografia richiesta' });
   assert.equal(done.status, 200);
