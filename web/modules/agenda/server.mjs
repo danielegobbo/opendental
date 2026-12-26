@@ -50,7 +50,7 @@ import { createLocalAuth, readAccounts } from '../auth/local.mjs';
 import { createOidcAuth } from '../auth/oidc.mjs';
 import { AuthHttpError, idleTimeoutFrom } from '../auth/session.mjs';
 import { agendaAvailabilityPath, agendaViewsPath, agendaWaitlistPath, apiRule, missingPermission, permissionsFor, procedureCatalogPath, procedureHistoryPath } from '../auth/permissions.mjs';
-import { normalizeLocale, renderLocalizedPage, requestLocale, translate, translateError } from './public/i18n.mjs';
+import { normalizeLocale, renderLocalizedPage, requestLocale, translate, translateError, translateValue } from './public/i18n.mjs';
 import { createAgendaStore } from './store.mjs';
 import { AvailabilityError } from './availability.mjs';
 import { monthDates, monthSummary } from './month.mjs';
@@ -2082,17 +2082,20 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
             : store.account.statement(id, { from: body?.from, to: body?.to }));
           const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 500) : '';
           communications.requireSender('email');
-          const address = communications.patientAddress(store.patientRegistry.get(id), 'email');
+          const recipient = store.patientRegistry.get(id);
+          const address = communications.patientAddress(recipient, 'email');
+          // Nella lingua di contatto del paziente, come gli estratti in serie.
+          const translated = (text, ...values) => translate(recipient.preferredLanguage || 'it-IT', text, ...values);
           const euro = cents => (Number(cents) / 100).toFixed(2).replace('.', ',') + ' €';
-          const lines = [(body.unpaidOnly ? 'Addebiti non pagati' : 'Estratto conto') + ` dal ${statement.from} al ${statement.to}`,
+          const lines = [translated(body.unpaidOnly ? 'Addebiti non pagati' : 'Estratto conto') + ' ' + translated('dal {0} al {1}', statement.from, statement.to),
             `${patient.firstName} ${patient.lastName}`, ''];
-          if (!body.unpaidOnly) lines.push('Saldo iniziale: ' + euro(statement.openingCents));
+          if (!body.unpaidOnly) lines.push(translated('Saldo iniziale') + ': ' + euro(statement.openingCents));
           for (const entry of statement.entries) {
-            lines.push(`${entry.date} · ${entry.label} · ${entry.kind === 'debit' ? '' : '-'}${euro(body.unpaidOnly ? entry.openCents : entry.amountCents)}`);
+            lines.push(`${entry.date} · ${translateValue(entry.label, translated)} · ${entry.kind === 'debit' ? '' : '-'}${euro(body.unpaidOnly ? entry.openCents : entry.amountCents)}`);
           }
-          lines.push('', body.unpaidOnly ? 'Totale da pagare: ' + euro(statement.totalCents) : 'Saldo finale: ' + euro(statement.closingCents));
+          lines.push('', body.unpaidOnly ? translated('Totale da pagare') + ': ' + euro(statement.totalCents) : translated('Saldo finale') + ': ' + euro(statement.closingCents));
           if (note) lines.push('', note);
-          store.messages.send(id, { kind: 'reply', channel: 'email', address, subject: 'Estratto conto', text: lines.join('\n') },
+          store.messages.send(id, { kind: 'reply', channel: 'email', address, subject: translated('Estratto conto'), text: lines.join('\n') },
             user?.name ?? 'Demo locale');
           json(response, 201, { sent: true, address });
         } else throw new HttpError(405, 'Metodo non supportato.');

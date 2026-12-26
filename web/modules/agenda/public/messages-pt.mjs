@@ -1,5 +1,6 @@
 export const portuguese = {
   "Storno: {0}": "Estorno: {0}",
+  "Totale da pagare": "Total a pagar",
   "Paziente aperto": "Paciente aberto",
   "Ricerca rapida del paziente": "Pesquisa rápida do paciente",
   "Nome, telefono o data di nascita": "Nome, telefone ou data de nascimento",

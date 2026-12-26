@@ -124,5 +124,19 @@ test('serves the tools and e-mails the statement through the gateway', async t =
   const thread = store.messages.thread(patient.id).messages;
   assert.equal(thread.at(-1).subject, 'Estratto conto');
   assert.match(thread.at(-1).body, /Saldo finale: 40,00 €/);
+
+  // L'e-mail segue la lingua di contatto del paziente, storni compresi.
+  const lusa = store.patientRegistry.register({ firstName: 'Rui', lastName: 'Posta', birthDate: '1981-01-01', email: 'rui@example.test', preferredLanguage: 'pt-PT' });
+  store.account.add(lusa.id, { kind: 'debit', amountCents: 5000, date: today(), label: 'Materiale sintetico' });
+  const paid = store.account.add(lusa.id, { kind: 'payment', method: 'cash', amountCents: 2000, date: today(), label: 'Acconto sintetico' });
+  store.account.reverse(lusa.id, paid.id, { note: 'Prova' });
+  const latest = () => store.messages.thread(lusa.id).messages.at(-1);
+  assert.equal((await send('POST', '/api/patients/' + lusa.id + '/account/statement-email', body)).status, 201);
+  assert.equal(latest().subject, 'Extrato de conta');
+  assert.deepEqual(latest().body.split('\n'), ['Extrato de conta de 2024-01-01 a ' + today(), 'Rui Posta', '', 'Saldo inicial: 0,00 €',
+    today() + ' · Materiale sintetico · 50,00 €', today() + ' · Acconto sintetico · -20,00 €', today() + ' · Estorno: Acconto sintetico · 20,00 €',
+    '', 'Saldo final: 50,00 €', '', 'Grazie']);
+  assert.equal((await send('POST', '/api/patients/' + lusa.id + '/account/statement-email', { ...body, unpaidOnly: true })).status, 201);
+  assert.match(latest().body, /^Débitos não pagos de 2024-01-01 a [\s\S]*Total a pagar: 50,00 €/);
   assert.equal((await send('POST', '/api/account/repeating-charges/post')).status, 201);
 });
