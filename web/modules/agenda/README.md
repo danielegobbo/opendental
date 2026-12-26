@@ -56,6 +56,8 @@ Aprire [127.0.0.1:3080](http://127.0.0.1:3080). Il server ascolta sulla sola int
 
 Il selettore **Lingua** è disponibile nell’Agenda e nella pagina di accesso. Scegli **Português (Angola)** o **Português (Portugal)**, oppure apri l’indirizzo della demo con `?lang=pt_AO` o `?lang=pt_PT`. La scelta viene salvata nel browser. In assenza di una scelta viene usata una lingua supportata fra le preferenze del browser, con l’italiano come ripiego. Giorni e orari di agenda, report e date «oggi» seguono il fuso dello studio, l’audit resta in UTC e gli importi sono in EUR.
 
+I testi portoghesi sono in `public/messages-pt.mjs`, con la grafia del Portogallo. Per l’Angola `public/i18n.mjs` li converte alla grafia precedente all’Accordo ortografico («Factura», «Acto», «Recepção»): una parola nuova con una consonante muta richiede una regola in `angolanSpelling`. I richiami sono sempre «chamadas de revisão»; «lembrete» indica solo i promemoria.
+
 Il progetto ha moduli distinti per regole di collocamento, mappa dei permessi, archivio, API e interfaccia. Per il pilota l’interfaccia usa i componenti nativi del browser e JavaScript senza dipendenze esterne. La modalità OIDC usa openid-client sul server. In SQLite il controllo di sovrapposizione e la scrittura avvengono nella stessa transazione. Una versione per appuntamento permette di rifiutare aggiornamenti basati su dati obsoleti.
 
 Per il container locale e il profilo HTTPS, consulta [OpenDental Web su Docker Desktop](../../README.Docker.md).

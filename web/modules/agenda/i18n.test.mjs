@@ -113,3 +113,34 @@ test('translates the errors that carry a list of names', () => {
     'Para a fatura eletrónica faltam: número de identificação fiscal, morada.');
   assert.equal(translateError('pt-PT', 'Colonne non riconosciute: nome, foo.'), 'Colunas não reconhecidas: nome, foo.');
 });
+
+test('keeps the Angolan spelling consistent in the whole catalogue', () => {
+  const angola = text => translate('pt-AO', text);
+  assert.equal(angola('Stampa estratto conto'), 'Imprimir extracto');
+  assert.equal(angola('Fatture'), 'Facturas');
+  assert.equal(angola('Password'), 'Senha');
+  assert.equal(translate('pt-PT', 'Fatture'), 'Faturas');
+  const modern = /(?<!\p{L})(?:(?:des|in|re)?a(?:tiv|tual|ção|ções)|atos?(?!\p{L})|extra(?:to|ção)|fatur|fratur|dire(?:ção|to)|corre(?:ção|ções|t[ao])|sele(?:ção|cion)|obje(?:to|tiv)|respetiv|efe(?:tu|tiv)|el[eé]tr|rece(?:ção|cion)|retific|carateres)/iu;
+  assert.deepEqual(Object.keys(portuguese).map(angola).filter(text => modern.test(text)), []);
+  // Le parole che iniziano o finiscono in modo simile restano uguali nelle due varianti.
+  for (const key of Object.keys(portuguese)) {
+    for (const [word] of portuguese[key].matchAll(/(?<!\p{L})(?:negativ|demonstra|alternativ|administra|informativ|direit)\p{L}*/giu)) {
+      assert.ok(angola(key).includes(word), key);
+    }
+  }
+});
+
+test('uses one Portuguese term for recalls and another for reminders', () => {
+  for (const [key, text] of Object.entries(portuguese)) {
+    if (!/\brichiam[oi]\b/i.test(key)) continue;
+    assert.match(text, /chamadas? de revisão/i, key);
+    assert.doesNotMatch(text, /lembrete|convoca|rechamada|chamadas?(?! de revisão)(?!\p{L})/iu, key);
+  }
+  for (const [key, text] of Object.entries(portuguese)) {
+    if (/\bpromemoria\b/i.test(key)) assert.match(text, /lembrete/i, key);
+  }
+  // I rimandi al modulo usano il nome che si legge nel menu.
+  const module = portuguese['Richiami e comunicazioni'];
+  assert.ok(portuguese['Apri il richiamo {0} nel modulo Richiami'].includes(module));
+  assert.ok(portuguese['Questo messaggio si gestisce dalla Coda dei messaggi in Richiami e comunicazioni.'].includes(module));
+});

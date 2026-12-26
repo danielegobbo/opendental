@@ -114,6 +114,8 @@ dialog.documents-preview { width: min(52rem, calc(100% - 1.5rem)); }
 .documents-archived { opacity: .68; }
 .documents-hash { margin: .15rem 0; font-family: ui-monospace, monospace; font-size: .72rem; overflow-wrap: anywhere; color: #526760; }
 .documents-consents { margin-top: 1rem; }
+.documents-consents form > .documents-controls + * { margin-top: .65rem; }
+.documents-consents .documents-controls label:has(select) { flex-basis: 22rem; }
 .documents-consents details { margin-top: .3rem; font-size: .86rem; }
 .documents-signature {
   display: block;

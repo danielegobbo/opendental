@@ -680,7 +680,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
     days.forEach((entry, index) => {
       if (index % labelEvery) return;
       add('text', { x: left + index * band + band / 2, y: height - 6, 'text-anchor': 'middle', class: 'reports-axis' }).textContent =
-        day.format(new Date(entry.date + 'T00:00:00Z')).replace(/\s?\d{4}$/, '');
+        day.format(new Date(entry.date + 'T00:00:00Z')).replace(/[\s/]?\d{4}$/, '');
     });
     plot.replaceChildren(svg);
   }

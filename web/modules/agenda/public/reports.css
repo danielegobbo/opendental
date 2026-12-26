@@ -29,6 +29,8 @@
 }
 
 .reports-filter input { min-width: 7.85rem; }
+.reports-filter label { grid-template-columns: minmax(0, 1fr); max-width: 100%; }
+.reports-filter select { min-width: 0; max-width: 100%; }
 .reports-filter .reports-check { display: inline-flex; align-items: center; min-height: 2.4rem; }
 .reports-filter .reports-check input { min-width: auto; }
 .reports-filter label[hidden] { display: none; }

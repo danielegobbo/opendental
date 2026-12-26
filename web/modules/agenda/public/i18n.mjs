@@ -30,21 +30,24 @@ export function requestLocale(cookie, acceptLanguage) {
     .sort((left, right) => right.quality - left.quality)[0]?.locale ?? defaultLocale;
 }
 
-const angolanWords = new Map([
-  ['Palavra-passe', 'Senha'], ['palavra-passe', 'senha'],
-  ['Aç', 'Acç'], ['aç', 'acç'],
-  ['Ativ', 'Activ'], ['ativ', 'activ'],
-  ['Atual', 'Actual'], ['atual', 'actual'],
-  ['Ato', 'Acto'], ['ato', 'acto'],
-  ['Extração', 'Extracção'],
-  ['Selecion', 'Seleccion'], ['selecion', 'seleccion'],
-  ['correta', 'correcta'],
-  ['Seleção', 'Selecção'], ['seleção', 'selecção'],
-]);
+// In Angola vale la grafia precedente all'Accordo ortografico: le consonanti mute restano («Acto», «Factura», «Recepção»).
+// Ogni regola guarda l'inizio della parola, così «negativo», «demonstração» e «direita» non cambiano.
+const angolanSpelling = [
+  [/(?<!\p{L})(p)alavra-passe(?!\p{L})/giu, (word, initial) => initial === 'P' ? 'Senha' : 'senha'],
+  [/(?<!\p{L})((?:des|in|re)?a)(?=tiv|tual|ção|ções|cion)/giu, '$1c'],
+  [/(?<!\p{L})(a)(?=tos?(?!\p{L}))/giu, '$1c'],
+  [/(?<!\p{L})(extra)(?=tos?(?!\p{L})|ção|ções)/giu, '$1c'],
+  [/(?<!\p{L})(fa|fra)(?=tur)/giu, '$1c'],
+  [/(?<!\p{L})(dire)(?=ção|ções|t[ao])/giu, '$1c'],
+  [/(?<!\p{L})(corre)(?=ção|ções|t(?!or))/giu, '$1c'],
+  [/(?<!\p{L})(sele|obje|respe|efe|ele|elé)(?=cion|ção|ções|t)/giu, '$1c'],
+  [/(?<!\p{L})(rece)(?=ção|ções|cion)/giu, '$1p'],
+  [/(?<!\p{L})(re)(?=tific)/giu, '$1c'],
+  [/(?<!\p{L})(cara)(?=teres(?!\p{L}))/giu, '$1c'],
+];
 
 function inAngolanPortuguese(text) {
-  return text.replace(/\b(?:[Pp]alavra-passe|[Aa]ç|[Aa]tiv|[Aa]tual|[Aa]to(?=s?\b)|Extração\b|[Ss]elecion|[Ss]eleção\b|correta\b)/gu,
-    word => angolanWords.get(word));
+  return angolanSpelling.reduce((result, [pattern, replacement]) => result.replace(pattern, replacement), text);
 }
 
 export function translate(language, message, ...values) {

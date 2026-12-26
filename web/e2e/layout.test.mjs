@@ -11,6 +11,7 @@ function seed(store) {
   store.account.add(id, { kind: 'debit', amountCents: 12000, label: 'Visita e igiene', date: today() });
   store.account.add(id, { kind: 'payment', amountCents: 5000, label: 'Pagamento con carta', date: today(), method: 'card' });
   store.recalls.addRecall(id, { title: 'Controllo annuale', dueDate: addDays(today(), -10), duration: 30 });
+  return id;
 }
 
 const open = async (page, module) => {
@@ -85,3 +86,64 @@ test('desktop layout aligns checkboxes, month columns and ledger actions', async
   assert.ok(table[0] <= table[1], 'azioni dei movimenti visibili senza scorrere: ' + table);
   assert.deepEqual(errors, []);
 });
+
+for (const language of ['pt-PT', 'pt-AO']) {
+  test('Portuguese texts fit the phone and desktop layouts in ' + language, async context => {
+    const { page, store, api, errors } = await startDemo(context);
+    const id = seed(store);
+    await api('/api/patients/' + id + '/clinical/procedures', { method: 'POST', body: { code: 'DEMO-RESTAURO', date: today(), tooth: '16', surfaces: 'MO' } });
+    await page.setViewportSize(phone);
+    await page.goto('/?lang=' + language);
+    await selectPatient(page, 'Sintetica');
+
+    await open(page, 'reports');
+    await page.locator('.reports-chart-plot svg').waitFor();
+    const dates = (await page.locator('.reports-chart-plot .reports-axis').allTextContents()).filter(text => text.includes('/'));
+    assert.ok(dates.length > 0);
+    for (const date of dates) assert.match(date, /^\d{2}\/\d{2}$/);
+    assert.ok((await box(page.locator('#reports-type'))).right <= (await box(page.locator('#reports-filter'))).right + 1, 'scelta del report dentro il modulo');
+
+    await page.locator('#messages-module').click();
+    const from = page.locator('.mail input[name="from"]');
+    await from.waitFor();
+    const widths = [(await box(from)).width, (await box(page.locator('.mail input[name="to"]'))).width];
+    assert.ok(Math.abs(widths[0] - widths[1]) < 2 && widths[1] > 140, 'date della posta: ' + widths);
+
+    await open(page, 'clinical');
+    const broken = await page.locator('.clinical-log-table').evaluate(table => [...table.tHead.querySelectorAll('th')].filter(cell => {
+      const text = [...cell.childNodes].find(node => node.nodeType === 3 && node.data.trim());
+      if (!text || /\s/.test(text.data.trim())) return false;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size > 1;
+    }).map(cell => cell.textContent));
+    assert.deepEqual(broken, []);
+
+    await page.setViewportSize(desktop);
+    await open(page, 'insurance');
+    const panel = await box(page.locator('#insurance-section'));
+    for (const name of ['insurance-submissions', 'insurance-lists']) {
+      const section = await box(page.locator('#' + name));
+      assert.ok(section.left - panel.left > 10 && panel.right - section.right > 10, name + ' staccata dal bordo');
+    }
+    assert.equal(await page.locator('#insurance-worklist-link').evaluate(node => getComputedStyle(node).color), 'rgb(23, 78, 61)');
+
+    await open(page, 'documents');
+    const field = await box(page.locator('#documents-letter-note'));
+    assert.ok((await box(page.locator('#documents-letter-form [type="submit"]'))).top - field.bottom >= 8, 'pulsante staccato dai campi');
+    const fits = await page.locator('#documents-letter-template').evaluate(select => {
+      const style = getComputedStyle(select);
+      const pen = document.createElement('canvas').getContext('2d');
+      pen.font = style.font;
+      const text = Math.max(...[...select.options].map(option => pen.measureText(option.text).width));
+      return [text + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight), select.clientWidth];
+    });
+    assert.ok(fits[0] <= fits[1], 'modelli di lettera leggibili: ' + fits);
+
+    await open(page, 'account');
+    const print = page.locator('#account-statement [type="submit"]');
+    await print.waitFor();
+    assert.ok((await box(print)).height < 50, 'pulsante su una riga');
+    assert.deepEqual(errors, []);
+  });
+}

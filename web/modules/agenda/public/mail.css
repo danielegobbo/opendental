@@ -21,4 +21,7 @@
 .mail-documents { display: grid; gap: .35rem; max-height: 12rem; margin-top: .5rem; overflow: auto; }
 .backup-pending { padding: .7rem .9rem; border: 1px solid #c9a94a; border-radius: .6rem; background: #fff8e2; }
 .billing-tools td.billing-actions a.button { display: inline-flex; min-height: 2rem; margin-inline: .35rem; padding: .15rem .55rem; font-size: .85rem; }
-@media (max-width: 40rem) { .mail .account-form-grid > .billing-check { grid-column: 1 / -1; } }
+@media (max-width: 40rem) {
+  .mail .account-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mail .account-form-grid > :is(.billing-check, fieldset, button) { grid-column: 1 / -1; }
+}

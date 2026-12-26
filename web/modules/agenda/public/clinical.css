@@ -343,6 +343,7 @@
 .clinical-log-table { width: 100%; min-width: 44rem; border-collapse: collapse; font-size: .83rem; }
 .clinical-log-table th { position: sticky; top: 0; background: #f3f6f3; }
 .clinical-log-table th, .clinical-log-table td { padding: .35rem .5rem; border-bottom: 1px solid #eef2ef; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+.clinical-log-table th { overflow-wrap: normal; }
 .clinical-log-table td:nth-child(-n+2) { white-space: nowrap; }
 .clinical-log-table td p { margin: .15rem 0 0; font-size: .83rem; }
 .clinical-log-table button { min-height: 1.8rem; padding: .1rem .55rem; font-size: .8rem; }
