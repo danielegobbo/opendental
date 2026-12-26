@@ -630,7 +630,7 @@ export function attachClinicalStore(db, findProcedure = demoProcedure) {
       }
       // Prezzo dal listino risolto: paziente, poi operatore, poi listino dello studio.
       const procedure = findProcedure(body.code, { patientId, providerId: typeof body.providerId === 'string' ? body.providerId : null });
-      if (!procedure) throw new TypeError('Seleziona una procedura dimostrativa valida.');
+      if (!procedure) throw new TypeError('Seleziona una prestazione valida.');
       const status = body.status ?? 'done';
       const hasLine = body.planId !== undefined && body.planId !== null;
       if (hasLine && (status !== 'planned' || typeof body.planId !== 'string' || !Number.isInteger(body.planPosition) || body.planPosition < 0)) {

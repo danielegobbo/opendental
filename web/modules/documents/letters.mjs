@@ -1,3 +1,4 @@
+import { editionText } from '../agenda/public/edition.mjs';
 import { translate } from '../agenda/public/i18n.mjs';
 import { fillDocumentFields } from './templates.mjs';
 
@@ -17,10 +18,11 @@ function field(value, label, maximum, required = false) {
 }
 
 // Restituisce titolo e paragrafi già compilati. I modelli dell'app seguono la lingua indicata; il testo dei modelli dello studio resta com'è.
-export function renderLetter(template, { patient, date, recipient, note, author, clinic, custom, language = 'it-IT' }) {
+export function renderLetter(template, { patient, date, recipient, note, author, clinic, custom, language = 'it-IT', production = false }) {
   const definition = custom ?? (Object.hasOwn(letterTemplates, template) ? letterTemplates[template] : undefined);
   if (!definition) throw new TypeError('Scegli un modello di lettera valido.');
-  const say = (text, ...values) => translate(language, text, ...values);
+  const say = (text, ...values) => translate(language, editionText(text, production), ...values);
+  const footer = say('Documento dimostrativo con dati fittizi.');
   const to = field(recipient, 'Destinatario', 120, template === 'referral');
   const text = field(note, 'Testo aggiuntivo', 1500, template === 'referral');
   const name = patient.firstName + ' ' + patient.lastName;
@@ -43,7 +45,7 @@ export function renderLetter(template, { patient, date, recipient, note, author,
   return {
     title: custom ? definition.title : say(definition.title), folder: definition.folder, ...(custom && { version: custom.version }),
     paragraphs: [studio, day, ...(to && template !== 'referral' ? [say('Alla c.a. di {0}', to)] : []), '', ...body, '', author,
-      say('Documento dimostrativo con dati fittizi.')],
+      ...(footer ? [footer] : [])],
   };
 }
 

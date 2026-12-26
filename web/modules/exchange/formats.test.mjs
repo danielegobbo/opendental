@@ -59,7 +59,7 @@ test('writes iCalendar events without names and an HL7 v2 ADT^A04 message', asyn
   const message = hl7Adt({ id: 'p1', firstName: 'Ana', lastName: 'De|Mo', birthDate: '1990-01-02', phone: '555', reference: 'S-1', city: 'Roma' },
     { now: new Date('2026-03-01T10:20:30Z'), controlId: 'X1' });
   const [msh, evn, pid] = message.split('\r');
-  assert.equal(msh, 'MSH|^~\\&|OPENDENTAL-WEB|DEMO|||20260301102030+0000||ADT^A04^ADT_A01|X1|P|2.5');
+  assert.equal(msh, 'MSH|^~\\&|OPENDENTAL-WEB|STUDIO|||20260301102030+0000||ADT^A04^ADT_A01|X1|P|2.5');
   assert.equal(evn, 'EVN|A04|20260301102030+0000');
   const fields = pid.split('|');
   assert.equal(fields[3], 'p1^^^OPENDENTAL-WEB^PI~S-1^^^OPENDENTAL-WEB^MR');

@@ -89,6 +89,7 @@ const bindAddress = '127.0.0.1';
 const staticFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/login', ['login.html', 'text/html; charset=utf-8']],
+  ['/edition.mjs', ['edition.mjs', 'text/javascript; charset=utf-8']],
   ['/i18n.mjs', ['i18n.mjs', 'text/javascript; charset=utf-8']],
   ['/messages-pt.mjs', ['messages-pt.mjs', 'text/javascript; charset=utf-8']],
   ['/login-local.mjs', ['login-local.mjs', 'text/javascript; charset=utf-8']],
@@ -745,13 +746,14 @@ export function createHl7Sender({ host, port, timeoutMs = 10_000 }) {
 }
 
 export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender, gateways = {}, webhookSecret, rateLimits, backups,
-  intermediaries = {} } = {}) {
+  intermediaries = {}, production = false } = {}) {
   if (localAuth && (oidc || publicOrigin)) throw new TypeError('L’accesso locale richiede l’indirizzo di loopback.');
   if (loopbackPort !== undefined && (!localAuth || !Number.isInteger(loopbackPort) || loopbackPort < 1 || loopbackPort > 65535)) {
     throw new TypeError('La porta pubblicata su loopback richiede account locali e una porta valida.');
   }
   const auth = oidc ?? localAuth;
   const mode = oidc ? 'oidc' : localAuth ? 'local' : 'demo';
+  if (production && !auth) throw new TypeError('La modalità di produzione richiede l’accesso con OIDC o con account locali.');
   // Cartella con la sovrapposizione dell'odontogramma (prestazioni non annullate, piani e problemi aperti).
   function clinicalChart(id) {
     const chart = store.clinical.get(id);
@@ -834,7 +836,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
   const inventoryRoutes = createInventoryRoutes({ store, json, parseBody, changesOf: fieldChanges });
   const mailRoutes = createMailRoutes({ store, gateways, json, parseBody, changesOf: fieldChanges });
   const backupRoutes = createBackupRoutes({ backups, json, parseBody, audit });
-  const reportRoutes = createReportRoutes({ store, json, parseBody, changesOf: fieldChanges });
+  const reportRoutes = createReportRoutes({ store, json, parseBody, changesOf: fieldChanges, production });
   const insuranceRoutes = createInsuranceRoutes({ store, json, parseBody });
   const timeclockRoutes = createTimeclockRoutes({ store, mode, json, parseBody });
   // Dati dell'archivio che servono a decidere un permesso (regole in auth/permissions.mjs).
@@ -990,7 +992,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const asset = new URL('./public/' + file, import.meta.url);
         const isPage = type.startsWith('text/html');
         const contents = isPage
-          ? renderLocalizedPage(await readFile(asset, 'utf8'), language, url.pathname)
+          ? renderLocalizedPage(await readFile(asset, 'utf8'), language, url.pathname, { production })
           : await readFile(asset);
         if (isPage) response.setHeader('Content-Language', language);
         response.writeHead(200, { 'Content-Type': type });
@@ -3201,7 +3203,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const target = patient.preferredLanguage || language;
         const letter = applyInput(() => renderLetter(input?.template, {
           patient, date: today, recipient: input?.recipient, note: input?.note, author: user?.name ?? 'Demo locale',
-          ...letterClinic(store.studio.profile.get()), custom, language: target }));
+          ...letterClinic(store.studio.profile.get()), custom, language: target, production }));
         if (method === 'GET') {
           json(response, 200, letter);
           return;
@@ -4311,7 +4313,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof SubmissionError || error instanceof SubmissionRouteError || error instanceof InvoiceError) {
         json(response, error.status, { error: translateError(language, error.message), ...error.details });
       } else {
-        console.error('Agenda demo:', error.code ?? error.name);
+        console.error('Agenda:', error.code ?? error.name);
         json(response, 500, { error: translate(language, 'Errore interno dell’agenda.') });
       }
     }
@@ -4340,6 +4342,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     || secretPath || process.env.OPENDENTAL_OIDC_ACR;
   const mode = process.env.OPENDENTAL_AUTH ?? (oidcRequested ? 'oidc' : accountsPath ? 'local' : 'demo');
   if (!['demo', 'oidc', 'local'].includes(mode)) throw new TypeError('OPENDENTAL_AUTH deve essere demo, oidc o local.');
+  // Demo o produzione: cambia le scritte e richiede l'accesso, non i dati dell'archivio.
+  const edition = process.env.OPENDENTAL_EDITION || 'demo';
+  if (!['demo', 'production'].includes(edition)) throw new TypeError('OPENDENTAL_EDITION deve essere demo o production.');
+  const production = edition === 'production';
+  if (production && mode === 'demo') throw new TypeError('La modalità di produzione richiede l’accesso con OIDC o con account locali.');
   if (mode !== 'oidc' && oidcRequested) throw new TypeError('La configurazione del provider richiede OPENDENTAL_AUTH=oidc.');
   if (bind !== bindAddress && (bind !== '0.0.0.0' || (mode !== 'oidc' && (mode !== 'local' || loopbackPort === undefined)))) {
     throw new TypeError('Il bind esterno richiede OIDC o account locali con una porta pubblicata su loopback.');
@@ -4441,7 +4448,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   });
   const hl7Sender = hl7Outbound ? createHl7Sender(hl7Outbound) : undefined;
   const server = createAgendaServer(store, { oidc, localAuth, publicOrigin, loopbackPort, reminderSender, hl7Sender, gateways, webhookSecret, backups: backups ?? undefined,
-    intermediaries });
+    intermediaries, production });
   const hl7Timer = hl7Sender && setInterval(() => {
     server.deliverHl7().catch(error => console.error('Coda HL7:', error.code ?? error.name));
   }, 15_000);

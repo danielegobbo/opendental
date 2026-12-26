@@ -31,7 +31,7 @@ function readSignature(value, channel) {
   const signer = typeof value?.signer === 'string' ? value.signer.trim() : '';
   const { strokes } = value ?? {};
   if (channel !== 'in_person' || !signer || signer.length > 120 || /[\u0000-\u001f\u007f]/.test(signer)) {
-    throw new TypeError('La firma dimostrativa richiede un nome e l’accettazione di persona.');
+    throw new TypeError('La firma richiede un nome e l’accettazione di persona.');
   }
   if (!Array.isArray(strokes) || !strokes.length || strokes.length > 32) throw new TypeError('Disegna una firma valida.');
   let count = 0;

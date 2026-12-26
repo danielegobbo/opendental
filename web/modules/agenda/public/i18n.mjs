@@ -1,3 +1,4 @@
+import { editionText, inProduction } from './edition.mjs';
 import { portuguese } from './messages-pt.mjs';
 
 const languages = new Map([
@@ -59,7 +60,7 @@ export function translate(language, message, ...values) {
 }
 
 export function t(message, ...values) {
-  return translate(locale, message, ...values);
+  return translate(locale, editionText(message), ...values);
 }
 
 // Valore registrato in italiano e mostrato nella lingua scelta. La descrizione di uno storno è salvata come «Storno: …»:
@@ -75,9 +76,9 @@ const escapeHtml = text => text.replace(/[&<>"']/g, char => ({
 })[char]);
 
 // Only static application markup is passed here. User content is rendered separately with textContent.
-export function translateMarkup(markup, language = locale) {
+export function translateMarkup(markup, language = locale, production = inProduction) {
   const render = value => {
-    const translated = translate(language, value);
+    const translated = translate(language, editionText(value, production));
     return translated === value ? value : escapeHtml(translated);
   };
   return markup.replace(/<!--[\s\S]*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|[^<]+/g, token => {
@@ -88,7 +89,7 @@ export function translateMarkup(markup, language = locale) {
   });
 }
 
-export function renderLocalizedPage(markup, language, path) {
+export function renderLocalizedPage(markup, language, path, { production = false } = {}) {
   const options = [...languages].map(([value, name]) =>
     `<option value="${value}" lang="${value}"${value === language ? ' selected' : ''}>${name}</option>`).join('');
   const label = escapeHtml(translate(language, 'Lingua'));
@@ -98,8 +99,8 @@ export function renderLocalizedPage(markup, language, path) {
     <select id="app-locale" name="lang">${options}</select>
     <button type="submit">${submit}</button>
   </form>`;
-  return translateMarkup(markup, language)
-    .replace('<html lang="it">', `<html lang="${language}">`)
+  return translateMarkup(markup, language, production)
+    .replace('<html lang="it">', `<html lang="${language}"${production ? ' data-edition="production"' : ''}>`)
     .replace('<div data-language-picker></div>', picker);
 }
 

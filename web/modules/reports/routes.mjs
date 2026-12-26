@@ -70,7 +70,7 @@ const compensationView = ({ providers }) => Object.fromEntries(providers.flatMap
   bps === null ? 'nessuno' : csvEuro(bps) + '% ' + (basis === 'income' ? 'su incassato' : 'su produzione netta')])));
 
 /** Report operativi, costruttore, grafici, preferiti e Gestione › Report. */
-export function createReportRoutes({ store, json, parseBody, changesOf }) {
+export function createReportRoutes({ store, json, parseBody, changesOf, production = false }) {
   const { settings, builder, charts } = store.reports;
   const fail = (status, message) => { throw new ReportSettingsError(status, message); };
   const only = (method, ...methods) => { if (!methods.includes(method)) fail(405, 'Metodo non supportato.'); };
@@ -201,7 +201,7 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
         const date = studioToday(store.studio.settings.get().timeZone);
         return { texts: patients.map(patient => {
           const { title, paragraphs } = renderLetter(body.template, { patient, date, recipient: body.recipient, note: body.note,
-            author: user?.name ?? 'Demo locale', ...letterClinic(profile), custom, language: patient.preferredLanguage || language });
+            author: user?.name ?? 'Demo locale', ...letterClinic(profile), custom, language: patient.preferredLanguage || language, production });
           return { patient: name(patient), title, paragraphs };
         }) };
       });

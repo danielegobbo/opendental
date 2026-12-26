@@ -12,6 +12,7 @@ Il comando esegue `node --test --test-isolation=none e2e/*.test.mjs`. Per usare 
 
 | File | Flusso verificato |
 |---|---|
+| `edition.test.mjs` | Modalità di produzione in italiano e portoghese: nessuna scritta dimostrativa nei moduli e nella stampa dell’estratto conto |
 | `billing.test.mjs` | Piano accettato e appuntamento, completamento della visita dall’agenda, addebito, fattura, download dell’XML FatturaPA e prestazione sull’odontogramma |
 | `account-billing.test.mjs` | Estratti conto dei nuclei: sollecito, filtri ed esclusioni, revisione, invio per e-mail e stampa, ristampa, impostazioni; crediti per nominativo con tipo di fatturazione e apertura del conto |
 | `insurance-recalls.test.mjs` | Copertura, pratica, invio, pagamento e incasso in Contabilità; richiamo dall’interfaccia, anteprima della campagna, invio simulato ed esclusione al secondo passaggio |

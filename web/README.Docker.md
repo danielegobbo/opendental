@@ -16,6 +16,12 @@ Apri **http://127.0.0.1:3085/**. Imposta `OPENDENTAL_WEB_PORT` prima dell’avvi
 
 Il fuso si imposta in **Gestione → Impostazioni dello studio**. Le date predefinite, i raggruppamenti dei report e gli intervalli delle esportazioni Agenda seguono quel fuso. `OPENDENTAL_TIMEZONE` imposta il valore iniziale quando si crea l’archivio.
 
+## Demo o produzione
+
+`OPENDENTAL_EDITION` vale `demo` (predefinito) oppure `production`, in entrambi i file Compose. In produzione spariscono le scritte dimostrative da schermate, stampe e lettere. Il servizio non parte se il valore è diverso o se manca l’accesso con account locali o OIDC. I dati dell’archivio non cambiano: dopo la modifica ricrea il container con `docker compose up -d --wait`.
+
+Restano di proposito «Documento senza valore fiscale» e «Documento non valido come ricetta», e «Invio simulato» quando manca il gateway SMS o e-mail. La modalità non attesta l’idoneità all’uso con pazienti reali.
+
 ## Pubblicazione con HTTPS
 
 - Configura un dominio che punti all’host Docker e rendi raggiungibili le porte TCP 80 e 443 dall’esterno; se l’host è dietro NAT, configura l’inoltro sul router o usa un host pubblico. Caddy emette e rinnova il certificato, mentre il servizio Node.js resta raggiungibile soltanto dalla rete Docker.

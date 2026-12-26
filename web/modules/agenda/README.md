@@ -594,6 +594,12 @@ Il comando agisce solo sull’utente indicato: lo riattiva con la password e il 
 
 **Profilo.** Il link **Profilo** in alto (pagina `/profile`) permette a chi usa un account locale di cambiare la propria password (servono quella attuale e, con la verifica in due passaggi attiva, un codice nuovo; almeno 15 caratteri, 5 diversi, senza il nome utente), attivare, spostare o disattivare la verifica in due passaggi (chiave e indirizzo `otpauth://` da inserire nell’app, poi conferma con un codice entro 10 minuti) e chiudere le altre sessioni. Ogni cambio di credenziali chiude le altre sessioni e rinnova il cookie corrente. Con una password provvisoria, o con la verifica obbligatoria non ancora attiva, l’utente vede solo il Profilo: le API rispondono 403 con `setupRequired`.
 
+## Modalità di produzione
+
+Con `OPENDENTAL_EDITION=production` il server toglie le scritte che presentano l’applicazione come dimostrazione: indicatore «Demo · dati fittizi», inviti a usare dati fittizi, «Pagamento simulato», «firma dimostrativa», piè di pagina delle stampe e nome dello studio predefinito nelle lettere. Il valore predefinito è `demo`. La produzione richiede account locali o OIDC; altrimenti il server non parte.
+
+I testi sono in un’unica tabella, `public/edition.mjs`, applicata prima della traduzione. Una nuova scritta dimostrativa va aggiunta lì, con il testo di produzione e la traduzione portoghese: `edition.test.mjs` fallisce se manca. Restano le avvertenze «Documento senza valore fiscale» e «Documento non valido come ricetta», «Invio simulato» senza gateway e i codici `DEMO-` del listino iniziale.
+
 ## Utenti, gruppi e permessi per funzione
 
 **Gestione › Utenti e gruppi** compare a chi ha il permesso `users:manage` (gruppo predefinito Amministratore).

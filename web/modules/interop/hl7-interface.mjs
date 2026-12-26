@@ -38,7 +38,7 @@ export function parseHl7Header(text) {
 export function hl7Ack(header, code, text = '', { now = new Date(), errorCode } = {}) {
   const clean = value => String(value ?? '').replace(/[|^~\\&\r\n]/g, ' ').slice(0, 200);
   const segments = [
-    ['MSH', '^~\\&', 'OPENDENTAL-WEB', 'DEMO', clean(header?.sendingApplication), clean(header?.sendingFacility), hl7Time(now), '',
+    ['MSH', '^~\\&', 'OPENDENTAL-WEB', 'STUDIO', clean(header?.sendingApplication), clean(header?.sendingFacility), hl7Time(now), '',
       'ACK^' + clean(header?.trigger) + '^ACK', hl7ControlId(now), 'P', clean(header?.version) || '2.5'],
     ['MSA', code, clean(header?.controlId), clean(text)],
     ...(code === 'AA' ? [] : [['ERR', '', '', (errorCode ?? (code === 'AR' ? '200' : '207')) + '^' + clean(text) + '^HL70357', 'E']]),

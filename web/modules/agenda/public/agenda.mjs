@@ -1,5 +1,6 @@
 import { noteContact, watchSession } from './session-idle.mjs';
 import { locale, t } from './i18n.mjs';
+import { inProduction } from './edition.mjs';
 
 import { appointmentStatusLabel, gridSlotAt, renderAgendaGrid } from './agenda-grid.mjs';
 import { createPinboard } from './agenda-pinboard.mjs';
@@ -1904,7 +1905,7 @@ async function startAgenda(session) {
   });
   bindDefinitions(statusFilter, 'confirmation-status', { includeInactive: true });
   if (definitionsError) showMessage(feedback, definitionsError.message, true);
-  document.querySelector('.demo').hidden = session.mode === 'oidc';
+  document.querySelector('.demo').hidden = inProduction || session.mode === 'oidc';
   document.querySelector('#new-patient').hidden = !allowed.has('patients:write');
   createButton.hidden = !allowed.has('agenda:write') || !allowed.has('agenda:create');
   tasksButton.hidden = !allowed.has('tasks:read');

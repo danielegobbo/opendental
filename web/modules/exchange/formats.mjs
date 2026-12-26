@@ -146,7 +146,7 @@ const icsStatus = { scheduled: 'CONFIRMED', completed: 'CONFIRMED', broken: 'CAN
 // Calendario iCalendar (RFC 5545) senza nominativi: titolo generico, poltrona come luogo.
 export function icalendar(rows, { now = new Date(), title = 'Appuntamento' } = {}) {
   const stamp = icsDate(now.toISOString());
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//OpenDental Web//Agenda demo//IT', 'CALSCALE:GREGORIAN'];
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//OpenDental Web//Agenda//IT', 'CALSCALE:GREGORIAN'];
   for (const row of rows) {
     const start = new Date(row.beginsAt);
     lines.push('BEGIN:VEVENT', 'UID:' + row.id + '@opendental-web', 'DTSTAMP:' + stamp,
@@ -187,7 +187,7 @@ export function hl7Adt(patient, { now = new Date(), controlId, event = 'A04', ch
   if (!['A04', 'A08'].includes(event)) throw new TypeError('Evento ADT non supportato.');
   // MSH-1 è il separatore stesso: il primo campo dopo "MSH" è già MSH-2.
   return segmentText([
-    ['MSH', '^~\\&','OPENDENTAL-WEB', 'DEMO', '', '', hl7Time(now), '', `ADT^${event}^ADT_A01`, controlId ?? hl7Digits(now), 'P', '2.5', ...charsetFields(charset)],
+    ['MSH', '^~\\&','OPENDENTAL-WEB', 'STUDIO', '', '', hl7Time(now), '', `ADT^${event}^ADT_A01`, controlId ?? hl7Digits(now), 'P', '2.5', ...charsetFields(charset)],
     ['EVN', event, hl7Time(now)],
     pidSegment(patient),
   ]);
@@ -305,7 +305,7 @@ export function hl7SiuMessage(row, { now = new Date(), controlId, event, patient
   const status = event ? (row.status === 'completed' ? 'Complete' : siuStatus[trigger]) : defaultStatus;
   const start = new Date(row.beginsAt);
   return segmentText([
-    ['MSH', '^~\\&', 'OPENDENTAL-WEB', 'DEMO', '', '', hl7Time(now), '', `SIU^${trigger}^SIU_S12`, controlId ?? hl7Digits(now), 'P', '2.5', ...charsetFields(charset)],
+    ['MSH', '^~\\&', 'OPENDENTAL-WEB', 'STUDIO', '', '', hl7Time(now), '', `SIU^${trigger}^SIU_S12`, controlId ?? hl7Digits(now), 'P', '2.5', ...charsetFields(charset)],
     ['SCH', hl7Escape(row.id), '', '', '', '', '', '', '', String(row.durationMinutes), 'min',
       `^^${row.durationMinutes}^${hl7Time(start)}^${hl7Time(new Date(start.getTime() + row.durationMinutes * 60_000))}`,
       '', '', '', '', '', '', '', '', '', '', '', '', '', status],
