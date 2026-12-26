@@ -1,4 +1,5 @@
 import { studioClock } from '../studio/clock.mjs';
+import { translate } from '../agenda/public/i18n.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { attachDocumentTemplates, fillDocumentFields } from './templates.mjs';
 import { letterTemplates } from './letters.mjs';
@@ -51,7 +52,7 @@ function defaultKind(mimeType, category, folder) {
 
 export const documentFolders = ['radiografie', 'foto', 'consensi', 'referti', 'amministrativi', 'altro'];
 
-// Modelli dimostrativi di consenso. Il testo firmato viene salvato integralmente con la sua impronta SHA-256.
+// Modelli dimostrativi di consenso, in italiano come chiave delle traduzioni. Il testo firmato viene salvato integralmente con la sua impronta SHA-256.
 export const consentTemplates = new Map([
   ['trattamento', {
     title: 'Consenso informato al trattamento odontoiatrico',
@@ -626,22 +627,22 @@ export function attachDocumentStore(db, { withAppointments = false, providers = 
   const configuredLetters = () => [...Object.entries(letterTemplates).map(([id, { title }]) => ({ id, title })), ...settings.listActive('letter')];
 
   // plan ({ id, text }) aggiunge al testo le prestazioni del piano di cura da cui nasce il consenso.
-  function prepareConsent(body, { patientName, date, plan }) {
+  function prepareConsent(body, { patientName, date, plan, language = 'it-IT' }) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new TypeError('Inserisci i dati del consenso.');
     const custom = settings.find(body.template, 'consent');
     const template = custom ?? consentTemplates.get(body.template);
     if (!template) throw new TypeError('Scegli un modello di consenso valido.');
     const signer = readSigner(body.signer);
-    const text = fillDocumentFields(custom?.text ?? template.body, { firmatario: signer, paziente: patientName, data: date })
+    const text = fillDocumentFields(custom?.text ?? translate(language, template.body), { firmatario: signer, paziente: patientName, data: date })
       + (plan ? '\n\n' + plan.text : '');
     const textSha256 = createHash('sha256').update(text, 'utf8').digest('hex');
-    return { title: template.title, text, textSha256, signer, ...(custom && { version: custom.version }) };
+    return { title: custom ? custom.title : translate(language, template.title), text, textSha256, signer, ...(custom && { version: custom.version }) };
   }
 
   // Registra un consenso firmato: la firma PNG diventa un allegato nella cartella «consensi».
-  function sign(patientId, body, { patientName, actor = 'Demo locale', plan }) {
+  function sign(patientId, body, { patientName, actor = 'Demo locale', plan, language = 'it-IT' }) {
     const signedAt = new Date().toISOString();
-    const prepared = prepareConsent(body, { patientName, date: signedAt.slice(0, 10), plan });
+    const prepared = prepareConsent(body, { patientName, date: signedAt.slice(0, 10), plan, language });
     const { title, text, textSha256, signer, version } = prepared;
     // Con un piano il testo dipende dalle sue voci: si firma solo il testo mostrato nell'anteprima.
     if ((version !== undefined || body.textSha256 !== undefined || plan)
@@ -657,7 +658,7 @@ export function attachDocumentStore(db, { withAppointments = false, providers = 
       ...(plan && { planId: plan.id }),
     };
     const name = (title.slice(0, 120) + ' ' + signedAt.slice(0, 10) + '.png').replace(/[’'<>:"/\\|?*]/g, ' ');
-    store(patientId, [{ ...signature, name, description: 'Firma di ' + signer + ' · SHA-256 ' + consent.textSha256.slice(0, 16) }], metadata => {
+    store(patientId, [{ ...signature, name, description: translate(language, 'Firma di {0}', signer) + ' · SHA-256 ' + consent.textSha256.slice(0, 16) }], metadata => {
       consent.documentId = metadata.id;
       insertConsent.run(consent.id, patientId, consent.template, consent.title, text, consent.textSha256, signer, signedAt,
         actor, metadata.id, plan?.id ?? null);
@@ -669,7 +670,7 @@ export function attachDocumentStore(db, { withAppointments = false, providers = 
     return readConsents.all(patientId).map(({ planId, ...row }) => ({ ...row, ...(planId !== null && { planId }) }));
   }
 
-  const previewConsent = (body, patientName, plan) => prepareConsent(body, { patientName, date: new Date().toISOString().slice(0, 10), plan });
+  const previewConsent = (body, patientName, plan, language) => prepareConsent(body, { patientName, date: new Date().toISOString().slice(0, 10), plan, language });
   return {
     getSignature, setSignature, checkQuota, readProvider,
     signatureImage: (patientId, id) => editable.get(patientId, id) && signatureRow.get(id)?.image,

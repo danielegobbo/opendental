@@ -1,3 +1,4 @@
+import { translate as translateTo } from '../agenda/public/i18n.mjs';
 import { today as studioToday } from '../agenda/public/studio-zone.mjs';
 import { letterClinic, renderLetter } from '../documents/letters.mjs';
 import { analyticsCsv } from './analytics.mjs';
@@ -87,7 +88,7 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
     response.end(content);
   };
 
-  return async function handle({ request, response, url, user, access, permissions, translate }) {
+  return async function handle({ request, response, url, user, access, permissions, translate, language }) {
     const isBuilder = builderPath.exec(url.pathname);
     const isListActions = url.pathname === '/api/reports/list-actions';
     const isCharts = chartsPath.exec(url.pathname);
@@ -188,8 +189,11 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
         const profile = store.studio.profile.get();
         const name = ({ firstName, lastName }) => firstName + ' ' + lastName;
         if (action === 'greetings' && report === 'birthdays') {
-          return { texts: patients.map(patient => ({ patient: name(patient), title: '',
-            paragraphs: ['Gentile ' + name(patient) + ',', 'tanti auguri di buon compleanno!', profile.name || 'Lo studio'] })) };
+          return { texts: patients.map(patient => {
+            const say = (text, ...values) => translateTo(patient.preferredLanguage || language, text, ...values);
+            return { patient: name(patient), title: '',
+              paragraphs: [say('Gentile {0},', name(patient)), say('tanti auguri di buon compleanno!'), profile.name || say('Lo studio')] };
+          }) };
         }
         if (action !== 'letter') throw new TypeError('Azione non valida per questo report.');
         if (!canLetters) fail(403, forbidden);
@@ -197,7 +201,7 @@ export function createReportRoutes({ store, json, parseBody, changesOf }) {
         const date = studioToday(store.studio.settings.get().timeZone);
         return { texts: patients.map(patient => {
           const { title, paragraphs } = renderLetter(body.template, { patient, date, recipient: body.recipient, note: body.note,
-            author: user?.name ?? 'Demo locale', ...letterClinic(profile), custom });
+            author: user?.name ?? 'Demo locale', ...letterClinic(profile), custom, language: patient.preferredLanguage || language });
           return { patient: name(patient), title, paragraphs };
         }) };
       });

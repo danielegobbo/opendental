@@ -2484,21 +2484,23 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         if (method === 'POST') {
           const body = await parseBody(request, 1024 * 1024);
           const patientName = patient.firstName + ' ' + patient.lastName;
+          // Consensi e lettere seguono la lingua di contatto del paziente; senza una scelta, quella dello schermo.
+          const target = store.patientRegistry.get(patientId)?.preferredLanguage || language;
           // Consenso dal piano di cura: il testo riporta le voci del piano proposto o accettato.
           let plan;
           if (body?.planId !== undefined) {
             if (!permissions.includes('treatment:read')) throw new HttpError(403, 'Permesso insufficiente.');
             const source = store.treatment.list(patientId).find(item => item.id === body.planId && item.status !== 'declined');
             if (!source) throw new HttpError(404, 'Piano di cura non trovato.');
-            plan = { id: source.id, text: [translate('it-IT', 'Piano di cura «{0}», revisione {1}:', source.title, source.version),
-              ...quoteLines(source)].join('\n') };
+            plan = { id: source.id, text: [translate(target, 'Piano di cura «{0}», revisione {1}:', source.title, source.version),
+              ...quoteLines(source, target)].join('\n') };
           }
           if (body?.action === 'preview') {
-            json(response, 200, applyInput(() => store.documents.previewConsent(body, patientName, plan)));
+            json(response, 200, applyInput(() => store.documents.previewConsent(body, patientName, plan, target)));
             return;
           }
           recorded(() => store.documents.consents(patientId), () => store.documents.sign(patientId, body, {
-            patientName, actor: user?.name ?? 'Demo locale', plan,
+            patientName, actor: user?.name ?? 'Demo locale', plan, language: target,
           }));
         }
         json(response, method === 'POST' ? 201 : 200, {
@@ -2925,7 +2927,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         return;
       }
 
-      if (await reportRoutes({ request, response, url, user, access, permissions, translate: text => translate(language, text) })) return;
+      if (await reportRoutes({ request, response, url, user, access, permissions, language, translate: text => translate(language, text) })) return;
 
       const exchangeMatch = exchangePath.exec(url.pathname);
       if (exchangeMatch) {
@@ -3196,9 +3198,10 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const input = method === 'POST' ? await parseBody(request) : Object.fromEntries(url.searchParams);
         const today = studioToday(timeZone);
         const custom = store.documents.settings.find(input?.template, 'letter');
+        const target = patient.preferredLanguage || language;
         const letter = applyInput(() => renderLetter(input?.template, {
           patient, date: today, recipient: input?.recipient, note: input?.note, author: user?.name ?? 'Demo locale',
-          ...letterClinic(store.studio.profile.get()), custom }));
+          ...letterClinic(store.studio.profile.get()), custom, language: target }));
         if (method === 'GET') {
           json(response, 200, letter);
           return;
@@ -3207,7 +3210,7 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         const pdf = textPdf(letter.title, letter.paragraphs);
         applyInput(() => store.documents.add(id, {
           name: letter.title.replace(/[^\p{L}\p{N} -]/gu, '') + ' ' + today + '.pdf', category: 'document', mimeType: 'application/pdf',
-          contentBase64: pdf.toString('base64'), folder: letter.folder, description: input?.recipient ? 'Destinatario: ' + String(input.recipient).trim().slice(0, 120) : '',
+          contentBase64: pdf.toString('base64'), folder: letter.folder, description: input?.recipient ? translate(target, 'Destinatario') + ': ' + String(input.recipient).trim().slice(0, 120) : '',
         }));
         json(response, 201, { documents: store.documents.list(id, { editable: true }) });
         return;

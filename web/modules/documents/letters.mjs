@@ -1,3 +1,4 @@
+import { translate } from '../agenda/public/i18n.mjs';
 import { fillDocumentFields } from './templates.mjs';
 
 // Lettere da modello (invio a specialista, certificato di presenza, istruzioni post-intervento) e PDF di solo testo.
@@ -15,31 +16,34 @@ function field(value, label, maximum, required = false) {
   return result;
 }
 
-// Restituisce titolo e paragrafi già compilati; il testo è in italiano come il resto dei documenti clinici della demo.
-export function renderLetter(template, { patient, date, recipient, note, author, clinic = 'Studio odontoiatrico dimostrativo', custom }) {
+// Restituisce titolo e paragrafi già compilati. I modelli dell'app seguono la lingua indicata; il testo dei modelli dello studio resta com'è.
+export function renderLetter(template, { patient, date, recipient, note, author, clinic, custom, language = 'it-IT' }) {
   const definition = custom ?? (Object.hasOwn(letterTemplates, template) ? letterTemplates[template] : undefined);
   if (!definition) throw new TypeError('Scegli un modello di lettera valido.');
+  const say = (text, ...values) => translate(language, text, ...values);
   const to = field(recipient, 'Destinatario', 120, template === 'referral');
   const text = field(note, 'Testo aggiuntivo', 1500, template === 'referral');
   const name = patient.firstName + ' ' + patient.lastName;
-  const born = patient.birthDate ? ', nato/a il ' + patient.birthDate.split('-').reverse().join('/') : '';
+  const born = patient.birthDate ? say(', nato/a il {0}', patient.birthDate.split('-').reverse().join('/')) : '';
   const day = date.split('-').reverse().join('/');
+  const studio = clinic ?? say('Studio odontoiatrico dimostrativo');
   const body = custom ? fillDocumentFields(custom.text, {
-    paziente: name, destinatario: to, nota: text, data: day, autore: author, studio: clinic,
+    paziente: name, destinatario: to, nota: text, data: day, autore: author, studio,
   }).split('\n') : {
-    referral: [`Gentile ${to},`, `le invio ${name}${born} per una valutazione specialistica.`, `Motivo dell’invio: ${text}`,
-      'Resto a disposizione per ogni chiarimento e la ringrazio per la collaborazione.'],
-    attendance: [`Si certifica che ${name}${born} è stato/a presente presso questo studio in data ${day} per prestazioni odontoiatriche.`,
-      ...(text ? [text] : []), 'Il presente certificato è rilasciato su richiesta dell’interessato/a per gli usi consentiti.'],
-    postop: [`Istruzioni per ${name} dopo l’intervento del ${day}:`, '- Non sciacquare e non bere bevande calde nelle prime 24 ore.',
-      '- In caso di sanguinamento, mordere una garza sterile per 30 minuti.', '- Evitare fumo e alcol per almeno 48 ore.',
-      '- Assumere i farmaci solo come prescritto.', '- Contattare lo studio in caso di febbre, gonfiore crescente o dolore intenso.',
-      ...(text ? ['Note: ' + text] : [])],
-  }[template];
+    referral: () => [say('Gentile {0},', to), say('le invio {0}{1} per una valutazione specialistica.', name, born), say('Motivo dell’invio: {0}', text),
+      say('Resto a disposizione per ogni chiarimento e la ringrazio per la collaborazione.')],
+    attendance: () => [say('Si certifica che {0}{1} è stato/a presente presso questo studio in data {2} per prestazioni odontoiatriche.', name, born, day),
+      ...(text ? [text] : []), say('Il presente certificato è rilasciato su richiesta dell’interessato/a per gli usi consentiti.')],
+    postop: () => [say('Istruzioni per {0} dopo l’intervento del {1}:', name, day),
+      ...['Non sciacquare e non bere bevande calde nelle prime 24 ore.', 'In caso di sanguinamento, mordere una garza sterile per 30 minuti.',
+        'Evitare fumo e alcol per almeno 48 ore.', 'Assumere i farmaci solo come prescritto.',
+        'Contattare lo studio in caso di febbre, gonfiore crescente o dolore intenso.'].map(line => '- ' + say(line)),
+      ...(text ? [say('Note: {0}', text)] : [])],
+  }[template]();
   return {
-    title: definition.title, folder: definition.folder, ...(custom && { version: custom.version }),
-    paragraphs: [clinic, day, ...(to && template !== 'referral' ? ['Alla c.a. di ' + to] : []), '', ...body, '', author,
-      'Documento dimostrativo con dati fittizi.'],
+    title: custom ? definition.title : say(definition.title), folder: definition.folder, ...(custom && { version: custom.version }),
+    paragraphs: [studio, day, ...(to && template !== 'referral' ? [say('Alla c.a. di {0}', to)] : []), '', ...body, '', author,
+      say('Documento dimostrativo con dati fittizi.')],
   };
 }
 
