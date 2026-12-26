@@ -1,3 +1,4 @@
+import { translateValue } from '../agenda/public/i18n.mjs';
 import { CommunicationError } from '../communications/settings.mjs';
 import { BillingError, fillTemplate } from './store.mjs';
 
@@ -11,7 +12,7 @@ export function statementText(content, { translate, studioName = '', fill }) {
   const lines = [fill(translate(content.intro)), ''];
   for (const { patient, statement } of content.members) {
     lines.push(patient.firstName + ' ' + patient.lastName, translate('Saldo iniziale') + ': ' + euro(statement.openingCents));
-    for (const entry of statement.entries) lines.push(`${day(entry.date)} · ${entry.label} · ${entry.kind === 'payment' ? '-' : ''}${euro(entry.amountCents)}`);
+    for (const entry of statement.entries) lines.push(`${day(entry.date)} · ${translateValue(entry.label, translate)} · ${entry.kind === 'payment' ? '-' : ''}${euro(entry.amountCents)}`);
     lines.push(translate('Saldo finale') + ': ' + euro(statement.closingCents), '');
   }
   lines.push(translate('Saldo totale') + ': ' + euro(content.closingCents));

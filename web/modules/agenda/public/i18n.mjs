@@ -39,10 +39,11 @@ const angolanWords = new Map([
   ['Extração', 'Extracção'],
   ['Selecion', 'Seleccion'], ['selecion', 'seleccion'],
   ['correta', 'correcta'],
+  ['Seleção', 'Selecção'], ['seleção', 'selecção'],
 ]);
 
 function inAngolanPortuguese(text) {
-  return text.replace(/\b(?:[Pp]alavra-passe|[Aa]ç|[Aa]tiv|[Aa]tual|[Aa]to(?=s?\b)|Extração\b|[Ss]elecion|correta\b)/gu,
+  return text.replace(/\b(?:[Pp]alavra-passe|[Aa]ç|[Aa]tiv|[Aa]tual|[Aa]to(?=s?\b)|Extração\b|[Ss]elecion|[Ss]eleção\b|correta\b)/gu,
     word => angolanWords.get(word));
 }
 
@@ -56,6 +57,14 @@ export function translate(language, message, ...values) {
 
 export function t(message, ...values) {
   return translate(locale, message, ...values);
+}
+
+// Valore registrato in italiano e mostrato nella lingua scelta. La descrizione di uno storno è salvata come «Storno: …»:
+// si traducono il prefisso e, se è una voce nota, la descrizione del movimento originale.
+export function translateValue(value, translator = t) {
+  const text = String(value);
+  const reversed = /^Storno: (.+)$/s.exec(text);
+  return reversed ? translator('Storno: {0}').replace('{0}', () => translator(reversed[1])) : translator(text);
 }
 
 const escapeHtml = text => text.replace(/[&<>"']/g, char => ({

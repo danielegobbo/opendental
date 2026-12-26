@@ -1,6 +1,6 @@
 import { can } from './access.mjs';
 import { bindDefinitions, definitionLabel } from './definitions.mjs';
-import { t, translateMarkup } from './i18n.mjs';
+import { t, translateMarkup, translateValue } from './i18n.mjs';
 import { button, element, fullName, selection, table } from './list-tools.mjs';
 import { addDays, today } from './studio-zone.mjs';
 
@@ -317,7 +317,7 @@ export function mountBilling(container, { request, formatAmount, parseAmount, da
     editor.elements.to.max = editor.elements.from.max = today();
     const { content } = statement;
     const lines = content.members.flatMap(({ patient, statement: part }) => [element('h3', patient.firstName + ' ' + patient.lastName), element('p', t('Saldo iniziale') + ': ' + formatAmount(part.openingCents)),
-      ...part.entries.map(entry => element('p', dateLabel(entry.date) + ' · ' + entry.label + ' · ' + formatAmount(entry.kind === 'payment' ? -entry.amountCents : entry.amountCents))),
+      ...part.entries.map(entry => element('p', dateLabel(entry.date) + ' · ' + translateValue(entry.label) + ' · ' + formatAmount(entry.kind === 'payment' ? -entry.amountCents : entry.amountCents))),
       element('p', t('Saldo finale') + ': ' + formatAmount(part.closingCents))]);
     dialog.querySelector('.billing-preview').replaceChildren(...lines, element('p', t('Saldo totale') + ': ' + formatAmount(content.closingCents)),
       element('p', t('Stima dell’assicurazione') + ': ' + formatAmount(content.insuranceCents) + ' · ' + t('Importo dovuto') + ': ' + formatAmount(content.dueCents)));

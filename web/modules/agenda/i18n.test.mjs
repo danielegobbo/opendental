@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createAgendaServer } from './server.mjs';
 import { createAgendaStore } from './store.mjs';
-import { translateError, translateMarkup } from './public/i18n.mjs';
+import { translate, translateError, translateMarkup, translateValue } from './public/i18n.mjs';
 import { portuguese } from './public/messages-pt.mjs';
 
 test('negotiates the language, persists a choice and localizes pages and API messages', async context => {
@@ -94,6 +94,18 @@ test('every interface text has a Portuguese translation', () => {
     }
   }
   assert.deepEqual(missing, []);
+});
+
+test('translates the stored values shown in accounts, reports and exports', () => {
+  const portugal = text => translate('pt-PT', text);
+  assert.equal(translateValue('Contanti', portugal), 'Numerário');
+  assert.equal(translateValue('Storno: Visita', portugal), 'Estorno: Consulta');
+  assert.equal(translateValue('Storno: Acconto $& {0}', portugal), 'Estorno: Acconto $& {0}');
+  assert.equal(translateValue('Descrizione libera', portugal), 'Descrizione libera');
+  assert.equal(translateValue('Storno: Visita'), 'Storno: Visita');
+  assert.equal(translate('pt-PT', 'Selezione multipla'), 'Seleção múltipla');
+  assert.equal(translate('pt-AO', 'Selezione multipla'), 'Selecção múltipla');
+  assert.equal(translate('pt-AO', 'Operatori (nessuna spunta: tutti)'), 'Profissionais (sem selecção: todos)');
 });
 
 test('translates the errors that carry a list of names', () => {

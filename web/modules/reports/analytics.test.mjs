@@ -174,6 +174,19 @@ test('writes CSV for integrations and spreadsheets with totals', () => {
     '﻿Codice;Addebitato (EUR);Quota\r\n"A;B";12,34;12,5\r\nTotale;12,34;\r\n');
 });
 
+test('translates the text values of the spreadsheet CSV and keeps the recorded ones for integrations', () => {
+  const report = {
+    columns: [{ key: 'method', label: 'Metodo', kind: 'text' }, { key: 'cents', label: 'Incassato', kind: 'cents' }],
+    rows: [{ method: 'Contanti', cents: 100 }, { method: 'Storno: Visita', cents: -100 }, { method: 'Nome libero', cents: 0 }, { method: null, cents: 0 }, { method: 'Insidia', cents: 0 }],
+    totals: { cents: 0 },
+  };
+  const words = { Metodo: 'Método', Incassato: 'Recebido', Contanti: 'Numerário', 'Storno: {0}': 'Estorno: {0}', Visita: 'Consulta', Totale: 'Total', Insidia: '=1+1' };
+  const options = { translate: text => words[text] ?? text };
+  assert.equal(analyticsCsv(report, { ...options, spreadsheet: true }).slice(1),
+    'Método;Recebido (EUR)\r\nNumerário;1,00\r\nEstorno: Consulta;-1,00\r\nNome libero;0,00\r\n;0,00\r\n\'=1+1;0,00\r\nTotal;0,00\r\n');
+  assert.match(analyticsCsv(report, options), /^method,cents\r\nContanti,100\r\nStorno: Visita,-100\r\n/);
+});
+
 test('reports treatment acceptance by month and net payments by method excluding reversals', t => {
   const { store, patient } = open(t);
   const line = { code: 'DEMO-IGIENE', tooth: '11', priority: 'normal', quantity: 2, unitCents: 5000 };

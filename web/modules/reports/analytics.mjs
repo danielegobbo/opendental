@@ -1,5 +1,6 @@
 // Report analitici con forma comune: colonne tipizzate, righe e totali. Nessun nominativo dei pazienti.
 // Giorni e mesi seguono il fuso dello studio; le date inserite come testo (movimenti, prestazioni, scadenze) restano invariate.
+import { translateValue } from '../agenda/public/i18n.mjs';
 import { studioClock } from '../studio/clock.mjs';
 import { movements } from './movements.mjs';
 const dayMs = 86_400_000;
@@ -454,6 +455,8 @@ export function analyticsCsv(report, { spreadsheet = false, translate = text => 
     if (column.kind === 'cents') return spreadsheet ? euro(value) : value;
     if (column.kind === 'percent') return spreadsheet ? String(value).replace('.', ',') : value;
     if (column.kind === 'enum') return text(translate(String(value)));
+    // Nel foglio di calcolo i testi sono quelli mostrati a schermo; il CSV per le integrazioni conserva i valori registrati.
+    if (spreadsheet && column.kind === 'text') return text(translateValue(value, translate));
     // Un testo che inizia come una formula resta testo nel foglio di calcolo.
     return /^[=+\-@\t\r]/.test(String(value)) ? "'" + value : value;
   };

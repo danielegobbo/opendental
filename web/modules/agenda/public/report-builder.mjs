@@ -1,4 +1,4 @@
-import { locale, t, translateMarkup } from './i18n.mjs';
+import { locale, t, translateMarkup, translateValue } from './i18n.mjs';
 
 const path = '/api/reports/builder';
 const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -30,7 +30,7 @@ export function formatBuilderValue(kind, value) {
   if (kind === 'date') return /^\d{4}-\d{2}-\d{2}$/.test(value) ? day.format(new Date(value + 'T00:00:00Z')) : String(value);
   if (kind === 'cents') return euro.format(Number(value) / 100);
   if (kind === 'count') return integer.format(value);
-  return t(String(value));
+  return translateValue(value);
 }
 
 // Valore del filtro dal campo: gli importi si inseriscono in euro e viaggiano in centesimi.

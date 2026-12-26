@@ -1,4 +1,4 @@
-import { locale, t, translateMarkup } from './i18n.mjs';
+import { locale, t, translateMarkup, translateValue } from './i18n.mjs';
 import { mountCompensationApprovals } from './compensation-approvals.mjs';
 import { mountReportBuilder } from './report-builder.mjs';
 import { createReportListActions } from './report-list-actions.mjs';
@@ -292,7 +292,7 @@ export function mountReports({ request, container, userName = '', onClaim, onCla
   };
   const formatValue = (kind, value) => value === null || value === undefined || value === '' ? '—'
     : kind === 'date' ? formatDate(value) : kind === 'month' ? month.format(new Date(value + '-01T00:00:00Z')) : kind === 'cents' ? formatCents(value) : kind === 'count' ? integer.format(value)
-      : kind === 'percent' ? decimal.format(value) + '%' : t(String(value));
+      : kind === 'percent' ? decimal.format(value) + '%' : translateValue(value);
   let currentRange = periodRange('month-to-date', today);
   let comparedReports;
   let generation = 0;

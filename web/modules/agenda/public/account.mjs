@@ -1,5 +1,5 @@
 import { today as studioToday } from './studio-zone.mjs';
-import { locale, t, translateMarkup } from './i18n.mjs';
+import { locale, t, translateMarkup, translateValue } from './i18n.mjs';
 import { can } from './access.mjs';
 import { mountAccountOperations } from './account-operations.mjs';
 import { fieldsLine } from './patient-fields.mjs';
@@ -19,6 +19,8 @@ const methods = { cash: t('Contanti'), card: t('Carta'), transfer: t('Bonifico')
 const adjustmentTypes = {};
 // Voci delle definizioni con stato e direzione, per i menu dei movimenti e la finestra di modifica.
 const names = { providers: {}, methods: {}, adjustmentTypes: {} };
+// Le descrizioni scritte a mano restano come sono; si traducono le prestazioni del listino e gli storni.
+export const entryLabel = entry => entry.procedureCode || entry.label.startsWith('Storno: ') ? translateValue(entry.label) : entry.label;
 const entryKind = entry => kinds[entry.transferId ? 'transfer' : isChargeAdjustment(entry) ? 'adjustment-charge' : entry.subtype ?? entry.kind];
 const dateLabel = date => day.format(new Date(date + 'T00:00:00Z'));
 
@@ -298,7 +300,9 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
   const methodInput = find('account-method');
   const adjustmentTypeInput = find('account-adjustment-type');
   // Metodi di pagamento e tipi di rettifica attivi dalle definizioni dello studio.
-  request('/api/account/definitions').then(({ paymentMethods, adjustmentTypes: types, providers = [] }) => {
+  request('/api/account/definitions').then(({ providers = [], ...definitions }) => {
+    // I nomi iniziali delle definizioni sono in italiano: si traducono, quelli scelti dallo studio restano invariati.
+    const [paymentMethods, types] = [definitions.paymentMethods, definitions.adjustmentTypes].map(list => list.map(entry => ({ ...entry, name: t(entry.name) })));
     for (const entry of paymentMethods) methods[entry.id] = entry.name;
     for (const entry of types) adjustmentTypes[entry.id] = entry.name;
     for (const [target, list] of [[names.methods, paymentMethods], [names.adjustmentTypes, types], [names.providers, providers]]) {
@@ -325,7 +329,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
   const pendingList = find('account-pending');
   const ledger = mountLedger({
     section: find('account-ledger'), summaryContainer: find('account-summary'), formatAmount, dateLabel,
-    entryLabel: entry => entry.procedureCode ? t(entry.label) : entry.label,
+    entryLabel,
     typeLine: entry => [entryKind(entry), entry.method && (methods[entry.method] ?? entry.method),
       entry.adjustmentType && (adjustmentTypes[entry.adjustmentType] ?? entry.adjustmentType), entry.receiptNumber,
       entry.providerId && (names.providers[entry.providerId]?.name ?? '')].filter(Boolean).join(' · '),
@@ -349,7 +353,6 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       updateFeedback(message);
     },
   });
-  const entryLabel = entry => entry.procedureCode ? t(entry.label) : entry.label;
   const orthoCases = mountAccountOrtho({
     container: find('account-ortho-cases'), request, path: patient => path(patient), patient: () => selectedPatient,
     formatAmount, parseAmount, dateLabel: value => dateLabel(value),
@@ -617,7 +620,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     for (const [select, kind, placeholder] of [[payment, 'payment', 'Seleziona un pagamento'], [debit, 'debit', 'Seleziona un addebito']]) {
       const previous = select.value;
       select.replaceChildren(new Option(t(placeholder), ''), ...account.entries.filter(entry => entry.kind === kind).map(entry =>
-        new Option((entry.procedureCode ? t(entry.label) : entry.label) + ' · ' + formatAmount(residual(entry)), entry.id)));
+        new Option(entryLabel(entry) + ' · ' + formatAmount(residual(entry)), entry.id)));
       if ([...select.options].some(option => option.value === previous)) select.value = previous;
     }
     allocation.hidden = payment.options.length < 2 || debit.options.length < 2;
@@ -897,7 +900,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
       const box = document.createElement('input');
       box.type = 'checkbox';
       box.value = entry.id;
-      label.append(box, ' ' + day.format(new Date(entry.date + 'T00:00:00Z')) + ' · ' + entry.label + ' · ' + formatAmount(entry.amountCents));
+      label.append(box, ' ' + day.format(new Date(entry.date + 'T00:00:00Z')) + ' · ' + entryLabel(entry) + ' · ' + formatAmount(entry.amountCents));
       item.append(label);
       return item;
     }));
@@ -1103,7 +1106,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     page.add('h1', t('Ricevuta {0}', entry.receiptNumber));
     page.add('p', t('Paziente: {0}', patientName.textContent));
     page.add('p', t('Data: {0}', day.format(new Date(entry.date + 'T00:00:00Z'))));
-    page.add('p', t('Descrizione: {0}', entry.label));
+    page.add('p', t('Descrizione: {0}', entryLabel(entry)));
     page.add('p', t('Importo ricevuto: {0}', formatAmount(entry.amountCents)));
     if (entry.method) page.add('p', t('Metodo: {0}', methods[entry.method] ?? entry.method));
     page.add('p', t('Documento dimostrativo con dati fittizi, senza valore fiscale.'));
@@ -1315,7 +1318,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     };
     row([t('Data'), t('Descrizione'), t('Importo'), t('Residuo')], 'th');
     for (const entry of statement.entries) {
-      row([dateLabel(entry.date), entry.label, formatAmount(entry.kind === 'payment' ? -entry.amountCents : entry.amountCents),
+      row([dateLabel(entry.date), entryLabel(entry), formatAmount(entry.kind === 'payment' ? -entry.amountCents : entry.amountCents),
         formatAmount(entry.openCents)]);
     }
     page.add('p', unpaid ? t('Totale da pagare: {0}', formatAmount(statement.totalCents))
@@ -1349,7 +1352,7 @@ export function mountAccount({ request, container, onPatient, canWrite }) {
     row([t('Data'), t('Descrizione'), t('Tipo'), t('Importo'), t('Saldo')], 'th');
     row(['', t('Saldo iniziale'), '', '', formatAmount(statement.openingCents)]);
     for (const entry of statement.entries) {
-      row([dateLabel(entry.date), entry.label,
+      row([dateLabel(entry.date), entryLabel(entry),
         [entryKind(entry), entry.receiptNumber].filter(Boolean).join(' · '),
         formatAmount(entry.kind === 'payment' ? -entry.amountCents : entry.amountCents), formatAmount(entry.balanceCents)]);
     }

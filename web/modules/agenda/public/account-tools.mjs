@@ -1,5 +1,5 @@
 import { today as studioToday } from './studio-zone.mjs';
-import { t, translateMarkup } from './i18n.mjs';
+import { t, translateMarkup, translateValue } from './i18n.mjs';
 import { can } from './access.mjs';
 
 // Contabilità › strumenti: prestazioni rapide, pagamento ripartito su più addebiti, acconti,
@@ -255,7 +255,7 @@ export function mountAccountTools({ container, request, path, patient, formatAmo
         });
       };
       row([t('Descrizione'), t('Importo')], 'th');
-      for (const entry of data.entries) row([entry.label, formatAmount(entry.kind === 'payment' ? -entry.amountCents : entry.amountCents)]);
+      for (const entry of data.entries) row([translateValue(entry.label), formatAmount(entry.kind === 'payment' ? -entry.amountCents : entry.amountCents)]);
       if (!data.entries.length) page.add('p', t('Nessun movimento nel giorno.'));
       page.add('p', t('Prestazioni del giorno {0} · Pagamenti e accrediti {1}', formatAmount(data.chargesCents), formatAmount(data.creditsCents)));
       page.add('p', t('Saldo del conto: {0}', formatAmount(data.balanceCents)));
