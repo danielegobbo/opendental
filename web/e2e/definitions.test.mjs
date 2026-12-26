@@ -55,6 +55,7 @@ test('definitions from Gestione feed alerts, notes, folders, confirmations and p
   assert.equal(await page.getByRole('button', { name: 'Elimina Consensi' }).count(), 0);
 
   // Categoria della prestazione scelta dalle Definizioni.
+  await page.locator('#procedures > summary').click();
   await page.getByRole('button', { name: 'Modifica prestazione DEMO-RESTAURO' }).click();
   await page.locator('#tables-category').selectOption('Estetica');
   await page.locator('#tables-editor button[type="submit"]').click();

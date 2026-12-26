@@ -36,28 +36,31 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   onDocumentTemplatesChange, onOpenConflicts, agendaSettingsWritable }) {
   container.innerHTML = translateMarkup(`
     <header class="schedule-head">
-      <h2 id="tables-title">Prestazioni</h2>
+      <h2 id="tables-title">Gestione</h2>
       <div class="procedure-table-actions">
         <button id="tables-availability" type="button">Disponibilità agenda</button>
         <button id="tables-refresh" type="button">Aggiorna elenco</button>
         <button id="tables-new" type="button" class="primary">Nuova prestazione</button>
       </div>
     </header>
-    <div class="agenda-views">
-      <label>Cerca prestazione <input id="tables-query" type="search" maxlength="120"></label>
-      <label>Categoria <select id="tables-category-filter"></select></label>
-      <label><input id="tables-inactive" type="checkbox"> Mostra prestazioni inattive</label>
-    </div>
     <p id="tables-feedback" class="feedback" role="status" hidden></p>
-    <p id="tables-empty" class="procedure-table-empty" hidden>Nessuna prestazione nel listino.</p>
-    <div id="tables-list" class="table-wrap" hidden>
-      <table aria-labelledby="tables-title">
-        <thead>
-          <tr><th scope="col">Codice</th><th scope="col">Descrizione</th><th scope="col">Categoria</th><th scope="col">Prezzo (EUR)</th><th scope="col">Azioni</th></tr>
-        </thead>
-        <tbody id="tables-rows"></tbody>
-      </table>
-    </div>
+    <details class="price-tools" id="procedures">
+      <summary>Prestazioni</summary>
+      <div class="agenda-views">
+        <label>Cerca prestazione <input id="tables-query" type="search" maxlength="120"></label>
+        <label>Categoria <select id="tables-category-filter"></select></label>
+        <label><input id="tables-inactive" type="checkbox"> Mostra prestazioni inattive</label>
+      </div>
+      <p id="tables-empty" class="procedure-table-empty" hidden>Nessuna prestazione nel listino.</p>
+      <div id="tables-list" class="table-wrap" hidden>
+        <table aria-label="Prestazioni">
+          <thead>
+            <tr><th scope="col">Codice</th><th scope="col">Descrizione</th><th scope="col">Categoria</th><th scope="col">Prezzo (EUR)</th><th scope="col">Azioni</th></tr>
+          </thead>
+          <tbody id="tables-rows"></tbody>
+        </table>
+      </div>
+    </details>
     <details class="price-tools">
       <summary>Strumenti del listino</summary>
       <form id="price-tools-form" class="agenda-views">
@@ -602,7 +605,9 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
   query.addEventListener('input', render);
   categoryFilter.addEventListener('change', render);
   inactive.addEventListener('change', render);
-  refresh.addEventListener('click', select);
+  // I comandi stanno anche nella colonna Azioni: l'elenco si apre per mostrarne l'esito.
+  const showList = () => { find('procedures').open = true; };
+  refresh.addEventListener('click', () => { showList(); select(); });
   create.addEventListener('click', () => openEditor());
   cancel.addEventListener('click', () => editor.close());
   editor.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
@@ -615,6 +620,7 @@ export function mountProcedureTables({ request, container, onCatalogChange, agen
       price.focus();
       return;
     }
+    showList();
     const body = { label: label.value, priceCents, category: category.value };
     if (editing) {
       body.version = editing.version;

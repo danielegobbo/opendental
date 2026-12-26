@@ -212,6 +212,11 @@ test('agenda, reports and the modules without a patient keep their commands in t
   assert.equal(await region('Gestione').getByRole('navigation', { name: 'Gestione · Strumenti e impostazioni' }).getByRole('button').count(), tools);
   await button('Gestione', 'Poltrone').click();
   await page.locator('#studio-operatories[open]').waitFor();
+  // Prestazioni è una sezione come le altre, chiusa all'inizio; «Aggiorna elenco» la apre.
+  assert.equal(await page.locator('#procedures').evaluate(node => node.open), false);
+  assert.equal(await page.locator('#tables-section details.price-tools > summary').first().textContent(), 'Prestazioni');
+  await button('Gestione', 'Aggiorna elenco').click();
+  await page.locator('#tables-rows tr').first().waitFor();
 
   await page.locator('#audit-module').click();
   // L'esito si porta in vista anche se la pagina è scorsa in fondo.
