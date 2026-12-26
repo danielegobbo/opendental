@@ -81,9 +81,11 @@ Il ripristino sostituisce il database a servizio fermo. Lo script verifica la co
 ```powershell
 $copy = 'agenda-20261209-142506.sqlite'
 docker compose -f web/compose.yaml stop web
-docker compose -f web/compose.yaml run --rm --no-deps -v "${PWD}\${copy}:/restore/copia.sqlite:ro" web node modules/maintenance/restore.mjs /restore/copia.sqlite /data/agenda.sqlite
+docker compose -f web/compose.yaml run --rm --no-deps -v "${PWD}:/copie:ro" web node modules/maintenance/restore.mjs "/copie/$copy" /data/agenda.sqlite
 docker compose -f web/compose.yaml up -d --wait
 ```
+
+Il comando monta la cartella, non il singolo file: Docker Desktop può ricordare i percorsi montati e non avviarsi se uno è stato eliminato.
 
 Fuori da Docker: `node web/modules/maintenance/restore.mjs <copia.sqlite> <database.sqlite>` con il server fermo.
 
