@@ -717,6 +717,23 @@ test('protects the app and every API, isolates roles and audits direct denials a
   assert.doesNotMatch(JSON.stringify(audit), /Ada|Demo|X-Roles/);
 });
 
+test('a refused provider login is a translated page in the browser and JSON elsewhere', async context => {
+  const request = await setup(context);
+  const page = await request('/auth/callback', { headers: { Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'it' } });
+  assert.equal(page.status, 400);
+  assert.match(page.headers.get('content-type'), /^text\/html/);
+  assert.match(page.text, /<h1>Accesso non riuscito<\/h1>/);
+  assert.match(page.text, /role="alert">Callback non valido\.<\/p>/);
+  assert.match(page.text, /href="\/auth\/login">Riprova<\/a>/);
+  assert.match(page.text, /action="\/login"/);
+  const portuguese = await request('/auth/callback', { headers: { Accept: 'text/html', 'Accept-Language': 'pt-AO' } });
+  assert.match(portuguese.text, /<html lang="pt-AO">[\s\S]*Não foi possível iniciar sessão[\s\S]*Tentar novamente/);
+  assert.doesNotMatch(portuguese.text, /Accesso non riuscito|avvisa/);
+  assert.deepEqual((await request('/auth/callback')).data, { error: 'Callback non valido.' });
+  // Le altre pagine e le API restano come prima.
+  assert.equal((await request('/api/patients', { headers: { Accept: 'text/html' } })).data.error, 'Accedi per continuare.');
+});
+
 test('enforces exact same-origin writes and audits local login and logout outcomes', async context => {
   const request = await setup(context);
   const options = { role: 'reception', method: 'POST', body: { firstName: 'Ada', lastName: 'Demo' } };

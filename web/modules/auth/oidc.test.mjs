@@ -23,7 +23,7 @@ function asRequest(...cookies) {
   return { headers: { cookie: cookies.map(value => value.split(';')[0]).join('; '), 'x-user-role': 'admin' } };
 }
 
-async function harness() {
+async function harness(settings = {}) {
   let timestamp = Date.UTC(2026, 11, 4);
   let count = 0;
   const exchanges = [];
@@ -62,7 +62,7 @@ async function harness() {
       return { claims: () => claims, expires_in: hooks.expiresIn };
     },
   };
-  const auth = await createOidcAuth(config, { adapter, now: () => timestamp });
+  const auth = await createOidcAuth({ ...config, ...settings }, { adapter, now: () => timestamp });
   return { auth, exchanges, claims, hooks, advance(ms) { timestamp += ms; } };
 }
 
@@ -86,7 +86,7 @@ test('requires a clean HTTPS origin and issuer and a single ACR value', async ()
     { issuer: 'https://user@identity.example.com' }, { issuer: 'https://identity.example.com?state=bad' },
     { issuer: 'https://identity.example.com#bad' },
     { issuer: 'https://identity.example.com/.well-known/openid-configuration' },
-    { requiredAcr: '1 2' }, { requiredAcr: '' }, { clientSecret: '' },
+    { requiredAcr: '1 2' }, { requiredAcr: 2 }, { clientSecret: '' },
   ]) {
     await assert.rejects(createOidcAuth({ ...config, ...invalid }, { adapter: {} }), TypeError);
   }
@@ -136,6 +136,20 @@ test('binds state to the login browser and rejects invalid, expired or replayed 
   assert.deepEqual(exchanges, []);
 });
 
+test('accepts any authentication level when the second factor is optional', async () => {
+  for (const requiredAcr of ['', undefined]) {
+    const { auth, claims } = await harness({ requiredAcr });
+    for (const acr of ['1', undefined]) {
+      claims.acr = acr;
+      const { requestUrl, request, callback } = await begin(auth);
+      assert.equal(requestUrl.searchParams.has('acr_values'), false);
+      const completed = response();
+      assert.equal((await auth.callback(request, completed, callback)).sub, 'person-1');
+      assert.equal(completed.headers.Location, '/');
+    }
+  }
+});
+
 test('rejects weaker authentication and a verified but expired ID token', async () => {
   const { auth, claims } = await harness();
   for (const acr of ['1', undefined, '2']) {
@@ -176,4 +190,57 @@ test('rotates the session cookie on login and revokes pending login and sessions
   assert.equal(auth.session(asRequest(next.cookies[1])), null);
   finish();
   await assert.rejects(inFlight, statusIs(400));
+});
+
+// Errori di openid-client: rete assente, risposta HTTP inattesa ed errore dell'endpoint dei token.
+const networkError = () => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error(), { code: 'ECONNREFUSED' }) });
+const httpError = status => Object.assign(new Error('unexpected HTTP response status code'), { code: 'OAUTH_RESPONSE_IS_NOT_CONFORM', cause: { status } });
+
+function unstable(failures, grant) {
+  const calls = { discovery: 0, reports: [] };
+  const adapter = {
+    async discovery() { calls.discovery++; const error = failures.shift(); if (error) throw error; return {}; },
+    ClientSecretBasic: () => {}, enableNonRepudiationChecks() {},
+    randomPKCECodeVerifier: () => 'verifier', calculatePKCECodeChallenge: async () => 'challenge', randomState: () => 'state', randomNonce: () => 'nonce',
+    buildAuthorizationUrl: (_, params) => new URL(config.issuer + '/auth?' + new URLSearchParams(params)),
+    authorizationCodeGrant: async () => { throw grant; },
+  };
+  return { calls, create: () => createOidcAuth(config, { adapter, report: text => calls.reports.push(text) }) };
+}
+
+test('starts while the provider is down and connects at the next login', async () => {
+  for (const failure of [networkError, () => httpError(503), () => Object.assign(new Error(), { code: 'OAUTH_TIMEOUT' })]) {
+    const { calls, create } = unstable([failure(), failure()]);
+    const auth = await create();
+    assert.equal(auth.session(emptyRequest), null);
+    assert.match(calls.reports[0], /non risponde .*riprova al prossimo accesso/);
+    await assert.rejects(auth.begin(emptyRequest, response()), error => statusIs(503)(error) && /non risponde\. Riprova/.test(error.message));
+    const [first, second] = [response(), response()];
+    await Promise.all([auth.begin(emptyRequest, first), auth.begin(emptyRequest, second)]);
+    assert.deepEqual([first.status, second.status, calls.discovery], [303, 303, 3], 'gli accessi insieme usano un solo collegamento');
+    await auth.begin(emptyRequest, response());
+    assert.equal(calls.discovery, 3);
+  }
+});
+
+test('a wrong issuer still stops the start with the setting to check', async () => {
+  for (const failure of [httpError(404), Object.assign(new Error(), { code: 'OAUTH_JSON_ATTRIBUTE_COMPARISON_FAILED' })]) {
+    await assert.rejects(unstable([failure]).create(), { name: 'TypeError', message: /OPENDENTAL_OIDC_ISSUER/ });
+  }
+});
+
+test('tells a refused client from a refused person without logging codes or secrets', async () => {
+  for (const [error, status, message, log] of [
+    [Object.assign(new Error(), { error: 'invalid_client' }), 503, /non riconosce l’applicazione/, /invalid_client.*segreto del client/],
+    [Object.assign(new Error(), { code: 'OAUTH_WWW_AUTHENTICATE_CHALLENGE', cause: [] }), 503, /non riconosce l’applicazione/, /segreto del client/],
+    [networkError(), 503, /non risponde/, /ECONNREFUSED/],
+    [Object.assign(new Error('one-time-code'), { error: 'invalid_grant' }), 401, /non ha confermato l’accesso/, /invalid_grant/],
+  ]) {
+    const { calls, create } = unstable([], error);
+    const auth = await create();
+    const { request, callback } = await begin(auth);
+    await assert.rejects(auth.callback(request, response(), callback), thrown => statusIs(status)(thrown) && message.test(thrown.message));
+    assert.match(calls.reports.join(), log);
+    assert.doesNotMatch(calls.reports.join(), /one-time-code|test-secret/);
+  }
 });

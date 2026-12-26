@@ -27,7 +27,7 @@ Restano di proposito «Documento senza valore fiscale» e «Documento non valido
 ## Pubblicazione con HTTPS
 
 - Configura un dominio che punti all’host Docker e rendi raggiungibili le porte TCP 80 e 443 dall’esterno; se l’host è dietro NAT, configura l’inoltro sul router o usa un host pubblico. Caddy emette e rinnova il certificato, mentre il servizio Node.js resta raggiungibile soltanto dalla rete Docker.
-- Configura un provider OIDC con MFA, ruoli e callback `https://<dominio>/auth/callback` seguendo [Accesso con Keycloak](modules/agenda/README.md#accesso-con-keycloak). Conserva il segreto del client in un file esterno al clone, che Compose monta come secret.
+- Configura un provider OIDC con ruoli, MFA (consigliata) e callback `https://<dominio>/auth/callback` seguendo [Accesso con Keycloak](modules/agenda/README.md#accesso-con-keycloak). Conserva il segreto del client in un file esterno al clone, che Compose monta come secret.
 - Usa un volume dedicato per la pubblicazione, pianifica le copie SQLite fuori dall’host Docker e verifica il ripristino. Il pilota usa una singola istanza dell’app. Le sessioni sono salvate nello stesso database SQLite, quindi restano valide dopo un riavvio del container.
 - La pubblicazione del pilota è destinata al collaudo con dati fittizi.
 
@@ -35,13 +35,13 @@ Restano di proposito «Documento senza valore fiscale» e «Documento non valido
 $env:OPENDENTAL_DOMAIN = 'agenda.example.org'
 $env:OPENDENTAL_OIDC_ISSUER = 'https://identita.example.org/realms/studio'
 $env:OPENDENTAL_OIDC_CLIENT_ID = 'opendental-web'
-$env:OPENDENTAL_OIDC_ACR = '2'
+$env:OPENDENTAL_OIDC_ACR = '2' # vuoto: secondo fattore non richiesto
 $env:OPENDENTAL_OIDC_SECRET_FILE = 'D:\segreti\opendental-oidc.txt'
 docker compose -f web/compose.public.yaml config --quiet
 docker compose -f web/compose.public.yaml up -d --build --wait
 ```
 
-Dopo l’avvio verifica HTTPS, login con MFA, accessi per ruolo e uscita con utenti di prova. Per configurazione e stato controlla `docker compose -f web/compose.public.yaml ps` e `docker compose -f web/compose.public.yaml logs --tail 100`.
+Dopo l’avvio verifica HTTPS, login (con MFA, se richiesta), accessi per ruolo e uscita con utenti di prova. Per configurazione e stato controlla `docker compose -f web/compose.public.yaml ps` e `docker compose -f web/compose.public.yaml logs --tail 100`.
 
 ## Integrazioni facoltative
 

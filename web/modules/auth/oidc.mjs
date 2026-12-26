@@ -8,6 +8,16 @@ const callbackPath = '/auth/callback';
 const pendingLifetime = 5 * 60_000;
 const pendingCapacity = 512;
 export { OidcHttpError };
+const providerDown = 'Il provider di accesso non risponde. Riprova tra qualche minuto.';
+
+// Rete assente, tempo scaduto o provider in avvio: può passare da solo. Un indirizzo o un emittente errato no.
+function temporary(error) {
+  const status = error?.cause?.status;
+  return status >= 500 || status === 429 || error?.code === 'OAUTH_TIMEOUT' || error?.name === 'TimeoutError' || error?.message === 'fetch failed';
+}
+// Solo codici: il messaggio può contenere parti della richiesta.
+const reason = error => [error?.error ?? error?.code ?? error?.name, error?.cause?.status ?? error?.cause?.code].filter(value => ['string', 'number'].includes(typeof value)).join(' ');
+const rejectedClient = error => ['invalid_client', 'unauthorized_client'].includes(error?.error) || error?.code === 'OAUTH_WWW_AUTHENTICATE_CHALLENGE';
 
 function httpsUrl(value, label) {
   let url;
@@ -40,7 +50,7 @@ function identity(claims, clientId) {
   return Object.freeze({ sub: claims.sub, name, roles: Object.freeze(roles) });
 }
 
-export async function createOidcAuth({ issuer, clientId, clientSecret, origin, requiredAcr }, { adapter, now = Date.now, idleTimeout = defaultIdleTimeout, sessionBackend = memorySessions(), onIdentity } = {}) {
+export async function createOidcAuth({ issuer, clientId, clientSecret, origin, requiredAcr = '' }, { adapter, now = Date.now, idleTimeout = defaultIdleTimeout, sessionBackend = memorySessions(), onIdentity, report = console.error } = {}) {
   const provider = httpsUrl(issuer, 'l’emittente');
   const application = httpsUrl(origin, 'l’origine pubblica');
   if (provider.pathname.includes('/.well-known/')) throw new TypeError('Configurazione OIDC: indica l’emittente senza il percorso di discovery.');
@@ -48,26 +58,49 @@ export async function createOidcAuth({ issuer, clientId, clientSecret, origin, r
   if (typeof clientId !== 'string' || !clientId.trim() || typeof clientSecret !== 'string' || !clientSecret) {
     throw new TypeError('Configurazione OIDC: ID client e segreto sono obbligatori.');
   }
-  if (typeof requiredAcr !== 'string' || !requiredAcr || /\s/.test(requiredAcr)) {
-    throw new TypeError('Configurazione OIDC: il livello ACR richiesto è obbligatorio.');
+  // Senza livello ACR il secondo fattore è facoltativo: decide il provider.
+  if (typeof requiredAcr !== 'string' || /\s/.test(requiredAcr)) {
+    throw new TypeError('Configurazione OIDC: il livello ACR richiesto è un solo valore, oppure vuoto.');
   }
 
   const client = adapter ?? await import('openid-client');
-  const configuration = await client.discovery(provider, clientId, { id_token_signed_response_alg: 'RS256' },
-    client.ClientSecretBasic(clientSecret), { execute: [client.enableNonRepudiationChecks] });
+  let configuration;
+  let connecting;
+  const connect = () => connecting ??= client.discovery(provider, clientId, { id_token_signed_response_alg: 'RS256' },
+    client.ClientSecretBasic(clientSecret), { execute: [client.enableNonRepudiationChecks] })
+    .then(value => { configuration = value; })
+    .finally(() => { connecting = undefined; });
+  // Con il provider spento il servizio parte lo stesso: chi è già collegato lavora e il collegamento si ritenta a ogni accesso.
+  try {
+    await connect();
+  } catch (error) {
+    if (!temporary(error)) {
+      throw new TypeError(`Configurazione OIDC: l’emittente ${provider.href} non risponde come previsto (${reason(error)}). Controlla OPENDENTAL_OIDC_ISSUER.`, { cause: error });
+    }
+    report(`Accesso OIDC: il provider ${provider.href} non risponde (${reason(error)}). Il servizio parte e riprova al prossimo accesso.`);
+  }
+  async function ready() {
+    try {
+      await connect();
+    } catch (error) {
+      report(`Accesso OIDC: il provider ${provider.href} non risponde come previsto (${reason(error)}).`);
+      throw new OidcHttpError(503, providerDown);
+    }
+  }
   // Passaggi in corso nello stato condiviso: il ritorno dal provider può arrivare a un altro processo.
   const { pending } = sessionBackend.state;
   const sessions = createSessionStore({ name: sessionCookie, now, idleTimeout, backend: sessionBackend });
   const redirectUri = new URL(callbackPath, application).href;
 
   async function begin(request, response) {
+    if (!configuration) await ready();
     const verifier = client.randomPKCECodeVerifier();
     const challenge = await client.calculatePKCECodeChallenge(verifier);
     const state = client.randomState();
     const nonce = client.randomNonce();
     const url = client.buildAuthorizationUrl(configuration, {
       redirect_uri: redirectUri, scope: 'openid profile', response_mode: 'query',
-      code_challenge_method: 'S256', code_challenge: challenge, state, nonce, acr_values: requiredAcr,
+      code_challenge_method: 'S256', code_challenge: challenge, state, nonce, ...(requiredAcr && { acr_values: requiredAcr }),
     });
     if (url.protocol !== 'https:') throw new OidcHttpError(503, 'Il provider di accesso deve usare HTTPS.');
 
@@ -83,6 +116,7 @@ export async function createOidcAuth({ issuer, clientId, clientSecret, origin, r
   async function callback(request, response, url) {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Referrer-Policy', 'no-referrer');
+    if (!configuration) await ready();
     setCookie(response, pendingCookie, '', 0);
     const key = cookieKey(request, pendingCookie);
     const attempt = pending.claim(key);
@@ -105,13 +139,17 @@ export async function createOidcAuth({ issuer, clientId, clientSecret, origin, r
           pkceCodeVerifier: attempt.verifier, expectedState: attempt.state,
           expectedNonce: attempt.nonce, idTokenExpected: true,
         });
-      } catch {
+      } catch (error) {
+        const refused = rejectedClient(error);
+        report(`Accesso OIDC non riuscito: ${reason(error)}.` + (refused ? ' Il provider rifiuta l’applicazione: controlla ID e segreto del client.' : ''));
+        if (refused) throw new OidcHttpError(503, 'Il provider di accesso non riconosce l’applicazione: la configurazione va corretta.');
+        if (temporary(error)) throw new OidcHttpError(503, providerDown);
         throw new OidcHttpError(401, 'Il provider non ha confermato l’accesso.');
       }
       open = false;
       if (!pending.finish(key)) throw new OidcHttpError(400, 'L’accesso è stato interrotto.');
       const claims = tokens.claims();
-      if (claims?.acr !== requiredAcr) throw new OidcHttpError(401, 'Il provider non ha confermato il livello di autenticazione richiesto.');
+      if (requiredAcr && claims?.acr !== requiredAcr) throw new OidcHttpError(401, 'Il provider non ha confermato il livello di autenticazione richiesto.');
       const user = identity(claims, clientId);
       const startedAt = now();
       const accessExpiresAt = Number.isFinite(tokens.expires_in) ? startedAt + tokens.expires_in * 1000 : Infinity;

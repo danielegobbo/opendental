@@ -81,7 +81,7 @@ export function translateValue(value, translator = t) {
   return reversed ? translator('Storno: {0}').replace('{0}', () => translator(reversed[1])) : translator(text);
 }
 
-const escapeHtml = text => text.replace(/[&<>"']/g, char => ({
+export const escapeHtml = text => text.replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[char]);
 

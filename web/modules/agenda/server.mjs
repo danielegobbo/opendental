@@ -48,10 +48,11 @@ import {
 } from '../account/fatturapa.mjs';
 import { createLocalAuth, readAccounts } from '../auth/local.mjs';
 import { createOidcAuth } from '../auth/oidc.mjs';
+import { readSecret } from '../auth/secret-file.mjs';
 import { AuthHttpError, idleTimeoutFrom } from '../auth/session.mjs';
 import { agendaAvailabilityPath, agendaViewsPath, agendaWaitlistPath, apiRule, missingPermission, permissionsFor, procedureCatalogPath, procedureHistoryPath } from '../auth/permissions.mjs';
 import { plainMoney } from './public/currency.mjs';
-import { normalizeLocale, renderLocalizedPage, requestLocale, translate, translateError, translateValue, translatorFor } from './public/i18n.mjs';
+import { escapeHtml, normalizeLocale, renderLocalizedPage, requestLocale, translate, translateError, translateValue, translatorFor } from './public/i18n.mjs';
 import { createAgendaStore } from './store.mjs';
 import { AvailabilityError } from './availability.mjs';
 import { monthDates, monthSummary } from './month.mjs';
@@ -866,6 +867,15 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
     let language = requestLocale(headers.cookie, headers['accept-language']);
     let currency = 'EUR';
     response.setHeader('Vary', 'Accept-Language, Cookie');
+    // Accesso dal browser con il provider: un errore è una pagina con il messaggio, non JSON.
+    let loginPage = false;
+    const sendError = async (status, message, details) => {
+      if (!loginPage) return json(response, status, { error: message, ...details });
+      const page = renderLocalizedPage(await readFile(new URL('./public/login-error.html', import.meta.url), 'utf8'), language, '/login', { production, currency });
+      response.setHeader('Content-Language', language);
+      response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
+      response.end(page.replace('role="alert"></p>', () => 'role="alert">' + escapeHtml(message) + '</p>'));
+    };
     try {
       const actualPort = server.address().port;
       const requestOrigin = oidcOrigin ?? new URL('http://' + bindAddress + ':' + (loopbackPort ?? actualPort));
@@ -946,6 +956,8 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
       const accountRows = id => store.account.get(id).entries;
       const catalogRows = () => store.account.listProcedures({ includeInactive: true, includeCategory: true });
 
+      loginPage = Boolean(oidc) && method === 'GET' && ['/auth/login', '/auth/callback'].includes(url.pathname)
+        && /\btext\/html\b/.test(headers.accept ?? '');
       if (oidc && url.pathname === '/auth/login' && method === 'GET') {
         return await oidc.begin(request, response);
       }
@@ -4316,10 +4328,10 @@ export function createAgendaServer(store, { oidc, localAuth, publicOrigin, loopb
         || error instanceof ProgramLinkError || error instanceof Hl7Error || error instanceof CommunicationError || error instanceof CaptureError
         || error instanceof ClinicalProcedureError || error instanceof TaskError || error instanceof IntercomError || error instanceof TimeclockError || error instanceof BillingError || error instanceof DepositError || error instanceof InventoryError || error instanceof BackupError || error instanceof ReportSettingsError || error instanceof PlannedVisitError || error instanceof PatientNoteError || error instanceof OrthoChartError || error instanceof ClaimError
         || error instanceof SubmissionError || error instanceof SubmissionRouteError || error instanceof InvoiceError) {
-        json(response, error.status, { error: translateError(language, error.message, currency), ...error.details });
+        await sendError(error.status, translateError(language, error.message, currency), error.details);
       } else {
         console.error('Agenda:', error.code ?? error.name);
-        json(response, 500, { error: translate(language, 'Errore interno dell’agenda.') });
+        await sendError(500, translate(language, 'Errore interno dell’agenda.'));
       }
     }
   }
@@ -4400,13 +4412,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   store.hl7.configure({ outbound: hl7Outbound, inbound: hl7Inbound });
   if (mode === 'oidc') {
     const secret = process.env.OPENDENTAL_OIDC_CLIENT_SECRET;
+    if (!process.env.OPENDENTAL_OIDC_ACR) console.log('Accesso OIDC: secondo fattore non richiesto dall’applicazione (OPENDENTAL_OIDC_ACR vuoto).');
     if (secretPath && secret) throw new TypeError('Indica il segreto OIDC tramite una sola fonte.');
     oidc = await createOidcAuth({
       origin: publicOrigin,
       issuer: process.env.OPENDENTAL_OIDC_ISSUER,
       clientId: process.env.OPENDENTAL_OIDC_CLIENT_ID,
-      clientSecret: secretPath ? (await readFile(secretPath, 'utf8')).replace(/\r?\n$/, '') : secret,
-      requiredAcr: process.env.OPENDENTAL_OIDC_ACR,
+      clientSecret: secretPath ? await readSecret(secretPath) : secret,
+      requiredAcr: process.env.OPENDENTAL_OIDC_ACR || '',
     }, { idleTimeout, sessionBackend: store.sessions, onIdentity: store.access.recordPerson });
   }
   if (mode === 'local') {
@@ -4416,7 +4429,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (!accountsPath && !existing) throw new TypeError('Imposta OPENDENTAL_LOCAL_ACCOUNTS sul file JSON degli account locali.');
     if (accountsPath) {
       try {
-        const accounts = readAccounts(JSON.parse((await readFile(accountsPath, 'utf8')).replace(/^\uFEFF/, '')));
+        const accounts = readAccounts(JSON.parse(await readSecret(accountsPath)));
         const { imported, ignored } = store.access.importAccounts(accounts);
         if (imported) {
           store.audit.add({ actor: 'local-accounts', operation: 'users:import', status: 200,
@@ -4435,7 +4448,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     });
   }
   // Un file vuoto (valore predefinito dei file di compose) equivale a nessuna chiave.
-  const keyFrom = async path => path ? (await readFile(path, 'utf8')).trim() || undefined : undefined;
+  const keyFrom = async path => path ? (await readSecret(path)).trim() || undefined : undefined;
   const gateways = {
     sms: createSmsGateway({ endpoint: process.env.AGENDA_SMS_ENDPOINT, key: await keyFrom(process.env.AGENDA_SMS_KEY_FILE) }),
     email: createEmailGateway({

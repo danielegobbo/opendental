@@ -71,6 +71,8 @@
 }
 .access-login-card p { margin: .55rem 0 1.15rem; color: #4c605a; }
 
+.access-login-card .access-login-error { color: #8d2923; font-weight: 650; }
+
 .access-login-link {
   display: inline-flex;
   min-height: 2.4rem;

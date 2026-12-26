@@ -47,7 +47,7 @@ services:
       OPENDENTAL_PUBLIC_ORIGIN: "https://${OPENDENTAL_DOMAIN:?Indica il dominio dell’app}"
       OPENDENTAL_OIDC_ISSUER: "${OPENDENTAL_OIDC_ISSUER:?Indica l’emittente OIDC}"
       OPENDENTAL_OIDC_CLIENT_ID: "${OPENDENTAL_OIDC_CLIENT_ID:?Indica l’ID del client OIDC}"
-      OPENDENTAL_OIDC_ACR: "${OPENDENTAL_OIDC_ACR:?Indica il livello ACR richiesto}"
+      OPENDENTAL_OIDC_ACR: "${OPENDENTAL_OIDC_ACR:-}"
       OPENDENTAL_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
     volumes:
       - web-data:/data
