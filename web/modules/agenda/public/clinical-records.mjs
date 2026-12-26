@@ -241,7 +241,7 @@ export function mountClinicalRecords({ request, container, onProblemsChange, onC
       const { summary } = exam;
       item.append(create('strong', dayFormat.format(new Date(exam.date + 'T00:00:00Z')) + ' · ' + exam.recordedBy));
       const facts = [
-        t('{0} denti, {1} siti', summary.teeth, summary.sites),
+        t('denti: {0}, siti: {1}', summary.teeth, summary.sites),
         summary.meanDepthTenths !== null && t('PD media {0} mm', decimal.format(summary.meanDepthTenths / 10)),
         t('siti 4–5 mm: {0}', summary.sites4to5),
         t('siti ≥ 6 mm: {0}', summary.sites6plus),

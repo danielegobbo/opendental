@@ -97,6 +97,10 @@ test('sets the compensation, filters the income reports by provider and prints t
 
   await open('income-daily', 'Produzione e incassi: movimenti');
   assert.equal(await panel.locator('#reports-analytic-rows tr').count(), 2);
+  // Ogni intestazione è allineata come i valori della propria colonna.
+  const alignment = selector => panel.locator(selector).evaluateAll(cells => cells.slice(0, 8).map(cell => getComputedStyle(cell).textAlign));
+  assert.deepEqual(await alignment('#reports-analytic-columns th'), [...Array(4).fill('left'), ...Array(4).fill('right')]);
+  assert.deepEqual((await alignment('#reports-analytic-rows tr:first-child td')).slice(1), (await alignment('#reports-analytic-columns th')).slice(1));
   await shot(panel, 'income-daily');
   await panel.getByRole('button', { name: 'Apri il conto di Sintetica Ada' }).first().click();
   await page.locator('#account-section').getByText('Visita sintetica').filter({ visible: true }).first().waitFor();

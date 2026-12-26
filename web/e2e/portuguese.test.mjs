@@ -18,6 +18,9 @@ for (const [language, choice] of [['pt-PT', 'Profissionais (sem seleção: todos
     await account.getByText('Estorno: Acconto libero').filter({ visible: true }).first().waitFor();
     await account.getByText('Pagamento simulado · Numerário', { exact: false }).filter({ visible: true }).first().waitFor();
     assert.equal(await account.getByText(/\bStorno:/).count(), 0);
+    // Lo storno di un incasso ha un tipo proprio: non è un rimborso al paziente.
+    const reversalRow = account.locator('.account-ledger tbody tr').filter({ hasText: 'Estorno: Acconto libero' });
+    assert.match(await reversalRow.locator('td').nth(1).innerText(), /^Estorno( ·|$)/);
     assert.deepEqual(await account.locator('#account-method option').allTextContents(), ['Não indicado', 'Numerário', 'Cartão', 'Transferência', 'Cheque', 'Outro']);
 
     await page.locator('#reports-module').click();

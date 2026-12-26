@@ -1,4 +1,5 @@
 export const portuguese = {
+  "Storno": "Estorno",
   "Storno: {0}": "Estorno: {0}",
   "Totale da pagare": "Total a pagar",
   "Paziente aperto": "Paciente aberto",
@@ -2286,7 +2287,7 @@ export const portuguese = {
   "{0} dente {1}": "{0} dente {1}",
   "BOP {0} dente {1}": "BOP {0} dente {1}",
   "Salva modifiche all’esame": "Guardar alterações ao exame",
-  "{0} denti, {1} siti": "{0} dentes, {1} locais",
+  "denti: {0}, siti: {1}": "dentes: {0}, locais: {1}",
   "PD media {0} mm": "PD média {0} mm",
   "siti 4–5 mm: {0}": "locais 4–5 mm: {0}",
   "siti ≥ 6 mm: {0}": "locais ≥ 6 mm: {0}",

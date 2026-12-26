@@ -21,7 +21,8 @@ const adjustmentTypes = {};
 const names = { providers: {}, methods: {}, adjustmentTypes: {} };
 // Le descrizioni scritte a mano restano come sono; si traducono le prestazioni del listino e gli storni.
 export const entryLabel = entry => entry.procedureCode || entry.label.startsWith('Storno: ') ? translateValue(entry.label) : entry.label;
-const entryKind = entry => kinds[entry.transferId ? 'transfer' : isChargeAdjustment(entry) ? 'adjustment-charge' : entry.subtype ?? entry.kind];
+// Lo storno di un incasso non è un rimborso al paziente; i trasferimenti nel nucleo restano tali.
+const entryKind = entry => entry.reversesId && !entry.transferId ? t('Storno') : kinds[entry.transferId ? 'transfer' : isChargeAdjustment(entry) ? 'adjustment-charge' : entry.subtype ?? entry.kind];
 const dateLabel = date => day.format(new Date(date + 'T00:00:00Z'));
 
 export function formatAmount(amountCents) {

@@ -113,7 +113,7 @@
 .reports-table-wrap .numeric { text-align: right; font-variant-numeric: tabular-nums; }
 .reports-table-wrap tfoot :is(th, td) { border-top: 2px solid #cfdad4; font-weight: 700; }
 #reports-analytic { margin-top: .8rem; }
-.reports-table-wrap :is(#reports-analytic-rows td, #report-builder-head th, #report-builder-rows td):not(.numeric) { text-align: left; }
+.reports-table-wrap :is(#reports-analytic-columns th, #reports-analytic-rows td, #report-builder-head th, #report-builder-rows td):not(.numeric) { text-align: left; }
 
 .reports-chart { margin: .6rem 0 .8rem; position: relative; }
 .reports-chart figcaption { display: flex; gap: 1rem; font-size: .85rem; color: #3d4f47; margin-bottom: .3rem; }

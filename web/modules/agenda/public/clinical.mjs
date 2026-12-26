@@ -384,10 +384,12 @@ export function mountClinical({ request, container, canWrite = true, canSaveImag
   }
 
   // Con più denti scelti il modulo propone di registrare la prestazione su tutti.
+  // Il modulo della prestazione segue la selezione: un dente, più denti oppure nessuno.
   function syncProcedureTooth() {
     const option = [...procedureTooth.options].find(item => item.value === 'selection');
     if (selection.size < 2) {
       option?.remove();
+      procedureTooth.value = tooth ?? '';
       return;
     }
     const text = t('Denti selezionati: {0}', [...selection].sort().join(', '));

@@ -15,6 +15,12 @@ test('chart: several teeth, edentulism, surface and quick buttons, single and ba
   const feedback = form.locator('.feedback');
   const log = page.locator('#clinical-procedure-log');
 
+  // Il dente scelto nell'odontogramma passa al modulo della prestazione; senza selezione il campo si svuota.
+  await tooth('16').click();
+  assert.equal(await form.locator('#clinical-procedure-tooth').inputValue(), '16');
+  await page.getByRole('button', { name: 'Azzera selezione' }).click();
+  assert.equal(await form.locator('#clinical-procedure-tooth').inputValue(), '');
+
   // Restauro MO su tre denti insieme, con diagnosi e priorità.
   await page.getByRole('button', { name: 'Selezione multipla' }).click();
   for (const number of ['16', '17', '26']) await tooth(number).click();
